@@ -9,9 +9,15 @@ Kalux is a marketplace where people and businesses find each other: work, custom
 It is a standalone app on Aleo, the sibling of Hewn. Hewn helps businesses operate; Kalux helps
 businesses connect.
 
+**It stands alone (Joshua, 2026-12-03).** Kalux has its own programs, its own storage, its own web
+address and its own code, and needs nothing of Hewn's to run. Hewn is a reference to read while
+building. Later Hewn will use Kalux for its job board; Kalux will never depend on Hewn
+(`ARCHITECTURE.md`).
+
 Why it exists as its own product (Joshua): a job and business marketplace carries far less
 liability than payroll and accounting (no tax law), does not compete with the large accounting
-vendors, and can reach mainnet sooner. Hewn keeps being built and can use Kalux for its job board.
+vendors, and can reach mainnet sooner. Hewn keeps being built and will use Kalux for its job board
+once Kalux is complete.
 
 ## Three kinds of user, three doors (Joshua)
 
@@ -53,12 +59,12 @@ the first five; apprenticeship is new.)
 
 ## The Kalux card (Joshua)
 
-Each account gets a card, as on Hewn: a **soulbound NFT** (it cannot be transferred) that reflects
-tenure and activity on Kalux. Later, Hewn can read it as a reference for someone who is active on
-Kalux.
+Each account gets a card: a **soulbound NFT** (it cannot be transferred) that reflects tenure and
+activity on Kalux. Later, Hewn can read it as a reference for someone who is active on Kalux.
 
-Hewn's card today is a public record per name showing when it joined (`hewn_cards_v1`). What the
-Kalux card shows beyond tenure, and which parts are public, is open.
+Kalux issues its own card from its own program (`kalux_cards_v1`, planned). What it shows beyond
+tenure, and which parts are public, is open; nothing public may count a person's activity
+(`../CLAUDE.md`, K-03).
 
 ## Fees (Joshua)
 
@@ -73,8 +79,10 @@ to feature one.
 
 ## Where it lives (Joshua)
 
-A subdomain of `hewnaccounting.com`. The app is a static site (no server), so any static host
-serves it. The subdomain's name is not chosen; *proposal:* `kalux.hewnaccounting.com`.
+`kalux.hewnaccounting.com` (Joshua, 2026-12-03), with `www.hewnaccounting.com/kalux` sending people
+there. It is a subdomain and not a path because a path under `www.hewnaccounting.com` would share
+Hewn's web origin, and with it Hewn's stored books and wallet connection. The app is a static site
+(no server), so any static host serves it. The DNS record and the host are not set up yet.
 
 ## Navigation
 
@@ -93,10 +101,11 @@ finding work and finding a business never feels like changing products.
 
 ## Open decisions
 
-1. **Names and identity:** share Hewn's registry (which Hewn plans to replace at mainnet), go
-   straight to the Aleo Name Service plan, or give Kalux its own.
-2. **Programs:** Kalux needs its own Leo programs for anything that takes a fee, since Hewn's job
-   program is tied to the testnet token and Hewn's treasury.
+The current list, with a proposal for each, is in `../PLAN.md`. Two were settled on 2026-12-03:
+
+1. **Names and identity:** *settled.* Kalux has its own registry (`kalux_names_v1`, planned). The
+   Aleo Name Service can come later.
+2. **Programs:** *settled.* Kalux has its own Leo programs for everything; it calls none of Hewn's.
 3. **The one-cent fee: on which transactions, and how.** A fee paid as a public transfer shows
    who paid it. On a posting that costs nothing (the posting is public anyway). On a private
    message it would put the sender's account on public view each time, which works against

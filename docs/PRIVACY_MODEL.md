@@ -5,8 +5,9 @@ and private, secure messages between parties. Some things have to be public so p
 businesses can find each other, and those are public on purpose. Everything in between is
 **selective**: the owner decides who sees it.
 
-"Built in Hewn" below means the mechanism exists in Hewn's code today (`HEWN_CONCEPTS.md`).
-Nothing is built in Kalux.
+"Built in Hewn" below means the mechanism exists in Hewn's code today (`HEWN_CONCEPTS.md`). It
+does not mean it exists in Kalux: Kalux stands alone and builds each of these itself
+(`../PLAN.md` says how far that has got).
 
 ## The three levels
 
