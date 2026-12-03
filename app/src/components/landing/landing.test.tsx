@@ -147,7 +147,8 @@ describe("honesty (rule K-04)", () => {
 
 describe("how the copy is written", () => {
   it("uses no em dash", () => {
-    for (const text of words) expect(text.includes("—"), text).toBe(false);
+    const emDash = String.fromCharCode(0x2014);
+    for (const text of words) expect(text.includes(emDash), text).toBe(false);
   });
 
   it("keeps the page's own address and the sibling's apart", () => {
