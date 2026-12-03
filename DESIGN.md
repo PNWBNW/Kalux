@@ -108,7 +108,21 @@ a phone. Content is 1200px wide at most, text columns 680px, with 24px gutters (
   art, no stock landscapes.
 - Photos, when there are real ones: people at work, natural light.
 
+## Patterns
+
+- **The three doors.** The app's entry is three buttons of equal weight: "I'm looking for work",
+  "I run a business", "I need work done". They are never ranked by colour; the one the visitor is
+  in is marked as current.
+- **Visibility is always stated.** Anything a person can choose to show carries a tag saying who
+  sees it now: "Public", "Only you", "Shown to: …".
+- **Samples are labelled.** Until there are real listings, every example carries the word
+  "Sample".
+
+The parts themselves are listed in `docs/COMPONENTS.md`; the landing page's sections and words in
+`docs/LANDING_PAGE.md`.
+
 ## In code
 
+Not built yet. When it is: Next.js, React and Tailwind, as Hewn uses, exported as a static site.
 `app/src/styles/tokens.css` holds these values as CSS variables, with Tailwind's theme reading
 them. Pages use the names, never raw values. The logo and icons are in `brand/`.

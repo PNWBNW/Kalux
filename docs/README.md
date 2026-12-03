@@ -1,0 +1,12 @@
+# Kalux documents
+
+| Document | What it covers |
+|---|---|
+| [`PRODUCT.md`](PRODUCT.md) | What Kalux is, the three kinds of user and their doors, listings, the card, fees, hosting, open decisions |
+| [`PRIVACY_MODEL.md`](PRIVACY_MODEL.md) | What is public, selective and private; how messages are locked; where zero-knowledge proofs come in |
+| [`LANDING_PAGE.md`](LANDING_PAGE.md) | The landing page, section by section, with the exact words |
+| [`COMPONENTS.md`](COMPONENTS.md) | Every interface part, its variants and states |
+| [`../DESIGN.md`](../DESIGN.md) | Colour, type, spacing, shape: the visual system |
+| [`../brand/README.md`](../brand/README.md) | The logo and icons and where each version is used |
+| [`HEWN_CONCEPTS.md`](HEWN_CONCEPTS.md) | How Hewn does private messages, names, disclosure and storage today |
+| [`hewn-dive/`](hewn-dive/) | The detailed reading notes behind that |
