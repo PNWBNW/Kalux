@@ -1,0 +1,14 @@
+{
+  "name": "@kalux/core",
+  "version": "0.1.0",
+  "private": true,
+  "license": "SEE LICENSE IN ../../LICENSE",
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": { "@kalux/crypto": "workspace:*" },
+  "devDependencies": {}
+}

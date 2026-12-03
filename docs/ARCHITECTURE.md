@@ -1,0 +1,87 @@
+# Kalux: how it is built
+
+Written 2026-12-03. This is the map of the code and the choices behind it. What is being worked
+on is in `PLAN.md`, not here.
+
+## The shape
+
+A static web app, three places data lives, and nothing else:
+
+| Place | Holds | Who reads it |
+|---|---|---|
+| Public mappings on Aleo | What is public on purpose: postings, listings, names, cards | Anyone, through the explorer |
+| Private records on Aleo | Messages, applications, offers, sealed requests | The record's owner, through Shield |
+| The vault (encrypted IndexedDB in the browser) | The working copy of an account: conversations, drafts, keys | Whoever unlocks it |
+
+No server and no database (K-02).
+
+## Standing alone
+
+Kalux shares no code, program, storage or web origin with Hewn (Joshua, 2026-12-03; K-10). Where
+Hewn already solved something, the code was copied in and changed. `docs/hewn-dive/` and the
+checks made of it on 2026-12-03 say which pieces those are.
+
+| Thing | Kalux's own |
+|---|---|
+| Web origin | `kalux.hewnaccounting.com` (a path under `www.hewnaccounting.com` would share Hewn's origin, and with it Hewn's stored books and wallet connection) |
+| IndexedDB database | `kalux` |
+| Tag bound into every vault ciphertext | `kalux-vault` |
+| Account id prefix | `kalux:acct:v1:` |
+| Domain tags for hashes and keys | `KALUX::<PURPOSE>::v1` |
+| Leo programs | `kalux_*.aleo`, in `programs/` |
+| Saved-account file | `*.kalux` |
+
+Because the tags and programs differ, a Kalux message can never be mistaken for a Hewn one, and a
+hello in one app can never reset a conversation in the other.
+
+## Layout
+
+```
+app/                 The Next.js app, exported as static files: the landing page and the app itself
+packages/crypto/     Hashes, key agreement, the sealed envelope, compression. No network, no storage
+packages/vault/      The encrypted account store (IndexedDB). No network
+packages/core/       What an account holds and the marketplace's rules. Pure
+packages/chain/      Explorer reads, the program table per network, the codecs for records and mappings
+packages/wallet/     Shield: connecting, and the one path every write is signed through
+programs/            Kalux's Leo programs and their tests (none yet)
+scripts/             The checks CI runs
+brand/               The logo and icons
+docs/                Product and design documents, and the reading notes on Hewn
+```
+
+Layers, lowest first: `crypto`; `vault` and `core`; `chain`; `wallet`; `app`. A package imports
+only from below (K-08; `scripts/check_boundaries.py`).
+
+## The programs (planned; none written or deployed)
+
+| Program | Does | Public state |
+|---|---|---|
+| `kalux_names_v1` | Who owns which name, and what kind of account it is | Name hash, owner, kind, field of work |
+| `kalux_letters_v1` | The post box: private records carrying sealed messages | None |
+| `kalux_jobs_v1` | Job postings, paged so the board can grow | The posting and who posted it |
+| `kalux_listings_v1` | Business listings | The listing |
+| `kalux_requests_v1` | Customers' requests, sealed to one field of work | That a request exists, and when |
+| `kalux_cards_v1` | The card each account gets | That an account exists, and since when |
+
+The program table in `packages/chain` has one entry per network; a program not deployed on a
+network is simply absent, and the app hides what depends on it.
+
+## Messages
+
+A message is a private record (Aleo's lock) holding bytes sealed again under a key only the two
+parties hold (the conversation's lock): AES-256-GCM, key from HKDF-SHA256 over a pair key agreed
+by P-256 key exchange. Where the next message will be is a hash of the pair key and a counter, so
+only the two can find it. A third, post-quantum layer (ML-KEM-1024) is planned.
+
+Known limits, stated on any page that describes this: the conversation key does not rotate yet,
+and nothing on chain is ever deleted.
+
+## The wallet
+
+Shield only. Every write goes through one function in `packages/wallet`: it checks each program's
+pinned edition against the explorer, then asks Shield to prove, sign and send (K-09). Shield
+proves one program call at a time, so nothing Kalux does needs two programs in one proof.
+
+## Choices still open
+
+They are listed once, in `PLAN.md` under "Waiting on Joshua" and "Open decisions".
