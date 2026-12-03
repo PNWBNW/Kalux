@@ -11,5 +11,12 @@ Daniel Day: hewnsupport@gmail.com. See LICENSING.md.
 Kalux uses parts of Hewn (https://github.com/PNWBNW/hewn), copyright (C) 2025-2026 Joshua Daniel
 Day, used here under licence from the copyright holder.
 
+Third-party material kept in this repository:
+
+- The BIP-39 English word list (`packages/vault/src/passphrase_words.ts`), copied as data from
+  @scure/bip39 2.4.0, MIT licence, copyright (c) 2022 Patricio Palladino, Paul Miller (paulmillr.com).
+
+Libraries installed from npm keep their own licences; `pnpm licenses list` prints them.
+
 Kalux(TM) and the Kalux logo are trademarks of Joshua Daniel Day. They are not licensed under the
 Kalux Source-Available Licence.

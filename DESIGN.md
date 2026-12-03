@@ -79,7 +79,7 @@ Headlines are tracked -0.02em. Body lines stay under 70 characters.
 ## Spacing and layout
 
 A 4px base: 4, 8, 12, 16, 24, 32, 48, 64, 96, 128. Sections are 96px apart on desktop and 64px on
-a phone. Content is 1200px wide at most, text columns 680px, with 24px gutters (16px on a phone).
+a phone. Content is 1200px wide at most, text columns about 30rem (lines stay under 70 characters), with 24px gutters (16px on a phone).
 
 ## Shape and depth
 
