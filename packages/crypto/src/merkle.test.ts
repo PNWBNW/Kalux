@@ -64,6 +64,18 @@ describe("merkleRoot", () => {
     expect(bad(() => merkleRoot([item(0), "x" as never]))).toBe("bad_leaves");
     expect(bad(() => merkleRoot("items" as never))).toBe("bad_leaves");
   });
+
+  it("refuses a list with a hole in it, wherever the hole is, and builds no proof from one", () => {
+    const [a, b, c] = items(3) as [Uint8Array, Uint8Array, Uint8Array];
+    const holed: Uint8Array[][] = [[a, , c] as never, [, b, c] as never, [a, b, ,] as never, new Array(3)];
+    for (const list of holed) {
+      expect(list.length).toBe(3);
+      expect(bad(() => merkleRoot(list))).toBe("bad_leaves");
+      expect(bad(() => merkleProof(list, 0))).toBe("bad_leaves");
+    }
+    // A hole is not "no partner": the list with the hole closed up has its own root.
+    expect(bad(() => merkleRoot([a, c]))).toBe("no error");
+  });
 });
 
 describe("merkleProof and verifyMerkleProof", () => {
@@ -214,6 +226,27 @@ describe("merkleProof and verifyMerkleProof", () => {
       [list[1], 1, 4, path, new Uint8Array(33)],
     ];
     for (const [a, b, c, d, e] of cases) expect(verifyMerkleProof(a, b, c, d, e)).toBe(false);
+  });
+
+  it("return false, never an error, for a path with a hole in it", () => {
+    // A hole survives a structured clone, so a path that came through postMessage or IndexedDB can have one.
+    const two = items(2);
+    expect(verifyMerkleProof(two[0], 0, 2, new Array(1), merkleRoot(two))).toBe(false);
+    for (const count of [4, 5, 8, 9]) {
+      const list = items(count);
+      const top = merkleRoot(list);
+      for (let index = 0; index < count; index++) {
+        const path = merkleProof(list, index);
+        expect(verifyMerkleProof(list[index], index, count, structuredClone(path), top)).toBe(true);
+        for (let hole = 0; hole < path.length; hole++) {
+          const holed = [...path];
+          delete holed[hole];
+          expect(holed.length).toBe(path.length);
+          expect(verifyMerkleProof(list[index], index, count, holed, top)).toBe(false);
+          expect(verifyMerkleProof(list[index], index, count, structuredClone(holed), top)).toBe(false);
+        }
+      }
+    }
   });
 
   it("refuse to build a proof for an index that isn't there", () => {

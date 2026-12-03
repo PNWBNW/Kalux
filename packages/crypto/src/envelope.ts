@@ -14,9 +14,22 @@
 // as one from the other side or from another place in the conversation.
 //
 // `open` never throws. It returns the whole message or a reason, never a
-// part of a message: nothing is unpacked until the tag has checked out,
-// nothing is inflated past the size limit, and what comes out must be a
-// JSON object.
+// part of a message: nothing is unpacked until the tag has checked out, a
+// body that states more than the size limit is not inflated at all, and
+// what comes out must be a JSON object.
+//
+// Two shapes of JSON object are refused on both sides, because the other
+// party chooses what is in a message and the caller's next step is to
+// store it or merge it:
+//   - nesting deeper than MAX_MESSAGE_DEPTH. JSON.parse reads a message
+//     tens of thousands of levels deep, and structuredClone (which is how
+//     IndexedDB stores a value) then throws on it, as JSON.stringify does
+//     on some platforms;
+//   - an object with a key named __proto__. JSON.parse makes it an
+//     ordinary key, and Object.assign onto another object then changes
+//     that object's prototype.
+// `seal` applies the same test to what it is about to write, so it never
+// makes an envelope that `open` refuses.
 //
 // The key is a WebCrypto key that can't be exported. The pair key itself is
 // plain bytes (the vault has to store it); this module copies nothing of it
@@ -40,6 +53,9 @@ export const MAX_MESSAGE_BYTES = 64 * 1024;
 /** The longest envelope `open` looks at: a message of the full size, stored, with its marker. */
 export const MAX_ENVELOPE_BYTES = ENVELOPE_OVERHEAD + 1 + MAX_MESSAGE_BYTES;
 
+/** How deep the objects and lists of a message may nest. The message itself is level 1; an object or list directly inside it is level 2. */
+export const MAX_MESSAGE_DEPTH = 64;
+
 /** A message: a JSON object. What its fields mean is for the caller to check. */
 export type JsonObject = { [key: string]: unknown };
 
@@ -56,7 +72,7 @@ export type OpenFailure =
   | "unsupported_version"
   /** The wrong key, the wrong slot, or a byte changed on the way. */
   | "not_authentic"
-  /** Sealed by a holder of the key, but not a packed JSON object. */
+  /** Sealed by a holder of the key, but not a packed JSON object, or one nested too deep or with a key named __proto__. */
   | "bad_content";
 
 const subtle = (): SubtleCrypto => globalThis.crypto.subtle;
@@ -69,7 +85,39 @@ function isJsonObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** The message as UTF-8 JSON, or a CryptoError when it isn't a JSON object or is too long. */
+/**
+ * Whether a parsed message has a shape this package passes on: no deeper
+ * than MAX_MESSAGE_DEPTH, and no object with a key named __proto__. Walks
+ * with its own stack, so a deep message can't overflow the call stack here.
+ */
+function hasSafeShape(message: JsonObject): boolean {
+  const stack: { value: object; depth: number }[] = [{ value: message, depth: 1 }];
+  for (let top = stack.pop(); top !== undefined; top = stack.pop()) {
+    const { value, depth } = top;
+    if (depth > MAX_MESSAGE_DEPTH) return false;
+    const list = Array.isArray(value);
+    if (!list && Object.hasOwn(value, "__proto__")) return false;
+    const children: unknown[] = list ? value : Object.values(value);
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i];
+      if (typeof child === "object" && child !== null) stack.push({ value: child, depth: depth + 1 });
+    }
+  }
+  return true;
+}
+
+/** The JSON text as a message, or null when it isn't JSON, isn't an object, or has a shape that is refused. */
+function parseMessage(text: string): JsonObject | null {
+  let message: unknown;
+  try {
+    message = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  return isJsonObject(message) && hasSafeShape(message) ? message : null;
+}
+
+/** The message as UTF-8 JSON, or a CryptoError when it isn't a JSON object `open` would return, or is too long. */
 function encodeMessage(message: JsonObject): Bytes {
   if (!isJsonObject(message)) throw new CryptoError("bad_message", "A message is a JSON object");
   let text: string | undefined;
@@ -87,6 +135,11 @@ function encodeMessage(message: JsonObject): Bytes {
     throw new CryptoError("bad_message", "The message holds text that isn't well-formed Unicode");
   }
   if (bytes.length > MAX_MESSAGE_BYTES) throw new CryptoError("too_large", `A message can be ${MAX_MESSAGE_BYTES} bytes at most`);
+  // The test `open` applies, on the text `open` will read: what is written here is what comes back there.
+  if (parseMessage(text) === null) {
+    bytes.fill(0);
+    throw new CryptoError("bad_message", `A message nests ${MAX_MESSAGE_DEPTH} levels at most and has no key named __proto__`);
+  }
   return bytes;
 }
 
@@ -126,13 +179,8 @@ export async function openUnder(key: CryptoKey, id: Uint8Array, envelope: unknow
     try {
       const text = utf8ToText(plain.value);
       if (text === null) return fail("bad_content");
-      let message: unknown;
-      try {
-        message = JSON.parse(text);
-      } catch {
-        return fail("bad_content");
-      }
-      return isJsonObject(message) ? ok(message) : fail("bad_content");
+      const message = parseMessage(text);
+      return message === null ? fail("bad_content") : ok(message);
     } finally {
       plain.value.fill(0);
     }

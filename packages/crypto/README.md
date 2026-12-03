@@ -28,6 +28,10 @@ It has not been reviewed by anyone outside the project.
 | `disclosure.ts` | Committing to a list of facts and showing some of them |
 | `errors.ts` | `Result` and `CryptoError` |
 
+Outside `src`, and used by nothing in it: `test-support/eager_inflate.ts` is a stand-in
+decompression stream for the tests (see Tests), and `scripts/known_answers.py` derives the known
+answers without this package.
+
 ## Notation
 
 - `‖` joins bytes end to end. `u32be(n)` is `n` as four bytes, big end first. `utf8(s)` is the
@@ -92,7 +96,7 @@ two directions never share an id.
 | `open(pairKey, slot, envelope)` | Opens it. Returns the object or a reason. Never throws |
 | `OpenFailure`, `Sealed`, `JsonObject` | Their types |
 | `ENVELOPE_VERSION` (1), `NONCE_BYTES` (12), `GCM_TAG_BYTES` (16), `ENVELOPE_OVERHEAD` (29) | The layout's sizes |
-| `MAX_MESSAGE_BYTES` (65536), `MAX_ENVELOPE_BYTES` (65566) | The limits |
+| `MAX_MESSAGE_BYTES` (65536), `MAX_ENVELOPE_BYTES` (65566), `MAX_MESSAGE_DEPTH` (64) | The limits |
 
 ```
 key      = HKDF(pairKey, ENVELOPE_KEY, info = side(1))          an AES-256-GCM key
@@ -116,12 +120,31 @@ What `open` checks, in order, and what it returns when a check fails:
 | `too_large` | Longer than `MAX_ENVELOPE_BYTES`, or a deflated body that states more than `MAX_MESSAGE_BYTES` |
 | `unsupported_version` | The first byte is not `0x01` |
 | `not_authentic` | GCM's tag fails: the wrong key, side or counter, or any changed bit |
-| `bad_content` | Authentic, but not a packed JSON object |
+| `bad_content` | Authentic, but not a packed JSON object, or one whose shape is refused (below) |
 
-Nothing is unpacked before the tag has passed. A deflated body is refused before inflating if it
-states more than the limit, is read in pieces and dropped as soon as it passes its stated length,
-and must come to exactly that length. So a small envelope cannot be made to fill memory, and no
-part of a message is ever returned.
+Nothing is unpacked before the tag has passed, and no part of a message is ever returned.
+
+A deflated body is refused before inflating if it states more than the limit, and must come to
+exactly the length it states. A body that states less than it holds (a decompression bomb) is
+stopped part way: it is handed to the platform's inflater 1024 bytes at a time, each slice only
+after the output of the one before has been read, and the feed stops when the output passes the
+stated length. Deflate grows one byte to 1032 at the very most, so the platform inflates at most
+the stated length and one slice's worth more: about 1 MB (1024 x 1032 = 1,056,768 bytes) past a
+stated length of 64 KiB at most. The slices matter in a browser. Handed a whole body in one
+write, Chromium inflates all of it before the reader can stop it: 50 MB from a 51 KB body.
+
+Two shapes of JSON object are refused, by `open` as `bad_content` and by `seal` as a
+`CryptoError`, because the other party chooses what is in a message and the caller's next step
+is to store it or merge it:
+
+- Objects and lists nested more than `MAX_MESSAGE_DEPTH` (64) deep, the message itself counted
+  as level 1. `JSON.parse` reads a 60 KB message nested 30,000 deep, and `structuredClone` (which
+  is how IndexedDB stores a value) then throws on it, in Node 22 and in Chromium 153; in Node 22
+  `JSON.stringify` throws too.
+- An object with a key named `__proto__`, at any level. `JSON.parse` makes it an ordinary key,
+  and `Object.assign` onto another object then changes that object's prototype.
+
+`seal` tests the JSON text it is about to write, so it never makes an envelope `open` refuses.
 
 ### Key agreement
 
@@ -166,6 +189,20 @@ Which keys can be read out, and why:
 | An AES-256-GCM key | No | Derived non-extractable for each call |
 
 Whoever calls `exportKeyPair` holds a secret: hand `scalar` to the vault and overwrite it.
+
+`importKeyPair` checks that the saved scalar belongs to the saved public point, three ways:
+
+1. The scalar is from 1 to n - 1, where n is the order of the curve's group. This is checked
+   before the platform sees the key, reading every byte with no branch on any of them.
+2. The platform checks the pair when it imports it. Node 22 and Chromium do. Firefox and Safari
+   were not tested.
+3. The loaded private key is put to the curve's base point G with ECDH. The result is the x
+   coordinate of scalar·G, and it must equal the x coordinate of the saved public point. This is
+   the package's own check and does not depend on the platform's.
+
+ECDH gives only an x coordinate, so check 3 cannot tell a point from its mirror image (the same
+x, the other y, which is the public key of n - scalar). A pair saved with the wrong first byte
+is refused by check 2 alone.
 
 ### The application exchange
 
@@ -254,7 +291,7 @@ whole tree.
 
 ```
 bytes(i) = encodeRecord(fact i)
-salt(i)  = taggedHash(FACT_SALT, seed(32), u32be(i))
+salt(i)  = taggedHash(FACT_SALT, seed(32), u32be(i), bytes(i))
 item(i)  = taggedHash(FACT_LEAF, salt(i), bytes(i))
 root     = merkleRoot(item(0), ..., item(n - 1))
 ```
@@ -262,8 +299,18 @@ root     = merkleRoot(item(0), ..., item(n - 1))
 To show fact i the holder gives its index, `salt(i)`, `bytes(i)` and the Merkle proof of
 `item(i)`. The verifier rebuilds the item from the salt and the bytes and checks the proof against
 a root it already holds. One bad fact fails the whole disclosure. A disclosure shows the count of
-facts and hashes that cover the others; because every fact has its own 32-byte salt, a hidden fact
-cannot be guessed and checked.
+facts and hashes that cover the others.
+
+A salt is made from the seed, the place and the fact itself. The salt handed over with one fact
+is therefore the salt of that fact at that place and of nothing else: it says nothing about the
+seed, nor about the salt of any other fact, at that place or another. So a hidden fact cannot be
+guessed and checked, however few values it could take, and that stays true if the seed is used
+for a second list (which it should not be: see Known limits).
+
+`merkleRoot`, `merkleProof`, `commitFacts` and `discloseFacts` refuse a list with a hole in it
+(a sparse array), and `verifyMerkleProof` and `verifyDisclosure` return a failure for a path or a
+list of facts with one. A hole can survive a structured clone, so a proof that came through
+`postMessage` or IndexedDB can have one.
 
 ### Small utilities
 
@@ -307,6 +354,19 @@ seal.
   other party or to anyone else.
 - **Nothing here orders or counts messages.** An envelope opens at its own slot and no other, but
   noticing a missing or repeated counter is the caller's work.
+- **A hostile body can make the platform inflate about 1 MB before it is stopped.** The limit on
+  unpacking is the stated length plus one 1024-byte slice's worth of output, 1,056,768 bytes at
+  most, after which the stream is cancelled and what it held is the platform's to free. It is not
+  the 64 KiB limit on a message. Anyone can cause it once for each parcel sent to a posting, and
+  a conversation partner once for each envelope. Measured in headless Chromium 153 on 2026-12-03:
+  a 51 KB body of 50 MB of zeros was stopped after 1,042,580 bytes. Firefox and Safari were not
+  run.
+- **Bytes after the end of a deflated body are handled differently by platforms.** Node 22
+  ignores them and opens the message; Chromium refuses the body as `bad_content`. Only a holder
+  of the key can make such an envelope, and the extra bytes never reach the result, but the same
+  envelope can open on one platform and not on another. Envelopes this package seals have none.
+- **A message's JSON is read by `JSON.parse`.** A key given twice keeps its last value. Numbers
+  are JavaScript numbers. What a message's fields mean is for the caller to check.
 - **Length is not hidden.** An envelope is 29 bytes longer than the packed message, and packing
   deflates, so its length follows the message's length and how well it deflates. Padding to a
   fixed size belongs to the code that puts envelopes into records.
@@ -322,13 +382,31 @@ seal.
   they are shown to, so two verifiers can tell they saw the same commitment. Use a fresh seed for
   each commitment that should not be linked to another. A disclosure shows how many facts there
   are.
+- **A seed is for one list of facts.** `commitFacts` takes the seed from the caller and cannot
+  tell whether it has been used before. If a seed is used again for a changed list, a fact that
+  stayed the same at the same place keeps its salt and its leaf hash, so anyone who was shown it
+  under the first root can recognise it under the second, whether it is shown there or hidden.
+  Facts that changed, moved or were added are not opened by this. Make a new seed with
+  `newFactSeed` whenever the list changes.
 - **Text is compared after Unicode normalization (NFC)**, as the running platform does it. Two
   platforms with different Unicode versions could disagree about text that uses characters newer
   than the older one knows.
-- **`importKeyPair` relies on WebCrypto to check that a saved scalar matches its public point.**
-  Node 22 does; this was not tested in each browser.
+- **`importKeyPair` cannot itself tell a public point from its mirror image.** Its own check
+  compares x coordinates, which is all ECDH gives. A saved pair whose public key has the wrong
+  first byte is refused by the platform's import in Node 22 and Chromium; on a platform that did
+  not check, it would load. Such a pair would still agree the same keys with everyone, because
+  key agreement uses x alone and both parties put the public key as saved into the key
+  derivation, but it would be refused where the platform does check.
 - **Secrets in memory.** Byte arrays holding secrets are overwritten after use where this package
-  owns them. The JSON text of a message is a JavaScript string and cannot be overwritten.
+  owns them. Three things cannot be: the JSON text of a message, which is a JavaScript string;
+  the private scalar inside the JSON Web Key that WebCrypto takes and gives it in
+  (`exportKeyPair`, `importKeyPair`), which is base64url text and also a string; and the slices
+  of a message handed to a compression stream that was stopped early (when deflate did not
+  shrink the message, or a body was refused), which the stream may still be reading. All three
+  last until the platform collects them.
+- **Browsers.** The tests run in Node 22. The decompression limit, the key pair checks and the
+  round trips were also run by hand in headless Chromium 153. Nothing was run in Firefox or
+  Safari.
 - **The public key arithmetic is not constant time.** It runs only on public keys. No private
   value goes through it.
 
@@ -336,9 +414,22 @@ seal.
 
 `pnpm test` runs them. They cover round trips, every bit of an envelope and of a parcel flipped,
 wrong keys, counters and sides, invalid public keys given as concrete encodings, decompression
-bombs, the application exchange, Merkle proofs with changed leaves, salts and roots and
-leaf-as-node forgeries, and the uniqueness and shape of every tag. `known_answers.test.ts` holds
-fixed values, each also computed outside this package from the descriptions above with other
-implementations, and opens envelopes sealed by that other code. `separation.test.ts` shows that a
+bombs, messages nested too deep or carrying a `__proto__` key, the application exchange and
+hostile parcels built from a posting's public values alone, Merkle proofs with changed leaves,
+salts and roots, leaf-as-node forgeries and sparse lists, a seed used for two lists, and the
+uniqueness and shape of every tag.
+
+The decompression limit is tested by counting bytes. Node's own `DecompressionStream` stops
+inflating by itself when nobody reads, so a test against it passes whether or not this package
+limits anything. `test-support/eager_inflate.ts` is a stand-in that inflates every write to its
+end, as Chromium does, and counts what comes out; the bomb tests put it in place of the
+platform's stream and hold the count to the stated length plus one slice.
+
+`known_answers.test.ts` holds fixed values, each also computed outside this package from the
+descriptions above with other implementations (the reference BLAKE3, and OpenSSL for P-256, HKDF
+and AES-GCM), and opens envelopes sealed by that other code. `scripts/known_answers.py` is that
+other code; its header says how to run it, and `--check` derives every value again and looks for
+each in the test file. It needs two Python packages that are not dependencies of this project,
+so CI does not run it. `separation.test.ts` shows that a
 value sealed, hashed or agreed the way Hewn does it, with the same keys, does not open or verify
 here.

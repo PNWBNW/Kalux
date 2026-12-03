@@ -10,8 +10,13 @@
 // the parcel below were sealed by that other code, so opening them shows
 // the written construction is the one the code follows.
 //
+// The code that computed them is ../scripts/known_answers.py. Its header
+// says how to run it; with --check it derives every value again and looks
+// for each one in this file.
+//
 // The key pairs are test keys: their scalars are the byte runs 1..32,
-// 33..64 and 101..132. They protect nothing.
+// 33..64 and 101..132, and the two ends of the range, 1 and n - 1. They
+// protect nothing.
 // ---------------------------------------------------------------------------
 
 import { describe, expect, it } from "vitest";
@@ -78,6 +83,24 @@ describe("known answers: the pair key", () => {
   });
 });
 
+describe("known answers: the ends of a private key's range", () => {
+  // n is the order of the curve's group. The scalar 1 makes the base point, and n - 1 its mirror image.
+  const BASE_POINT = "036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296";
+  const MIRROR_IMAGE = "026b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296";
+  const one = hex(`${"00".repeat(31)}01`);
+  const orderLessOne = hex("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632550");
+
+  it("loads the scalar 1 with the base point, and n - 1 with its mirror image", async () => {
+    expect((await importKeyPair({ publicKey: hex(BASE_POINT), scalar: one })).ok).toBe(true);
+    expect((await importKeyPair({ publicKey: hex(MIRROR_IMAGE), scalar: orderLessOne })).ok).toBe(true);
+  });
+
+  it("refuses each of them with the other's point", async () => {
+    expect(await importKeyPair({ publicKey: hex(MIRROR_IMAGE), scalar: one })).toEqual({ ok: false, reason: "bad_key_pair" });
+    expect(await importKeyPair({ publicKey: hex(BASE_POINT), scalar: orderLessOne })).toEqual({ ok: false, reason: "bad_key_pair" });
+  });
+});
+
 describe("known answers: the envelope", () => {
   it("opens a stored envelope sealed outside this package", async () => {
     const envelope = hex(
@@ -133,8 +156,8 @@ describe("known answers: records, salts and roots", () => {
   });
 
   it("a fact's salt and the root over three facts", () => {
-    expect(toHex(discloseFacts(facts, seed, [1]).facts[0]?.salt as Uint8Array)).toBe("f099ad3f0a3b117c74377274700d75645279a36e37c8c7e2141f541a03ae08cf");
-    expect(toHex(commitFacts(facts, seed).root)).toBe("bc9f5165efdad25edddb9488681d30273d0737acd0daed258d816a60f6e84321");
+    expect(toHex(discloseFacts(facts, seed, [1]).facts[0]?.salt as Uint8Array)).toBe("b7b47dc078f3a647c7826d4a58f36277b32d39e44ef2954e1912879e2f7fe862");
+    expect(toHex(commitFacts(facts, seed).root)).toBe("7e0b7edde52ae4b7e212a2c1fa0c4cbb638250b93b668f3a865241598fed814b");
   });
 
   it("the Merkle root over five items", () => {

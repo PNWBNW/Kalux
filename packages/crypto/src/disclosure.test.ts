@@ -216,6 +216,32 @@ describe("discloseFacts and verifyDisclosure", () => {
     expect(bad(() => discloseFacts(resume, seed, [-1]))).toBe("bad_index");
     expect(bad(() => discloseFacts(resume, seed, [1, 1]))).toBe("bad_index");
   });
+
+  it("refuse a list of facts, or of indexes, with a hole in it", () => {
+    const holedFacts = [...resume];
+    delete holedFacts[2];
+    expect(holedFacts.length).toBe(resume.length);
+    expect(bad(() => commitFacts(holedFacts, seed))).toBe("bad_record");
+    expect(bad(() => discloseFacts(holedFacts, seed, [0]))).toBe("bad_record");
+    expect(bad(() => discloseFacts(resume, seed, [0, , 2] as never))).toBe("bad_index");
+    expect(bad(() => discloseFacts(resume, seed, new Array(1)))).toBe("bad_index");
+  });
+
+  it("refuse a disclosure with a hole in its facts or in a path, without throwing", () => {
+    const shown = discloseFacts(resume, seed, [0, 3]);
+    expect(verifyDisclosure(root, shown).ok).toBe(true);
+    const holedFacts = [...shown.facts];
+    delete holedFacts[1];
+    expect(verifyDisclosure(root, { count: shown.count, facts: holedFacts })).toEqual({ ok: false, reason: "malformed" });
+    const fact = shown.facts[0] as DisclosedFact;
+    for (let hole = 0; hole < fact.path.length; hole++) {
+      const path = [...fact.path];
+      delete path[hole];
+      const holed = { count: shown.count, facts: [{ ...fact, path }] };
+      expect(verifyDisclosure(root, holed)).toEqual({ ok: false, reason: "not_in_root" });
+      expect(verifyDisclosure(root, structuredClone(holed))).toEqual({ ok: false, reason: "not_in_root" });
+    }
+  });
 });
 
 describe("what a disclosure keeps back", () => {
@@ -252,7 +278,12 @@ describe("what a disclosure keeps back", () => {
     const salts = resume.map((_, i) => toHex(discloseFacts(resume, seed, [i]).facts[0]?.salt as Uint8Array));
     expect(new Set(salts).size).toBe(resume.length);
     expect(salts.includes(toHex(seed))).toBe(false);
-    for (let i = 0; i < resume.length; i++) expect(salts[i]).toBe(toHex(taggedHash(TAGS.FACT_SALT, seed, u32be(i))));
+    for (let i = 0; i < resume.length; i++) {
+      const bytes = encodeRecord(resume[i] as FactRecord);
+      expect(salts[i]).toBe(toHex(taggedHash(TAGS.FACT_SALT, seed, u32be(i), bytes)));
+      // Not a salt of the seed and the place alone: that one would also be the salt of any other fact put there.
+      expect(salts[i]).not.toBe(toHex(taggedHash(TAGS.FACT_SALT, seed, u32be(i))));
+    }
     expect(salts.includes(toHex(taggedHash(TAGS.FACT_SALT, concatBytes(seed))))).toBe(false);
   });
 
@@ -269,5 +300,57 @@ describe("what a disclosure keeps back", () => {
 
   it("does show how many facts there are", () => {
     expect(shown.count).toBe(5);
+  });
+});
+
+// A seed is meant for one list. These say what happens when one is used for
+// a second list all the same.
+describe("a seed used for two lists", () => {
+  const leafHash = (salt: Uint8Array, record: Uint8Array) => toHex(taggedHash(TAGS.MERKLE_LEAF, taggedHash(TAGS.FACT_LEAF, salt, record)));
+  const first: FactRecord[] = [
+    { kind: "job", fields: { employer: "Sample Bakery" } },
+    { kind: "licence", fields: { name: "Food handler" } },
+  ];
+  // The same seed, and the second fact replaced by a yes or no the holder means to keep back.
+  const second: FactRecord[] = [
+    { kind: "job", fields: { employer: "Sample Bakery" } },
+    { kind: "record", fields: { convicted: true } },
+  ];
+
+  it("does not let someone who was shown a fact of the first guess the fact now in its place", () => {
+    // Shown fact 1 of the first list, a verifier holds the salt that went with it.
+    const learned = discloseFacts(first, seed, [1]).facts[0]?.salt as Uint8Array;
+    // Shown only fact 0 of the second, the same verifier holds the hidden neighbour's leaf hash, as every proof carries it.
+    const shown = discloseFacts(second, seed, [0]);
+    expect(verifyDisclosure(commitFacts(second, seed).root, shown).ok).toBe(true);
+    const hiddenLeaf = toHex(shown.facts[0]?.path[0] as Uint8Array);
+    const guess = (convicted: boolean) => leafHash(learned, encodeRecord({ kind: "record", fields: { convicted } }));
+    expect([true, false].filter((value) => guess(value) === hiddenLeaf)).toEqual([]);
+    // The hidden fact's own salt is another one, and with it the leaf is reproduced.
+    const own = discloseFacts(second, seed, [1]).facts[0] as DisclosedFact;
+    expect(toHex(own.salt)).not.toBe(toHex(learned));
+    expect(leafHash(own.salt, own.record)).toBe(hiddenLeaf);
+  });
+
+  it("gives a place a different salt for every fact put there, and the same fact a different salt in every place", () => {
+    const candidates: FactRecord[] = [true, false].map((convicted) => ({ kind: "record", fields: { convicted } }));
+    const salts = new Set<string>();
+    for (const candidate of candidates) {
+      for (const list of [[candidate, candidate], [first[0] as FactRecord, candidate]]) {
+        for (const index of [0, 1]) salts.add(toHex(discloseFacts(list, seed, [index]).facts[0]?.salt as Uint8Array));
+      }
+    }
+    // true and false, each at place 0 and at place 1, and the bakery job at place 0: five salts in all.
+    expect(salts.size).toBe(5);
+  });
+
+  it("does let a fact that stayed the same in the same place be recognised: that is why a changed list needs a new seed", () => {
+    const before = discloseFacts(first, seed, [0]).facts[0] as DisclosedFact;
+    const after = discloseFacts(second, seed, [1]);
+    // Fact 0 is unchanged and hidden the second time; its leaf hash is in the proof of fact 1, and it is the one seen before.
+    expect(toHex(after.facts[0]?.path[0] as Uint8Array)).toBe(leafHash(before.salt, before.record));
+    // Under a new seed it is not.
+    const fresh = discloseFacts(second, newFactSeed(), [1]);
+    expect(toHex(fresh.facts[0]?.path[0] as Uint8Array)).not.toBe(leafHash(before.salt, before.record));
   });
 });

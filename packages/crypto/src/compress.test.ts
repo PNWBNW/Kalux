@@ -1,10 +1,16 @@
 import { deflateRawSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
-import { concatBytes, randomBytes, u32be, utf8 } from "./bytes";
-import { pack, unpack } from "./compress";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type EagerInflate, eagerInflate, newInflateCounts } from "../test-support/eager_inflate";
+import { concatBytes, copyBytes, randomBytes, u32be, utf8 } from "./bytes";
+import { SLICE_BYTES, pack, unpack } from "./compress";
+import { toHex } from "./encoding";
 
 const LIMIT = 64 * 1024;
+const MB = 1024 * 1024;
+/** Deflate grows one byte to 1032 at the very most, so this is the most one slice of a body can inflate to. */
+const MOST_PER_SLICE = SLICE_BYTES * 1032;
 const deflated = (bytes: Uint8Array) => new Uint8Array(deflateRawSync(bytes));
+const stating = (stated: number, body: Uint8Array) => concatBytes(new Uint8Array([0x01]), u32be(stated), body);
 
 describe("pack and unpack", () => {
   it("round trips short and long input", async () => {
@@ -47,13 +53,10 @@ describe("unpack refuses", () => {
     expect(result).toEqual({ ok: false, reason: "too_large" });
   });
 
-  it("a bomb that lies about its size, without inflating it", async () => {
-    const body = deflated(new Uint8Array(50 * 1024 * 1024));
-    const before = process.memoryUsage().arrayBuffers;
-    const result = await unpack(concatBytes(new Uint8Array([0x01]), u32be(100), body), LIMIT);
-    expect(result).toEqual({ ok: false, reason: "bad_content" });
-    // The 50 MB never existed: what was read stopped just past the 100 bytes stated.
-    expect(process.memoryUsage().arrayBuffers - before).toBeLessThan(8 * 1024 * 1024);
+  it("a bomb that lies about its size", async () => {
+    const body = deflated(new Uint8Array(50 * MB));
+    expect(await unpack(stating(100, body), LIMIT)).toEqual({ ok: false, reason: "bad_content" });
+    expect(await unpack(stating(LIMIT, body), LIMIT)).toEqual({ ok: false, reason: "bad_content" });
   });
 
   it("a stated length just over the limit, and accepts one exactly at it", async () => {
@@ -91,10 +94,130 @@ describe("unpack refuses", () => {
     expect(await unpack(head, LIMIT)).toEqual({ ok: false, reason: "bad_content" });
   });
 
+  it("a stream with all its data and no end: a block that isn't the last, and then nothing", async () => {
+    const input = utf8("the same words ".repeat(100));
+    const length = input.length;
+    // One stored block, marked as not final, holding everything.
+    const block = concatBytes(new Uint8Array([0x00, length & 255, length >> 8, ~length & 255, (~length >> 8) & 255]), input);
+    expect(await unpack(stating(length, block), LIMIT)).toEqual({ ok: false, reason: "bad_content" });
+    // The same block marked final is a whole stream.
+    block[0] = 0x01;
+    const whole = await unpack(stating(length, block), LIMIT);
+    expect(whole.ok && toHex(whole.value)).toBe(toHex(input));
+  });
+
+  it("bytes after the end of the stream, or ignores them: platforms differ, and neither lets them into the result", async () => {
+    // Node 22 ignores what follows the end of a deflate stream; Chromium refuses the whole body (README, Known limits).
+    const input = utf8("the same words ".repeat(100));
+    const body = concatBytes(deflated(input), new Uint8Array([0xde, 0xad, 0xbe, 0xef]));
+    const result = await unpack(stating(input.length, body), LIMIT);
+    if (result.ok) expect(toHex(result.value)).toBe(toHex(input));
+    else expect(result.reason).toBe("bad_content");
+    // Stated as four bytes longer, so that the extra bytes would have to count: refused everywhere.
+    expect(await unpack(stating(input.length + 4, body), LIMIT)).toEqual({ ok: false, reason: "bad_content" });
+  });
+
   it("an unknown marker, a header cut short, and nothing", async () => {
     expect(await unpack(new Uint8Array([0x02, 1, 2, 3, 4, 5]), LIMIT)).toEqual({ ok: false, reason: "bad_content" });
     expect(await unpack(new Uint8Array([0x7b, 0x7d]), LIMIT)).toEqual({ ok: false, reason: "bad_content" });
     expect(await unpack(new Uint8Array([0x01, 0, 0]), LIMIT)).toEqual({ ok: false, reason: "bad_content" });
     expect(await unpack(new Uint8Array(0), LIMIT)).toEqual({ ok: false, reason: "bad_content" });
+  });
+});
+
+// The tests above run against Node's own stream, which stops inflating by
+// itself when nobody reads. A browser's does not, so the limit is measured
+// here against a stand-in that inflates every write to the end and counts
+// the bytes (see ../test-support/eager_inflate.ts).
+describe("how much a hostile body gets inflated, on a stream that inflates like a browser's", () => {
+  let inflate: EagerInflate;
+  const bomb = deflated(new Uint8Array(50 * MB));
+  /** The counts, once everything handed to the stand-in has been inflated to its end. */
+  const counted = async () => {
+    await inflate.idle();
+    return inflate.counts;
+  };
+
+  beforeEach(() => {
+    inflate = eagerInflate();
+    vi.stubGlobal("DecompressionStream", inflate.Stream);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("the stand-in really does inflate all of one write: 50 MB from one 50 KB chunk, after a single read", async () => {
+    const stream = new DecompressionStream("deflate-raw");
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+    const written = writer.write(copyBytes(bomb));
+    const first = await reader.read();
+    expect(first.value?.length).toBeLessThanOrEqual(LIMIT);
+    await reader.cancel();
+    await written.catch(() => undefined);
+    expect((await counted()).produced).toBe(50 * MB);
+  });
+
+  it("a bomb stating 100 bytes: no more than one slice of it is inflated", async () => {
+    expect(await unpack(stating(100, bomb), LIMIT)).toEqual({ ok: false, reason: "bad_content" });
+    const counts = await counted();
+    expect(counts.streams).toBe(1);
+    expect(counts.produced).toBeGreaterThan(100);
+    expect(counts.produced).toBeLessThanOrEqual(100 + MOST_PER_SLICE);
+    expect(counts.writes).toBe(1);
+  });
+
+  it("a bomb stating the largest length allowed: no more than the limit and one slice", async () => {
+    expect(await unpack(stating(LIMIT, bomb), LIMIT)).toEqual({ ok: false, reason: "bad_content" });
+    const counts = await counted();
+    expect(counts.produced).toBeGreaterThan(LIMIT);
+    expect(counts.produced).toBeLessThanOrEqual(LIMIT + MOST_PER_SLICE);
+    expect(counts.writes).toBeLessThanOrEqual(2);
+  });
+
+  it("a bomb that starts out like an honest message: the same bound", async () => {
+    // 24 KB that only halves, so many slices go by before the zeros begin.
+    const slow = concatBytes(utf8(toHex(randomBytes(12 * 1024))), new Uint8Array(30 * MB));
+    const body = deflated(slow);
+    expect(body.length).toBeLessThan(LIMIT);
+    expect(await unpack(stating(LIMIT, body), LIMIT)).toEqual({ ok: false, reason: "bad_content" });
+    const counts = await counted();
+    expect(counts.writes).toBeGreaterThan(10);
+    expect(counts.produced).toBeLessThanOrEqual(LIMIT + MOST_PER_SLICE);
+  });
+
+  it("a bomb that states its real size: nothing is inflated at all", async () => {
+    expect(await unpack(stating(50 * MB, bomb), LIMIT)).toEqual({ ok: false, reason: "too_large" });
+    expect(await counted()).toEqual(newInflateCounts());
+  });
+
+  it("the body goes in one slice at a time, however long it is", async () => {
+    await unpack(stating(LIMIT, bomb), LIMIT);
+    const honest = utf8(toHex(randomBytes(30 * 1024)));
+    await unpack(await pack(honest), LIMIT);
+    expect((await counted()).largestWrite).toBe(SLICE_BYTES);
+  });
+
+  it("honest bodies still come back whole, short and long, in one slice and in many", async () => {
+    const inputs = [utf8("the same words ".repeat(300)), new Uint8Array(LIMIT), utf8(toHex(randomBytes(30 * 1024))), utf8("{}".repeat(40))];
+    for (const input of inputs) {
+      const packed = await pack(input);
+      expect(packed[0]).toBe(0x01);
+      const back = await unpack(packed, LIMIT);
+      expect(back.ok && toHex(back.value)).toBe(toHex(input));
+    }
+    // Nothing honest is inflated past its own length.
+    const counts = await counted();
+    expect(counts.produced).toBe(inputs.reduce((sum, input) => sum + input.length, 0));
+    expect(counts.writes).toBeGreaterThan(inputs.length + 10);
+  });
+
+  it("a stream that is cut off, or says more or less than it holds, is refused here too", async () => {
+    const input = utf8("the same words ".repeat(100));
+    const body = deflated(input);
+    expect(await unpack(stating(input.length, body.subarray(0, body.length - 3)), LIMIT)).toEqual({ ok: false, reason: "bad_content" });
+    expect(await unpack(stating(input.length - 1, body), LIMIT)).toEqual({ ok: false, reason: "bad_content" });
+    expect(await unpack(stating(input.length + 1, body), LIMIT)).toEqual({ ok: false, reason: "bad_content" });
+    expect(await unpack(stating(input.length, new Uint8Array([0xff, 0xff, 0xff, 0xff])), LIMIT)).toEqual({ ok: false, reason: "bad_content" });
   });
 });

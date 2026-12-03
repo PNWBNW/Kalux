@@ -21,10 +21,17 @@
 // The saved form is the public point and the private scalar. Whoever calls
 // `exportKeyPair` holds a secret and must hand it straight to the vault and
 // wipe the copy (`scalar.fill(0)`). Nothing here logs or stores anything.
+//
+// WebCrypto takes and gives a private key's bytes only inside a JSON Web
+// Key, where the scalar is base64url text. That text is a JavaScript string
+// and can't be overwritten; it lasts until the platform collects it.
+//
+// Loading a saved pair checks that its two halves belong together, and does
+// not leave that to the platform alone (see `importKeyPair`).
 // ---------------------------------------------------------------------------
 
-import { type Bytes, isBytes } from "./bytes";
-import { fromBase64Url, toBase64Url } from "./encoding";
+import { type Bytes, equalBytes, isBytes } from "./bytes";
+import { fromBase64Url, fromHex, toBase64Url } from "./encoding";
 import { CryptoError, type Result, fail, ok } from "./errors";
 import { PUBLIC_KEY_BYTES, compressPoint, decompressPoint } from "./point";
 
@@ -32,6 +39,37 @@ export const PRIVATE_SCALAR_BYTES = 32;
 
 const ECDH = { name: "ECDH", namedCurve: "P-256" } as const;
 const subtle = (): SubtleCrypto => globalThis.crypto.subtle;
+
+/** The order n of P-256's group (FIPS 186-4, D.1.2.3), big end first. A private scalar is from 1 to n - 1. */
+const ORDER = fromHex("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551") as Bytes;
+/** The base point G of P-256 (FIPS 186-4, D.1.2.3), as the uncompressed point 0x04 ‖ x ‖ y. */
+const BASE_POINT = fromHex(
+  "046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5",
+) as Bytes;
+
+/** Whether 0 < scalar < n. Every byte is read whatever the value, with no branch on any of them. */
+function scalarInRange(scalar: Uint8Array): boolean {
+  let borrow = 0;
+  let any = 0;
+  for (let i = PRIVATE_SCALAR_BYTES - 1; i >= 0; i--) {
+    const byte = scalar[i] ?? 0;
+    // The borrow out of this byte of scalar - n: 1 when the difference so far is negative.
+    borrow = ((byte - (ORDER[i] ?? 0) - borrow) >> 8) & 1;
+    any |= byte;
+  }
+  return borrow === 1 && any !== 0;
+}
+
+/**
+ * Whether a private key is the key of the point with this x coordinate.
+ * Agreement with the base point gives the x coordinate of scalar·G, which
+ * is the x coordinate of the scalar's own public key.
+ */
+async function makesPublicX(privateKey: CryptoKey, x: Uint8Array): Promise<boolean> {
+  const base = await subtle().importKey("raw", BASE_POINT, ECDH, false, []);
+  const own = new Uint8Array(await subtle().deriveBits({ name: "ECDH", public: base }, privateKey, 256));
+  return equalBytes(own, x);
+}
 
 export type KeyPairKind = "session" | "storable";
 
@@ -80,10 +118,21 @@ export async function exportKeyPair(pair: KeyPair): Promise<{ publicKey: Bytes; 
  * so they stay inside WebCrypto. Pass "storable" only to export it once
  * more. Fails with "bad_key_pair" when the two halves don't belong together
  * or either isn't a valid key. Never throws.
+ *
+ * That the scalar belongs to the public point is checked three times: the
+ * scalar must be from 1 to n - 1; the platform checks the pair when it
+ * imports it (Node and Chromium do; not every platform is known to); and
+ * the loaded key must make the saved point's x coordinate when it is put to
+ * the curve's base point. The last check is this package's own and runs
+ * everywhere. Key agreement only ever gives an x coordinate, so on its own
+ * it can't tell a point from its mirror image (the same x, the other y):
+ * for a pair saved with the wrong first byte, the platform's check is the
+ * only one.
  */
 export async function importKeyPair(saved: SavedKeyPair, kind: KeyPairKind = "session"): Promise<Result<KeyPair, "bad_key_pair">> {
   if (typeof saved !== "object" || saved === null) return fail("bad_key_pair");
   if (!isBytes(saved.scalar) || saved.scalar.length !== PRIVATE_SCALAR_BYTES) return fail("bad_key_pair");
+  if (!scalarInRange(saved.scalar)) return fail("bad_key_pair");
   const full = decompressPoint(saved.publicKey);
   if (!full.ok) return fail("bad_key_pair");
   const jwk: JsonWebKey = {
@@ -95,12 +144,13 @@ export async function importKeyPair(saved: SavedKeyPair, kind: KeyPairKind = "se
     ext: true,
   };
   try {
-    // The import checks that the scalar is in range and that it makes this public point.
     const privateKey = await subtle().importKey("jwk", jwk, ECDH, kind === "storable", ["deriveBits"]);
+    if (!(await makesPublicX(privateKey, full.value.subarray(1, 33)))) return fail("bad_key_pair");
     return ok({ publicKey: new Uint8Array(saved.publicKey), privateKey });
   } catch {
     return fail("bad_key_pair");
   } finally {
+    // Drops this reference to the text. The text itself can't be overwritten.
     jwk.d = "";
   }
 }

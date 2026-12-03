@@ -1,10 +1,12 @@
 import { deflateRawSync } from "node:zlib";
 import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { eagerInflate } from "../test-support/eager_inflate";
 import { concatBytes, copyBytes, randomBytes, u32be, utf8 } from "./bytes";
+import { SLICE_BYTES } from "./compress";
 import { toHex } from "./encoding";
-import { ENVELOPE_OVERHEAD, ENVELOPE_VERSION, MAX_ENVELOPE_BYTES, MAX_MESSAGE_BYTES, open, seal } from "./envelope";
+import { ENVELOPE_OVERHEAD, ENVELOPE_VERSION, MAX_ENVELOPE_BYTES, MAX_MESSAGE_BYTES, MAX_MESSAGE_DEPTH, open, seal } from "./envelope";
 import { CryptoError } from "./errors";
 import { type Slot, lookupId } from "./lookup";
 import { TAGS } from "./tags";
@@ -29,6 +31,15 @@ async function byHand(key: Uint8Array, at: Slot, packed: Uint8Array, version = E
   return concatBytes(new Uint8Array([version]), nonce, sealed);
 }
 const stored = (text: string) => concatBytes(new Uint8Array([0x00]), new TextEncoder().encode(text));
+/** JSON text of an object holding lists inside lists, `depth` levels in all, the object counted. */
+const nestedLists = (depth: number) => `{"a":${"[".repeat(depth - 1)}${"]".repeat(depth - 1)}}`;
+/** JSON text of objects inside objects, `depth` levels in all. */
+const nestedObjects = (depth: number) => `${'{"a":'.repeat(depth - 1)}{}${"}".repeat(depth - 1)}`;
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe("seal and open", () => {
   it("round trips a message", async () => {
@@ -180,6 +191,31 @@ describe("open refuses", () => {
     expect(await open(pairKey, slot, lying)).toEqual({ ok: false, reason: "bad_content" });
   });
 
+  it("that bomb without inflating it, on a stream that inflates like a browser's: the limit and one slice at most", async () => {
+    // Node's own stream stops by itself; this one inflates every write to the end and counts (../test-support/eager_inflate.ts).
+    const inflate = eagerInflate();
+    vi.stubGlobal("DecompressionStream", inflate.Stream);
+    const size = 50 * 1024 * 1024;
+    const body = new Uint8Array(deflateRawSync(new Uint8Array(size)));
+    const honest = await byHand(pairKey, slot, concatBytes(new Uint8Array([0x01]), u32be(size), body));
+    expect(await open(pairKey, slot, honest)).toEqual({ ok: false, reason: "too_large" });
+    await inflate.idle();
+    expect(inflate.counts.produced).toBe(0);
+    for (const stated of [2, 1000, MAX_MESSAGE_BYTES]) {
+      const before = inflate.counts.produced;
+      const lying = await byHand(pairKey, slot, concatBytes(new Uint8Array([0x01]), u32be(stated), body));
+      expect(await open(pairKey, slot, lying)).toEqual({ ok: false, reason: "bad_content" });
+      await inflate.idle();
+      const produced = inflate.counts.produced - before;
+      expect(produced).toBeGreaterThan(stated);
+      // Deflate grows a byte to 1032 at the very most.
+      expect(produced).toBeLessThanOrEqual(stated + SLICE_BYTES * 1032);
+    }
+    // And an honest message still opens on that stream.
+    const long = { text: "Thanks for getting back to me. ".repeat(100) };
+    expect(await open(pairKey, slot, (await seal(pairKey, slot, long)).envelope)).toEqual({ ok: true, value: long });
+  });
+
   it("a deflated message one byte over the limit, and opens one exactly at it", async () => {
     const at = { text: "a".repeat(MAX_MESSAGE_BYTES - 11) };
     const atBytes = utf8(JSON.stringify(at));
@@ -210,6 +246,53 @@ describe("open refuses", () => {
       expect(result).toEqual({ ok: false, reason: "bad_content" });
       expect("value" in result).toBe(false);
     }
+  });
+
+  it("a message nested deeper than the limit, and opens one exactly at it", async () => {
+    for (const nested of [nestedLists, nestedObjects]) {
+      const at = await open(pairKey, slot, await byHand(pairKey, slot, stored(nested(MAX_MESSAGE_DEPTH))));
+      expect(at.ok).toBe(true);
+      // What does open can be written out and copied by the caller's next step.
+      if (at.ok) expect(JSON.stringify(structuredClone(at.value))).toBe(nested(MAX_MESSAGE_DEPTH));
+      const over = await open(pairKey, slot, await byHand(pairKey, slot, stored(nested(MAX_MESSAGE_DEPTH + 1))));
+      expect(over).toEqual({ ok: false, reason: "bad_content" });
+    }
+    // Deep in one branch only, beside shallow ones.
+    const lopsided = `{"x":1,"list":[1,[2],${nestedLists(MAX_MESSAGE_DEPTH - 1)}],"y":{}}`;
+    expect(await open(pairKey, slot, await byHand(pairKey, slot, stored(lopsided)))).toEqual({ ok: false, reason: "bad_content" });
+  });
+
+  it("a message nested as deep as 60 KB allows, which would open and then break whatever stored it", async () => {
+    // JSON.parse reads this, and structuredClone then throws on the value (Node 22 and Chromium 153; in Node, JSON.stringify too).
+    const text = nestedLists(30000);
+    expect(utf8(text).length).toBeLessThan(MAX_MESSAGE_BYTES);
+    const result = await open(pairKey, slot, await byHand(pairKey, slot, stored(text)));
+    expect(result).toEqual({ ok: false, reason: "bad_content" });
+    expect("value" in result).toBe(false);
+    // Deflated, the same message is a few hundred bytes.
+    const packed = concatBytes(new Uint8Array([0x01]), u32be(text.length), new Uint8Array(deflateRawSync(utf8(text))));
+    expect(packed.length).toBeLessThan(400);
+    expect(await open(pairKey, slot, await byHand(pairKey, slot, packed))).toEqual({ ok: false, reason: "bad_content" });
+  });
+
+  it("a message with a key named __proto__, at the top or anywhere inside", async () => {
+    // Why: JSON.parse makes it an ordinary key, and Object.assign then changes the prototype of what it is merged into.
+    const merged = Object.assign({}, JSON.parse('{"text":"hi","__proto__":{"isAdmin":true}}')) as { isAdmin?: boolean };
+    expect(merged.isAdmin).toBe(true);
+    const refused = [
+      '{"text":"hi","__proto__":{"isAdmin":true}}',
+      '{"__proto__":null}',
+      '{"a":{"b":{"__proto__":1}}}',
+      '{"a":[1,{"__proto__":[]}]}',
+      '{"\u005f_proto__":1}', // the same key, spelled with an escape
+    ];
+    for (const text of refused) {
+      const result = await open(pairKey, slot, await byHand(pairKey, slot, stored(text)));
+      expect(result).toEqual({ ok: false, reason: "bad_content" });
+    }
+    // Other names that only look like it are ordinary keys, and so is the text as a value.
+    const allowed = { constructor: 1, prototype: 2, proto: 3, __proto: 4, text: "__proto__", list: ["__proto__"] };
+    expect(await open(pairKey, slot, await byHand(pairKey, slot, stored(JSON.stringify(allowed))))).toEqual({ ok: true, value: allowed });
   });
 
   it("anything that isn't an envelope, without throwing", async () => {
@@ -275,9 +358,51 @@ describe("seal refuses", () => {
     expect(await open(pairKey, slot, sealed.envelope)).toEqual({ ok: true, value: noise });
   });
 
+  it("a message nested deeper than open accepts, and seals one exactly at the limit", async () => {
+    for (const nested of [nestedLists, nestedObjects]) {
+      const at = JSON.parse(nested(MAX_MESSAGE_DEPTH)) as Record<string, unknown>;
+      expect(await open(pairKey, slot, (await seal(pairKey, slot, at)).envelope)).toEqual({ ok: true, value: at });
+      const over = JSON.parse(nested(MAX_MESSAGE_DEPTH + 1)) as Record<string, unknown>;
+      expect(await code(() => seal(pairKey, slot, over))).toBe("bad_message");
+    }
+    expect(await code(() => seal(pairKey, slot, JSON.parse(nestedLists(30000)) as Record<string, unknown>))).toBe("bad_message");
+  });
+
+  it("a message with a key named __proto__, its own or one that a value writes for itself", async () => {
+    expect(await code(() => seal(pairKey, slot, JSON.parse('{"text":"hi","__proto__":{"isAdmin":true}}') as Record<string, unknown>))).toBe("bad_message");
+    expect(await code(() => seal(pairKey, slot, { a: [JSON.parse('{"__proto__":1}')] }))).toBe("bad_message");
+    const writesItself = { toJSON: () => JSON.parse('{"__proto__":1}') as unknown };
+    expect(await code(() => seal(pairKey, slot, { a: writesItself }))).toBe("bad_message");
+    // Written in an object literal it is not a key at all: it sets the prototype, and nothing of it is sealed.
+    const literal = { text: "hi", __proto__: { inherited: true } };
+    expect(await open(pairKey, slot, (await seal(pairKey, slot, literal)).envelope)).toEqual({ ok: true, value: { text: "hi" } });
+  });
+
   it("a bad key or slot", async () => {
     expect(await code(() => seal(new Uint8Array(16), slot, message))).toBe("bad_key");
     expect(await code(() => seal(pairKey, { writer: "low", counter: 1.5 }, message))).toBe("bad_slot");
     expect(await code(() => seal(pairKey, { writer: "x" as never, counter: 0 }, message))).toBe("bad_slot");
+  });
+});
+
+describe("the keys seal and open work with", () => {
+  it("are never made so that they could be read out", async () => {
+    const derived = vi.spyOn(crypto.subtle, "deriveKey");
+    const imported = vi.spyOn(crypto.subtle, "importKey");
+    const sealed = await seal(pairKey, slot, message);
+    expect(await open(pairKey, slot, sealed.envelope)).toEqual({ ok: true, value: message });
+    // One AES-256-GCM key for the seal and one for the open, each from HKDF material imported for it.
+    expect(derived.mock.calls.length).toBe(2);
+    expect(imported.mock.calls.length).toBe(2);
+    for (const call of derived.mock.calls) {
+      expect(call[2]).toEqual({ name: "AES-GCM", length: 256 });
+      expect(call[3]).toBe(false);
+    }
+    for (const call of imported.mock.calls) expect(call[3]).toBe(false);
+    for (const result of derived.mock.results) {
+      const key = (await result.value) as CryptoKey;
+      expect(key.extractable).toBe(false);
+      await expect(crypto.subtle.exportKey("raw", key)).rejects.toThrow();
+    }
   });
 });

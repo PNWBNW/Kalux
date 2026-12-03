@@ -21,6 +21,7 @@ export {
   type JsonObject,
   MAX_ENVELOPE_BYTES,
   MAX_MESSAGE_BYTES,
+  MAX_MESSAGE_DEPTH,
   NONCE_BYTES,
   type OpenFailure,
   type Sealed,

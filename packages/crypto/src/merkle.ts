@@ -45,9 +45,15 @@ function levels(items: readonly Uint8Array[]): Bytes[][] {
   if (!Array.isArray(items) || items.length < 1 || items.length > MAX_LEAVES) {
     throw new CryptoError("bad_leaves", `A tree has 1 to ${MAX_LEAVES} items`);
   }
-  if (!items.every(isHash)) throw new CryptoError("bad_leaves", `Every item of a tree is ${HASH_BYTES} bytes`);
-  const out: Bytes[][] = [items.map(leafNode)];
-  for (let level = out[0] as Bytes[]; level.length > 1; ) {
+  // By index, never with every or map: those skip the holes of a sparse list, and a hole is not an item.
+  const leaves: Bytes[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const item: unknown = items[i];
+    if (!isHash(item)) throw new CryptoError("bad_leaves", `Every item of a tree is ${HASH_BYTES} bytes`);
+    leaves.push(leafNode(item));
+  }
+  const out: Bytes[][] = [leaves];
+  for (let level = leaves; level.length > 1; ) {
     const next: Bytes[] = [];
     for (let i = 0; i < level.length; i += 2) {
       const left = level[i] as Bytes;
@@ -89,12 +95,15 @@ export function verifyMerkleProof(item: unknown, index: unknown, count: unknown,
   if (!isHash(item) || !isHash(root)) return false;
   if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > MAX_LEAVES) return false;
   if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index >= count) return false;
-  if (!Array.isArray(path) || path.length > MAX_PROOF_STEPS || !path.every(isHash)) return false;
+  if (!Array.isArray(path) || path.length > MAX_PROOF_STEPS) return false;
   // `at` is the node's place in its level and `last` is the last place in that level.
   let at = index;
   let last = count - 1;
   let node = leafNode(item);
-  for (const sibling of path as Uint8Array[]) {
+  // By index: a path with a hole in it (one can survive a structured clone) has a step that isn't a hash.
+  for (let step = 0; step < path.length; step++) {
+    const sibling: unknown = path[step];
+    if (!isHash(sibling)) return false;
     if (last === 0) return false;
     if ((at & 1) === 1 || at === last) {
       // A right-hand node, or the unpaired last node: climb past the levels it moved up alone, then join the left sibling.

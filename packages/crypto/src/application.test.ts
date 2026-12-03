@@ -1,12 +1,19 @@
-import { describe, expect, it } from "vitest";
+import { deflateRawSync } from "node:zlib";
+import { hkdf } from "@noble/hashes/hkdf.js";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { eagerInflate } from "../test-support/eager_inflate";
 import { sideOf } from "./agreement";
 import { APPLICATION_OVERHEAD, applicationLookupId, appliedMarker, openApplication, sealApplication } from "./application";
-import { concatBytes, copyBytes, randomBytes, utf8 } from "./bytes";
+import { concatBytes, copyBytes, randomBytes, u32be, utf8 } from "./bytes";
+import { SLICE_BYTES } from "./compress";
 import { toHex } from "./encoding";
-import { MAX_MESSAGE_BYTES, open, seal } from "./envelope";
+import { ENVELOPE_VERSION, MAX_MESSAGE_BYTES, open, seal } from "./envelope";
 import { CryptoError } from "./errors";
 import { exportKeyPair, generateKeyPair, importKeyPair } from "./keys";
 import { otherSide } from "./lookup";
+import { compressPoint, decompressPoint } from "./point";
+import { TAGS, taggedHash } from "./tags";
 
 const postingId = utf8("posting-0042");
 const application = { name: "Sample Applicant", note: "I baked for four years.", resume: "Sample Bakery, 2020 to 2024" };
@@ -23,6 +30,36 @@ async function applied(hiringPublicKey: Uint8Array, id = postingId, body: Record
   if (!sealed.ok) throw new Error(sealed.reason);
   return sealed.value;
 }
+
+/**
+ * A parcel built by hand from the written construction, around any packed
+ * bytes at all, by someone who holds only what a posting makes public: its id
+ * and its hiring public key. This is what a hostile applicant can send. The
+ * key agreement and HKDF here are WebCrypto's and a second implementation,
+ * not the package's own functions.
+ */
+async function parcelByHand(id: Uint8Array, hiringPublicKey: Uint8Array, packed: Uint8Array): Promise<Uint8Array> {
+  const curve = { name: "ECDH", namedCurve: "P-256" } as const;
+  const mine = await crypto.subtle.generateKey(curve, true, ["deriveBits"]);
+  const oneTime = compressPoint(new Uint8Array(await crypto.subtle.exportKey("raw", mine.publicKey)));
+  const hiringPoint = decompressPoint(hiringPublicKey);
+  if (!oneTime.ok || !hiringPoint.ok) throw new Error("not a point");
+  const theirs = await crypto.subtle.importKey("raw", hiringPoint.value, curve, false, []);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: theirs }, mine.privateKey, 256));
+  const pair = hkdf(sha256, shared, utf8(TAGS.APPLICATION_PAIR), concatBytes(u32be(id.length), id, oneTime.value, hiringPublicKey), 32);
+  const aesBytes = copyBytes(hkdf(sha256, pair, utf8(TAGS.APPLICATION_KEY), new Uint8Array(0), 32));
+  const aes = await crypto.subtle.importKey("raw", aesBytes, "AES-GCM", false, ["encrypt"]);
+  const nonce = randomBytes(12);
+  const aad = concatBytes(utf8(TAGS.ENVELOPE_AAD), new Uint8Array([0x00, ENVELOPE_VERSION]), taggedHash(TAGS.APPLICATION_LOOKUP, id));
+  const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: aad }, aes, copyBytes(packed)));
+  return concatBytes(oneTime.value, new Uint8Array([ENVELOPE_VERSION]), nonce, sealed);
+}
+const stored = (text: string) => concatBytes(new Uint8Array([0x00]), utf8(text));
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe("the application exchange", () => {
   it("opens for the business, which learns the application, the pair key and the applicant's one-time public key", async () => {
@@ -49,6 +86,40 @@ describe("the application exchange", () => {
     const hiring = await generateKeyPair("storable");
     const sent = await applied(hiring.publicKey);
     expect(Object.keys(sent).sort()).toEqual(["lookupId", "oneTimePublicKey", "pairKey", "parcel"]);
+  });
+
+  it("makes the one-time private key, and every key it seals with, so that none can be read out", async () => {
+    const hiring = await generateKeyPair("storable");
+    const generated = vi.spyOn(crypto.subtle, "generateKey");
+    const derived = vi.spyOn(crypto.subtle, "deriveKey");
+    const imported = vi.spyOn(crypto.subtle, "importKey");
+    const sent = await applied(hiring.publicKey);
+    // One key pair is made: the one-time pair. Its second argument is "extractable".
+    expect(generated.mock.calls.length).toBe(1);
+    expect(generated.mock.calls[0]?.[0]).toEqual({ name: "ECDH", namedCurve: "P-256" });
+    expect(generated.mock.calls[0]?.[1]).toBe(false);
+    const oneTime = (await generated.mock.results[0]?.value) as CryptoKeyPair;
+    expect(oneTime.privateKey.extractable).toBe(false);
+    await expect(crypto.subtle.exportKey("jwk", oneTime.privateKey)).rejects.toThrow();
+    await expect(crypto.subtle.exportKey("pkcs8", oneTime.privateKey)).rejects.toThrow();
+    // It is the pair whose public half is in the parcel.
+    const itsPublic = compressPoint(new Uint8Array(await crypto.subtle.exportKey("raw", oneTime.publicKey)));
+    expect(itsPublic.ok && toHex(itsPublic.value)).toBe(toHex(sent.oneTimePublicKey));
+    // The application key, and everything imported on the way to it, likewise.
+    expect(derived.mock.calls.length).toBe(1);
+    expect(imported.mock.calls.length).toBeGreaterThan(0);
+    for (const call of derived.mock.calls) expect(call[3]).toBe(false);
+    for (const call of imported.mock.calls) expect(call[3]).toBe(false);
+
+    // The business's side makes no key pair, and derives its key the same way.
+    generated.mockClear();
+    derived.mockClear();
+    imported.mockClear();
+    expect((await openApplication({ postingId, hiring, parcel: sent.parcel })).ok).toBe(true);
+    expect(generated.mock.calls.length).toBe(0);
+    expect(derived.mock.calls.length).toBe(1);
+    for (const call of derived.mock.calls) expect(call[3]).toBe(false);
+    for (const call of imported.mock.calls) expect(call[3]).toBe(false);
   });
 
   it("opens only for the business: another posting's hiring key fails", async () => {
@@ -166,6 +237,40 @@ describe("openApplication", () => {
       const noise = randomBytes(63 + Math.floor(Math.random() * 200));
       if (i % 2 === 0) noise[0] = 0x02 + (i % 4) / 2;
       expect((await openApplication({ postingId, hiring, parcel: noise })).ok).toBe(false);
+    }
+  });
+
+  it("opens a parcel built by hand from what a posting makes public, so the hostile ones below are real", async () => {
+    const hiring = await generateKeyPair("storable");
+    const parcel = await parcelByHand(postingId, hiring.publicKey, stored(JSON.stringify(application)));
+    const opened = await openApplication({ postingId, hiring, parcel });
+    expect(opened.ok && opened.value.application).toEqual(application);
+  });
+
+  it("refuses a decompression bomb from anyone at all, inflating the limit and one slice at most", async () => {
+    // A stream that inflates every write to the end, as a browser's does, and counts (../test-support/eager_inflate.ts).
+    const inflate = eagerInflate();
+    vi.stubGlobal("DecompressionStream", inflate.Stream);
+    const hiring = await generateKeyPair("storable");
+    const bomb = new Uint8Array(deflateRawSync(new Uint8Array(50 * 1024 * 1024)));
+    for (const stated of [100, MAX_MESSAGE_BYTES]) {
+      const before = inflate.counts.produced;
+      const parcel = await parcelByHand(postingId, hiring.publicKey, concatBytes(new Uint8Array([0x01]), u32be(stated), bomb));
+      expect(parcel.length).toBeLessThan(52 * 1024);
+      expect(await openApplication({ postingId, hiring, parcel })).toEqual({ ok: false, reason: "bad_content" });
+      await inflate.idle();
+      const produced = inflate.counts.produced - before;
+      expect(produced).toBeGreaterThan(stated);
+      expect(produced).toBeLessThanOrEqual(stated + SLICE_BYTES * 1032);
+    }
+  });
+
+  it("refuses an application nested too deep to store, or with a key named __proto__", async () => {
+    const hiring = await generateKeyPair("storable");
+    const deep = `{"a":${"[".repeat(30000)}${"]".repeat(30000)}}`;
+    for (const text of [deep, '{"name":"Sample Applicant","__proto__":{"isAdmin":true}}']) {
+      const parcel = await parcelByHand(postingId, hiring.publicKey, stored(text));
+      expect(await openApplication({ postingId, hiring, parcel })).toEqual({ ok: false, reason: "bad_content" });
     }
   });
 
