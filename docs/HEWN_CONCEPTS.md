@@ -220,6 +220,10 @@ program, and review tickets (`docs/CUSTOMERS.md` in Hewn, 24 numbered decisions)
 
 ## 6. What this means for Kalux
 
+Kalux stands alone (Joshua, 2026-12-03): nothing below is imported or called from Hewn. "Reusable"
+means the design carries over and the code is written again in Kalux, under Kalux's own names
+(`ARCHITECTURE.md`).
+
 **Reusable nearly as it is:** the vault; the letter envelope and codec; the hello handshake; the
 application key exchange; the Shield connection and the checked-send path; the Merkle root code;
 the board's read path.
@@ -238,10 +242,10 @@ answer to moderation on a board nobody can edit.
 
 ## Decisions still open
 
-1. **Names:** share Hewn's registry (which Hewn intends to replace at mainnet), go straight to the
-   Aleo Name Service plan, or give Kalux its own.
-2. **Programs:** call Hewn's deployed ones or deploy Kalux's own. Mainnet forces new ones for
-   anything that takes a fee.
+The current list is in `../PLAN.md`. The first two were settled on 2026-12-03:
+
+1. **Names:** *settled.* Kalux has its own registry.
+2. **Programs:** *settled.* Kalux deploys its own and calls none of Hewn's.
 3. **Moderation:** what Kalux does about a posting that shouldn't be there, when the chain keeps
    it forever. The app can decline to show it; that needs a rule and someone to apply it.
 4. **Which selective disclosure feature comes first.** The resume with revealed facts is the
