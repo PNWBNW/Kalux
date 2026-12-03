@@ -1,0 +1,32 @@
+# OS and editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*~
+
+# Dependencies and build output
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+coverage/
+
+# Claude Code local settings (never commit)
+.claude/settings.local.json
+
+# Secrets: never commit (scripts/check_secrets.py reads what isn't ignored)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.vercel/
+# A saved copy of an account: encrypted, but a person's own, never the repository's
+*.kalux
+
+# Leo build output
+programs/**/build/
+programs/**/outputs/

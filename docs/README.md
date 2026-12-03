@@ -2,6 +2,8 @@
 
 | Document | What it covers |
 |---|---|
+| [`../PLAN.md`](../PLAN.md) | What is being worked on, what is next, what waits on Joshua, the open decisions |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | How the code is laid out, Kalux's own names, tags, programs and storage, and why it stands alone |
 | [`PRODUCT.md`](PRODUCT.md) | What Kalux is, the three kinds of user and their doors, listings, the card, fees, hosting, open decisions |
 | [`PRIVACY_MODEL.md`](PRIVACY_MODEL.md) | What is public, selective and private; how messages are locked; where zero-knowledge proofs come in |
 | [`LANDING_PAGE.md`](LANDING_PAGE.md) | The landing page, section by section, with the exact words |

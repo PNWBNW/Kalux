@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "37 7 * * 1" # Mondays: the dependency audit runs even in a week with no push
+
+# Least privilege: CI reads the repository and nothing else. No secrets are used.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Checks, typecheck, test, build, audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: No keys or tokens in the tree (CLAUDE.md, K-06)
+        run: python3 -I scripts/check_secrets.py
+      - name: Every package stays in its layer, and nothing imports from Hewn (CLAUDE.md, K-02, K-07 to K-09)
+        run: python3 -I scripts/check_boundaries.py
+      - uses: pnpm/action-setup@v6 # version comes from package.json "packageManager"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install (lockfile must match exactly)
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Tests
+        run: pnpm test
+      - name: Build the static site
+        run: pnpm build
+      - name: No known vulnerability, moderate or worse, in what is installed
+        run: pnpm audit --audit-level moderate
