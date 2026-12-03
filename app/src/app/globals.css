@@ -1,0 +1,76 @@
+@import "tailwindcss";
+@import "../styles/tokens.css";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-sunk: var(--surface-sunk);
+  --color-text: var(--text);
+  --color-muted: var(--text-muted);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-on-primary: var(--on-primary);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-on-accent: var(--on-accent);
+  --color-accent-text: var(--accent-text);
+  --color-tie: var(--tie);
+  --color-teal: var(--teal);
+  --color-sage: var(--sage);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-ring: var(--ring);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Montserrat Variable", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+
+  --text-step-5: clamp(2.5rem, 6vw, 4.25rem);
+  --text-step-5--line-height: 1.05;
+  --text-step-4: clamp(2rem, 4vw, 3rem);
+  --text-step-4--line-height: 1.1;
+  --text-step-3: 1.75rem;
+  --text-step-3--line-height: 1.2;
+  --text-step-2: 1.375rem;
+  --text-step-2--line-height: 1.3;
+  --text-step-1: 1.125rem;
+  --text-step-1--line-height: 1.55;
+  --text-step-0: 1rem;
+  --text-step-0--line-height: 1.6;
+  --text-step--1: 0.875rem;
+  --text-step--1--line-height: 1.5;
+  --text-step--2: 0.75rem;
+  --text-step--2--line-height: 1.4;
+
+  --radius-sm: 6px;
+  --radius-md: 12px;
+  --radius-lg: 24px;
+  --shadow-float: var(--shadow-float);
+  --container-page: 1200px;
+  --container-prose: 680px;
+}
+
+@layer base {
+  html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
+  body { background: var(--bg); color: var(--text); font-family: var(--font-sans); font-size: 1rem; line-height: 1.6; -webkit-font-smoothing: antialiased; }
+  h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.02em; text-wrap: balance; }
+  p { text-wrap: pretty; }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+  ::selection { background: var(--primary); color: var(--on-primary); }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  }
+}
+
+@layer components {
+  .page { width: 100%; max-width: var(--container-page); margin-inline: auto; padding-inline: 1rem; }
+  @media (min-width: 640px) { .page { padding-inline: 1.5rem; } }
+  .section { padding-block: 4rem; }
+  @media (min-width: 1024px) { .section { padding-block: 6rem; } }
+  .eyebrow { font-size: 0.75rem; line-height: 1.4; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; color: var(--accent-text); }
+}

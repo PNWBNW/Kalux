@@ -1,0 +1,93 @@
+/*
+ * Kalux design tokens. The values and their roles are in DESIGN.md at the repo root;
+ * change them there and here together. Pages use the names, never raw values.
+ */
+:root {
+  color-scheme: light;
+  --bg: #f5efe0;
+  --surface: #ffffff;
+  --surface-sunk: #e9dfc8;
+  --text: #101b25;
+  --text-muted: #4a5a52;
+  --primary: #173f35;
+  --primary-hover: #0f2e26;
+  --on-primary: #f5efe0;
+  --accent: #b94c38;
+  --accent-hover: #a23f2d;
+  --on-accent: #ffffff;
+  --accent-text: #a94a30;
+  --tie: #18dccb;
+  --teal: #2f6f66;
+  --sage: #879c82;
+  --border: #d8cdb4;
+  --border-strong: #7c8a80;
+  --ring: #173f35;
+  --success: #1f7a4d;
+  --warning: #8a5a00;
+  --danger: #a32d1f;
+  --shadow-float: 0 8px 24px rgb(16 27 37 / 0.12);
+
+  /* The logo's colours on this surface */
+  --logo-river: #173f35;
+  --logo-word: #173f35;
+  --logo-fish: #b6552f;
+  --logo-tag: #a94a30;
+  /* The river illustration */
+  --art-1: #e9dfc8;
+  --art-2: #c9d2bd;
+}
+
+/* Dark: chosen with the switch, or the device's setting when the switch hasn't been used. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #101b25;
+  --surface: #17252f;
+  --surface-sunk: #0b141c;
+  --text: #f5efe0;
+  --text-muted: #a9b5ae;
+  --primary: #7fb5ac;
+  --primary-hover: #95c5bd;
+  --on-primary: #101b25;
+  --accent: #b94c38;
+  --accent-hover: #c9573f;
+  --on-accent: #ffffff;
+  --accent-text: #e08a6c;
+  --teal: #7fb5ac;
+  --sage: #5c7060;
+  --border: #263642;
+  --border-strong: #5e7180;
+  --ring: #18dccb;
+  --success: #5fc48f;
+  --warning: #e0b050;
+  --danger: #f08a7a;
+  --shadow-float: 0 8px 24px rgb(0 0 0 / 0.45);
+  --logo-river: #5e9990;
+  --logo-word: #f5efe0;
+  --logo-fish: #c9603a;
+  --logo-tag: #e08a6c;
+  --art-1: #17252f;
+  --art-2: #1f3440;
+}
+
+/* The third surface: evergreen with cream. The footer, one band, the app icon. Same in both themes. */
+.on-evergreen {
+  --bg: #173f35;
+  --surface: #1e4d41;
+  --surface-sunk: #123229;
+  --text: #f5efe0;
+  --text-muted: #c5d3c9;
+  --primary: #f5efe0;
+  --primary-hover: #ffffff;
+  --on-primary: #173f35;
+  --accent-text: #e9a88e;
+  --teal: #9fd0c7;
+  --border: #2d5c4f;
+  --border-strong: #7fa598;
+  --ring: #18dccb;
+  --logo-river: #f5efe0;
+  --logo-word: #f5efe0;
+  --logo-fish: #c9603a;
+  --logo-tag: #e9a88e;
+  background: var(--bg);
+  color: var(--text);
+}
