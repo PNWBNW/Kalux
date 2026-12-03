@@ -14,7 +14,7 @@ export function CostSection() {
         </h2>
       </div>
       <div className="lg:col-span-7 lg:col-start-6">
-        <p className="max-w-prose text-step-1 text-muted">{COST.text}</p>
+        <p className="max-w-lead text-step-1 text-muted">{COST.text}</p>
         <dl className="mt-8 border-t border-line">
           {COST.rows.map((row) => (
             <div key={row.who} className="flex flex-col gap-1 border-b border-line py-4 sm:flex-row sm:justify-between sm:gap-8">

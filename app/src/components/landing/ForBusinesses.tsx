@@ -6,7 +6,7 @@ import { BUSINESS, LABELS, SAMPLES } from "./copy";
 import { SectionIntro } from "./SectionIntro";
 
 // For businesses: the words across the top in two columns, and under them the request
-// list as a business would see it.
+// list as a business will see it.
 export function ForBusinesses() {
   const id = "business";
   const inbox = SAMPLES.inbox;
@@ -30,7 +30,7 @@ export function ForBusinesses() {
           field={inbox.field}
           hidden={inbox.hidden}
           rows={inbox.rows}
-          actions={[inbox.answer, inbox.pass]}
+          note={inbox.note}
           tag={<SampleTag label={LABELS.sample} />}
         />
       </div>

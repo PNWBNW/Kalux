@@ -9,6 +9,7 @@ const fish = { fill: "var(--logo-fish)" };
 const word = { fill: "var(--logo-word)" };
 const tag = { fill: "var(--logo-tag)" };
 const stripe = { fill: "var(--tie)" };
+const eye = { fill: "var(--logo-eye)" };
 
 function MarkShapes() {
   return (
@@ -20,7 +21,7 @@ function MarkShapes() {
         <path key={d} d={d} style={fish} />
       ))}
       <path d={STRIPE} style={stripe} />
-      <circle cx={EYE.cx} cy={EYE.cy} r={EYE.r} fill="#fff" />
+      <circle cx={EYE.cx} cy={EYE.cy} r={EYE.r} style={eye} />
     </>
   );
 }

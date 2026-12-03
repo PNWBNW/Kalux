@@ -52,14 +52,19 @@
   --radius-lg: 24px;
   --shadow-float: var(--shadow-float);
   --container-page: 1200px;
-  --container-prose: 680px;
+  /* Text columns, sized so a line stays under 70 characters: body text, and the larger lead
+     text. Not named "prose": the framework has a max-w-prose of its own, 65 characters of the
+     digit zero, which is over 80 letters. */
+  --container-text: 30rem;
+  --container-lead: 33rem;
+  --tracking-display: -0.02em;
 }
 
 @layer base {
   html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
   body { background: var(--bg); color: var(--text); font-family: var(--font-sans); font-size: 1rem; line-height: 1.6; -webkit-font-smoothing: antialiased; }
   h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.02em; text-wrap: balance; }
-  p { text-wrap: pretty; }
+  p, li, dt, dd, summary { text-wrap: pretty; }
   :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
   ::selection { background: var(--primary); color: var(--on-primary); }
   @media (prefers-reduced-motion: reduce) {
@@ -71,10 +76,29 @@
 @layer components {
   .page { width: 100%; max-width: var(--container-page); margin-inline: auto; padding-inline: 1rem; }
   @media (min-width: 640px) { .page { padding-inline: 1.5rem; } }
-  .section { padding-block: 4rem; }
-  @media (min-width: 1024px) { .section { padding-block: 6rem; } }
+  /* Sections sit 64px apart on a phone and 96px on a wide screen: half above, half below. */
+  .section { padding-block: 2rem; }
+  @media (min-width: 1024px) { .section { padding-block: 3rem; } }
   /* The skip link: clipped away to nothing until it has focus, then a button at the top left. */
   .skip-link { position: fixed; left: 1rem; top: 1rem; z-index: 50; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .skip-link:focus { width: auto; height: auto; overflow: visible; clip-path: none; padding: 0.75rem 1.25rem; border-radius: var(--radius-md); background: var(--primary); color: var(--on-primary); font-weight: 600; }
+  /* The phone menu is shut until its button opens it. */
+  .nav-panel[data-open="false"] { display: none; }
   .eyebrow { font-size: 0.75rem; line-height: 1.4; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; color: var(--accent-text); }
+}
+
+/*
+ * Before script has run. The script in <head> sets data-theme on <html>, so a page with
+ * no data-theme is one where script is off or was blocked. There, the controls that need
+ * script are not shown, and below 1024px the menu's links are laid out under the top bar
+ * so they can still be reached. These rules sit outside the layers so that they win over
+ * the utility classes on the same elements.
+ */
+:root:not([data-theme]) .needs-script { display: none; }
+@media (max-width: 1023.98px) {
+  :root:not([data-theme]) .site-header { position: static; }
+  :root:not([data-theme]) .nav-panel { display: block; position: static; border-bottom: 0; box-shadow: none; background: transparent; }
+  :root:not([data-theme]) .nav-panel > ul { display: flex; flex-wrap: wrap; column-gap: 1.5rem; padding-block: 0 0.5rem; }
+  :root:not([data-theme]) .nav-panel li { border: 0; }
+  :root:not([data-theme]) .nav-panel a { font-size: 1rem; }
 }

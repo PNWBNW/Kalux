@@ -19,14 +19,14 @@ export function Door({ title, line, href, size = "large", current = false }: Pro
       href={href}
       aria-current={current ? "true" : undefined}
       className={`group flex h-full items-start justify-between gap-4 rounded-md border bg-surface text-text transition-colors hover:border-primary aria-[current]:border-primary aria-[current]:ring-1 aria-[current]:ring-primary ${
-        large ? "min-h-28 border-line-strong p-5 sm:p-6" : "min-h-20 border-line-strong p-4 sm:p-5"
+        large ? "min-h-24 border-line-strong p-4 sm:min-h-28 sm:p-6" : "min-h-20 border-line-strong p-4 sm:p-5"
       }`}
     >
       <span className="flex flex-col gap-1.5">
-        <span className={`font-display font-bold tracking-[-0.01em] ${large ? "text-step-2" : "text-step-1"}`}>
+        <span className={`font-display font-bold tracking-display ${large ? "text-step-2" : "text-step-1"}`}>
           {title}
         </span>
-        <span className={`text-muted ${large ? "text-step-0" : "text-step--1"}`}>{line}</span>
+        <span className={`text-pretty text-muted ${large ? "text-step-0" : "text-step--1"}`}>{line}</span>
       </span>
       <span
         aria-hidden="true"

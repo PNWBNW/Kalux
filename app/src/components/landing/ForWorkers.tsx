@@ -21,7 +21,7 @@ export function ForWorkers() {
       </div>
       <ul aria-label={SAMPLES.jobsLabel} className="flex flex-col gap-4 lg:col-span-6 lg:col-start-7">
         {SAMPLES.jobs.map((job, index) => (
-          <li key={job.title} className={`lg:max-w-[28rem] ${STEP[index] ?? ""}`}>
+          <li key={job.title} className={`lg:max-w-md ${STEP[index] ?? ""}`}>
             <JobCard job={job} tag={<SampleTag label={LABELS.sample} />} />
           </li>
         ))}

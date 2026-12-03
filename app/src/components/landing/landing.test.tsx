@@ -1,35 +1,61 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import * as copy from "./copy";
 import { LandingPage } from "./LandingPage";
+import { NotFoundPage } from "./NotFoundPage";
 import { DOORS, MAIN_ID, NAV_LINKS, SECTION_IDS } from "./sections";
 
-// What the page says, and where its links go, checked without a browser.
+// What the pages say, and where their links go, checked without a browser.
 
 const html = renderToStaticMarkup(<LandingPage />);
+const notFoundHtml = renderToStaticMarkup(<NotFoundPage />);
 
 // The words a visitor can read: the markup with tags and attributes taken out.
-const visible = html
-  .replace(/<svg[\s\S]*?<\/svg>/g, " ")
-  .replace(/<[^>]+>/g, " ")
-  .replace(/&#x27;/g, "'")
-  .replace(/&amp;/g, "&")
-  .replace(/\s+/g, " ");
+function readable(markup: string): string {
+  return markup
+    .replace(/<svg[\s\S]*?<\/svg>/g, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&#x27;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ");
+}
 
+// The words a screen reader or a tooltip adds: names, titles and descriptions.
+function spoken(markup: string): string[] {
+  return [...markup.matchAll(/\s(?:aria-label|title|alt)="([^"]*)"/g)].map((match) => match[1] ?? "");
+}
+
+const visible = readable(html);
+
+// Every string in copy.ts. A "key" is a name the code uses, not a word on the page.
 function strings(value: unknown): string[] {
   if (typeof value === "string") return [value];
   if (Array.isArray(value)) return value.flatMap(strings);
-  if (value && typeof value === "object") return Object.values(value).flatMap(strings);
+  if (value && typeof value === "object") {
+    return Object.entries(value).flatMap(([name, inner]) => (name === "key" ? [] : strings(inner)));
+  }
   return [];
 }
 
 const words = strings(copy);
 
+// Everything either page can say, shown or spoken, in lower case.
+const everything = [...words, visible, readable(notFoundHtml), ...spoken(html), ...spoken(notFoundHtml)]
+  .join("\n")
+  .toLowerCase();
+
 function sectionHtml(id: string): string {
   const start = html.indexOf(`<section id="${id}"`);
   expect(start, `section ${id} is on the page`).toBeGreaterThan(-1);
   const end = html.indexOf("<section id=", start + 1);
-  return html.slice(start, end === -1 ? undefined : end);
+  return html.slice(start, end === -1 ? html.indexOf("</main>") : end);
+}
+
+function sentences(text: string): string[] {
+  return text.split(/(?<=[.?!])\s+/).filter(Boolean);
 }
 
 describe("the page's links", () => {
@@ -40,35 +66,64 @@ describe("the page's links", () => {
     }
   });
 
-  it("points every navigation link and door at an anchor that exists", () => {
-    const known = new Set<string>(SECTION_IDS);
-    for (const link of NAV_LINKS) expect(known.has(link.to), link.label).toBe(true);
-    for (const door of DOORS) expect(known.has(door.to), door.title).toBe(true);
-    expect(DOORS).toHaveLength(3);
+  it("has no in-page link to a missing id", () => {
+    const hrefs = [...html.matchAll(/href="(#[^"]*)"/g)].map((match) => match[1] ?? "");
+    expect(hrefs.length).toBeGreaterThan(20);
+    for (const target of hrefs) expect(html.includes(`id="${target.slice(1)}"`), target).toBe(true);
   });
 
-  it("has no in-page link to a missing id, and leaves the page only for the sibling product", () => {
-    const hrefs = [...html.matchAll(/href="([^"]*)"/g)].map((match) => match[1] ?? "");
-    expect(hrefs.length).toBeGreaterThan(20);
+  it("leaves the page in exactly two places, both plain links to the sibling product", () => {
+    const anchors = [...html.matchAll(/<a\s[^>]*>/g)].map((match) => match[0]);
+    const away = anchors.filter((tag) => !/href="#/.test(tag));
+    expect(away).toHaveLength(2);
+    for (const tag of away) {
+      expect(tag).toContain(`href="${copy.SIBLING.url}"`);
+      expect(tag).toContain('rel="noopener"');
+      // A text link, never a filled button.
+      expect(tag).not.toMatch(/\bbg-(primary|accent)\b/);
+    }
+    expect(new URL(copy.SIBLING.url).host).not.toBe(new URL(copy.SITE.url).host);
+  });
+
+  it("names each link in the top bar for the section it scrolls to, and gives every such section a link", () => {
+    expect(NAV_LINKS.map((link) => link.to)).toEqual([
+      "work",
+      "customers",
+      "business",
+      "card",
+      "privacy",
+      "cost",
+      "questions",
+    ]);
+    // Not the names of areas of an app that does not exist.
+    for (const area of ["Discover", "Jobs", "Businesses", "Services", "Opportunities", "Messages", "Profile"]) {
+      expect(NAV_LINKS.map((link) => link.label)).not.toContain(area);
+    }
+    expect(DOORS.map((door) => door.to)).toEqual(["work", "business", "customers"]);
+  });
+
+  it("sends the wrong-address page's links back to the front page", () => {
+    const hrefs = [...notFoundHtml.matchAll(/href="([^"]*)"/g)].map((match) => match[1] ?? "");
+    expect(hrefs).toContain("/");
     for (const target of hrefs) {
-      if (target.startsWith("#")) {
-        expect(html.includes(`id="${target.slice(1)}"`), target).toBe(true);
-      } else {
-        expect(target).toBe(copy.SIBLING.url);
-      }
+      const known =
+        target === "/" || target.startsWith("/#") || target === `#${MAIN_ID}` || target === copy.SIBLING.url;
+      expect(known, target).toBe(true);
     }
   });
 });
 
 describe("the page's structure", () => {
   it("has one h1, and headings that never skip a level", () => {
-    const levels = [...html.matchAll(/<h([1-6])[\s>]/g)].map((match) => Number(match[1]));
-    expect(levels.filter((level) => level === 1)).toHaveLength(1);
-    expect(levels[0]).toBe(1);
-    levels.reduce((before, level) => {
-      expect(level - before, `h${before} followed by h${level}`).toBeLessThanOrEqual(1);
-      return level;
-    });
+    for (const markup of [html, notFoundHtml]) {
+      const levels = [...markup.matchAll(/<h([1-6])[\s>]/g)].map((match) => Number(match[1]));
+      expect(levels.filter((level) => level === 1)).toHaveLength(1);
+      expect(levels[0]).toBe(1);
+      levels.reduce((before, level) => {
+        expect(level - before, `h${before} followed by h${level}`).toBeLessThanOrEqual(1);
+        return level;
+      });
+    }
   });
 
   it("names every section by its own heading", () => {
@@ -76,11 +131,43 @@ describe("the page's structure", () => {
       expect(html.includes(`id="${labelled[1]}"`), labelled[1]).toBe(true);
     }
   });
+
+  it("puts the sibling product near the end, as a small row", () => {
+    const order = [...html.matchAll(/<section id="([^"]+)"/g)].map((match) => match[1]);
+    expect(order.slice(-2)).toEqual(["sibling", "closing"]);
+    const row = sectionHtml("sibling");
+    expect(row).not.toContain("on-evergreen");
+    expect(row).not.toMatch(/text-step-[345]/);
+    expect(copy.SIBLING_NOTE.heading.startsWith(copy.SITE.name)).toBe(true);
+  });
+
+  it("hides nothing readable from a screen reader, so nothing is drawn as a control that is not one", () => {
+    // Only pictures are hidden: an element marked aria-hidden never holds words of its own.
+    expect(html).not.toMatch(/aria-hidden="true"[^>]*>\s*[A-Za-z]/);
+    // The sample request list is a picture of a list. It has no buttons, real or drawn.
+    const sample = sectionHtml("business");
+    expect(sample).not.toContain("<button");
+    expect(sample).not.toMatch(/>\s*(Answer|Pass)\s*</);
+    expect(readable(sample)).toContain(copy.SAMPLES.inbox.note);
+  });
+
+  it("marks every control that needs script, and keeps both names of the theme switch in the markup", () => {
+    const buttons = [...html.matchAll(/<button\s[^>]*>/g)].map((match) => match[0]);
+    expect(buttons.length).toBe(2);
+    for (const tag of buttons) expect(tag).toContain("needs-script");
+    expect(html).toContain(copy.LABELS.toDark);
+    expect(html).toContain(copy.LABELS.toLight);
+  });
+
+  it("carries the menu's links in the markup, for a page whose script has not run", () => {
+    const panel = /<nav[^>]*class="[^"]*nav-panel[^"]*"[^>]*>[\s\S]*?<\/nav>/.exec(html)?.[0] ?? "";
+    for (const link of NAV_LINKS) expect(panel, link.label).toContain(`>${link.label}</a>`);
+  });
 });
 
 describe("honesty (rule K-04)", () => {
-  // Kalux is not live: no accounts, no postings, no prices, no users.
-  const FORBIDDEN = [
+  // Kalux is not live: no accounts, no postings, no prices, no users, no reviews.
+  const FORBIDDEN: readonly (string | RegExp)[] = [
     "live now",
     "now live",
     "is live",
@@ -101,20 +188,100 @@ describe("honesty (rule K-04)", () => {
     "per month",
     "testnet",
     "mainnet",
+    // No price and no word on where fees go: neither is decided.
+    /\bcents?\b/,
+    "foundation",
+    // Nothing about a person's activity (rule K-03).
+    /\bactiv/,
   ];
 
-  it("makes none of the claims that would say Kalux is live", () => {
-    const all = [...words, visible].join("\n").toLowerCase();
-    for (const claim of FORBIDDEN) expect(all.includes(claim), `"${claim}"`).toBe(false);
+  it("makes none of the claims that would say Kalux is live, priced or watching", () => {
+    for (const claim of FORBIDDEN) {
+      const found = typeof claim === "string" ? everything.includes(claim) : claim.test(everything);
+      expect(found, String(claim)).toBe(false);
+    }
   });
 
   it("says it is being built, at the top and in every section that describes a feature", () => {
     expect(visible).toContain(copy.STATUS);
     expect(html.indexOf(copy.STATUS)).toBeLessThan(html.indexOf('<section id="work"'));
-    for (const id of ["work", "customers", "business", "card", "privacy", "cost"]) {
+    for (const id of ["work", "customers", "business", "card", "privacy", "cost", "questions"]) {
       expect(sectionHtml(id), id).toContain(copy.LABELS.beingBuilt);
     }
-    expect(sectionHtml("doors")).toContain(copy.CLOSING.note);
+    expect(sectionHtml("privacy")).toContain(copy.PRIVACY.smallPrint);
+  });
+
+  it("ends by saying that accounts are not open, with no form and no address to write to", () => {
+    const closing = sectionHtml("closing");
+    expect(closing).toContain(`>${copy.CLOSING.heading}</h2>`);
+    expect(copy.CLOSING.heading).toMatch(/not open yet/);
+    expect(readable(closing)).toContain(copy.CLOSING.text);
+    for (const markup of [html, notFoundHtml]) {
+      expect(markup).not.toMatch(/<(form|input|textarea|select)\b/);
+      expect(markup).not.toContain("mailto:");
+    }
+    expect(everything).not.toMatch(/[a-z0-9._-]+@[a-z0-9-]+\.[a-z]/);
+  });
+
+  // A sentence about a feature has to say for itself that the feature is not here yet.
+  // The reader should never need a tag from a screen earlier.
+  const NOT_YET = /\b(will|planned|being built|yet|later)\b/i;
+
+  // Sentences that are true on the day as written, so they need no such word.
+  const TRUE_TODAY = new Set([
+    "A blockchain built for privacy.",
+    "It lets an app prove something is true without showing the details behind it.",
+    "Nothing sent to Aleo is ever deleted.",
+    "Kalux is a sibling of Hewn, open-source accounting and payroll on Aleo, from the same builder.",
+  ]);
+
+  it("writes every sentence about a feature in the future tense, or says it is planned", () => {
+    const { WORK, CUSTOMERS, BUSINESS, CARD, PRIVACY, COST, QUESTIONS, SIBLING_NOTE, CLOSING, HERO, SAMPLES } = copy;
+    const about = [
+      HERO.support,
+      ...Object.values(copy.DOORS).map((door) => door.line),
+      ...[WORK, CUSTOMERS, BUSINESS].flatMap((part) => [part.text, ...part.points]),
+      SAMPLES.inbox.note,
+      CARD.text,
+      PRIVACY.text,
+      PRIVACY.locks.text,
+      PRIVACY.locks.limits,
+      PRIVACY.noServer.text,
+      PRIVACY.smallPrint,
+      COST.text,
+      ...QUESTIONS.items.map((item) => item.a),
+      SIBLING_NOTE.text,
+      CLOSING.text,
+    ];
+    const checked = about.flatMap(sentences);
+    expect(checked.length).toBeGreaterThan(40);
+    for (const sentence of checked) {
+      expect(NOT_YET.test(sentence) || TRUE_TODAY.has(sentence), sentence).toBe(true);
+    }
+    // The allowance is not a loophole: each sentence in it is really on the page.
+    for (const sentence of TRUE_TODAY) expect(checked, sentence).toContain(sentence);
+  });
+
+  it("says reviews are planned, never that they exist", () => {
+    const about = words.filter((text) => /review/i.test(text));
+    expect(about.length).toBeGreaterThan(0);
+    for (const text of about) expect(text).toMatch(/planned/);
+  });
+
+  it("shows on the card that an account exists and since when, and nothing else", () => {
+    expect(copy.SAMPLES.card.rows.map((row) => row.term)).toEqual(["Kind of account", "On Kalux since"]);
+    // No date on any sample.
+    expect(strings(copy.SAMPLES).join(" ")).not.toMatch(/\b(19|20)\d\d\b/);
+  });
+
+  it("lists as public everything the privacy model makes public", () => {
+    const [open, yours] = copy.PRIVACY.levels;
+    expect(open.items).toContain("That a request exists, and when");
+    expect(open.items).toContain("That your account exists, and since when");
+    expect(yours.items).toContain("What a request says");
+    const kept = copy.QUESTIONS.items.find((item) => item.q === "Where will my data be kept?")?.a ?? "";
+    expect(kept).toMatch(/sealed records on the Aleo network/);
+    expect(kept).toMatch(/ever deleted/);
   });
 
   it("labels every example as a sample", () => {
@@ -135,12 +302,12 @@ describe("honesty (rule K-04)", () => {
     expect(sectionHtml("privacy")).toContain(copy.PRIVACY.locks.limits);
     expect(copy.PRIVACY.locks.limits).toMatch(/does not change/);
     expect(copy.PRIVACY.locks.limits).toMatch(/ever deleted/);
+    expect(sectionHtml("privacy")).toContain(copy.LABELS.planned);
   });
 
   it("does not say where the name comes from", () => {
-    const all = [...words, visible].join("\n").toLowerCase();
     for (const word of ["sahaptin", "sockeye", "the name kalux", "named after", "the word for"]) {
-      expect(all.includes(word), word).toBe(false);
+      expect(everything.includes(word), word).toBe(false);
     }
   });
 });
@@ -151,8 +318,40 @@ describe("how the copy is written", () => {
     for (const text of words) expect(text.includes(emDash), text).toBe(false);
   });
 
-  it("keeps the page's own address and the sibling's apart", () => {
-    expect(new URL(copy.SITE.url).host).toBe("kalux.hewnaccounting.com");
-    expect(new URL(copy.SIBLING.url).host).not.toBe(new URL(copy.SITE.url).host);
+  // The salmon and the river are the visitor's strength, never prey. No word from
+  // fishing, anywhere a visitor or a search engine can read (DESIGN.md, Voice).
+  const FISHING: readonly RegExp[] = [
+    /\bcatch(es|ing)?\b/,
+    /\bcaught\b/,
+    /\bhook(s|ed|ing)?\b/,
+    /\bbait(s|ed|ing)?\b/,
+    /\blur(e|es|ed|ing)\b/,
+    /\bnet(s|ted|ting)?\b/,
+    /\breel(s|ed|ing)?\b/,
+    /\bcast(s|ing)?\b/,
+    /\btackl(e|es|ed|ing)\b/,
+    /\bangl(e|es|ed|er|ers|ing)\b/,
+    /\bland(s|ed|ing)? (a|the|that|your) job\b/,
+    /\bschool of\b/,
+    /\bplenty of fish\b/,
+    /phish/,
+    /\bfish(es|ed|ing|ery)?\b/,
+    /\bprey\b/,
+  ];
+
+  it("uses no word from fishing, on either page or in what is sent to search engines", () => {
+    expect(everything).toContain(copy.SITE.description.toLowerCase());
+    expect(everything).toContain(copy.NOT_FOUND.text.toLowerCase());
+    for (const word of FISHING) expect(word.exec(everything)?.[0], String(word)).toBeUndefined();
+  });
+
+  it("agrees with docs/LANDING_PAGE.md, string for string", () => {
+    const path = fileURLToPath(new URL("../../../../docs/LANDING_PAGE.md", import.meta.url));
+    const document = readFileSync(path, "utf8").replace(/\s+/g, " ");
+    for (const text of words) expect(document.includes(text), text).toBe(true);
+    // And the document quotes nothing the page has dropped.
+    for (const gone of ["one cent", "Foundation", "Activity", "a little cyan"]) {
+      expect(document.includes(gone), gone).toBe(false);
+    }
   });
 });

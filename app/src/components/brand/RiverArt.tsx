@@ -1,48 +1,58 @@
-import { EYE, FISH, RIVER, STRIPE } from "./paths";
+import { EYE, FISH, STRIPE } from "./paths";
+import { RIVER_SCENE, RIVER_STRIP, type RiverCut, type RiverFill } from "./river";
 
-// The illustration: the logo's river shapes, large and cropped, in evergreen, sage and
-// stone, with one salmon and its stripe. Decoration only, so it is hidden from
-// assistive tech. Colours come from tokens and follow the theme.
+// The illustration: a river between its banks, in evergreen, sage and stone, with one
+// salmon making its way upstream. It is not the logo: only the salmon is shared with it.
+// Decoration only, so it is hidden from assistive tech. Colours come from tokens and
+// follow the theme.
 
-const evergreen = { fill: "var(--logo-river)" };
-const sage = { fill: "var(--sage)" };
-const stone = { fill: "var(--art-1)" };
-const mist = { fill: "var(--art-2)" };
+const FILL: Record<RiverFill, string> = {
+  water: "var(--art-1)",
+  far: "var(--art-2)",
+  bank: "var(--logo-river)",
+  near: "var(--sage)",
+};
+
 const fish = { fill: "var(--logo-fish)" };
 const stripe = { fill: "var(--tie)" };
+const eye = { fill: "var(--logo-eye)" };
 
-const [CREST, WAVE] = RIVER;
-
-// The hero picture. Everything is drawn inside the box at the left, top and bottom; the
-// back shapes run past the right edge, which is where the page crops them.
-export function RiverArt({ className = "" }: { className?: string }) {
+function River({ cut, fit, className }: { cut: RiverCut; fit: string; className: string }) {
   return (
-    <svg viewBox="-20 4 325 170" aria-hidden="true" focusable="false" className={className}>
-      <path d={WAVE} style={stone} transform="translate(-78 -92) scale(2.05)" />
-      <path d={CREST} style={mist} transform="translate(-112 -22) scale(1.75)" />
-      <path d={WAVE} style={sage} transform="translate(124 22) scale(1.3)" />
-      <path d={CREST} style={evergreen} />
-      <path d={WAVE} style={evergreen} />
-      {FISH.map((d) => (
-        <path key={d} d={d} style={fish} />
+    <svg
+      viewBox={cut.viewBox}
+      preserveAspectRatio={fit}
+      aria-hidden="true"
+      focusable="false"
+      className={className}
+    >
+      {cut.shapes.map((shape) => (
+        <path key={shape.d} d={shape.d} style={{ fill: FILL[shape.fill] }} />
       ))}
-      <path d={STRIPE} style={stripe} />
-      <circle cx={EYE.cx} cy={EYE.cy} r={EYE.r} fill="#fff" />
+      <g transform={cut.salmon}>
+        {FISH.map((d) => (
+          <path key={d} d={d} style={fish} />
+        ))}
+        <path d={STRIPE} style={stripe} />
+        <circle cx={EYE.cx} cy={EYE.cy} r={EYE.r} style={eye} />
+      </g>
     </svg>
   );
 }
 
-// A single river shape, for a quiet corner of a band.
-export function RiverShape({ className = "" }: { className?: string }) {
-  return (
-    <svg viewBox="30 50 164 64" aria-hidden="true" focusable="false" className={className}>
-      <path d={WAVE} fill="currentColor" />
-    </svg>
-  );
+// The tall cut, for the wide hero. Every shape tapers to a point at the left and runs
+// off the right edge, which is where the page crops it.
+export function RiverScene({ className = "" }: { className?: string }) {
+  return <River cut={RIVER_SCENE} fit="xMaxYMid meet" className={className} />;
 }
 
-// The river edge: a band's top border drawn as one slow curve, after the wave in the
-// logo. One a page. It takes the colour of the band below it.
+// The low cut, for narrow screens: the river runs off both sides of the screen.
+export function RiverStrip({ className = "" }: { className?: string }) {
+  return <River cut={RIVER_STRIP} fit="xMidYMid slice" className={className} />;
+}
+
+// The river edge: a band's top border drawn as one slow curve. One a page. It takes the
+// colour of the band below it.
 export function RiverEdge({ className = "" }: { className?: string }) {
   return (
     <svg

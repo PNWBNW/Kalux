@@ -6,12 +6,13 @@ import "./globals.css";
 import { SITE } from "@/components/landing/copy";
 import { THEME_BOOT_SCRIPT } from "@/components/theme/theme";
 
+// What every page shares. The front page adds its canonical address and its sharing
+// card in page.tsx.
 export const metadata: Metadata = {
   metadataBase: new URL(SITE.url),
   title: SITE.title,
   description: SITE.description,
   applicationName: SITE.name,
-  alternates: { canonical: "/" },
   icons: {
     icon: [
       { url: "/favicon.svg", type: "image/svg+xml" },
@@ -20,24 +21,11 @@ export const metadata: Metadata = {
     ],
     apple: [{ url: "/apple-touch-icon.png", sizes: "180x180" }],
   },
-  openGraph: {
-    type: "website",
-    siteName: SITE.name,
-    title: SITE.title,
-    description: SITE.description,
-    url: "/",
-    locale: "en_US",
-    images: [{ url: "/icon-512.png", width: 512, height: 512, alt: "The Kalux logo on evergreen" }],
-  },
-  twitter: {
-    card: "summary",
-    title: SITE.title,
-    description: SITE.description,
-    images: ["/icon-512.png"],
-  },
 };
 
-// The browser's own bars take the page colour of the theme in use.
+// The browser's own bars take the page colour. These two follow the device and are the
+// --bg values from tokens.css written out, because they are read before any style or
+// script. Once script runs, theme.ts sets both to the colour of the theme in use.
 export const viewport: Viewport = {
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#f5efe0" },

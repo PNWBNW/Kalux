@@ -50,7 +50,7 @@ export function VisibilityTag({ kind, label }: { kind: Visibility; label: string
 export function StatusTag({ label }: { label: string }) {
   return (
     <span className={`${CHIP} border border-line text-success`}>
-      <Check aria-hidden="true" size={14} strokeWidth={2} className="shrink-0" />
+      <Check aria-hidden="true" size={14} strokeWidth={1.75} className="shrink-0" />
       {label}
     </span>
   );

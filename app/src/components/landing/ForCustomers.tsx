@@ -27,7 +27,7 @@ export function ForCustomers() {
         <div role="group" aria-label={SAMPLES.listingLabel} className="lg:mr-16">
           <BusinessCard listing={SAMPLES.listing} tag={<SampleTag label={LABELS.sample} />} />
         </div>
-        <div id="requests" role="group" aria-label={SAMPLES.requestLabel} className="scroll-mt-4 lg:ml-16">
+        <div role="group" aria-label={SAMPLES.requestLabel} className="lg:ml-16">
           <RequestCard request={SAMPLES.request} tag={<SampleTag label={LABELS.sample} />} />
         </div>
       </div>

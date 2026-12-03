@@ -23,7 +23,7 @@ export function SectionIntro({ titleId, eyebrow, state, heading, children, class
       <h2 id={titleId} className="mt-4 text-step-4 font-extrabold">
         {heading}
       </h2>
-      {children ? <div className="mt-5 max-w-prose text-step-1 text-muted">{children}</div> : null}
+      {children ? <div className="mt-5 max-w-lead text-step-1 text-muted">{children}</div> : null}
     </div>
   );
 }
