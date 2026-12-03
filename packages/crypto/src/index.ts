@@ -1,2 +1,66 @@
 // Hashes, key agreement and the sealed envelope. No network, no storage.
-export {};
+// What each export is for, and how each value is built, is in ../README.md.
+
+export { type Fail, type Ok, type Result, CryptoError, type CryptoErrorCode } from "./errors";
+
+// Small utilities
+export { type Bytes, compareBytes, concatBytes, equalBytes, randomBytes, utf8, utf8ToText } from "./bytes";
+export { MAX_ENCODED_CHARS, fromBase64Url, fromHex, toBase64Url, toHex } from "./encoding";
+
+// Domain tags and tagged hashing
+export { TAGS, TAG_SHAPE, type Tag, type TagName, taggedHash } from "./tags";
+
+// Lookup ids
+export { LOOKUP_ID_BYTES, MAX_COUNTER, PAIR_KEY_BYTES, type Side, type Slot, lookupId, otherSide } from "./lookup";
+
+// The envelope
+export {
+  ENVELOPE_OVERHEAD,
+  ENVELOPE_VERSION,
+  GCM_TAG_BYTES,
+  type JsonObject,
+  MAX_ENVELOPE_BYTES,
+  MAX_MESSAGE_BYTES,
+  NONCE_BYTES,
+  type OpenFailure,
+  type Sealed,
+  open,
+  seal,
+} from "./envelope";
+
+// Key agreement
+export { PUBLIC_KEY_BYTES, type PointFailure, isPublicKey, parsePublicKey } from "./point";
+export { type KeyPair, type KeyPairKind, PRIVATE_SCALAR_BYTES, type SavedKeyPair, exportKeyPair, generateKeyPair, importKeyPair } from "./keys";
+export { type AgreementFailure, MAX_CONTEXT_BYTES, type PairPurpose, derivePairKey, sideOf } from "./agreement";
+
+// The application exchange
+export {
+  APPLICATION_OVERHEAD,
+  MARKER_SECRET_BYTES,
+  MAX_POSTING_ID_BYTES,
+  type OpenApplicationFailure,
+  type OpenedApplication,
+  type SealApplicationFailure,
+  type SealedApplication,
+  applicationLookupId,
+  appliedMarker,
+  openApplication,
+  sealApplication,
+} from "./application";
+
+// Canonical records, Merkle trees and selective disclosure
+export { type FactRecord, type FactValue, MAX_RECORD_BYTES, MAX_RECORD_FIELDS, MAX_VALUE_BYTES, decodeRecord, encodeRecord } from "./canonical";
+export { HASH_BYTES, MAX_LEAVES, MAX_PROOF_STEPS, merkleProof, merkleRoot, verifyMerkleProof } from "./merkle";
+export {
+  type DisclosedFact,
+  type Disclosure,
+  type DisclosureFailure,
+  FACT_SALT_BYTES,
+  FACT_SEED_BYTES,
+  type FactCommitment,
+  type VerifiedFact,
+  commitFacts,
+  discloseFacts,
+  newFactSeed,
+  verifyDisclosure,
+} from "./disclosure";
