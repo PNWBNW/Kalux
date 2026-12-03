@@ -1,8 +1,8 @@
 // The recovery key, and slots opened by key material from elsewhere.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { changePassphrase, unlockAccount } from "./accounts";
+import { changePassphrase, deleteAccount, unlockAccount } from "./accounts";
 import { addKeySlot, addRecoveryKey, describeKeySlots, removeKeySlot, removeRecoveryKey, resetWithRecoveryKey, unlockWithKeySlot } from "./slots";
-import { ALICE, BOB, flipBase64, makeDevice, mustCreate, rawPut, rawRows, rawStore } from "./test_support";
+import { ALICE, BOB, contextOn, flipBase64, flipBit, makeDevice, mustCreate, rawPut, rawRows, rawStore } from "./test_support";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -145,6 +145,96 @@ describe("the recovery key", () => {
       await rawPut(factory, "accounts", copy);
       expect(await resetWithRecoveryKey(ctx, { ...ALICE, code, newPassphrase: NEXT })).toEqual(NO_MATCH);
     }
+  });
+});
+
+describe("a slot that opens but holds another key", () => {
+  type Slots = { passphrase: unknown; recovery?: unknown };
+  const storedSlots = async (factory: IDBFactory) => (await rawStore(factory, "accounts"))[0]!.value as { rev: number; slots: Slots };
+
+  // An account is made, deleted and made again under the same username and passphrase. Slots
+  // of the first are bound to the same account id and slot names as the second's, so they still
+  // open there, with the first account's data key inside: a key that opens none of the data.
+  async function madeTwice() {
+    const device = makeDevice();
+    await mustCreate(device.ctx);
+    const oldCode = await codeFor(device.ctx);
+    const old = await storedSlots(device.factory);
+    expect(await deleteAccount(device.ctx, ALICE)).toEqual({ ok: true });
+    const session = await mustCreate(device.ctx);
+    await session.write("profile", { name: "the second account" });
+    session.lock();
+    return { ...device, oldCode, old };
+  }
+
+  it("in the recovery slot: a reset writes nothing, and the passphrase goes on opening the account", async () => {
+    const { ctx, factory, oldCode, old } = await madeTwice();
+    const now = await storedSlots(factory);
+    await rawPut(factory, "accounts", { ...now, slots: { ...now.slots, recovery: old.slots.recovery } });
+    const before = await rawRows(factory);
+
+    expect(await resetWithRecoveryKey(ctx, { username: "alice", role: "worker", code: oldCode, newPassphrase: NEXT })).toEqual({ ok: false, reason: "DAMAGED" });
+    expect(await rawRows(factory)).toEqual(before);
+    expect(await unlockAccount(ctx, { ...ALICE, passphrase: NEXT })).toEqual(NO_MATCH);
+    const opened = await unlockAccount(ctx, ALICE);
+    expect(opened.ok && (await opened.session.read("profile"))).toEqual({ name: "the second account" });
+  });
+
+  it("in the passphrase slot: no change to the slots copies it over one that works", async () => {
+    const { ctx, factory, old } = await madeTwice();
+    const code = await codeFor(ctx); // the second account's own recovery key
+    const now = await storedSlots(factory);
+    await rawPut(factory, "accounts", { ...now, slots: { ...now.slots, passphrase: old.slots.passphrase } });
+    const before = await rawRows(factory);
+    expect(await unlockAccount(ctx, ALICE)).toEqual({ ok: false, reason: "DAMAGED" });
+
+    // Each of these would have wrapped the wrong key again, the first over the one slot that still works.
+    await expect(addRecoveryKey(ctx, ALICE)).rejects.toMatchObject({ name: "VaultError", code: "DAMAGED" });
+    await expect(changePassphrase(ctx, ALICE, NEXT)).rejects.toMatchObject({ code: "DAMAGED" });
+    await expect(addKeySlot(ctx, ALICE, "wallet", crypto.getRandomValues(new Uint8Array(32)))).rejects.toMatchObject({ code: "DAMAGED" });
+    expect(await rawRows(factory)).toEqual(before);
+
+    const reset = await resetWithRecoveryKey(ctx, { username: "alice", role: "worker", code, newPassphrase: NEXT });
+    expect(reset.ok && (await reset.session.read("profile"))).toEqual({ name: "the second account" });
+    expect((await unlockAccount(ctx, { ...ALICE, passphrase: NEXT })).ok).toBe(true);
+  });
+
+  it("a reset writes nothing either when the head itself is damaged", async () => {
+    const { ctx, factory } = makeDevice();
+    await mustCreate(ctx);
+    const code = await codeFor(ctx);
+    const head = (await rawStore(factory, "blobs")).find((r) => r.value.row === "head")!.value as { data: Uint8Array };
+    await rawPut(factory, "blobs", { ...head, data: flipBit(head.data, 9) });
+    const before = await rawRows(factory);
+    expect(await resetWithRecoveryKey(ctx, { ...ALICE, code, newPassphrase: NEXT })).toEqual({ ok: false, reason: "DAMAGED" });
+    expect(await rawRows(factory)).toEqual(before);
+    // Put right again, the old passphrase still opens it and the reset then goes through.
+    await rawPut(factory, "blobs", head);
+    expect((await unlockAccount(ctx, ALICE)).ok).toBe(true);
+    expect((await resetWithRecoveryKey(ctx, { ...ALICE, code, newPassphrase: NEXT })).ok).toBe(true);
+  });
+});
+
+describe("the rounds of the passphrase's key after a reset", () => {
+  it("are never fewer than the slot was made with", async () => {
+    const { store, factory, ctx, clock } = makeDevice();
+    const high = contextOn(store, clock, 5000);
+    await mustCreate(high);
+    const code = await codeFor(high);
+    // This context would use 1,000.
+    expect((await resetWithRecoveryKey(ctx, { ...ALICE, code, newPassphrase: NEXT })).ok).toBe(true);
+    const record = (await rawStore(factory, "accounts"))[0]!.value as { slots: { passphrase: { kdf: { iterations: number } } } };
+    expect(record.slots.passphrase.kdf.iterations).toBe(5000);
+    expect((await unlockAccount(ctx, { ...ALICE, passphrase: NEXT })).ok).toBe(true);
+  });
+
+  it("are raised to the context's when the slot was made with fewer", async () => {
+    const { store, factory, ctx, clock } = makeDevice();
+    await mustCreate(ctx);
+    const code = await codeFor(ctx);
+    expect((await resetWithRecoveryKey(contextOn(store, clock, 3000), { ...ALICE, code, newPassphrase: NEXT })).ok).toBe(true);
+    const record = (await rawStore(factory, "accounts"))[0]!.value as { slots: { passphrase: { kdf: { iterations: number } } } };
+    expect(record.slots.passphrase.kdf.iterations).toBe(3000);
   });
 });
 

@@ -13,11 +13,19 @@
 // app is next opened, and is deleted then. The limit is this device's clock and no more; the
 // last-used time kept beside the key catches a clock set back.
 //
+// The limit is kept by this code reading times that no key covers. Whoever can change this
+// site's stored data can move the login time and the end time forward together and keep the
+// session open for as long as they like; the check that the end is the login plus 24 hours
+// catches an entry where only one of the two was changed, and nothing more. No check here could
+// do better: whoever can change the entry can also use the key in it.
+//
 // One session is remembered per device. Remembering another replaces it.
 
 import type { VaultContext } from "./context";
+import { VaultError } from "./errors";
 import { isVaultId } from "./format";
 import { startSession } from "./open";
+import { isSessionKey } from "./sealed";
 import { type VaultSession, sessionKey } from "./session";
 import type { RememberedSession } from "./store";
 
@@ -27,28 +35,13 @@ export const REMEMBER_MS = 24 * 60 * 60 * 1000;
 /** How far behind the last time it was used, or the login, a clock may read before the session is refused: clocks get corrected by a little. */
 export const CLOCK_SLACK_MS = 5 * 60 * 1000;
 
-function isSessionKey(key: unknown): key is CryptoKey {
-  const k = key as Partial<CryptoKey> | null;
-  if (typeof k !== "object" || k === null) return false;
-  const algorithm = k.algorithm as { name?: unknown; length?: unknown } | undefined;
-  return (
-    k.extractable === false &&
-    k.type === "secret" &&
-    algorithm?.name === "AES-GCM" &&
-    algorithm.length === 256 &&
-    Array.isArray(k.usages) &&
-    k.usages.includes("encrypt") &&
-    k.usages.includes("decrypt")
-  );
-}
-
 /**
  * Keeps this session's key on this device until 24 hours after its login. Refused when that
  * time has already passed. Call it only when the person has ticked "stay logged in" themselves.
  */
 export async function rememberSession(ctx: VaultContext, session: VaultSession): Promise<{ ok: true; expiresAt: number } | { ok: false; reason: "LOGIN_TOO_OLD" }> {
   const key = sessionKey(session);
-  if (!isSessionKey(key)) throw new TypeError("Only a non-extractable key can be remembered");
+  if (!isSessionKey(key)) throw new VaultError("BAD_VALUE", "Only a key that cannot be read out can be remembered");
   const now = ctx.now();
   const expiresAt = session.loginAt + REMEMBER_MS;
   if (!(now < expiresAt)) return { ok: false, reason: "LOGIN_TOO_OLD" };
@@ -61,7 +54,8 @@ function usable(r: RememberedSession, now: number): boolean {
     isVaultId(r.vaultId) &&
     isSessionKey(r.key) &&
     Number.isFinite(r.loginAt) &&
-    // The end is always the login plus the limit: an entry that says otherwise was not written by this app.
+    // The end is always the login plus the limit. An entry that says otherwise was not written by this app;
+    // one whose two times were moved together still passes (the limit stated at the top of this file).
     r.expiresAt === r.loginAt + REMEMBER_MS &&
     now < r.expiresAt &&
     now >= r.loginAt - CLOCK_SLACK_MS &&

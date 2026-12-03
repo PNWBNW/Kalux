@@ -88,8 +88,29 @@ export async function materialKey(material: Bytes, salt: Bytes, info: Bytes): Pr
 }
 
 /**
- * One key derivation at the cost of a real one, thrown away. A failed login runs it when there
- * was nothing to try, so the wait does not tell a bystander which usernames have an account here.
+ * True for the kind of key an open account may hold and "stay logged in" may keep: an
+ * AES-256-GCM secret key that seals and opens and cannot be read out of the browser.
+ */
+export function isSessionKey(key: unknown): key is CryptoKey {
+  const k = key as Partial<CryptoKey> | null;
+  if (typeof k !== "object" || k === null) return false;
+  const algorithm = k.algorithm as { name?: unknown; length?: unknown } | undefined;
+  return (
+    k.extractable === false &&
+    k.type === "secret" &&
+    algorithm?.name === "AES-GCM" &&
+    algorithm.length === DATA_KEY_BYTES * 8 &&
+    Array.isArray(k.usages) &&
+    k.usages.includes("encrypt") &&
+    k.usages.includes("decrypt")
+  );
+}
+
+/**
+ * One key derivation at the cost of a new slot's, thrown away. A failed login runs it when there
+ * was nothing to try, so the login form answers a username with no account here about as slowly
+ * as a wrong passphrase. That is all it does: the sign-up form, `rolesHeld` and the stored data
+ * still say whether a username has an account on this device.
  */
 export async function decoyDerivation(iterations: number): Promise<void> {
   const material = await subtle().importKey("raw", utf8("decoy"), "PBKDF2", false, ["deriveBits"]);

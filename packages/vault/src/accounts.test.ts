@@ -1,12 +1,16 @@
 // Create, unlock, lock, change the passphrase, delete.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { vaultIdFor } from "./account_id";
-import { changePassphrase, createAccount, deleteAccount, unlockAccount, unlockAll } from "./accounts";
-import { vaultContext } from "./context";
+import { type Role, vaultIdFor } from "./account_id";
+import { exportAccount, importAccount } from "./account_file";
+import { changePassphrase, changeSlots, createAccount, deleteAccount, removeUnreadableAccount, rolesHeld, unlockAccount, unlockAll } from "./accounts";
 import { VaultError } from "./errors";
+import * as api from "./index";
+import { createSerialiser } from "./locks";
+import { MAX_REV, nextRev, parseAccountRecord, storableRecord } from "./record";
 import { rememberSession, resumeSession } from "./remember";
+import { addRecoveryKey, resetWithRecoveryKey } from "./slots";
 import { IndexedDbStore } from "./store_indexeddb";
-import { ALICE, BOB, anotherTab, contextOn, flipBase64, flipBit, makeDevice, mustCreate, rawPut, rawRows, rawStore } from "./test_support";
+import { ALICE, BOB, TEST_ITERATIONS, anotherTab, contextOn, flipBase64, flipBit, makeDevice, mustCreate, rawPut, rawRows, rawStore } from "./test_support";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -30,13 +34,23 @@ describe("creating an account", () => {
     expect(Object.keys(record.slots as object)).toEqual(["passphrase"]);
   });
 
-  it("derives the passphrase's key with 600,000 rounds unless told otherwise", async () => {
-    const { store, factory } = makeDevice();
-    const made = await createAccount(vaultContext({ store }), ALICE);
-    expect(made.ok).toBe(true);
-    const record = (await rawStore(factory, "accounts"))[0]!.value as { slots: { passphrase: { kdf: unknown } } };
-    expect(record.slots.passphrase.kdf).toMatchObject({ name: "PBKDF2-SHA256", iterations: 600_000 });
-    expect((await unlockAccount(vaultContext({ store }), ALICE)).ok).toBe(true);
+  it("refuses a role that is not one, and stores nothing for it", async () => {
+    const { ctx, factory } = makeDevice();
+    const odd = { ...ALICE, role: "admin" as Role };
+    await expect(createAccount(ctx, odd)).rejects.toMatchObject({ name: "VaultError", code: "BAD_VALUE" });
+    // Nothing was left behind to block a second try or the real account.
+    await expect(createAccount(ctx, odd)).rejects.toMatchObject({ code: "BAD_VALUE" });
+    expect(await rolesHeld(ctx, "alice")).toEqual([]);
+    expect((await createAccount(ctx, ALICE)).ok).toBe(true);
+    expect((await rawRows(factory)).map((r) => r.store).sort()).toEqual(["accounts", "blobs"]);
+
+    for (const role of ["admin", "", "Worker", "worker ", "__proto__", undefined, null, 1] as unknown as Role[]) {
+      await expect(vaultIdFor(role, "alice"), String(role)).rejects.toMatchObject({ code: "BAD_VALUE" });
+      await expect(unlockAccount(ctx, { ...ALICE, role })).rejects.toMatchObject({ code: "BAD_VALUE" });
+      await expect(deleteAccount(ctx, { ...ALICE, role })).rejects.toMatchObject({ code: "BAD_VALUE" });
+      await expect(changePassphrase(ctx, { ...ALICE, role }, "velvet anchor museum thirty")).rejects.toMatchObject({ code: "BAD_VALUE" });
+    }
+    expect((await rawRows(factory)).map((r) => r.store).sort()).toEqual(["accounts", "blobs"]);
   });
 
   it("refuses a username that is not one", async () => {
@@ -146,7 +160,7 @@ describe("a failed unlock", () => {
     const derive = vi.spyOn(crypto.subtle, "deriveBits");
     expect(await unlockAccount(ctx, { ...ALICE, username: "nobody-here" })).toEqual(NO_MATCH);
     expect(derive).toHaveBeenCalledTimes(1);
-    expect(derive.mock.calls[0]![0]).toMatchObject({ name: "PBKDF2", iterations: ctx.iterations });
+    expect(derive.mock.calls[0]![0]).toMatchObject({ name: "PBKDF2", iterations: TEST_ITERATIONS });
     expect(await unlockAccount(ctx, { ...ALICE, username: "x" })).toEqual(NO_MATCH);
     expect(derive).toHaveBeenCalledTimes(2);
   });
@@ -185,6 +199,10 @@ describe("a failed unlock", () => {
       { ...record, version: 2 },
       { ...record, slots: {} },
       { ...record, rev: -1 },
+      { ...record, rev: 1.5 },
+      { ...record, rev: MAX_REV + 1 },
+      { ...record, rev: Number.MAX_SAFE_INTEGER },
+      { ...record, rev: "0" },
       { id: session.id },
     ]) {
       await rawPut(factory, "accounts", broken);
@@ -313,8 +331,8 @@ describe("changing the passphrase", () => {
   });
 
   it("never lowers the rounds a slot was made with", async () => {
-    const { store, factory, ctx } = makeDevice();
-    await createAccount(vaultContext({ store, iterations: 5000 }), ALICE);
+    const { store, factory, ctx, clock } = makeDevice();
+    await createAccount(contextOn(store, clock, 5000), ALICE);
     await changePassphrase(ctx, ALICE, NEXT); // this context would use 1,000
     const record = (await rawStore(factory, "accounts"))[0]!.value as { slots: { passphrase: { kdf: { iterations: number } } } };
     expect(record.slots.passphrase.kdf.iterations).toBe(5000);
@@ -386,5 +404,220 @@ describe("deleting an account", () => {
     const again = await mustCreate(ctx, { ...ALICE, passphrase: "velvet anchor museum thirty" });
     expect(await again.read("profile")).toBeUndefined();
     expect(await unlockAccount(ctx, ALICE)).toEqual(NO_MATCH);
+  });
+});
+
+describe("the rounds of the passphrase's key", () => {
+  const NEXT = "velvet anchor museum thirty";
+  type Stored = { id: string; slots: { passphrase: { kdf: { iterations: number } } } };
+  const stored = async (factory: IDBFactory): Promise<Stored[]> => (await rawStore(factory, "accounts")).map((r) => r.value as Stored);
+
+  it("are 600,000 for every context an app can make, whatever it asks for", async () => {
+    expect(api.KDF_ITERATIONS).toBe(600_000);
+    const { store, factory } = makeDevice();
+    // The option is gone from the type; a caller that passes it anyway, or writes a context out by hand, changes nothing.
+    const asked = api.vaultContext({ store, iterations: 1 } as api.VaultOptions);
+    const byHand = { store, now: () => Date.now(), serialise: createSerialiser(undefined), iterations: 1, rounds: 1, kdfRounds: 1 } as api.VaultContext;
+    expect(Object.keys(asked).sort()).toEqual(["now", "serialise", "store"]);
+
+    const contexts = [api.vaultContext({ store }), asked, byHand];
+    for (const [i, ctx] of contexts.entries()) {
+      const made = await api.createAccount(ctx, { ...ALICE, username: `rounds-${i}` });
+      expect(made.ok).toBe(true);
+    }
+    const records = await stored(factory);
+    expect(records).toHaveLength(3);
+    for (const record of records) expect(record.slots.passphrase.kdf.iterations).toBe(600_000);
+
+    // The same holds for every later slot, and for the derivation run when there was nothing to try.
+    const who = { ...ALICE, username: "rounds-2" };
+    const id = await vaultIdFor("worker", "rounds-2");
+    const roundsNow = async () => (await stored(factory)).find((r) => r.id === id)!.slots.passphrase.kdf.iterations;
+    expect(await api.changePassphrase(byHand, who, NEXT)).toEqual({ ok: true });
+    expect(await roundsNow()).toBe(600_000);
+    const added = await api.addRecoveryKey(byHand, { ...who, passphrase: NEXT });
+    if (!added.ok) throw new Error("no recovery key");
+    expect((await api.resetWithRecoveryKey(byHand, { username: "rounds-2", role: "worker", code: added.code, newPassphrase: ALICE.passphrase })).ok).toBe(true);
+    expect(await roundsNow()).toBe(600_000);
+    const derive = vi.spyOn(crypto.subtle, "deriveBits");
+    expect(await api.unlockAccount(byHand, { ...ALICE, username: "nobody-here" })).toEqual(NO_MATCH);
+    expect(derive.mock.calls.map((call) => (call[0] as Pbkdf2Params).iterations)).toEqual([600_000]);
+  }, 120_000);
+
+  it("can be lowered only by this package's own tests, through a door the public entry does not have", () => {
+    expect(Object.keys(api).filter((name) => /rounds|iterations/i.test(name))).toEqual(["KDF_ITERATIONS"]);
+    expect("iterations" in contextOn(makeDevice().store)).toBe(false);
+  });
+
+  it("are raised to 600,000 when a slot made with fewer has its passphrase changed", async () => {
+    const { ctx, store, factory } = makeDevice();
+    await mustCreate(ctx); // 1,000 rounds: a slot only a test, or a file made by hand, can hold
+    expect((await stored(factory))[0]!.slots.passphrase.kdf.iterations).toBe(TEST_ITERATIONS);
+    expect(await changePassphrase(api.vaultContext({ store }), ALICE, NEXT)).toEqual({ ok: true });
+    expect((await stored(factory))[0]!.slots.passphrase.kdf.iterations).toBe(600_000);
+    expect((await unlockAccount(ctx, { ...ALICE, passphrase: NEXT })).ok).toBe(true);
+  }, 60_000);
+});
+
+describe("a failed change or delete", () => {
+  it("costs a key derivation when there is no such account, as a failed unlock does", async () => {
+    const { ctx, factory } = makeDevice();
+    await mustCreate(ctx);
+    const before = await rawRows(factory);
+    const derive = vi.spyOn(crypto.subtle, "deriveBits");
+    const rounds = () => derive.mock.calls.map((call) => (call[0] as Pbkdf2Params).iterations);
+
+    expect(await deleteAccount(ctx, { ...ALICE, username: "nobody-here" })).toEqual(NO_MATCH);
+    expect(await deleteAccount(ctx, { ...ALICE, username: "x" })).toEqual(NO_MATCH);
+    expect(rounds()).toEqual([TEST_ITERATIONS, TEST_ITERATIONS]);
+
+    expect(await changePassphrase(ctx, { ...ALICE, username: "nobody-here" }, "velvet anchor museum thirty")).toEqual(NO_MATCH);
+    expect(await changePassphrase(ctx, { ...ALICE, username: "x" }, "velvet anchor museum thirty")).toEqual(NO_MATCH);
+    expect(await addRecoveryKey(ctx, { ...ALICE, role: "customer" })).toEqual(NO_MATCH);
+    expect(rounds()).toHaveLength(5);
+
+    // With an account there, the wrong passphrase costs the real derivation and no decoy.
+    expect(await deleteAccount(ctx, { ...ALICE, passphrase: "copper lantern river tenth" })).toEqual(NO_MATCH);
+    expect(await changePassphrase(ctx, { ...ALICE, passphrase: "copper lantern river tenth" }, "velvet anchor museum thirty")).toEqual(NO_MATCH);
+    expect(rounds()).toHaveLength(5);
+    expect(await rawRows(factory)).toEqual(before);
+  });
+});
+
+describe("the record's revision", () => {
+  const NEXT = "velvet anchor museum thirty";
+
+  it("goes up by one, and starts again from 0 at its limit", () => {
+    expect(nextRev(0)).toBe(1);
+    expect(nextRev(41)).toBe(42);
+    expect(nextRev(MAX_REV - 1)).toBe(MAX_REV);
+    expect(nextRev(MAX_REV)).toBe(0);
+    expect(MAX_REV).toBeLessThan(Number.MAX_SAFE_INTEGER);
+  });
+
+  it("at its limit still lets the slots change: no stored revision locks an account out", async () => {
+    const { ctx, factory } = makeDevice();
+    await mustCreate(ctx);
+    const record = (await rawStore(factory, "accounts"))[0]!.value;
+    // Someone with the storage in hand writes the highest revision this app reads.
+    await rawPut(factory, "accounts", { ...record, rev: MAX_REV });
+    expect((await unlockAccount(ctx, ALICE)).ok).toBe(true);
+    expect(await changePassphrase(ctx, ALICE, NEXT)).toEqual({ ok: true });
+    const after = (await rawStore(factory, "accounts"))[0]!.value as { rev: number };
+    expect(after.rev).toBe(0);
+    expect(parseAccountRecord(after)).not.toBeNull();
+    expect((await unlockAccount(ctx, { ...ALICE, passphrase: NEXT })).ok).toBe(true);
+    expect(await unlockAccount(ctx, ALICE)).toEqual(NO_MATCH);
+    expect(await changePassphrase(ctx, { ...ALICE, passphrase: NEXT }, ALICE.passphrase)).toEqual({ ok: true });
+    expect(((await rawStore(factory, "accounts"))[0]!.value as { rev: number }).rev).toBe(1);
+  });
+
+  it("is never stored in a record this app could not read back", async () => {
+    const { ctx, factory } = makeDevice();
+    await mustCreate(ctx);
+    const good = parseAccountRecord((await rawStore(factory, "accounts"))[0]!.value)!;
+    expect(storableRecord(good)).toEqual(good);
+    for (const rev of [MAX_REV + 1, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER + 1, -1, 0.5, Number.NaN]) {
+      expect(() => storableRecord({ ...good, rev }), String(rev)).toThrowError(expect.objectContaining({ code: "DAMAGED" }));
+    }
+    expect(() => storableRecord({ ...good, slots: {} as never })).toThrowError(expect.objectContaining({ code: "DAMAGED" }));
+  });
+
+  it("a change to the slots that would not read back stores nothing", async () => {
+    const { ctx, factory } = makeDevice();
+    await mustCreate(ctx);
+    const before = await rawRows(factory);
+    const broken = changeSlots(ctx, ALICE, async (record) => ({ ...record.slots, passphrase: { ...record.slots.passphrase, kdf: { ...record.slots.passphrase.kdf, salt: "AAAA" } } }));
+    await expect(broken).rejects.toMatchObject({ name: "VaultError", code: "DAMAGED" });
+    const unlabelled = changeSlots(ctx, ALICE, async (record) => ({ ...record.slots, external: { "Not A Label": record.slots.passphrase as never } }));
+    await expect(unlabelled).rejects.toMatchObject({ code: "DAMAGED" });
+    expect(await rawRows(factory)).toEqual(before);
+    expect((await unlockAccount(ctx, ALICE)).ok).toBe(true);
+  });
+});
+
+describe("an account record this app cannot read", () => {
+  const unreadable = async (change: (record: Record<string, unknown>) => Record<string, unknown>) => {
+    const device = makeDevice();
+    const session = await mustCreate(device.ctx);
+    await session.write("profile", { name: "Alice" });
+    const file = await exportAccount(device.ctx, session);
+    await rememberSession(device.ctx, session);
+    const record = (await rawStore(device.factory, "accounts"))[0]!.value;
+    await rawPut(device.factory, "accounts", change(record));
+    return { ...device, session, file, record };
+  };
+
+  it("has one state: unlock finds no match, creating says UNREADABLE, and it can be removed to start again", async () => {
+    const { ctx, factory } = await unreadable((record) => ({ ...record, rev: Number.MAX_SAFE_INTEGER }));
+    expect(await unlockAccount(ctx, ALICE)).toEqual(NO_MATCH);
+    expect(await deleteAccount(ctx, ALICE)).toEqual(NO_MATCH);
+    expect(await rolesHeld(ctx, "alice")).toEqual(["worker"]);
+    expect(await createAccount(ctx, ALICE)).toEqual({ ok: false, reason: "ROLE_CONFLICT", conflict: "UNREADABLE" });
+    // It still counts for the role rule: what is there may be a real account.
+    expect(await createAccount(ctx, { ...ALICE, role: "business" })).toEqual({ ok: false, reason: "ROLE_CONFLICT", conflict: "PERSON_USERNAME" });
+
+    expect(await removeUnreadableAccount(ctx, { username: " Alice ", role: "worker" })).toEqual({ ok: true });
+    expect(await rawRows(factory)).toEqual([]); // the record, its rows and the remembered session
+    expect(await rolesHeld(ctx, "alice")).toEqual([]);
+    expect(await removeUnreadableAccount(ctx, { username: "alice", role: "worker" })).toEqual({ ok: false, reason: "NOTHING_UNREADABLE" });
+    const again = await createAccount(ctx, ALICE);
+    expect(again.ok).toBe(true);
+    if (again.ok) expect(await again.session.list()).toEqual([]);
+  });
+
+  it("is what a second create is told for every way a record can be unreadable", async () => {
+    const changes: ((record: Record<string, unknown>) => Record<string, unknown>)[] = [
+      (record) => ({ ...record, format: "other-vault" }),
+      (record) => ({ ...record, slots: {} }),
+      (record) => ({ ...record, rev: -1 }),
+      (record) => ({ id: record.id }),
+      (record) => ({ ...record, version: 0 }),
+    ];
+    for (const change of changes) {
+      const { ctx } = await unreadable(change);
+      expect(await createAccount(ctx, ALICE)).toEqual({ ok: false, reason: "ROLE_CONFLICT", conflict: "UNREADABLE" });
+      expect(await removeUnreadableAccount(ctx, { username: "alice", role: "worker" })).toEqual({ ok: true });
+      expect((await createAccount(ctx, ALICE)).ok).toBe(true);
+    }
+  });
+
+  it("is left alone when a newer version of this app wrote it", async () => {
+    const { ctx, factory, record } = await unreadable((r) => ({ ...r, version: 2 }));
+    const before = await rawRows(factory);
+    expect(await unlockAccount(ctx, ALICE)).toEqual(NO_MATCH);
+    expect(await createAccount(ctx, ALICE)).toEqual({ ok: false, reason: "ROLE_CONFLICT", conflict: "UNREADABLE" });
+    expect(await removeUnreadableAccount(ctx, { username: "alice", role: "worker" })).toEqual({ ok: false, reason: "NEWER_VERSION" });
+    expect(await rawRows(factory)).toEqual(before);
+    // Put back as it was, it opens: nothing of it was touched.
+    await rawPut(factory, "accounts", record);
+    expect((await unlockAccount(ctx, ALICE)).ok).toBe(true);
+  });
+
+  it("removes nothing that this app can read, that is not there, or under a name that is not one", async () => {
+    const { ctx, factory } = makeDevice();
+    const session = await mustCreate(ctx);
+    await session.write("profile", { name: "Alice" });
+    const before = await rawRows(factory);
+    for (const who of [
+      { username: "alice", role: "worker" as const },
+      { username: "alice", role: "customer" as const },
+      { username: "nobody-here", role: "worker" as const },
+      { username: "a b", role: "worker" as const },
+    ]) {
+      expect(await removeUnreadableAccount(ctx, who)).toEqual({ ok: false, reason: "NOTHING_UNREADABLE" });
+    }
+    await expect(removeUnreadableAccount(ctx, { username: "alice", role: "admin" as Role })).rejects.toMatchObject({ code: "BAD_VALUE" });
+    expect(await rawRows(factory)).toEqual(before);
+    expect(await session.read("profile")).toEqual({ name: "Alice" });
+  });
+
+  it("gives way, data kept, to a saved file of the account opened with replace", async () => {
+    const { ctx, file } = await unreadable((record) => ({ ...record, slots: {} }));
+    expect(await importAccount(ctx, { file, ...ALICE })).toEqual({ ok: false, reason: "EXISTS" });
+    const back = await importAccount(ctx, { file, ...ALICE }, { replace: true });
+    expect(back.ok && (await back.session.read("profile"))).toEqual({ name: "Alice" });
+    expect((await unlockAccount(ctx, ALICE)).ok).toBe(true);
+    expect(await removeUnreadableAccount(ctx, { username: "alice", role: "worker" })).toEqual({ ok: false, reason: "NOTHING_UNREADABLE" });
   });
 });

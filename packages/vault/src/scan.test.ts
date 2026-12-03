@@ -106,6 +106,14 @@ const markers = async (recoveryCode: string): Promise<[string, string | Uint8Arr
 ];
 
 describe("the stored database after an account has been used", () => {
+  it("is the one database, named kalux: nothing is kept in any other", async () => {
+    const { factory } = await usedDevice();
+    expect((await factory.databases()).map((db) => db.name)).toEqual(["kalux"]);
+    // And a device that was never used has none at all: a database is made only when first needed.
+    expect(await makeDevice().factory.databases()).toEqual([]);
+  });
+
+
   it("shows none of the planted plaintext, in text or in bytes", async () => {
     const { factory, recoveryCode } = await usedDevice();
     const rows = await rawRows(factory);

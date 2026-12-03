@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { ROLES, type Role, isUsername, mayCreateRole, normalizeUsername, roleConflict, unlockSecret, vaultIdFor } from "./account_id";
 import { createAccount, rolesHeld } from "./accounts";
-import { ALICE, makeDevice, mustCreate } from "./test_support";
+import { ALICE, anotherTab, makeDevice, mustCreate } from "./test_support";
 
 describe("username normalisation", () => {
   it.each([
@@ -40,6 +40,76 @@ describe("username normalisation", () => {
     expect(normalizeUsername(typed)).toBeNull();
     expect(isUsername(typed)).toBe(false);
   });
+
+  // Characters that draw nothing, each of which the shape of a username or an email would otherwise let through.
+  const unseen: [string, string][] = [
+    ["FE0F", "a variation selector"],
+    ["FE00", "the first variation selector"],
+    ["E0100", "a variation selector from the supplement"],
+    ["034F", "the combining grapheme joiner"],
+    ["3164", "the Hangul filler"],
+    ["115F", "the Hangul choseong filler"],
+    ["1160", "the Hangul jungseong filler"],
+    ["FFA0", "the half-width Hangul filler"],
+    ["17B4", "a Khmer vowel that is not drawn"],
+    ["17B5", "the other Khmer vowel that is not drawn"],
+    ["180B", "a Mongolian variation selector"],
+    ["00AD", "a soft hyphen"],
+    ["200B", "a zero-width space"],
+    ["200D", "a zero-width joiner"],
+    ["2060", "a word joiner"],
+    ["E0001", "a language tag"],
+    ["E000", "a private-use character"],
+    ["F0000", "a private-use character from the supplement"],
+    ["0378", "a code point that is no character yet"],
+    ["FFFF", "a code point that is never a character"],
+    ["D800", "half of a surrogate pair"],
+    ["DFFF", "the other half of a surrogate pair"],
+  ];
+  it.each(unseen)("refuses U+%s inside a username or an email (%s)", (hex) => {
+    const c = String.fromCodePoint(Number.parseInt(hex, 16));
+    for (const typed of [`alice${c}`, `al${c}ice`, `${c}alice`, `alice${c}@example.com`, `alice@exa${c}mple.com`, `alice@example.com${c}`]) {
+      expect(normalizeUsername(typed), JSON.stringify(typed)).toBeNull();
+      expect(isUsername(typed)).toBe(false);
+    }
+  });
+
+  it("refuses a byte order mark inside a name, and trims one at either end as it trims a space", () => {
+    expect(normalizeUsername("al\uFEFFice")).toBeNull();
+    expect(normalizeUsername("al\uFEFFice@example.com")).toBeNull();
+    expect(normalizeUsername("\uFEFFalice\uFEFF")).toBe("alice");
+  });
+
+  it("gives no two accepted usernames the same vault id: half a surrogate pair cannot stand in for another", async () => {
+    // Were half a pair accepted, these three would hash as one: text is turned into bytes by
+    // writing the replacement character where half a pair stands.
+    expect(normalizeUsername("a\uD800@b.cc")).toBeNull();
+    expect(normalizeUsername("a\uD801@b.cc")).toBeNull();
+    // The replacement character itself is an ordinary symbol, and now the only way to those bytes.
+    const kept = normalizeUsername("a\uFFFD@b.cc");
+    expect(kept).toBe("a\uFFFD@b.cc");
+    expect(await vaultIdFor("worker", kept!)).not.toBe(await vaultIdFor("worker", "a@b.cc"));
+    // A whole pair is one character and stays one.
+    expect(normalizeUsername("a\u{1F600}@b.cc")).toBe("a\u{1F600}@b.cc");
+    expect(normalizeUsername("\u{20000}\u{20001}\u{20002}")).toBe("\u{20000}\u{20001}\u{20002}");
+  });
+
+  it("over every code point: what is accepted is seen, is a character, and normalises to itself", () => {
+    const unseenOrNone = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\p{Variation_Selector}]/u;
+    let accepted = 0;
+    const wrong: string[] = [];
+    for (let code = 0; code <= 0x10ffff; code++) {
+      const c = String.fromCodePoint(code);
+      for (const typed of [`ab${c}cd`, `ab${c}@example.com`]) {
+        const once = normalizeUsername(typed);
+        if (once === null) continue;
+        accepted += 1;
+        if (unseenOrNone.test(once) || normalizeUsername(once) !== once || /[\uD800-\uDFFF]/.test(once.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, ""))) wrong.push(code.toString(16));
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(accepted).toBeGreaterThan(100_000);
+  }, 120_000);
 
   it("keeps different names different", () => {
     expect(normalizeUsername("alice")).not.toBe(normalizeUsername("alice1"));
@@ -137,6 +207,47 @@ describe("which accounts one username may hold", () => {
     expect(await createAccount(ctx, { ...shop, role: "worker" })).toEqual({ ok: false, reason: "ROLE_CONFLICT", conflict: "BUSINESS_USERNAME" });
     expect(await createAccount(ctx, { ...shop, role: "customer" })).toEqual({ ok: false, reason: "ROLE_CONFLICT", conflict: "BUSINESS_USERNAME" });
     expect(await rolesHeld(ctx, "corner-shop")).toEqual(["business"]);
+  });
+
+  it("holds when two accounts that rule each other out are made at the same moment, in one tab or two", async () => {
+    const pairs: [Role, Role][] = [
+      ["business", "worker"],
+      ["business", "customer"],
+      ["worker", "business"],
+      ["customer", "business"],
+    ];
+    for (const tabs of ["one tab", "two tabs"]) {
+      for (const [first, second] of pairs) {
+        const device = makeDevice();
+        const other = tabs === "one tab" ? device.ctx : anotherTab(device);
+        const made = await Promise.all([createAccount(device.ctx, { ...ALICE, role: first }), createAccount(other, { ...ALICE, role: second })]);
+        const what = `${tabs}: ${first} and ${second}`;
+        expect(made.filter((m) => m.ok), what).toHaveLength(1);
+        const held = await rolesHeld(device.ctx, "alice");
+        expect(held, what).toHaveLength(1);
+        const refused = made.find((m) => !m.ok);
+        expect(refused, what).toEqual({ ok: false, reason: "ROLE_CONFLICT", conflict: held[0] === "business" ? "BUSINESS_USERNAME" : "PERSON_USERNAME" });
+      }
+    }
+  });
+
+  it("lets all three be tried at once and keeps either the business or the person's accounts", async () => {
+    for (let round = 0; round < 4; round++) {
+      const device = makeDevice();
+      const tabs = [device.ctx, anotherTab(device), anotherTab(device)];
+      const made = await Promise.all(ROLES.map((role, i) => createAccount(tabs[(i + round) % 3]!, { ...ALICE, role })));
+      const held = await rolesHeld(device.ctx, "alice");
+      expect(held.length).toBeGreaterThan(0);
+      if (held.includes("business")) expect(held).toEqual(["business"]);
+      expect(made.filter((m) => m.ok)).toHaveLength(held.length);
+    }
+  });
+
+  it("still lets a person's two accounts be made at the same moment", async () => {
+    const device = makeDevice();
+    const made = await Promise.all([createAccount(device.ctx, { ...ALICE, role: "worker" }), createAccount(anotherTab(device), { ...ALICE, role: "customer" })]);
+    expect(made.map((m) => m.ok)).toEqual([true, true]);
+    expect(await rolesHeld(device.ctx, "alice")).toEqual(["worker", "customer"]);
   });
 
   it("knows nothing of another device", async () => {

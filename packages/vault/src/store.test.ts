@@ -12,6 +12,7 @@ import { rawRows, rawStore } from "./test_support";
 
 const A = "kalux:acct:v1:" + "a".repeat(32);
 const B = "kalux:acct:v1:" + "b".repeat(32);
+const C = "kalux:acct:v1:" + "c".repeat(32);
 const ROW_1 = "1".repeat(32);
 const ROW_2 = "2".repeat(32);
 
@@ -48,12 +49,39 @@ describe.each(stores)("%s keeps the store contract", (_name, make) => {
 
   it("creates an account with its head once, and refuses a second with the same id", async () => {
     const store = make();
-    expect(await store.createAccount(record(A), row("head", 1))).toBe(true);
-    expect(await store.createAccount(record(A, 7), row("head", 2))).toBe(false);
+    expect(await store.createAccount(record(A), row("head", 1))).toEqual([]);
+    expect(await store.createAccount(record(A, 7), row("head", 2))).toEqual([A]);
     expect(await store.getAccount(A)).toEqual(record(A));
     expect(sorted((await store.snapshot(A))!.rows)).toEqual(["head:1:1"]);
-    expect(await store.createAccount(record(B), row("head", 3))).toBe(true);
+    expect(await store.createAccount(record(B), row("head", 3))).toEqual([]);
     expect(sorted((await store.snapshot(B))!.rows)).toEqual(["head:3:3"]);
+  });
+
+  it("refuses a new account while any of the ids it must not share a username with is taken, in the same step", async () => {
+    const store = make();
+    await store.createAccount(record(B), row("head", 1));
+    expect(await store.createAccount(record(A), row("head", 2), [B, C])).toEqual([B]);
+    expect(await store.getAccount(A)).toBeNull();
+    expect(await store.getRows(A, ["head"])).toEqual([null]);
+    await store.createAccount(record(C), row("head", 3));
+    expect(await store.createAccount(record(A), row("head", 2), [B, C])).toEqual([B, C]);
+    await store.removeAccount(B);
+    await store.removeAccount(C);
+    expect(await store.createAccount(record(A), row("head", 2), [B, C])).toEqual([]);
+    // Its own id is always looked for, and named first.
+    expect(await store.createAccount(record(A), row("head", 4), [B])).toEqual([A]);
+    await store.createAccount(record(B), row("head", 5), []);
+    expect(await store.createAccount(record(A), row("head", 4), [B])).toEqual([A, B]);
+    expect(sorted((await store.snapshot(A))!.rows)).toEqual(["head:2:2"]);
+  });
+
+  it("lets one of two accounts that rule each other out through, when both are made at once", async () => {
+    for (let round = 0; round < 5; round++) {
+      const store = make();
+      const made = await Promise.all([store.createAccount(record(A), row("head", 1), [B]), store.createAccount(record(B), row("head", 2), [A])]);
+      expect(made.filter((stopped) => stopped.length === 0)).toHaveLength(1);
+      expect([await store.getAccount(A), await store.getAccount(B)].filter((found) => found !== null)).toHaveLength(1);
+    }
   });
 
   it("replaces the account record only at the revision asked for", async () => {
@@ -133,8 +161,23 @@ describe.each(stores)("%s keeps the store contract", (_name, make) => {
     expect(sorted((await store.snapshot(B))!.rows)).toEqual(["head:1:1"]);
     // And where there was no account, it makes one.
     const fresh = make();
-    await fresh.replaceAccount(record(A, 2), [row("head", 5)]);
+    expect(await fresh.replaceAccount(record(A, 2), [row("head", 5)])).toEqual([]);
     expect(sorted((await fresh.snapshot(A))!.rows)).toEqual(["head:5:5"]);
+  });
+
+  it("puts nothing in place while an id it was told to look for is taken", async () => {
+    const store = make();
+    await store.createAccount(record(A), row("head", 1));
+    await store.createAccount(record(B), row("head", 1));
+    expect(await store.replaceAccount(record(A, 4), [row("head", 30), row(ROW_2, 31)], [C, B])).toEqual([B]);
+    expect(storedRev(await store.getAccount(A))).toBe(0);
+    expect(sorted((await store.snapshot(A))!.rows)).toEqual(["head:1:1"]);
+    // Its own id among them means "only if no account is here yet".
+    expect(await store.replaceAccount(record(A, 4), [row("head", 30)], [A])).toEqual([A]);
+    expect(await store.replaceAccount(record(C, 4), [row("head", 30)], [C])).toEqual([]);
+    expect(sorted((await store.snapshot(C))!.rows)).toEqual(["head:30:30"]);
+    expect(await store.replaceAccount(record(A, 5), [row("head", 40)], [])).toEqual([]);
+    expect(sorted((await store.snapshot(A))!.rows)).toEqual(["head:40:40"]);
   });
 
   it("removes an account with its rows and its remembered session, and nobody else's", async () => {
@@ -151,8 +194,29 @@ describe.each(stores)("%s keeps the store contract", (_name, make) => {
     expect(await store.loadRemembered()).toBeNull();
     expect(await store.markRememberedSeen(150)).toBe(false);
     // A new account under the same id starts clean.
-    expect(await store.createAccount(record(A), row("head", 8))).toBe(true);
+    expect(await store.createAccount(record(A), row("head", 8))).toEqual([]);
     expect(sorted((await store.snapshot(A))!.rows)).toEqual(["head:8:8"]);
+  });
+
+  it("removes an account on a condition only when a record is there and the condition says yes to it", async () => {
+    const store = make();
+    const key = await sessionKeyLike();
+    await store.createAccount(record(A, 3), row("head", 1));
+    await store.saveRemembered({ vaultId: A, key, loginAt: 100, expiresAt: 200, seenAt: 100 });
+    const seen: unknown[] = [];
+    expect(await store.removeAccount(A, (account) => (seen.push(account), false))).toBe(false);
+    expect(seen).toEqual([record(A, 3)]);
+    expect(storedRev(await store.getAccount(A))).toBe(3);
+    expect(sorted((await store.snapshot(A))!.rows)).toEqual(["head:1:1"]);
+    expect((await store.loadRemembered())?.vaultId).toBe(A);
+    // No record: the condition is not asked, and nothing is removed.
+    expect(await store.removeAccount(B, () => true)).toBe(false);
+    expect(await store.removeAccount(A, () => true)).toBe(true);
+    expect(await store.getAccount(A)).toBeNull();
+    expect(await store.getRows(A, ["head"])).toEqual([null]);
+    expect(await store.loadRemembered()).toBeNull();
+    // Without a condition it always removes, and says so.
+    expect(await store.removeAccount(A)).toBe(true);
   });
 
   it("keeps one remembered session, whose last-used time only moves forward", async () => {
@@ -243,7 +307,7 @@ describe("the store in IndexedDB", () => {
     const one = new IndexedDbStore(factory);
     const two = new IndexedDbStore(factory);
     await one.createAccount(record(A), row("head", 1));
-    expect(await two.createAccount(record(A), row("head", 2))).toBe(false);
+    expect(await two.createAccount(record(A), row("head", 2))).toEqual([A]);
     expect(await two.commit(A, nonce64(1), [row("head", 3)], [])).toBe(true);
     expect(await one.commit(A, nonce64(1), [row("head", 4)], [])).toBe(false);
     expect(sorted((await one.snapshot(A))!.rows)).toEqual(["head:3:3"]);
@@ -266,7 +330,7 @@ describe("the store in IndexedDB", () => {
       tx.oncomplete = () => resolve();
     });
     db.close();
-    expect(await store.createAccount(record(A), row("head", 7))).toBe(true);
+    expect(await store.createAccount(record(A), row("head", 7))).toEqual([]);
     expect(sorted((await store.snapshot(A))!.rows)).toEqual(["head:7:7"]);
   });
 

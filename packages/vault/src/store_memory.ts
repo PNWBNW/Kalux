@@ -25,11 +25,12 @@ export class MemoryStore implements VaultStore {
     return found ? structuredClone(found) : null;
   }
 
-  async createAccount(record: AccountRecord, head: BlobRow): Promise<boolean> {
-    if (this.#accounts.has(record.id)) return false;
+  async createAccount(record: AccountRecord, head: BlobRow, unless: readonly string[] = []): Promise<string[]> {
+    const stopped = [record.id, ...unless].filter((id) => this.#accounts.has(id));
+    if (stopped.length > 0) return stopped;
     this.#accounts.set(record.id, structuredClone(record));
     this.#rows.set(record.id, new Map([[head.row, copyRow(head)]]));
-    return true;
+    return [];
   }
 
   async putAccount(record: AccountRecord, ifRev: number): Promise<boolean> {
@@ -62,16 +63,24 @@ export class MemoryStore implements VaultStore {
     return { account: structuredClone(account), rows: [...this.#of(vaultId).values()].map(copyRow) };
   }
 
-  async replaceAccount(record: AccountRecord, rows: readonly BlobRow[]): Promise<void> {
+  async replaceAccount(record: AccountRecord, rows: readonly BlobRow[], unless: readonly string[] = []): Promise<string[]> {
+    const stopped = unless.filter((id) => this.#accounts.has(id));
+    if (stopped.length > 0) return stopped;
     const copies = rows.map(copyRow);
     this.#accounts.set(record.id, structuredClone(record));
     this.#rows.set(record.id, new Map(copies.map((row) => [row.row, row])));
+    return [];
   }
 
-  async removeAccount(vaultId: string): Promise<void> {
+  async removeAccount(vaultId: string, onlyIf?: (account: unknown) => boolean): Promise<boolean> {
+    if (onlyIf) {
+      const stored = this.#accounts.get(vaultId);
+      if (!stored || !onlyIf(structuredClone(stored))) return false;
+    }
     this.#accounts.delete(vaultId);
     this.#rows.delete(vaultId);
     if (this.#remembered?.vaultId === vaultId) await this.clearRemembered();
+    return true;
   }
 
   async loadRemembered(): Promise<RememberedSession | null> {

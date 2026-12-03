@@ -8,17 +8,26 @@
 // Opening a file checks everything before anything is written: that it is this app's format,
 // that it is the account the person named, that their secret opens its key slot, that the head
 // opens, and that every collection the head names is present, is the ciphertext the head names,
-// and opens. A file from another account, another format or another app is refused. A file
-// older than the account already on the device is refused unless the person says to go back.
+// and opens. A file from another account, another format or another app is refused.
+//
+// What no key covers is not taken on trust: the record's revision in the file is never used, and
+// a passphrase slot made with fewer rounds than this app uses is made again at the app's rounds.
+//
+// Opening a file over the same account already on the device needs `replace`, and `replace`
+// throws away what the device holds. The one guard is a count: when the account here opens
+// under the file's key and has been written at least as many times as the file's, in another
+// state, the file is refused unless the person says to go back. A count is not a history. Two
+// copies written apart cannot be told from older and newer by it, and cannot be merged.
 
-import { type Role, normalizeUsername, unlockSecret, vaultIdFor } from "./account_id";
-import type { VaultContext } from "./context";
+import { ROLES, type Role, type RoleConflict, normalizeUsername, roleConflict, unlockSecret, vaultIdFor } from "./account_id";
+import { idsByRole, ruledOutBy } from "./accounts";
+import { type VaultContext, kdfRounds } from "./context";
 import { VaultError } from "./errors";
 import { ACCOUNT_FILE_FORMAT, ACCOUNT_FILE_VERSION, HEAD_ROW, dataAad, lockName } from "./format";
 import { nonceOf } from "./head";
-import { openMaterialSlot, openPassphraseSlot } from "./key_slots";
+import { makePassphraseSlot, openMaterialSlot, openPassphraseSlot } from "./key_slots";
 import { headOfAccount, startSession } from "./open";
-import { type AccountRecord, type BlobRow, type FileRow, parseAccountRecord, parseBlobRow, rowFromFile, rowToFile } from "./record";
+import { type AccountRecord, type BlobRow, type FileRow, type KeySlots, nextRev, parseAccountRecord, parseBlobRow, rowFromFile, rowToFile, storableRecord } from "./record";
 import { parseRecoveryCode } from "./recovery_code";
 import { decoyDerivation, open } from "./sealed";
 import { type VaultSession, sessionKey } from "./session";
@@ -42,9 +51,14 @@ export type ImportResult =
         | "DAMAGED"
         /** The account is already on this device and `replace` was not asked for. */
         | "EXISTS"
-        /** The account on this device is newer than the file and `acceptOlder` was not asked for. */
+        /**
+         * The account on this device opens under the file's key, is in another state, and has been
+         * written as many times as the file's or more; `acceptOlder` was not asked for.
+         */
         | "OLDER_THAN_DEVICE";
-    };
+    }
+  /** The username already holds an account on this device that rules this one out (the role rule). */
+  | { ok: false; reason: "ROLE_CONFLICT"; conflict: Exclude<RoleConflict, "EXISTS" | "UNREADABLE"> };
 
 /**
  * The account as text for a ".kalux" file, still sealed. The stored rows are checked against
@@ -103,9 +117,9 @@ export type FileSecret = { passphrase: string } | { recoveryCode: string };
 
 /**
  * Opens a saved account and stores it on this device. `replace` lets it take the place of the
- * same account already here; `acceptOlder` lets it do so even when the one here is newer.
- * Opened with a recovery key, the account keeps the passphrase the file was saved with: set a
- * new one with resetWithRecoveryKey.
+ * same account already here, and throws away what was here; `acceptOlder` lets it do so even
+ * when the one here has been written as many times or more. Opened with a recovery key, the
+ * account keeps the passphrase the file was saved with: set a new one with resetWithRecoveryKey.
  */
 export async function importAccount(
   ctx: VaultContext,
@@ -116,8 +130,9 @@ export async function importAccount(
   if (typeof parsed === "string") return { ok: false, reason: parsed };
   const { account, head: headRow, rows } = parsed;
 
+  const role = request.role;
   const username = normalizeUsername(request.username);
-  const id = username ? await vaultIdFor(request.role, username) : null;
+  const id = username ? await vaultIdFor(role, username) : null;
   if (!username || id !== account.id) return { ok: false, reason: "WRONG_ACCOUNT" };
 
   let key: CryptoKey | null = null;
@@ -128,7 +143,7 @@ export async function importAccount(
     if (secret && account.slots.recovery) key = await openMaterialSlot(id, account.slots.recovery, "recovery", secret, false);
     secret?.fill(0);
     // Checking a recovery key is almost free, so a wrong one is made to cost a slow derivation.
-    if (!key) await decoyDerivation(ctx.iterations);
+    if (!key) await decoyDerivation(kdfRounds(ctx));
   }
   if (!key) return { ok: false, reason: "NO_MATCH" };
 
@@ -141,19 +156,47 @@ export async function importAccount(
     if (!row || nonceOf(row) !== entry.nonce || !(await open(key, row, dataAad(id, name)))) return { ok: false, reason: "DAMAGED" };
   }
 
+  // The rounds in a file are whatever its maker wrote. With the passphrase in hand, a slot made
+  // with fewer than this app uses is made again here. Opened with a recovery key there is no
+  // passphrase to wrap under: the slot is kept, and the next passphrase change or reset raises it.
+  let slots: KeySlots = account.slots;
+  if ("passphrase" in request && account.slots.passphrase.kdf.iterations < kdfRounds(ctx)) {
+    const secret = unlockSecret(username, request.passphrase);
+    const wrappable = await openPassphraseSlot(account, secret, true);
+    if (!wrappable) return { ok: false, reason: "NO_MATCH" };
+    slots = { ...account.slots, passphrase: await makePassphraseSlot(id, wrappable, secret, kdfRounds(ctx)) };
+    key = await openPassphraseSlot({ ...account, slots }, secret, false);
+    if (!key) throw new VaultError("DAMAGED", "The saved account's new key slot did not open");
+  }
+  const opened: CryptoKey = key;
+  const ids = await idsByRole(username);
+
   return ctx.serialise(lockName(id), async (): Promise<ImportResult> => {
     const existing = await ctx.store.snapshot(id);
     if (existing && !options.replace) return { ok: false, reason: "EXISTS" };
-    let rev = account.rev;
+    // The revision is this device's own counter. The file's is never used: no key covers it.
+    let rev = 0;
     if (existing) {
-      // When the account here opens under the same key, its head says which of the two is newer.
+      // When the account here opens under the same key, its head's count can be set against the file's.
       const stored = existing.rows.map(parseBlobRow).find((row) => row?.row === HEAD_ROW) ?? null;
-      const here = await headOfAccount(key, id, stored);
-      if (here && here.seq > head.seq && !options.acceptOlder) return { ok: false, reason: "OLDER_THAN_DEVICE" };
-      rev = Math.max(rev, parseAccountRecord(existing.account)?.rev ?? 0) + 1;
+      const here = await headOfAccount(opened, id, stored);
+      const sameState = stored !== null && nonceOf(stored) === nonceOf(headRow);
+      if (here && !sameState && here.seq >= head.seq && !options.acceptOlder) return { ok: false, reason: "OLDER_THAN_DEVICE" };
+      const was = parseAccountRecord(existing.account);
+      if (was) rev = nextRev(was.rev);
     }
-    await ctx.store.replaceAccount({ ...account, rev }, [headRow, ...rows.values()]);
-    const session = await startSession(ctx, id, key, ctx.now());
+    // The store looks, in the step that writes, for the accounts the role rule says this one
+    // cannot share a username with, and, when no account was here a moment ago, for one made
+    // since. The account this file takes the place of does not count against it.
+    const record = storableRecord({ ...account, rev, slots });
+    const stopped = await ctx.store.replaceAccount(record, [headRow, ...rows.values()], [...ruledOutBy(role, ids), ...(existing ? [] : [id])]);
+    if (stopped.includes(id)) return { ok: false, reason: "EXISTS" };
+    const conflict = roleConflict(
+      role,
+      ROLES.filter((held) => held !== role && stopped.includes(ids[held])),
+    );
+    if (conflict && conflict !== "EXISTS") return { ok: false, reason: "ROLE_CONFLICT", conflict };
+    const session = await startSession(ctx, id, opened, ctx.now());
     if (!session) throw new VaultError("DAMAGED", "The saved account did not open after it was stored");
     return { ok: true, session, replaced: existing !== null };
   });

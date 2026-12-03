@@ -9,6 +9,7 @@
 // ciphertexts inside are then proved by opening them.
 
 import { type Bytes, copyOfBytes, fromBase64, toBase64 } from "./bytes";
+import { VaultError } from "./errors";
 import { FORMAT_VERSION, HEAD_ROW, VAULT_FORMAT, isRowId, isSlotLabel, isVaultId } from "./format";
 import { DATA_KEY_BYTES, MAX_KDF_ITERATIONS, NONCE_BYTES, SALT_BYTES, type SealedBytes, TAG_BYTES } from "./sealed";
 
@@ -40,10 +41,20 @@ export type AccountRecord = {
   format: typeof VAULT_FORMAT;
   version: typeof FORMAT_VERSION;
   id: string;
-  /** Goes up by one on every change to the slots, so two changes cannot overwrite each other. */
+  /**
+   * Changes on every change to the slots, so two changes cannot overwrite each other. It is a
+   * counter kept on one device and nothing more: no key covers it, and a saved-account file's
+   * value is never used.
+   */
   rev: number;
   slots: KeySlots;
 };
+
+/** The highest revision a record may carry. Far more changes than a device will ever make, and far inside what a number holds exactly. */
+export const MAX_REV = 2 ** 40;
+
+/** The revision after `rev`. At the limit it starts again from 0: all it must do is differ from the one read. */
+export const nextRev = (rev: number): number => (rev >= MAX_REV ? 0 : rev + 1);
 
 /** One sealed row: the head, or one collection. */
 export type BlobRow = { row: string; v: typeof FORMAT_VERSION; nonce: Bytes; data: Bytes };
@@ -77,7 +88,7 @@ function isMaterialSlot(value: unknown): value is MaterialSlot {
 /** The value as an account record of this app, or null. A copy: the stored object is never handed on. */
 export function parseAccountRecord(value: unknown): AccountRecord | null {
   if (!isObject(value) || value.format !== VAULT_FORMAT || value.version !== FORMAT_VERSION) return null;
-  if (!isVaultId(value.id) || typeof value.rev !== "number" || !Number.isSafeInteger(value.rev) || value.rev < 0) return null;
+  if (!isVaultId(value.id) || typeof value.rev !== "number" || !Number.isInteger(value.rev) || value.rev < 0 || value.rev > MAX_REV) return null;
   const slots = value.slots;
   if (!isObject(slots) || !isPassphraseSlot(slots.passphrase)) return null;
   if (slots.recovery !== undefined && !isMaterialSlot(slots.recovery)) return null;
@@ -101,6 +112,22 @@ export function parseAccountRecord(value: unknown): AccountRecord | null {
       ...(Object.keys(external).length === 0 ? {} : { external }),
     },
   };
+}
+
+/**
+ * The record as it will be read back, or a thrown DAMAGED when it would not be. Every record is
+ * passed through this on its way to the store, so nothing is stored that could not be opened
+ * again.
+ */
+export function storableRecord(record: AccountRecord): AccountRecord {
+  const checked = parseAccountRecord(record);
+  if (!checked) throw new VaultError("DAMAGED", "The account's keys were not saved, because the new record would not open again");
+  return checked;
+}
+
+/** True when the value says it is an account record of this app in a later format than this version reads. */
+export function fromNewerVersion(value: unknown): boolean {
+  return isObject(value) && value.format === VAULT_FORMAT && typeof value.version === "number" && Number.isInteger(value.version) && value.version > FORMAT_VERSION;
 }
 
 const copySlot = (s: MaterialSlot): MaterialSlot => ({

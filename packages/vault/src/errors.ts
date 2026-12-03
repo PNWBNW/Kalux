@@ -15,12 +15,14 @@ export type VaultErrorCode =
   | "BUSY"
   /** A collection name or key slot label this package does not accept. */
   | "BAD_NAME"
-  /** A value that cannot be stored (not JSON, or key material of the wrong length). */
+  /** A value this package cannot take: not JSON, key material of the wrong length, a role that is not one, a key that could be read out. */
   | "BAD_VALUE"
   /** A JSON collection read as bytes, or the reverse. */
   | "WRONG_KIND"
   /** More collections than one account may hold. */
-  | "TOO_MANY";
+  | "TOO_MANY"
+  /** A transaction's work did not finish in time; nothing of it was saved. */
+  | "TIMED_OUT";
 
 export class VaultError extends Error {
   readonly code: VaultErrorCode;

@@ -173,12 +173,26 @@ describe("the public API", () => {
         ...["IndexedDbStore", "MemoryStore", "VaultError", "createSerialiser", "vaultContext", "persistence", "requestPersistence"],
         ...["isCollectionName", "isRole", "isSlotLabel", "isUsername", "normalizeUsername", "vaultIdFor", "roleConflict", "mayCreateRole", "rolesHeld"],
         ...["checkNewPassphrase", "passphraseBits", "suggestPassphrase", "looksLikeRecoveryCode"],
-        ...["createAccount", "unlockAccount", "unlockAll", "changePassphrase", "deleteAccount"],
+        ...["createAccount", "unlockAccount", "unlockAll", "changePassphrase", "deleteAccount", "removeUnreadableAccount"],
         ...["addRecoveryKey", "removeRecoveryKey", "resetWithRecoveryKey", "addKeySlot", "removeKeySlot", "unlockWithKeySlot", "describeKeySlots"],
         ...["rememberSession", "resumeSession", "noteSeen", "forgetSession", "logOut", "exportAccount", "importAccount"],
       ].sort(),
     );
-    for (const name of names) expect(name, name).not.toMatch(/sessionKey|dataKey|unwrap|rawKey|test/i);
+    for (const name of names) expect(name, name).not.toMatch(/sessionKey|dataKey|unwrap|rawKey|test|rounds/i);
+  });
+
+  it("has no way to choose the rounds of the passphrase's key: the tests' way is in one file, used by no shipped file, and not exported", () => {
+    const door = word("contextWith", "TestRounds");
+    const index = read(join(SRC, "index.ts"));
+    expect(index).not.toContain(door);
+    expect(index).not.toMatch(/kdfRounds|iterations/);
+    expect(Object.keys(api)).not.toContain(door);
+    expect(shipped.filter((name) => read(join(SRC, name)).includes(door))).toEqual(["context.ts"]);
+    // Shipped code reads the rounds through one function and never from a property of the context.
+    for (const name of shipped) expect(read(join(SRC, name)), name).not.toMatch(/ctx\.iterations|options\.iterations/);
+    // The package offers one entry, so a file other than index.ts cannot be imported from outside.
+    const manifest = JSON.parse(read(join(PACKAGE, "package.json"))) as { exports?: unknown };
+    expect(manifest.exports).toEqual({ ".": "./src/index.ts" });
   });
 
   it("does not export the test helpers or the internals that touch keys", () => {

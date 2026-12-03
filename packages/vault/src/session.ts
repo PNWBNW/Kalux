@@ -19,7 +19,7 @@ import { VaultError } from "./errors";
 import { FORMAT_VERSION, HEAD_ROW, MAX_COLLECTIONS, assertCollectionName, dataAad, lockName } from "./format";
 import { type CollectionKind, type Head, type HeadEntry, nonceOf, openHead, sealHead } from "./head";
 import { type BlobRow, parseBlobRow } from "./record";
-import { open, seal } from "./sealed";
+import { isSessionKey, open, seal } from "./sealed";
 
 /** What a transaction can do. Writes are held back until the function returns, then stored together. */
 export interface VaultTransaction {
@@ -41,6 +41,11 @@ type Seen = { head: Head; nonce: string };
 
 const READ_ATTEMPTS = 8;
 const COMMIT_ATTEMPTS = 16;
+/**
+ * How long a transaction's work may take. Work that never finishes would hold the account's
+ * write queue, in every tab where the browser has Web Locks, until the page was closed.
+ */
+export const WORK_DEADLINE_MS = 30_000;
 const HEAD_MOVED = Symbol("the head moved during a read");
 
 // The open data keys, by session. Kept outside the class so only this package's own modules
@@ -52,6 +57,20 @@ const damaged = () => new VaultError("DAMAGED", "The stored data is damaged or w
 const rolledBack = () => new VaultError("ROLLED_BACK", "What is stored is older than what this account last wrote");
 const missing = () => new VaultError("MISSING", "This account is no longer on this device");
 const busy = () => new VaultError("BUSY", "The account kept changing in another tab, so nothing was saved here. Try again.");
+const timedOut = () => new VaultError("TIMED_OUT", "A transaction's work did not finish in time, so nothing of it was saved. Work must not wait on the session's own write methods.");
+
+/** What `work` resolves to, or a thrown TIMED_OUT when it has not settled by the deadline. */
+async function inTime<T>(work: () => T | Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(timedOut()), WORK_DEADLINE_MS);
+  });
+  try {
+    return await Promise.race([(async () => work())(), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function encodeJson(value: unknown): Bytes {
   let text: string | undefined;
@@ -96,6 +115,7 @@ export class VaultSession {
 
   /** Made by this package only (unlock, resume, import); the class is exported as a type. */
   constructor(start: SessionStart) {
+    if (!isSessionKey(start.key)) throw new VaultError("BAD_VALUE", "An open account's key must be one that cannot be read out");
     this.id = start.id;
     this.username = start.head.username;
     this.role = start.head.role;
@@ -181,6 +201,8 @@ export class VaultSession {
   async #load(name: string): Promise<Contents | null> {
     assertCollectionName(name);
     for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
+      // A short random wait before trying again, as a write does: without it a read can fall into step with a run of writes and meet every one.
+      if (attempt > 0) await pause(attempt);
       const key = this.#key();
       const found = await this.#contents(key, await this.#currentHead(), name);
       if (found !== HEAD_MOVED) return found;
@@ -241,7 +263,9 @@ export class VaultSession {
    * Reads and writes several collections as one change: either every write is stored or none
    * is. `work` may run more than once (when another tab wrote first), so it should do nothing
    * but read, decide and write through `tx`. Do not call the session's own write methods inside
-   * it: they wait for this transaction to finish.
+   * it: they wait for this transaction to finish, so work that waits on one never ends. Work
+   * that has not finished after WORK_DEADLINE_MS is given up with TIMED_OUT and nothing of it is
+   * stored; a write it was waiting on is a write of its own and goes ahead afterwards.
    */
   async transaction<T>(work: (tx: VaultTransaction) => T | Promise<T>): Promise<T> {
     this.#key();
@@ -294,7 +318,7 @@ export class VaultSession {
 
         let result: T;
         try {
-          result = await work(tx);
+          result = await inTime(() => work(tx));
         } catch (error) {
           if (error === HEAD_MOVED) continue;
           throw error;

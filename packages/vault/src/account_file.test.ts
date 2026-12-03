@@ -1,12 +1,13 @@
 // The saved-account file: out, back in, and everything it refuses.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { vaultIdFor } from "./account_id";
 import { exportAccount, importAccount } from "./account_file";
-import { changePassphrase, unlockAccount } from "./accounts";
+import { changePassphrase, createAccount, rolesHeld, unlockAccount } from "./accounts";
 import { vaultContext } from "./context";
 import { ACCOUNT_FILE_EXTENSION } from "./format";
 import { addKeySlot, addRecoveryKey, resetWithRecoveryKey, unlockWithKeySlot } from "./slots";
-import { ALICE, BOB, flipBase64, makeDevice, mustCreate, rawRows } from "./test_support";
+import type { VaultStore } from "./store";
+import { ALICE, BOB, TEST_ITERATIONS, anotherTab, contextOn, flipBase64, makeDevice, mustCreate, rawRows } from "./test_support";
 
 type FileRow = { row: string; v: number; nonce: string; data: string };
 type File = {
@@ -362,12 +363,258 @@ describe("opening a saved account over one already here", () => {
     await expect(blank.read("profile")).rejects.toMatchObject({ name: "VaultError" });
   });
 
-  it("uses the default rounds for nothing: the file's own slot decides", async () => {
+  it("gives back the same account when the file is the state already here", async () => {
+    const { ctx, session, file } = await aliceWithData();
+    const result = await importAccount(ctx, { file, ...ALICE }, { replace: true });
+    expect(result.ok && result.replaced).toBe(true);
+    expect(await session.read("profile")).toEqual({ name: "Alice", city: "Leeds" });
+  });
+
+  it("refuses a copy written apart from the one here unless it was written more times: equal counts are not newer", async () => {
+    const one = await aliceWithData();
+    const two = makeDevice();
+    const copy = await importAccount(two.ctx, { file: one.file, ...ALICE });
+    if (!copy.ok) throw new Error("import failed");
+    // One write on each device: two different accounts with the same count.
+    await one.session.write("notes-one", "written on the first device");
+    await copy.session.write("notes-two", "written on the second device");
+    const forked = await exportAccount(two.ctx, copy.session);
+
+    expect(await importAccount(one.ctx, { file: forked, ...ALICE }, { replace: true })).toEqual({ ok: false, reason: "OLDER_THAN_DEVICE" });
+    expect(await one.session.read("notes-one")).toBe("written on the first device");
+    expect(await one.session.list()).toEqual(["conversation.one", "notes-one", "photo", "profile"]);
+
+    // Saying so replaces, and what the first device wrote is gone: two copies are never merged.
+    const taken = await importAccount(one.ctx, { file: forked, ...ALICE }, { replace: true, acceptOlder: true });
+    expect(taken.ok && (await taken.session.list())).toEqual(["conversation.one", "notes-two", "photo", "profile"]);
+  });
+
+  it("does NOT notice a copy written apart that was written more times: the stated limit of a count", async () => {
+    const one = await aliceWithData();
+    const two = makeDevice();
+    const copy = await importAccount(two.ctx, { file: one.file, ...ALICE });
+    if (!copy.ok) throw new Error("import failed");
+    await one.session.write("notes-one", "written on the first device");
+    await copy.session.write("notes-two", "written on the second device");
+    await copy.session.write("notes-two", "written again");
+    const ahead = await exportAccount(two.ctx, copy.session);
+    const result = await importAccount(one.ctx, { file: ahead, ...ALICE }, { replace: true });
+    expect(result.ok && (await result.session.list())).toEqual(["conversation.one", "notes-two", "photo", "profile"]);
+  });
+});
+
+describe("what no key covers in a saved account", () => {
+  const storedRecord = async (factory: IDBFactory) => (await rawRows(factory)).find((r) => r.store === "accounts")!.value as File["account"];
+
+  it("the file's revision is never used: a new account starts at 0 whatever the file says", async () => {
     const { file } = await aliceWithData();
+    for (const rev of [Number.MAX_SAFE_INTEGER, 2 ** 40, 7, 0]) {
+      const fresh = makeDevice();
+      const result = await importAccount(fresh.ctx, { file: edited(file, (f) => (f.account.rev = rev)), ...ALICE });
+      // A revision past what this app reads is not a record of this app at all.
+      if (rev > 2 ** 40) {
+        expect(result).toEqual({ ok: false, reason: "NOT_A_KALUX_FILE" });
+        continue;
+      }
+      expect(result.ok, String(rev)).toBe(true);
+      expect((await storedRecord(fresh.factory)).rev).toBe(0);
+      // The account can be changed and opened afterwards.
+      expect(await changePassphrase(fresh.ctx, ALICE, "velvet anchor museum thirty")).toEqual({ ok: true });
+      expect((await unlockAccount(fresh.ctx, { ...ALICE, passphrase: "velvet anchor museum thirty" })).ok).toBe(true);
+      expect((await storedRecord(fresh.factory)).rev).toBe(1);
+    }
+  });
+
+  it("the file's revision is never used over an account already here: the device's own goes up by one", async () => {
+    const { ctx, factory, file } = await aliceWithData();
+    await changePassphrase(ctx, ALICE, "velvet anchor museum thirty");
+    await changePassphrase(ctx, { ...ALICE, passphrase: "velvet anchor museum thirty" }, ALICE.passphrase);
+    expect((await storedRecord(factory)).rev).toBe(2);
+    const high = edited(file, (f) => (f.account.rev = 2 ** 40));
+    const result = await importAccount(ctx, { file: high, ...ALICE }, { replace: true });
+    expect(result.ok).toBe(true);
+    expect((await storedRecord(factory)).rev).toBe(3);
+    // Unlocking and changing the slots go on working afterwards.
+    expect((await unlockAccount(ctx, ALICE)).ok).toBe(true);
+    expect(await changePassphrase(ctx, ALICE, "velvet anchor museum thirty")).toEqual({ ok: true });
+    expect((await storedRecord(factory)).rev).toBe(4);
+    expect((await unlockAccount(ctx, { ...ALICE, passphrase: "velvet anchor museum thirty" })).ok).toBe(true);
+    expect(await unlockAccount(ctx, ALICE)).toEqual({ ok: false, reason: "NO_MATCH" });
+  });
+
+  it("a slot made with fewer rounds than this app uses is made again at the app's rounds, and still opens", async () => {
+    const { file } = await aliceWithData(); // saved by a test device: 1,000 rounds
+    expect((JSON.parse(file) as File).account.slots.passphrase.kdf.iterations).toBe(1000);
     const fresh = makeDevice();
     const result = await importAccount(vaultContext({ store: fresh.store }), { file, ...ALICE });
-    expect(result.ok).toBe(true);
-    const record = (await rawRows(fresh.factory)).find((r) => r.store === "accounts")!.value as { slots: { passphrase: { kdf: { iterations: number } } } };
-    expect(record.slots.passphrase.kdf.iterations).toBe(1000);
+    expect(result.ok && (await result.session.read("profile"))).toEqual({ name: "Alice", city: "Leeds" });
+    const record = await storedRecord(fresh.factory);
+    expect(record.slots.passphrase.kdf.iterations).toBe(600_000);
+    expect(record.slots.passphrase.kdf.salt).not.toBe((JSON.parse(file) as File).account.slots.passphrase.kdf.salt);
+    expect((await unlockAccount(fresh.ctx, ALICE)).ok).toBe(true);
+    expect(await unlockAccount(fresh.ctx, { ...ALICE, passphrase: "copper lantern river tenth" })).toEqual({ ok: false, reason: "NO_MATCH" });
+  }, 60_000);
+
+  it("a slot made with as many rounds or more is kept as it is", async () => {
+    const { file } = await aliceWithData();
+    const same = makeDevice();
+    expect((await importAccount(same.ctx, { file, ...ALICE })).ok).toBe(true);
+    expect((await storedRecord(same.factory)).slots.passphrase).toEqual((JSON.parse(file) as File).account.slots.passphrase);
+
+    const high = makeDevice();
+    const session = await mustCreate(contextOn(high.store, high.clock, 5000));
+    const saved = await exportAccount(high.ctx, session);
+    const lower = makeDevice(); // this device's context would use 1,000
+    expect((await importAccount(lower.ctx, { file: saved, ...ALICE })).ok).toBe(true);
+    expect((await storedRecord(lower.factory)).slots.passphrase.kdf.iterations).toBe(5000);
+  });
+
+  it("opened with the recovery key, a slot with fewer rounds is kept until the passphrase is next set", async () => {
+    const device = makeDevice();
+    const session = await mustCreate(device.ctx);
+    const added = await addRecoveryKey(device.ctx, ALICE);
+    if (!added.ok) throw new Error("no recovery key");
+    const file = await exportAccount(device.ctx, session);
+    const fresh = makeDevice();
+    const real = vaultContext({ store: fresh.store });
+    expect((await importAccount(real, { file, username: "alice", role: "worker", recoveryCode: added.code })).ok).toBe(true);
+    expect((await storedRecord(fresh.factory)).slots.passphrase.kdf.iterations).toBe(1000);
+    const reset = await resetWithRecoveryKey(real, { username: "alice", role: "worker", code: added.code, newPassphrase: "velvet anchor museum thirty" });
+    expect(reset.ok).toBe(true);
+    expect((await storedRecord(fresh.factory)).slots.passphrase.kdf.iterations).toBe(600_000);
+  }, 60_000);
+
+  it("a wrong recovery key costs a slow derivation, and a right one costs none", async () => {
+    const device = makeDevice();
+    const session = await mustCreate(device.ctx);
+    const added = await addRecoveryKey(device.ctx, ALICE);
+    if (!added.ok) throw new Error("no recovery key");
+    const file = await exportAccount(device.ctx, session);
+    const derive = vi.spyOn(crypto.subtle, "deriveBits");
+    try {
+      const fresh = makeDevice();
+      for (const recoveryCode of ["0000-0000-0000-0000-0000-0000-0000", "not a code", ""]) {
+        expect(await importAccount(fresh.ctx, { file, username: "alice", role: "worker", recoveryCode })).toEqual({ ok: false, reason: "NO_MATCH" });
+      }
+      expect(derive.mock.calls.map((call) => (call[0] as Pbkdf2Params).iterations)).toEqual([TEST_ITERATIONS, TEST_ITERATIONS, TEST_ITERATIONS]);
+      // A file with no recovery slot at all costs the same.
+      const none = edited(file, (f) => void delete f.account.slots.recovery);
+      expect(await importAccount(fresh.ctx, { file: none, username: "alice", role: "worker", recoveryCode: added.code })).toEqual({ ok: false, reason: "NO_MATCH" });
+      expect(derive).toHaveBeenCalledTimes(4);
+      expect((await importAccount(fresh.ctx, { file, username: "alice", role: "worker", recoveryCode: added.code })).ok).toBe(true);
+      expect(derive).toHaveBeenCalledTimes(4);
+    } finally {
+      derive.mockRestore();
+    }
+  });
+});
+
+describe("the role rule when a saved account is opened", () => {
+  const SHOP = "velvet anchor museum thirty";
+  const savedAs = async (role: "worker" | "business" | "customer", passphrase = ALICE.passphrase) => {
+    const device = makeDevice();
+    const session = await mustCreate(device.ctx, { ...ALICE, role, passphrase });
+    await session.write("profile", { role });
+    return exportAccount(device.ctx, session);
+  };
+
+  it("refuses a business where the username holds a person's account, and the reverse, storing nothing", async () => {
+    const business = await savedAs("business");
+    const worker = await savedAs("worker");
+    const customer = await savedAs("customer");
+
+    const person = makeDevice();
+    await mustCreate(person.ctx, ALICE);
+    const before = await rawRows(person.factory);
+    expect(await importAccount(person.ctx, { file: business, ...ALICE, role: "business" })).toEqual({ ok: false, reason: "ROLE_CONFLICT", conflict: "PERSON_USERNAME" });
+    expect(await importAccount(person.ctx, { file: business, ...ALICE, role: "business" }, { replace: true, acceptOlder: true })).toEqual({ ok: false, reason: "ROLE_CONFLICT", conflict: "PERSON_USERNAME" });
+    expect(await rawRows(person.factory)).toEqual(before);
+    expect(await rolesHeld(person.ctx, "alice")).toEqual(["worker"]);
+    // A person's second account is fine.
+    expect((await importAccount(person.ctx, { file: customer, ...ALICE, role: "customer" })).ok).toBe(true);
+    expect(await rolesHeld(person.ctx, "alice")).toEqual(["worker", "customer"]);
+
+    const shop = makeDevice();
+    await mustCreate(shop.ctx, { ...ALICE, role: "business", passphrase: SHOP });
+    for (const [file, role] of [[worker, "worker"], [customer, "customer"]] as const) {
+      expect(await importAccount(shop.ctx, { file, ...ALICE, role })).toEqual({ ok: false, reason: "ROLE_CONFLICT", conflict: "BUSINESS_USERNAME" });
+    }
+    expect(await rolesHeld(shop.ctx, "alice")).toEqual(["business"]);
+  });
+
+  it("does not count the account the file takes the place of", async () => {
+    const business = await savedAs("business");
+    const shop = makeDevice();
+    await mustCreate(shop.ctx, { ...ALICE, role: "business", passphrase: SHOP });
+    expect(await importAccount(shop.ctx, { file: business, ...ALICE, role: "business" })).toEqual({ ok: false, reason: "EXISTS" });
+    expect((await importAccount(shop.ctx, { file: business, ...ALICE, role: "business" }, { replace: true })).ok).toBe(true);
+    expect(await rolesHeld(shop.ctx, "alice")).toEqual(["business"]);
+  });
+
+  it("holds when the other account is made at the same moment, in this tab or another", async () => {
+    const business = await savedAs("business");
+    for (let round = 0; round < 4; round++) {
+      const device = makeDevice();
+      const other = round % 2 ? anotherTab(device) : device.ctx;
+      const [opened, made] = await Promise.all([importAccount(device.ctx, { file: business, ...ALICE, role: "business" }), createAccount(other, { ...ALICE, role: "customer" })]);
+      expect([opened.ok, made.ok].filter(Boolean), `round ${round}`).toHaveLength(1);
+      const held = await rolesHeld(device.ctx, "alice");
+      expect(held).toEqual(opened.ok ? ["business"] : ["customer"]);
+      if (!opened.ok) expect(opened).toEqual({ ok: false, reason: "ROLE_CONFLICT", conflict: "PERSON_USERNAME" });
+      if (!made.ok) expect(made).toEqual({ ok: false, reason: "ROLE_CONFLICT", conflict: "BUSINESS_USERNAME" });
+    }
+  });
+
+  // A store that lets something else happen between the look at what is on the device and the write.
+  const storeWithGap = (store: VaultStore, between: () => Promise<unknown>): VaultStore =>
+    new Proxy(store, {
+      get(target, property) {
+        const value = Reflect.get(target, property, target) as unknown;
+        if (property === "replaceAccount") {
+          return async (...args: Parameters<VaultStore["replaceAccount"]>) => {
+            await between();
+            return target.replaceAccount(...args);
+          };
+        }
+        return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+
+  it("is judged again in the step that writes: an account that lands in between stops it", async () => {
+    const business = await savedAs("business");
+    const worker = await savedAs("worker");
+
+    // A customer account is made after the file was checked against the device and before it is stored.
+    const one = makeDevice();
+    const gapOne = storeWithGap(one.store, () => mustCreate(anotherTab(one), { ...ALICE, role: "customer" }));
+    expect(await importAccount(contextOn(gapOne, one.clock), { file: business, ...ALICE, role: "business" })).toEqual({ ok: false, reason: "ROLE_CONFLICT", conflict: "PERSON_USERNAME" });
+    expect(await rolesHeld(one.ctx, "alice")).toEqual(["customer"]);
+
+    // A business is made in that gap, and a person's file is the one coming in.
+    const two = makeDevice();
+    const gapTwo = storeWithGap(two.store, () => mustCreate(anotherTab(two), { ...ALICE, role: "business", passphrase: SHOP }));
+    expect(await importAccount(contextOn(gapTwo, two.clock), { file: worker, ...ALICE })).toEqual({ ok: false, reason: "ROLE_CONFLICT", conflict: "BUSINESS_USERNAME" });
+    expect(await rolesHeld(two.ctx, "alice")).toEqual(["business"]);
+
+    // The same account is made in that gap: without replace, the file does not go over it.
+    const three = makeDevice();
+    const made = { ...ALICE, passphrase: SHOP };
+    const gapThree = storeWithGap(three.store, async () => (await mustCreate(anotherTab(three), made)).write("profile", "made in between"));
+    expect(await importAccount(contextOn(gapThree, three.clock), { file: worker, ...ALICE })).toEqual({ ok: false, reason: "EXISTS" });
+    const kept = await unlockAccount(three.ctx, made);
+    expect(kept.ok && (await kept.session.read("profile"))).toBe("made in between");
+  });
+
+  it("an account made at the same moment under the same id is not written over without replace", async () => {
+    const worker = await savedAs("worker");
+    for (let round = 0; round < 4; round++) {
+      const device = makeDevice();
+      const other = round % 2 ? anotherTab(device) : device.ctx;
+      const [opened, made] = await Promise.all([importAccount(device.ctx, { file: worker, ...ALICE }), createAccount(other, { ...ALICE, passphrase: SHOP })]);
+      expect([opened.ok, made.ok].filter(Boolean), `round ${round}`).toHaveLength(1);
+      if (!opened.ok) expect(opened).toEqual({ ok: false, reason: "EXISTS" });
+      if (!made.ok) expect(made).toEqual({ ok: false, reason: "ROLE_CONFLICT", conflict: "EXISTS" });
+      expect((await unlockAccount(device.ctx, { ...ALICE, passphrase: opened.ok ? ALICE.passphrase : SHOP })).ok).toBe(true);
+    }
   });
 });

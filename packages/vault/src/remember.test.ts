@@ -238,7 +238,7 @@ describe("what is kept", () => {
   });
 });
 
-describe("a tampered or broken entry", () => {
+describe("an inconsistent or broken entry", () => {
   async function remembered() {
     const device = makeDevice();
     const session = await mustCreate(device.ctx);
@@ -265,6 +265,28 @@ describe("a tampered or broken entry", () => {
     const d = await remembered();
     // The end still equals login plus 24 hours, so only the clock can refuse it: the login is in the future.
     await rawPut(d.factory, "session", { ...d.current, loginAt: d.current.loginAt! + 10 * HOUR, expiresAt: d.current.expiresAt! + 10 * HOUR });
+    await expectLoggedOut(d);
+  });
+
+  it("is NOT noticed when the login and the end are moved forward together: the stated limit", async () => {
+    // Whoever can change this site's stored data can also use the key in it, so no check here could stop them.
+    // The check that the end is the login plus 24 hours catches an entry where one of the two was changed.
+    const d = await remembered();
+    d.clock.advance(30 * HOUR); // six hours past the end
+    await rawPut(d.factory, "session", { ...d.current, loginAt: d.clock.now(), expiresAt: d.clock.now() + REMEMBER_MS });
+    const resumed = await resumeSession(d.ctx);
+    expect(resumed).not.toBeNull();
+    expect(await resumed!.session.read("profile")).toEqual({ name: "Alice" });
+
+    // Done again before each new end, it holds the session open for a week.
+    for (let day = 0; day < 7; day++) {
+      d.clock.advance(23 * HOUR);
+      const current = (await sessionRows(d.factory)).find((r) => r.slot === "current")!;
+      await rawPut(d.factory, "session", { ...current, loginAt: d.clock.now(), expiresAt: d.clock.now() + REMEMBER_MS });
+      expect(await resumeSession(d.ctx), `day ${day}`).not.toBeNull();
+    }
+    // Left alone, the entry still ends 24 hours after the last login it was given.
+    d.clock.advance(24 * HOUR);
     await expectLoggedOut(d);
   });
 

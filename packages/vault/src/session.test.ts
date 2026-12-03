@@ -1,13 +1,21 @@
 // Reading and writing an open account: sealed collections, the head that ties them together,
 // writes that do not lose each other, and what happens when storage is changed underneath.
-import { describe, expect, it } from "vitest";
+import { IDBObjectStore } from "fake-indexeddb";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { unlockAccount } from "./accounts";
 import type { VaultContext } from "./context";
 import { VaultError } from "./errors";
 import { MAX_COLLECTIONS } from "./format";
-import type { VaultSession } from "./session";
+import { type Head, nonceOf, openHead, sealHead } from "./head";
+import { parseBlobRow } from "./record";
+import { type VaultSession, WORK_DEADLINE_MS, sessionKey } from "./session";
 import type { VaultStore } from "./store";
 import { ALICE, BOB, type RawRow, anotherTab, contextOn, flipBit, makeDevice, mustCreate, rawDelete, rawPut, rawStore } from "./test_support";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
 
 async function reopen(ctx: VaultContext, credentials = ALICE): Promise<VaultSession> {
   const opened = await unlockAccount(ctx, credentials);
@@ -284,6 +292,29 @@ describe("rollback", () => {
     expect(await blobs(factory)).toEqual(older);
   });
 
+  it("refuses another state of the account with the same count as the one the session has seen", async () => {
+    const device = makeDevice();
+    const session = await mustCreate(device.ctx);
+    await session.write("balance", { owed: 100 });
+    const older = await blobs(device.factory);
+    await session.write("balance", { owed: 0 }); // the count the session has now seen
+
+    // The account goes back to the older copy and is written once from there: as many writes
+    // as the session saw, and another account all the same.
+    for (const row of older) await rawPut(device.factory, "blobs", row);
+    const other = await reopen(anotherTab(device));
+    await other.write("balance", { owed: 55 });
+    expect(await other.read("balance")).toEqual({ owed: 55 });
+
+    await expect(session.read("balance")).rejects.toMatchObject({ code: "ROLLED_BACK" });
+    await expect(session.list()).rejects.toMatchObject({ code: "ROLLED_BACK" });
+    await expect(session.write("balance", { owed: 1 })).rejects.toMatchObject({ code: "ROLLED_BACK" });
+    expect(await other.read("balance")).toEqual({ owed: 55 });
+    // One write more and the count is ahead: the session cannot tell that from another tab's write, and follows it.
+    await other.write("balance", { owed: 56 });
+    expect(await session.read("balance")).toEqual({ owed: 56 });
+  });
+
   it("is NOT noticed when the whole account is put back while nothing is open: the stated limit", async () => {
     const { ctx, factory } = makeDevice();
     const session = await mustCreate(ctx);
@@ -414,6 +445,133 @@ describe("a write that fails part way", () => {
     // The session carries on from where it was.
     await session.write("profile", { name: "Alice", city: "Leeds" });
     expect(await fresh.read("profile")).toEqual({ name: "Alice", city: "Leeds" });
+  });
+});
+
+describe("a write the browser's storage refuses part way", () => {
+  it("leaves storage exactly as it was: the rows already put in that transaction are not kept", async () => {
+    const device = makeDevice();
+    const session = await mustCreate(device.ctx);
+    await session.write("profile", { name: "Alice" });
+    await session.write("drafts", ["one"]);
+    const before = await blobs(device.factory);
+
+    // The write below stores three collections and the head, after one delete. The third row is refused
+    // inside the IndexedDB transaction, as a full disk would refuse it, after two rows have gone in.
+    const real = IDBObjectStore.prototype.put;
+    let puts = 0;
+    const put = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (this: IDBObjectStore, ...args: Parameters<IDBObjectStore["put"]>) {
+      puts += 1;
+      if (puts === 3) throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      return real.apply(this, args);
+    });
+    const write = session.transaction((tx) => {
+      tx.write("profile", { name: "lost" });
+      tx.write("new-one", 1);
+      tx.write("new-two", 2);
+      tx.remove("drafts");
+    });
+    await expect(write).rejects.toMatchObject({ name: "QuotaExceededError" });
+    expect(puts).toBe(3);
+    put.mockRestore();
+
+    expect(await blobs(device.factory)).toEqual(before);
+    expect(await session.read("profile")).toEqual({ name: "Alice" });
+    expect(await session.read("drafts")).toEqual(["one"]);
+    expect(await session.list()).toEqual(["drafts", "profile"]);
+    const fresh = await reopen(anotherTab(device));
+    expect(await fresh.list()).toEqual(["drafts", "profile"]);
+    // The session carries on, and the same write now goes through whole.
+    await session.transaction((tx) => {
+      tx.write("profile", { name: "kept" });
+      tx.write("new-one", 1);
+      tx.write("new-two", 2);
+      tx.remove("drafts");
+    });
+    expect(await fresh.list()).toEqual(["new-one", "new-two", "profile"]);
+    expect(await fresh.read("profile")).toEqual({ name: "kept" });
+  });
+});
+
+describe("a head that names one row for two collections", () => {
+  it("is not a head: one row cannot be two collections", async () => {
+    const device = makeDevice();
+    const session = await mustCreate(device.ctx);
+    await session.write("profile", { name: "Alice" });
+    await session.write("drafts", ["one"]);
+    const key = sessionKey(session);
+    const [stored] = (await blobs(device.factory)).filter((b) => b.row === "head");
+    const headRow = parseBlobRow(stored)!;
+    const head = (await openHead(key, session.id, headRow))!;
+    expect([...head.collections.keys()].sort()).toEqual(["drafts", "profile"]);
+
+    // Sealed with the account's own key, so only its shape can refuse it.
+    const profile = head.collections.get("profile")!;
+    const twice: Head = { ...head, seq: head.seq + 1, collections: new Map([...head.collections, ["drafts", { ...profile }]]) };
+    const sealed = await sealHead(key, session.id, twice);
+    expect(await openHead(key, session.id, sealed)).toBeNull();
+    // The same head with each collection in a row of its own opens.
+    const fine = await sealHead(key, session.id, { ...head, seq: head.seq + 1 });
+    expect((await openHead(key, session.id, fine))?.seq).toBe(head.seq + 1);
+
+    await rawPut(device.factory, "blobs", { ...stored!, nonce: sealed.nonce, data: sealed.data });
+    expect(nonceOf(sealed)).not.toBe(nonceOf(headRow));
+    await expect(session.read("drafts")).rejects.toMatchObject({ code: "DAMAGED" });
+    expect(await unlockAccount(device.ctx, ALICE)).toEqual({ ok: false, reason: "DAMAGED" });
+  });
+});
+
+describe("work that never finishes", () => {
+  it("is given up after the deadline, so one stuck transaction does not hold every later write", async () => {
+    const device = makeDevice();
+    const session = await mustCreate(device.ctx);
+    await session.write("profile", { name: "Alice" });
+    const before = await blobs(device.factory);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    // The mistake the README warns of: work that waits on the session's own write, which waits on this transaction.
+    let inner: Promise<void> | undefined;
+    let outcome = "pending";
+    const stuck = session
+      .transaction(async (tx) => {
+        tx.write("in-the-transaction", 1);
+        inner = session.write("after-it", 2);
+        await inner;
+      })
+      .then(
+        () => (outcome = "stored"),
+        (error: VaultError) => (outcome = error.code),
+      );
+    while (vi.getTimerCount() === 0) await new Promise((resolve) => setImmediate(resolve));
+    await vi.advanceTimersByTimeAsync(WORK_DEADLINE_MS - 1);
+    expect(outcome).toBe("pending");
+    expect(await blobs(device.factory)).toEqual(before);
+    await vi.advanceTimersByTimeAsync(1);
+    await stuck;
+    expect(outcome).toBe("TIMED_OUT");
+    vi.useRealTimers();
+
+    // Nothing of the transaction was stored. The write it waited on was a write of its own, and went ahead after it.
+    await inner;
+    expect(await session.list()).toEqual(["after-it", "profile"]);
+    expect(await session.read("after-it")).toBe(2);
+    await session.write("profile", { name: "Alice", city: "Leeds" });
+    expect(await (await reopen(anotherTab(device))).read("profile")).toEqual({ name: "Alice", city: "Leeds" });
+  });
+
+  it("is not what an ordinary transaction meets: its timer is cleared when the work ends", async () => {
+    const { ctx } = makeDevice();
+    const session = await mustCreate(ctx);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await session.write("profile", 1);
+    await expect(session.transaction(() => Promise.reject(new Error("the work failed")))).rejects.toThrow("the work failed");
+    await expect(
+      session.transaction(() => {
+        throw new Error("the work threw");
+      }),
+    ).rejects.toThrow("the work threw");
+    expect(vi.getTimerCount()).toBe(0);
+    expect(WORK_DEADLINE_MS).toBe(30_000);
   });
 });
 

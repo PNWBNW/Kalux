@@ -4,16 +4,22 @@
 // passphrase and no account at all are one answer, and each takes about as long as the others
 // (a key derivation is run and thrown away when there was nothing to try). DAMAGED is said only
 // after the secret has opened the key slot, so it tells a stranger nothing.
+//
+// That is a property of the login form's answer and its timing, and of nothing else. Whether a
+// username has an account on this device is not hidden from someone at the device: creating an
+// account answers EXISTS, `rolesHeld` answers at once, the stored data shows the account ids,
+// and unlockWithKeySlot runs no decoy. The decoy runs with the rounds of a new slot, so for an
+// account whose slot was made with other rounds the two waits differ.
 
 import { type Role, ROLES, type RoleConflict, normalizeUsername, roleConflict, unlockSecret, vaultIdFor } from "./account_id";
-import type { VaultContext } from "./context";
+import { type VaultContext, kdfRounds } from "./context";
 import { VaultError } from "./errors";
 import { FORMAT_VERSION, VAULT_FORMAT, lockName } from "./format";
 import { sealHead } from "./head";
 import { makePassphraseSlot, openPassphraseSlot } from "./key_slots";
-import { startSession } from "./open";
+import { startSession, storedHead } from "./open";
 import { checkNewPassphrase } from "./passphrase";
-import { type AccountRecord, type KeySlots, parseAccountRecord } from "./record";
+import { type AccountRecord, type KeySlots, fromNewerVersion, nextRev, parseAccountRecord, storableRecord } from "./record";
 import { decoyDerivation, newDataKey } from "./sealed";
 import type { VaultSession } from "./session";
 
@@ -35,7 +41,11 @@ export type UnlockAllResult = { ok: true; sessions: VaultSession[]; damaged: Rol
 
 export const NO_MATCH: NoMatch = Object.freeze({ ok: false, reason: "NO_MATCH" });
 
-/** The roles a username already holds on this device. Device-local: another device knows nothing of it. */
+/**
+ * The roles a username already holds on this device. Device-local: another device knows nothing
+ * of it. Anything stored under the account's id counts, readable or not, so the role rule errs
+ * on the side of refusing.
+ */
 export async function rolesHeld(ctx: VaultContext, rawUsername: string): Promise<Role[]> {
   const username = normalizeUsername(rawUsername);
   if (!username) return [];
@@ -46,10 +56,32 @@ export async function rolesHeld(ctx: VaultContext, rawUsername: string): Promise
   return held;
 }
 
+/** The vault id of each role's account under one username. */
+export async function idsByRole(username: string): Promise<Record<Role, string>> {
+  const [worker, business, customer] = await Promise.all([vaultIdFor("worker", username), vaultIdFor("business", username), vaultIdFor("customer", username)]);
+  return { worker: worker!, business: business!, customer: customer! };
+}
+
+/** The ids of the accounts a new `role` account cannot share a username with: the store looks for them in the step that writes. */
+export const ruledOutBy = (role: Role, ids: Record<Role, string>): string[] => ROLES.filter((other) => other !== role && roleConflict(role, [other]) !== null).map((other) => ids[other]);
+
+/** Why `role` cannot be made when the accounts under `found` are stored, or null when it can. */
+async function conflictOf(ctx: VaultContext, role: Role, ids: Record<Role, string>, found: readonly string[]): Promise<RoleConflict | null> {
+  const conflict = roleConflict(
+    role,
+    ROLES.filter((held) => found.includes(ids[held])),
+  );
+  if (conflict !== "EXISTS") return conflict;
+  const stored = await ctx.store.getAccount(ids[role]);
+  return stored !== null && !parseAccountRecord(stored) ? "UNREADABLE" : "EXISTS";
+}
+
 /**
  * Makes a new, empty account and opens it. Refused when the username is not one, the passphrase
  * does not meet the rules, or the username already holds an account that rules this one out on
- * this device.
+ * this device. That last check is made twice: early, to save the key derivation, and again by
+ * the store in the one step that writes the account, so two accounts made at the same moment,
+ * in one tab or two, cannot both pass it.
  */
 export async function createAccount(ctx: VaultContext, credentials: Credentials): Promise<CreateResult> {
   const username = normalizeUsername(credentials.username);
@@ -58,24 +90,32 @@ export async function createAccount(ctx: VaultContext, credentials: Credentials)
   if (!check.ok) return { ok: false, reason: "WEAK_PASSPHRASE", problems: check.problems };
   const role = credentials.role;
   const id = await vaultIdFor(role, username);
+  const ids = await idsByRole(username);
 
   return ctx.serialise(lockName(id), async (): Promise<CreateResult> => {
-    const conflict = roleConflict(role, await rolesHeld(ctx, username));
-    if (conflict) return { ok: false, reason: "ROLE_CONFLICT", conflict };
+    const held = await rolesHeld(ctx, username);
+    const early = await conflictOf(
+      ctx,
+      role,
+      ids,
+      held.map((r) => ids[r]),
+    );
+    if (early) return { ok: false, reason: "ROLE_CONFLICT", conflict: early };
 
     // Made extractable so it can be wrapped, then dropped: the session's key is unwrapped from the slot, non-extractable.
     const fresh = await newDataKey();
-    const record: AccountRecord = {
+    const record = storableRecord({
       format: VAULT_FORMAT,
       version: FORMAT_VERSION,
       id,
       rev: 0,
-      slots: { passphrase: await makePassphraseSlot(id, fresh, unlockSecret(username, credentials.passphrase), ctx.iterations) },
-    };
+      slots: { passphrase: await makePassphraseSlot(id, fresh, unlockSecret(username, credentials.passphrase), kdfRounds(ctx)) },
+    });
     const key = await openPassphraseSlot(record, unlockSecret(username, credentials.passphrase), false);
     if (!key) throw new VaultError("DAMAGED", "The new account's key did not open");
     const head = await sealHead(key, id, { seq: 1, username, role, collections: new Map() });
-    if (!(await ctx.store.createAccount(record, head))) return { ok: false, reason: "ROLE_CONFLICT", conflict: "EXISTS" };
+    const stopped = await ctx.store.createAccount(record, head, ruledOutBy(role, ids));
+    if (stopped.length > 0) return { ok: false, reason: "ROLE_CONFLICT", conflict: (await conflictOf(ctx, role, ids, stopped)) ?? "EXISTS" };
     const session = await startSession(ctx, id, key, ctx.now());
     if (!session) throw new VaultError("DAMAGED", "The new account did not open");
     return { ok: true, session };
@@ -100,21 +140,21 @@ export async function unlockAccount(ctx: VaultContext, credentials: Credentials)
   const tried: Attempt = username ? await attempt(ctx, username, credentials.role, credentials.passphrase) : { status: "absent" };
   if (tried.status === "open") return { ok: true, session: tried.session };
   if (tried.status === "damaged") return { ok: false, reason: "DAMAGED" };
-  if (tried.status === "absent") await decoyDerivation(ctx.iterations);
+  if (tried.status === "absent") await decoyDerivation(kdfRounds(ctx));
   return NO_MATCH;
 }
 
 /**
  * Opens every account on this device that a username and passphrase open: a person's worker and
  * customer accounts under one passphrase, or a business. One key derivation runs for each role
- * whether or not an account is there, so the wait does not say how many there are.
+ * whether or not an account is there, so the wait is about the same however many there are.
  */
 export async function unlockAll(ctx: VaultContext, credentials: { username: string; passphrase: string }): Promise<UnlockAllResult> {
   const username = normalizeUsername(credentials.username);
   const tries = await Promise.all(
     ROLES.map(async (role): Promise<[Role, Attempt]> => {
       const tried: Attempt = username ? await attempt(ctx, username, role, credentials.passphrase) : { status: "absent" };
-      if (tried.status === "absent") await decoyDerivation(ctx.iterations);
+      if (tried.status === "absent") await decoyDerivation(kdfRounds(ctx));
       return [role, tried];
     }),
   );
@@ -126,8 +166,10 @@ export async function unlockAll(ctx: VaultContext, credentials: { username: stri
 
 /**
  * Changes an account's key slots once the passphrase has opened it: `change` gets the record
- * and the data key (extractable, to wrap again) and returns the new slots. Stored only if the
- * record is still the one that was read. For this package's own modules.
+ * and the data key (extractable, to wrap again) and returns the new slots. Before anything is
+ * written, the key the passphrase gave must open the account's head, so a slot that holds some
+ * other key is never copied over a slot that works, and the new record must read back as one.
+ * Stored only if the record is still the one that was read. For this package's own modules.
  */
 export async function changeSlots(
   ctx: VaultContext,
@@ -136,19 +178,20 @@ export async function changeSlots(
 ): Promise<AccountRecord | NoMatch> {
   const username = normalizeUsername(credentials.username);
   if (!username) {
-    await decoyDerivation(ctx.iterations);
+    await decoyDerivation(kdfRounds(ctx));
     return NO_MATCH;
   }
   const id = await vaultIdFor(credentials.role, username);
   return ctx.serialise(lockName(id), async () => {
     const record = parseAccountRecord(await ctx.store.getAccount(id));
     if (!record) {
-      await decoyDerivation(ctx.iterations);
+      await decoyDerivation(kdfRounds(ctx));
       return NO_MATCH;
     }
     const dataKey = await openPassphraseSlot(record, unlockSecret(username, credentials.passphrase), true);
     if (!dataKey) return NO_MATCH;
-    const next: AccountRecord = { ...record, rev: record.rev + 1, slots: await change(record, dataKey, username) };
+    if (!(await storedHead(ctx, id, dataKey))) throw new VaultError("DAMAGED", "The passphrase's key does not open this account's data, so its keys were left as they are");
+    const next = storableRecord({ ...record, rev: nextRev(record.rev), slots: await change(record, dataKey, username) });
     if (!(await ctx.store.putAccount(next, record.rev))) {
       throw new VaultError("BUSY", "The account's keys changed in another tab, so nothing was saved here. Try again.");
     }
@@ -166,7 +209,7 @@ export async function changePassphrase(ctx: VaultContext, credentials: Credentia
   if (!check.ok) return { ok: false, reason: "WEAK_PASSPHRASE", problems: check.problems };
   const changed = await changeSlots(ctx, credentials, async (record, dataKey, username) => ({
     ...record.slots,
-    passphrase: await makePassphraseSlot(record.id, dataKey, unlockSecret(username, newPassphrase), Math.max(record.slots.passphrase.kdf.iterations, ctx.iterations)),
+    passphrase: await makePassphraseSlot(record.id, dataKey, unlockSecret(username, newPassphrase), Math.max(record.slots.passphrase.kdf.iterations, kdfRounds(ctx))),
   }));
   return "ok" in changed ? changed : { ok: true };
 }
@@ -179,18 +222,52 @@ export async function changePassphrase(ctx: VaultContext, credentials: Credentia
 export async function deleteAccount(ctx: VaultContext, credentials: Credentials): Promise<{ ok: true } | NoMatch> {
   const username = normalizeUsername(credentials.username);
   if (!username) {
-    await decoyDerivation(ctx.iterations);
+    await decoyDerivation(kdfRounds(ctx));
     return NO_MATCH;
   }
   const id = await vaultIdFor(credentials.role, username);
   return ctx.serialise(lockName(id), async () => {
     const record = parseAccountRecord(await ctx.store.getAccount(id));
     if (!record) {
-      await decoyDerivation(ctx.iterations);
+      await decoyDerivation(kdfRounds(ctx));
       return NO_MATCH;
     }
     if (!(await openPassphraseSlot(record, unlockSecret(username, credentials.passphrase), false))) return NO_MATCH;
     await ctx.store.removeAccount(id);
     return { ok: true as const };
+  });
+}
+
+export type RemoveUnreadableResult =
+  | { ok: true }
+  /** Nothing unreadable is stored for that username and role: no account, or one this app reads. */
+  | { ok: false; reason: "NOTHING_UNREADABLE" }
+  /** What is stored says a newer version of this app wrote it. It is left alone: that version can open it. */
+  | { ok: false; reason: "NEWER_VERSION" };
+
+/**
+ * Removes what is stored for a username and role when its account record cannot be read by this
+ * app: the way to start again when unlock says NO_MATCH and creating says UNREADABLE. It takes
+ * no passphrase, because nothing in an unreadable record can check one, and so it removes
+ * nothing a passphrase, a recovery key or an added slot could still open. The wrapped copies of
+ * the data key were in that record: only a session still open, or remembered, can read the data
+ * under it, and the remembered one is removed with the rest. A record that says a newer version
+ * of this app wrote it is not removed. Opening a saved file of the account with `replace` is the
+ * other way out, and the one that keeps the data.
+ */
+export async function removeUnreadableAccount(ctx: VaultContext, who: { username: string; role: Role }): Promise<RemoveUnreadableResult> {
+  const username = normalizeUsername(who.username);
+  if (!username) return { ok: false, reason: "NOTHING_UNREADABLE" };
+  const id = await vaultIdFor(who.role, username);
+  return ctx.serialise(lockName(id), async (): Promise<RemoveUnreadableResult> => {
+    let newer = false;
+    // Judged by the store in the step that removes, so an account put back meanwhile is not removed.
+    const removed = await ctx.store.removeAccount(id, (stored) => {
+      if (parseAccountRecord(stored)) return false;
+      newer = fromNewerVersion(stored);
+      return !newer;
+    });
+    if (removed) return { ok: true };
+    return { ok: false, reason: newer ? "NEWER_VERSION" : "NOTHING_UNREADABLE" };
   });
 }

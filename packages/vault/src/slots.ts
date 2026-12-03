@@ -14,13 +14,13 @@
 import { type Role, normalizeUsername, unlockSecret, vaultIdFor } from "./account_id";
 import { type Credentials, NO_MATCH, type NoMatch, type UnlockResult, type WeakPassphrase, changeSlots } from "./accounts";
 import { type Bytes, randomBytes } from "./bytes";
-import type { VaultContext } from "./context";
+import { type VaultContext, kdfRounds } from "./context";
 import { VaultError } from "./errors";
 import { assertSlotLabel, externalSlotName, lockName } from "./format";
 import { makeMaterialSlot, makePassphraseSlot, openMaterialSlot, openPassphraseSlot } from "./key_slots";
-import { startSession } from "./open";
+import { startSession, storedHead } from "./open";
 import { checkNewPassphrase } from "./passphrase";
-import { type AccountRecord, type MaterialSlot, parseAccountRecord } from "./record";
+import { type MaterialSlot, nextRev, parseAccountRecord, storableRecord } from "./record";
 import { RECOVERY_SECRET_BYTES, formatRecoveryCode, parseRecoveryCode } from "./recovery_code";
 import { decoyDerivation } from "./sealed";
 import type { VaultSession } from "./session";
@@ -64,6 +64,10 @@ export async function removeRecoveryKey(ctx: VaultContext, credentials: Credenti
  * keeps working until a new one replaces it. NO_MATCH covers a mistyped code, a code for another
  * account, an account with no recovery key and no account at all, and each takes one slow key
  * derivation, because checking a code is otherwise almost free.
+ *
+ * Nothing is written until the key out of the recovery slot has opened the account's head. A
+ * slot that opens but holds another key (an old record put back in part) gets DAMAGED and
+ * leaves the passphrase slot, which may be the one copy of the key that works, as it was.
  */
 export async function resetWithRecoveryKey(
   ctx: VaultContext,
@@ -73,7 +77,7 @@ export async function resetWithRecoveryKey(
   const check = checkNewPassphrase(request.newPassphrase, username ?? "");
   if (!check.ok) return { ok: false, reason: "WEAK_PASSPHRASE", problems: check.problems };
   const noMatch = async (): Promise<NoMatch> => {
-    await decoyDerivation(ctx.iterations);
+    await decoyDerivation(kdfRounds(ctx));
     return NO_MATCH;
   };
   if (!username) return noMatch();
@@ -86,10 +90,11 @@ export async function resetWithRecoveryKey(
     const dataKey = await openMaterialSlot(id, record.slots.recovery, "recovery", secret, true);
     secret.fill(0);
     if (!dataKey) return noMatch();
+    if (!(await storedHead(ctx, id, dataKey))) return { ok: false, reason: "DAMAGED" };
 
     const newSecret = unlockSecret(username, request.newPassphrase);
-    const iterations = Math.max(record.slots.passphrase.kdf.iterations, ctx.iterations);
-    const next: AccountRecord = { ...record, rev: record.rev + 1, slots: { ...record.slots, passphrase: await makePassphraseSlot(id, dataKey, newSecret, iterations) } };
+    const iterations = Math.max(record.slots.passphrase.kdf.iterations, kdfRounds(ctx));
+    const next = storableRecord({ ...record, rev: nextRev(record.rev), slots: { ...record.slots, passphrase: await makePassphraseSlot(id, dataKey, newSecret, iterations) } });
     // The new slot is opened before it is stored: a slot that did not open would lock the account out.
     const key = await openPassphraseSlot(next, newSecret, false);
     if (!key) throw new VaultError("DAMAGED", "The new passphrase's key did not open");
@@ -140,7 +145,11 @@ export async function removeKeySlot(ctx: VaultContext, credentials: Credentials,
   return "ok" in changed ? changed : { ok: true, removed };
 }
 
-/** Opens an account with the key material of one of its added slots. */
+/**
+ * Opens an account with the key material of one of its added slots. A miss runs no decoy
+ * derivation: the material is 32 random bytes that cannot be guessed at, and how long a miss
+ * takes says only what `rolesHeld` and the stored data already say.
+ */
 export async function unlockWithKeySlot(ctx: VaultContext, request: { username: string; role: Role; label: string; material: Uint8Array }): Promise<UnlockResult> {
   const name = externalSlotName(request.label);
   const bytes = checkedMaterial(request.material);

@@ -1,11 +1,12 @@
 // Shared by this package's tests only; nothing in the app imports it and index.ts does not
 // export it. A pretend device is a fake IndexedDB of its own, a clock that only moves when told
-// to, and few enough key-derivation rounds that a test run stays quick.
+// to, and few enough key-derivation rounds that a test run stays quick. The fewer rounds come
+// from a context made here: the public vaultContext has no way to ask for them.
 
 import { IDBFactory } from "fake-indexeddb";
 import type { Credentials } from "./accounts";
 import { createAccount } from "./accounts";
-import { type VaultContext, vaultContext } from "./context";
+import { type VaultContext, contextWithTestRounds } from "./context";
 import { DB_NAME } from "./format";
 import { createSerialiser } from "./locks";
 import type { VaultSession } from "./session";
@@ -43,8 +44,8 @@ export function makeDevice(clock: Clock = makeClock()): Device {
 }
 
 /** A context on a store: a tab. Each has a write queue of its own and no locks shared with other tabs. */
-export function contextOn(store: VaultStore, clock: Clock = makeClock()): VaultContext {
-  return vaultContext({ store, now: clock.now, iterations: TEST_ITERATIONS, serialise: createSerialiser(undefined) });
+export function contextOn(store: VaultStore, clock: Clock = makeClock(), iterations: number = TEST_ITERATIONS): VaultContext {
+  return contextWithTestRounds({ store, now: clock.now, serialise: createSerialiser(undefined) }, iterations);
 }
 
 /** Another tab on the same device: the same database through a connection of its own. */

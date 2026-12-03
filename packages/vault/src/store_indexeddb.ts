@@ -131,13 +131,15 @@ export class IndexedDbStore implements VaultStore {
     });
   }
 
-  async createAccount(record: AccountRecord, head: BlobRow): Promise<boolean> {
-    return this.#run<boolean>([ACCOUNTS, BLOBS], "readwrite", (tx, out, step) => {
+  async createAccount(record: AccountRecord, head: BlobRow, unless: readonly string[] = []): Promise<string[]> {
+    return this.#run<string[]>([ACCOUNTS, BLOBS], "readwrite", (tx, out, step) => {
       const accounts = tx.objectStore(ACCOUNTS);
-      const existing = accounts.getKey(record.id);
-      existing.onsuccess = step(() => {
-        out.value = existing.result === undefined;
-        if (!out.value) return;
+      const ids = [record.id, ...unless];
+      const looks = ids.map((id) => accounts.getKey(id));
+      // Requests of one transaction finish in the order they were made: when the last has, all have.
+      looks[looks.length - 1]!.onsuccess = step(() => {
+        out.value = ids.filter((_, i) => looks[i]!.result !== undefined);
+        if (out.value.length > 0) return;
         accounts.put(record);
         // Rows left behind under this id by anything else go first.
         this.#clearRows(tx, record.id, step, () => tx.objectStore(BLOBS).put(toStored(record.id, head)));
@@ -192,26 +194,41 @@ export class IndexedDbStore implements VaultStore {
     });
   }
 
-  async replaceAccount(record: AccountRecord, rows: readonly BlobRow[]): Promise<void> {
-    await this.#run<void>([ACCOUNTS, BLOBS], "readwrite", (tx, _out, step) => {
-      tx.objectStore(ACCOUNTS).put(record);
-      // The new rows are written only after the old ones are gone, so none of them is deleted with the old.
-      this.#clearRows(tx, record.id, step, () => {
-        for (const row of rows) tx.objectStore(BLOBS).put(toStored(record.id, row));
+  async replaceAccount(record: AccountRecord, rows: readonly BlobRow[], unless: readonly string[] = []): Promise<string[]> {
+    return this.#run<string[]>([ACCOUNTS, BLOBS], "readwrite", (tx, out, step) => {
+      const accounts = tx.objectStore(ACCOUNTS);
+      const looks = unless.map((id) => accounts.getKey(id));
+      const store = step(() => {
+        out.value = unless.filter((_, i) => looks[i]!.result !== undefined);
+        if (out.value.length > 0) return;
+        accounts.put(record);
+        // The new rows are written only after the old ones are gone, so none of them is deleted with the old.
+        this.#clearRows(tx, record.id, step, () => {
+          for (const row of rows) tx.objectStore(BLOBS).put(toStored(record.id, row));
+        });
       });
+      const last = looks[looks.length - 1];
+      if (last) last.onsuccess = store;
+      else store();
     });
   }
 
-  async removeAccount(vaultId: string): Promise<void> {
-    await this.#run<void>([ACCOUNTS, BLOBS, SESSION], "readwrite", (tx, _out, step) => {
-      tx.objectStore(ACCOUNTS).delete(vaultId);
-      this.#clearRows(tx, vaultId, step);
-      const session = tx.objectStore(SESSION);
-      const current = session.get(CURRENT);
-      current.onsuccess = step(() => {
-        if ((current.result as StoredSession | undefined)?.vaultId !== vaultId) return;
-        session.delete(CURRENT);
-        session.delete(SEEN);
+  async removeAccount(vaultId: string, onlyIf?: (account: unknown) => boolean): Promise<boolean> {
+    return this.#run<boolean>([ACCOUNTS, BLOBS, SESSION], "readwrite", (tx, out, step) => {
+      const accounts = tx.objectStore(ACCOUNTS);
+      const stored = accounts.get(vaultId);
+      stored.onsuccess = step(() => {
+        out.value = onlyIf === undefined || (stored.result !== undefined && onlyIf(stored.result));
+        if (!out.value) return;
+        accounts.delete(vaultId);
+        this.#clearRows(tx, vaultId, step);
+        const session = tx.objectStore(SESSION);
+        const current = session.get(CURRENT);
+        current.onsuccess = step(() => {
+          if ((current.result as StoredSession | undefined)?.vaultId !== vaultId) return;
+          session.delete(CURRENT);
+          session.delete(SEEN);
+        });
       });
     });
   }

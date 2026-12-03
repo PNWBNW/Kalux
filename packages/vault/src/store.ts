@@ -17,8 +17,12 @@ export type RememberedSession = { vaultId: string; key: CryptoKey; loginAt: numb
 export interface VaultStore {
   /** The account record as stored, unchecked, or null. */
   getAccount(vaultId: string): Promise<unknown>;
-  /** Stores a new account and its head, unless an account with that id is already there. Resolves whether it was stored. */
-  createAccount(record: AccountRecord, head: BlobRow): Promise<boolean>;
+  /**
+   * Stores a new account and its head, unless something is already stored under its id or under
+   * any id in `unless` (the accounts the role rule says it cannot share a username with). The
+   * look and the write are one step. Resolves the ids that stopped it; none means it was stored.
+   */
+  createAccount(record: AccountRecord, head: BlobRow, unless?: readonly string[]): Promise<string[]>;
   /** Replaces the account record if the stored one still has revision `ifRev`. Resolves whether it was stored. */
   putAccount(record: AccountRecord, ifRev: number): Promise<boolean>;
   /** Some rows of one account, read together: each as stored (unchecked), or null when absent. */
@@ -30,10 +34,19 @@ export interface VaultStore {
   commit(vaultId: string, ifHead: string, puts: readonly BlobRow[], deletes: readonly string[]): Promise<boolean>;
   /** The account record and every row of one account, read together and unchecked; null when there is no account. */
   snapshot(vaultId: string): Promise<{ account: unknown; rows: unknown[] } | null>;
-  /** Puts an account and exactly these rows in place of whatever that account had (a saved account opened again). */
-  replaceAccount(record: AccountRecord, rows: readonly BlobRow[]): Promise<void>;
-  /** Removes the account, its rows, and the remembered session if it is this account's. */
-  removeAccount(vaultId: string): Promise<void>;
+  /**
+   * Puts an account and exactly these rows in place of whatever that account had (a saved account
+   * opened again), unless something is stored under any id in `unless`. The look and the write
+   * are one step. Resolves the ids that stopped it; none means it was stored.
+   */
+  replaceAccount(record: AccountRecord, rows: readonly BlobRow[], unless?: readonly string[]): Promise<string[]>;
+  /**
+   * Removes the account, its rows, and the remembered session if it is this account's. With
+   * `onlyIf`, removes only when a record is stored and `onlyIf` says yes to it as stored
+   * (unchecked), looked at in the same step as the removal; `onlyIf` must answer at once.
+   * Resolves whether it removed.
+   */
+  removeAccount(vaultId: string, onlyIf?: (account: unknown) => boolean): Promise<boolean>;
 
   /** The one remembered session on this device as stored (unchecked), or null. Use resumeSession, not this. */
   loadRemembered(): Promise<RememberedSession | null>;

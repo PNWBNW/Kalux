@@ -43,6 +43,8 @@ export {
   changePassphrase,
   deleteAccount,
   rolesHeld,
+  type RemoveUnreadableResult,
+  removeUnreadableAccount,
 } from "./accounts";
 
 export { KEY_MATERIAL_BYTES, MAX_EXTERNAL_SLOTS, addRecoveryKey, removeRecoveryKey, resetWithRecoveryKey, addKeySlot, removeKeySlot, unlockWithKeySlot, describeKeySlots } from "./slots";
