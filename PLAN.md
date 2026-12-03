@@ -9,10 +9,9 @@ Updated 2026-12-03.
 
 | Slice | State | Next step | Waiting on |
 |---|---|---|---|
-| 1. Foundations | Done 2026-12-03 | | |
-| 2. Landing page | Next | Build from `docs/LANDING_PAGE.md`; check phone, tablet, desktop, keyboard, dark | |
-| 3. Core packages | Next | `crypto`, `vault`, `chain`, `wallet`, each with tests | |
-| 4. Programs | After 3 | Write and test `kalux_names_v1`, `kalux_letters_v1`, `kalux_jobs_v1` | Joshua: deploys |
+| 2. Landing page | Done 2026-12-03 (#5) | Somewhere to serve it | Joshua: DNS and a static host |
+| 3. Core packages | `crypto` (#6) and `vault` (#7) done; `chain` and `core` in progress; `wallet` after `chain` | Finish `chain` and `core`, then `wallet` | |
+| 4. Programs | In progress | Write and test `kalux_names_v1`, `kalux_letters_v1`, `kalux_jobs_v1` in Leo 4.4.6 | Joshua: the admin address, then deploying |
 | 5. Accounts and the three doors | After 3 | Create an account, link Shield, pick a door | |
 
 ## Slices
@@ -46,6 +45,8 @@ business mark, Opportunities (business to business), the post-quantum message la
 | A DNS record for `kalux.hewnaccounting.com`, and a static host for it | The landing page has nowhere to be seen until it exists | 2026-12-03 |
 | A lawyer's read of `LICENSE` | Before the repository is made public | 2026-12-03 |
 | Deploying programs to testnet (his admin key) | Slices 5 to 12 run against real programs only after this | 2026-12-03 |
+| Which address administers Kalux's programs | It is written into each program before it is deployed. Using Hewn's would put both apps behind one key | 2026-12-03 |
+| A check of the landing page in Safari and Firefox, and with a screen reader | Only Chromium was available to the build | 2026-12-03 |
 
 ## Open decisions
 
@@ -60,3 +61,5 @@ business mark, Opportunities (business to business), the post-quantum message la
 | 7 | The card: what it shows beyond "since when" | Nothing public that counts a person's activity (K-03) |
 | 8 | The name's origin on the page | Held back until the review with language and cultural representatives |
 | 9 | Which selective-disclosure feature comes first | The resume with chosen facts |
+| 10 | How the landing page ends | It says accounts are not open yet. There is no sign-up form because there is no server to hold emails; a contact address could be added |
+| 11 | Staying logged in to two accounts | One remembered session per device today; a person with a worker and a customer account stays logged in to one at a time |

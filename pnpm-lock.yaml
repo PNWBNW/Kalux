@@ -75,6 +75,9 @@ importers:
 
   packages/chain:
     dependencies:
+      '@kalux/core':
+        specifier: workspace:*
+        version: link:../core
       '@kalux/crypto':
         specifier: workspace:*
         version: link:../crypto
