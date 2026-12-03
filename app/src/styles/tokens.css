@@ -26,6 +26,8 @@
   --warning: #8a5a00;
   --danger: #a32d1f;
   --shadow-float: 0 8px 24px rgb(16 27 37 / 0.12);
+  /* The evergreen surface's own colour, the same in both themes: for an edge drawn into it from outside. */
+  --evergreen: #173f35;
 
   /* The logo's colours on this surface */
   --logo-river: #173f35;
@@ -71,7 +73,7 @@
 
 /* The third surface: evergreen with cream. The footer, one band, the app icon. Same in both themes. */
 .on-evergreen {
-  --bg: #173f35;
+  --bg: var(--evergreen);
   --surface: #1e4d41;
   --surface-sunk: #123229;
   --text: #f5efe0;
