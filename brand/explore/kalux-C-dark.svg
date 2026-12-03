@@ -1,0 +1,21 @@
+
+<svg viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
+  <rect width="400" height="300" fill="#101B25"/>
+  <g transform="translate(8,-12)">
+  <g>
+    <!-- river: upper current and the bend -->
+    <path fill="#2F6B5B" d="M30 128 C78 62 150 38 214 54 C256 65 296 60 352 22 C330 74 286 100 232 96 C170 91 108 92 30 128 Z"/>
+    <path fill="#2F6B5B" d="M58 148 C104 108 160 100 196 112 C214 118 224 132 216 150 C198 128 142 124 58 148 Z"/>
+    <!-- salmon: tail, body, fins, all one colour -->
+    <g transform="translate(0,7)">
+    <path fill="#C9573F" d="M222 140 C246 110 302 99 364 108 C340 142 284 168 224 153 L201 171 L210 148 L194 128 Z"/>
+    <path fill="#C9573F" d="M256 117 C262 102 274 94 288 92 C285 100 288 105 297 107 Z"/>
+    <path fill="#C9573F" d="M266 157 L262 173 L286 155 Z"/>
+    <path fill="none" stroke="#18DCCB" stroke-width="5" stroke-linecap="round" d="M236 136 C258 115 300 106 345 109.5"/>
+    <circle cx="341" cy="116" r="2.4" fill="#101B25"/>
+    </g>
+  </g></g>
+  <text x="200" y="232" text-anchor="middle" font-family="Inter Display, Inter" font-weight="800" font-size="74" letter-spacing="3" fill="#F5EFE0">KALUX</text>
+  <text x="200" y="268" text-anchor="middle" font-family="Inter" font-weight="600" font-size="13.5" letter-spacing="4.2" fill="#E08A74">WORK <tspan fill="#18DCCB">•</tspan> TRADE <tspan fill="#18DCCB">•</tspan> CONNECT</text>
+  
+</svg>
