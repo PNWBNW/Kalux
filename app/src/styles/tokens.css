@@ -4,6 +4,8 @@
  */
 :root {
   color-scheme: light;
+  /* --bg in light and in dark is also written out in app/src/app/layout.tsx (the browser
+     bar's colour before any script runs). Change it there too. */
   --bg: #f5efe0;
   --surface: #ffffff;
   --surface-sunk: #e9dfc8;
@@ -26,18 +28,26 @@
   --warning: #8a5a00;
   --danger: #a32d1f;
   --shadow-float: 0 8px 24px rgb(16 27 37 / 0.12);
+  /* The evergreen surface's own colour, the same in both themes: for an edge drawn into it from outside. */
+  --evergreen: #173f35;
 
   /* The logo's colours on this surface */
   --logo-river: #173f35;
   --logo-word: #173f35;
   --logo-fish: #b6552f;
   --logo-tag: #a94a30;
+  --logo-eye: #ffffff;
   /* The river illustration */
   --art-1: #e9dfc8;
   --art-2: #c9d2bd;
 }
 
-/* Dark: chosen with the switch, or the device's setting when the switch hasn't been used. */
+/*
+ * Dark. The same values twice, and they must stay the same (tokens.test.ts checks):
+ * first for the theme the page has set, by the switch or from the device, and then for
+ * a dark device on a page whose script has not run, so the page is never light on a
+ * device set to dark.
+ */
 :root[data-theme="dark"] {
   color-scheme: dark;
   --bg: #101b25;
@@ -69,9 +79,42 @@
   --art-2: #1f3440;
 }
 
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --bg: #101b25;
+    --surface: #17252f;
+    --surface-sunk: #0b141c;
+    --text: #f5efe0;
+    --text-muted: #a9b5ae;
+    --primary: #7fb5ac;
+    --primary-hover: #95c5bd;
+    --on-primary: #101b25;
+    --accent: #b94c38;
+    --accent-hover: #c9573f;
+    --on-accent: #ffffff;
+    --accent-text: #e08a6c;
+    --teal: #7fb5ac;
+    --sage: #5c7060;
+    --border: #263642;
+    --border-strong: #5e7180;
+    --ring: #18dccb;
+    --success: #5fc48f;
+    --warning: #e0b050;
+    --danger: #f08a7a;
+    --shadow-float: 0 8px 24px rgb(0 0 0 / 0.45);
+    --logo-river: #5e9990;
+    --logo-word: #f5efe0;
+    --logo-fish: #c9603a;
+    --logo-tag: #e08a6c;
+    --art-1: #17252f;
+    --art-2: #1f3440;
+  }
+}
+
 /* The third surface: evergreen with cream. The footer, one band, the app icon. Same in both themes. */
 .on-evergreen {
-  --bg: #173f35;
+  --bg: var(--evergreen);
   --surface: #1e4d41;
   --surface-sunk: #123229;
   --text: #f5efe0;

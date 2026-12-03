@@ -51,6 +51,10 @@ Evergreen with cream is the third surface (`.on-evergreen`): the footer, one fea
 icon. On it, text is cream, the accent text `#E9A88E`, and cyan may be used for small highlights
 (6.8).
 
+| Token | Value | Role |
+|---|---|---|
+| `--evergreen` | `#173F35` | The evergreen surface's own colour, the same in light and dark: its background, and any edge drawn into it from outside (the river curve above the footer) |
+
 Rules: evergreen leads, salmon is rare, cyan is a trace. No gradients on text, no neon, no glass.
 
 ## Typography
@@ -121,8 +125,23 @@ a phone. Content is 1200px wide at most, text columns 680px, with 24px gutters (
 The parts themselves are listed in `docs/COMPONENTS.md`; the landing page's sections and words in
 `docs/LANDING_PAGE.md`.
 
+## Voice
+
+The salmon and the river stand for the visitor's own strength: finding the way, going upstream,
+arriving. The visitor is never the prey. So no page, title or description uses a word from
+fishing: no catch, hook, bait, lure, net, reel, cast, tackle or angle, no "land a job", "school
+of" or "plenty of fish". The landing page's test holds the list.
+
 ## In code
 
-Not built yet. When it is: Next.js, React and Tailwind, as Hewn uses, exported as a static site.
-`app/src/styles/tokens.css` holds these values as CSS variables, with Tailwind's theme reading
-them. Pages use the names, never raw values. The logo and icons are in `brand/`.
+Built for the landing page (2026-12-03): Next.js, React and Tailwind, exported as a static site
+from `app/`. `app/src/styles/tokens.css` holds these values as CSS variables, with Tailwind's
+theme reading them in `app/src/app/globals.css`. Pages use the names, never raw values. The parts
+are in `app/src/components/`; the logo and icons are in `brand/`.
+
+- Dark is chosen by the switch or the device. A page whose script has not run still follows the
+  device, and shows no control that needs script.
+- Text columns are 30rem, and 33rem for the larger lead text, which keeps body lines under 70
+  characters.
+- Each section pads half the section spacing above and below (32px on a phone, 48px on a wide
+  screen), so two sections sit 64px and 96px apart.
