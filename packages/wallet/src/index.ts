@@ -1,2 +1,26 @@
-// The Shield wallet: connecting, and the one path every on-chain write is signed through.
-export {};
+// The Shield wallet: connecting, and the one path every on-chain write is signed through (rule
+// K-09). What each export is for is in ../README.md.
+
+// Connecting
+export { type Connection, type ConnectionOptions, type ConnectionSnapshot, DEFAULT_LOOK_FOR_MS, type DecryptChoice, type ShieldState, type ShieldStatus, createConnection, grantedPrograms } from "./connection";
+// The real adapter is made inside ShieldProvider and is not handed out: the only way to ask it
+// for a write is sendWrite.
+export { SHIELD_RELAY_URL, SHIELD_SITE_URL, type ShieldAdapterOptions, type ShieldRoute, isPhone, shieldRoute } from "./shield";
+export { type ShieldPort, addressOf, onNetwork, walletNetworkOf } from "./port";
+
+// The one write path
+export { type CheckOptions, type CheckedRequest, type Refusal, type RefusalReason, type WriteDeps, type WriteOptions, type WriteRequest, type WriteResult, type WriteStage, checkRequest, sendWrite, walletIsAsking, whenWalletAnswers } from "./send";
+export { DEFAULT_FIRST_DELAY_MS, DEFAULT_MAX_DELAY_MS, DEFAULT_TIME_LIMIT_MS, DEFAULT_WALLET_TIMEOUT_MS, type FollowDeps, type FollowOptions, type FollowResult, type UnknownWhy, followTransaction } from "./send_follow";
+export { FUNCTIONS, type FunctionName, type FunctionSpec, type InputShape, functionNames, functionSpec } from "./functions";
+export { type InputCheck, type InputProblem, checkInputs, fitsShape } from "./inputs";
+export { FEE_CHOICES, type FeeChoice, isFeeChoice } from "./fee";
+
+// Signing a message, reading records
+export { type SignResult, signMessage } from "./sign";
+export { type RecordStatus, type RecordsOptions, type RecordsResult, readRecords } from "./records";
+
+// React
+export { ShieldProvider, type ShieldProviderProps, type UseShield, type UseWrite, type UseWriteStage, useShield, useWrite } from "./provider";
+
+// The fake wallet, for tests
+export { type FakeCalls, type FakeScript, type FakeShield, type Scripted, createFakeShield } from "./fake_wallet";

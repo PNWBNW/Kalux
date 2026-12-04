@@ -1,0 +1,308 @@
+// The one path every on-chain write in this app goes through (rule K-09).
+//
+//   1. The request is copied once, at the start, into a frozen snapshot, and only the snapshot is
+//      checked and sent: a caller that changes its request object while the checks wait changes
+//      nothing here. The snapshot is checked on its own: a program this app knows, a function in
+//      the program's table (functions.ts) and not one only the program's admin may run (unless
+//      the caller says it is the admin), every program the call touches present in this
+//      network's program table from @kalux/chain, each input a well-formed value of the right
+//      shape (inputs.ts), a fee choice.
+//   2. No other write is waiting on the same wallet, and the wallet is connected, on this app's
+//      network.
+//   3. The pinned-edition check of @kalux/chain (checkEditions) reads every program the call
+//      touches from the explorer, fresh, and compares its edition and the SHA-256 of its text with
+//      the table. A difference, or a read that fails, refuses the write. The check runs before
+//      Shield's prompt opens: an upgrade while the prompt is open, or while Shield proves and
+//      sends, is not seen.
+//   4. The wallet is checked again (the same account, still connected, same network), because
+//      the edition check takes time.
+//   5. Only then is Shield asked to prove, sign and send, with the program id from @kalux/chain's
+//      own table (never from the caller). Shield asks the person, and nothing is signed unless
+//      they approve. What its prompt shows is in ../README.md; it is not promised here.
+//   6. The transaction is followed to a final status (send_follow.ts).
+//
+// Steps 1 to 4 refuse with a typed reason and never ask the wallet. Every outcome is a typed
+// result; the promise never rejects. Nothing here stores or logs the request, its inputs, or what
+// the wallet answers.
+//
+// One wallet is asked one write at a time. While Shield has not answered a write, every other
+// write to the same wallet is refused as "busy", from any page or component. A caller that stops
+// waiting (its signal aborts) gets "unknown" back at once, but Shield's prompt may still be open,
+// so the wallet stays busy until Shield itself answers.
+
+import { type Clock, type EditionProblem, type Explorer, type Network, type NetworkName, type ProgramName, checkEditions, deployedProgramId, isProgramName, programTable } from "@kalux/chain";
+import { type FeeChoice, isFeeChoice, privateFeeFor } from "./fee";
+import { type FunctionName, functionSpec } from "./functions";
+import { type InputProblem, checkInputs } from "./inputs";
+import { type ShieldPort, addressOf, onNetwork } from "./port";
+import { type FollowOptions, type FollowResult, followTransaction } from "./send_follow";
+import { shortMessage, walletRefusal } from "./wallet_errors";
+
+/**
+ * One write: a function of one of this app's programs, its inputs, how the fee is paid, and every
+ * program it touches. With no program named, it is any program's request, each with its own
+ * function names.
+ */
+export type WriteRequest<P extends ProgramName = ProgramName> = P extends ProgramName ? ProgramRequest<P> : never;
+
+type ProgramRequest<P extends ProgramName> = {
+  readonly program: P;
+  readonly function: FunctionName<P>;
+  /** Each input as an Aleo value in the one-line form @kalux/chain's formatValue writes. */
+  readonly inputs: readonly string[];
+  readonly fee: FeeChoice;
+  /**
+   * Every program the call touches: what it imports, calls or reads. The program itself and what
+   * the function table lists for the function are added, so each is checked once.
+   */
+  readonly touches: readonly ProgramName[];
+};
+
+/** Why a write was refused before the wallet was asked. */
+export type Refusal =
+  | { readonly reason: "unknown_program"; readonly program: string }
+  | { readonly reason: "unknown_function"; readonly function: string }
+  | { readonly reason: "admin_only"; readonly function: string }
+  | { readonly reason: "not_in_table"; readonly programs: readonly ProgramName[] }
+  | { readonly reason: "wrong_input_count"; readonly expected: number; readonly found: number }
+  | { readonly reason: "bad_input"; readonly index: number; readonly name: string; readonly problem: InputProblem }
+  | { readonly reason: "bad_fee_choice" }
+  | { readonly reason: "not_connected" }
+  | { readonly reason: "wrong_network"; readonly expected: string; readonly found: string }
+  | { readonly reason: "edition_mismatch"; readonly problems: readonly EditionProblem[] }
+  | { readonly reason: "edition_unreadable"; readonly problems: readonly EditionProblem[] }
+  | { readonly reason: "account_changed" }
+  | { readonly reason: "cancelled" }
+  /** The wallet has not yet answered an earlier write (from this page or another component). */
+  | { readonly reason: "busy" }
+  | { readonly reason: "unexpected" };
+
+export type RefusalReason = Refusal["reason"];
+
+export type WriteResult =
+  /** Nothing was sent and the wallet was not asked. */
+  | ({ readonly outcome: "refused" } & Refusal)
+  /** The wallet was asked and said no: the person declined, or Shield was not granted the program at connect. Nothing was sent. */
+  | { readonly outcome: "not_sent"; readonly reason: "declined" | "program_not_allowed"; readonly message: string; readonly checked: readonly ProgramName[] }
+  /** The wallet failed in another way. Whether anything was sent cannot be told. */
+  | { readonly outcome: "wallet_error"; readonly message: string; readonly checked: readonly ProgramName[] }
+  /** The wallet was asked and the page stopped waiting before it answered. It may still approve and send. */
+  | { readonly outcome: "unknown"; readonly handle: null; readonly transactionId: null; readonly why: "cancelled"; readonly checked: readonly ProgramName[] }
+  | (FollowResult & { readonly checked: readonly ProgramName[] });
+
+export type WriteStage = "checking" | "asking_wallet" | "following";
+
+export type WriteDeps = {
+  readonly port: ShieldPort;
+  /** The explorer client; its network is this app's network, and the program table is chain's for that network. */
+  readonly explorer: Explorer;
+  readonly clock?: Clock;
+};
+
+export type CheckOptions = {
+  /**
+   * The caller says the connected account is the program's admin. Without it, a function only the
+   * admin may run is refused before the wallet is asked, since anyone else's call fails on chain
+   * after its fee is paid. The program itself still decides on chain.
+   */
+  readonly allowAdmin?: boolean;
+};
+
+export type WriteOptions = FollowOptions &
+  CheckOptions & {
+    readonly onStage?: (stage: WriteStage) => void;
+  };
+
+/** A request as it was when the write path copied it: frozen, read once, and the only thing checked and sent. */
+export type CheckedRequest = {
+  readonly program: ProgramName;
+  readonly function: string;
+  readonly inputs: readonly string[];
+  readonly fee: FeeChoice;
+};
+
+const refused = (refusal: Refusal): WriteResult => ({ outcome: "refused", ...refusal });
+
+type Snapshot = { readonly program: unknown; readonly function: unknown; readonly inputs: unknown; readonly fee: unknown; readonly touches: unknown };
+
+/** Reads each field of the request once and copies its lists, so later changes to the caller's object reach nothing. */
+function snapshotOf(request: unknown): Snapshot | null {
+  if (typeof request !== "object" || request === null) return null;
+  const r = request as Record<string, unknown>;
+  const program = r.program;
+  const fn = r.function;
+  const inputs = r.inputs;
+  const fee = r.fee;
+  const touches = r.touches;
+  return Object.freeze({
+    program,
+    function: fn,
+    inputs: Array.isArray(inputs) ? Object.freeze([...inputs]) : inputs,
+    fee,
+    touches: Array.isArray(touches) ? Object.freeze([...touches]) : touches,
+  });
+}
+
+/**
+ * The checks that need no network and no wallet, against @kalux/chain's program table for the
+ * network. On success it gives the frozen copy of the request that was checked, which is what the
+ * write path sends. Exported for the tests and the app's forms.
+ */
+export function checkRequest(
+  request: WriteRequest,
+  network: Network | NetworkName,
+  options: CheckOptions = {},
+): Refusal | { readonly reason: null; readonly programs: readonly ProgramName[]; readonly request: CheckedRequest } {
+  const snap = snapshotOf(request);
+  if (snap === null) return { reason: "unknown_program", program: "" };
+  if (!isProgramName(snap.program)) return { reason: "unknown_program", program: String(snap.program) };
+  const program = snap.program;
+  if (typeof snap.function !== "string") return { reason: "unknown_function", function: String(snap.function) };
+  const fn = snap.function;
+  const spec = functionSpec(program, fn);
+  if (!spec) return { reason: "unknown_function", function: fn };
+  if (spec.admin && options.allowAdmin !== true) return { reason: "admin_only", function: fn };
+  const touches = snap.touches;
+  if (!Array.isArray(touches)) return { reason: "unknown_program", program: "" };
+  for (const p of touches) if (!isProgramName(p)) return { reason: "unknown_program", program: String(p) };
+  const programs = [...new Set<ProgramName>([program, ...spec.touches, ...(touches as ProgramName[])])];
+  const table = programTable(network);
+  const absent = programs.filter((p) => !table[p].present);
+  if (absent.length > 0) return { reason: "not_in_table", programs: absent };
+  const inputs = checkInputs(spec, snap.inputs);
+  if (!inputs.ok) {
+    return inputs.reason === "wrong_input_count"
+      ? { reason: "wrong_input_count", expected: inputs.expected, found: inputs.found }
+      : { reason: "bad_input", index: inputs.index, name: inputs.name, problem: inputs.problem };
+  }
+  if (!isFeeChoice(snap.fee)) return { reason: "bad_fee_choice" };
+  const checked: CheckedRequest = Object.freeze({ program, function: fn, inputs: snap.inputs as readonly string[], fee: snap.fee });
+  return { reason: null, programs, request: checked };
+}
+
+/**
+ * The write each wallet is waiting on: settles when the wallet answers it, whether or not the
+ * caller is still waiting. Kept per wallet object, in memory only.
+ */
+const asking = new WeakMap<object, Promise<void>>();
+
+/** True while the wallet has not answered a write this path asked it for. */
+export const walletIsAsking = (port: ShieldPort): boolean => asking.has(port);
+
+/** Resolves once the wallet has answered the write it was asked for, or at once when there is none. Never rejects. */
+export const whenWalletAnswers = (port: ShieldPort): Promise<void> => asking.get(port) ?? Promise.resolve();
+
+/** Asks the wallet, and marks it busy until its own answer settles. */
+function askShield(port: ShieldPort, request: CheckedRequest, id: string): Promise<{ transactionId: string }> {
+  let pending: Promise<{ transactionId: string }>;
+  try {
+    pending = Promise.resolve(
+      port.executeTransaction({
+        program: id,
+        function: request.function,
+        inputs: [...request.inputs],
+        privateFee: privateFeeFor(request.fee),
+      }),
+    );
+  } catch (error) {
+    pending = Promise.reject(error);
+  }
+  const settled = pending.then(
+    () => undefined,
+    () => undefined,
+  );
+  asking.set(port, settled);
+  void settled.then(() => {
+    if (asking.get(port) === settled) asking.delete(port);
+  });
+  return pending;
+}
+
+function walletCheck(port: ShieldPort, deps: WriteDeps): Refusal | { readonly reason: null; readonly address: string } {
+  const address = addressOf(port);
+  if (address === null) return { reason: "not_connected" };
+  const network = deps.explorer.network;
+  if (!onNetwork(port, network)) return { reason: "wrong_network", expected: network.walletNetwork, found: String(port.network) };
+  return { reason: null, address };
+}
+
+/** Resolves with the promise's outcome, or "cancelled" as soon as the signal aborts. */
+function unlessCancelled<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<{ readonly done: true; readonly value: T } | { readonly done: false; readonly error: unknown } | "cancelled"> {
+  const settled = promise.then(
+    (value) => ({ done: true as const, value }),
+    (error: unknown) => ({ done: false as const, error }),
+  );
+  if (!signal) return settled;
+  if (signal.aborted) return Promise.resolve("cancelled");
+  return new Promise((resolve) => {
+    const onAbort = () => resolve("cancelled");
+    signal.addEventListener("abort", onAbort, { once: true });
+    void settled.then((r) => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(r);
+    });
+  });
+}
+
+/**
+ * Sends one write through Shield, after every check above. The one function in this app that
+ * asks a wallet to execute anything. Never rejects.
+ */
+export async function sendWrite(deps: WriteDeps, request: WriteRequest, options: WriteOptions = {}): Promise<WriteResult> {
+  const { signal, onStage } = options;
+  const stage = (s: WriteStage) => {
+    try {
+      onStage?.(s);
+    } catch {
+      // a caller's display callback cannot stop the write path
+    }
+  };
+  let checked: readonly ProgramName[] = [];
+  try {
+    stage("checking");
+    const network = deps.explorer.network;
+    const shape = checkRequest(request, network, options);
+    if (shape.reason !== null) return refused(shape);
+    const snap = shape.request;
+    if (walletIsAsking(deps.port)) return refused({ reason: "busy" });
+    const before = walletCheck(deps.port, deps);
+    if (before.reason !== null) return refused(before);
+    if (signal?.aborted) return refused({ reason: "cancelled" });
+
+    const editions = await checkEditions(deps.explorer, shape.programs, signal ? { signal } : {});
+    if (signal?.aborted) return refused({ reason: "cancelled" });
+    if (!editions.ok) {
+      if (editions.reason !== "refused") return refused({ reason: "unexpected" });
+      const unreadable = editions.problems.every((p) => p.reason === "read_failed");
+      return refused({ reason: unreadable ? "edition_unreadable" : "edition_mismatch", problems: editions.problems });
+    }
+    checked = editions.value;
+
+    const after = walletCheck(deps.port, deps);
+    if (after.reason !== null) return refused(after);
+    if (after.address !== before.address) return refused({ reason: "account_changed" });
+    // The id comes from chain's own table, the one the edition check read, never from the caller.
+    const id = checked.includes(snap.program) ? deployedProgramId(network, snap.program) : null;
+    if (id === null) return refused({ reason: "not_in_table", programs: [snap.program] });
+    // Another write may have reached its wallet while this one's editions were read.
+    if (walletIsAsking(deps.port)) return refused({ reason: "busy" });
+
+    stage("asking_wallet");
+    const answer = await unlessCancelled(askShield(deps.port, snap, id), signal);
+    if (answer === "cancelled") return { outcome: "unknown", handle: null, transactionId: null, why: "cancelled", checked };
+    if (!answer.done) {
+      const why = walletRefusal(answer.error);
+      const message = shortMessage(answer.error);
+      if (why === "failed") return { outcome: "wallet_error", message, checked };
+      return { outcome: "not_sent", reason: why, message, checked };
+    }
+    const handle = answer.value?.transactionId;
+    if (typeof handle !== "string" || handle === "") return { outcome: "wallet_error", message: "The wallet gave no transaction handle", checked };
+
+    stage("following");
+    const followed = await followTransaction({ explorer: deps.explorer, port: deps.port, ...(deps.clock ? { clock: deps.clock } : {}) }, handle, options);
+    return { ...followed, checked };
+  } catch {
+    return checked.length === 0 ? refused({ reason: "unexpected" }) : { outcome: "wallet_error", message: "Something went wrong after the check", checked };
+  }
+}
