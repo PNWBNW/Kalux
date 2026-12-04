@@ -1,21 +1,21 @@
 "use client";
 
-// The open account, for every page of the signed-in app. It lives in memory: a reload locks the
-// account again, unless the person ticked "stay logged in", in which case the vault gives the
-// session back for what is left of its 24 hours.
-//
-// The passphrase typed at setup or login is kept here, in memory only, for one use: making the
-// recovery key on the next step without asking for it again. It is dropped as soon as that step
-// is answered, and on log out. Nothing here is written anywhere but through the vault.
+// The open account, for every page of the signed-in app. The account itself is held by
+// account/session_control.ts (in memory only); this file gives it to the pages through React.
+// A reload locks the account again, unless the person ticked "stay logged in", in which case the
+// vault gives the session back for what is left of its 24 hours. Logging out in one tab logs the
+// same account out in this site's other open tabs. Closing the signed-in pages locks the account.
 
 import type { ChainContext } from "@kalux/chain";
-import { type Role, type VaultContext, type VaultSession, logOut as vaultLogOut, noteSeen, resumeSession } from "@kalux/vault";
-import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { PRODUCT_NAME } from "@kalux/core";
+import type { Role, VaultContext, VaultSession } from "@kalux/vault";
+import { type ReactNode, createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { namesOpen } from "../../account/names";
+import { EMPTY, type OpenOptions, type SessionControl, type SessionProblem, type SessionStatus, channelName, createSessionControl } from "../../account/session_control";
 import { type SetupFacts, setupStep, type SetupStep } from "../../account/setup";
-import { type AccountState, readAccountState } from "../../account/store";
+import type { AccountState } from "../../account/store";
 
-export type SessionStatus = "loading" | "out" | "in";
+export type { SessionStatus };
 
 export type AccountContext = {
   readonly status: SessionStatus;
@@ -23,18 +23,20 @@ export type AccountContext = {
   readonly chain: ChainContext;
   readonly session: VaultSession | null;
   readonly state: AccountState | null;
-  /** What could not be read: the account opened, but its profile or setup record did not. */
-  readonly problem: "damaged" | "wrong_kind" | "storage" | null;
+  readonly problem: SessionProblem | null;
   /** When "stay logged in" ends, or null when it is off. */
   readonly rememberedUntil: number | null;
   /** The door picked before an account exists. */
   readonly door: Role | null;
+  /** The passphrase, only while the recovery step still needs it. */
   readonly secret: string | null;
+  /** Whether the account already has a recovery key; null when that could not be read. */
+  readonly hasRecoveryKey: boolean | null;
   readonly namesOpen: boolean;
   readonly step: SetupStep;
   readonly facts: SetupFacts;
   pickDoor(door: Role | null): void;
-  open(session: VaultSession, options?: { secret?: string; rememberedUntil?: number | null }): Promise<void>;
+  open(session: VaultSession, options?: OpenOptions): Promise<void>;
   reload(): Promise<void>;
   forgetSecret(): void;
   logOut(): Promise<void>;
@@ -51,91 +53,28 @@ export function useAccount(): AccountContext {
   return value;
 }
 
+function openChannel() {
+  try {
+    return typeof BroadcastChannel === "function" ? new BroadcastChannel(channelName(PRODUCT_NAME)) : null;
+  } catch {
+    return null;
+  }
+}
+
+const nothing = () => () => {};
+const empty = () => EMPTY;
+
 export function SessionProvider({ vault, chain, children }: { vault: VaultContext; chain: ChainContext; children: ReactNode }) {
-  const [status, setStatus] = useState<SessionStatus>("loading");
-  const [session, setSession] = useState<VaultSession | null>(null);
-  const [state, setState] = useState<AccountState | null>(null);
-  const [problem, setProblem] = useState<AccountContext["problem"]>(null);
-  const [rememberedUntil, setRememberedUntil] = useState<number | null>(null);
-  const [door, setDoor] = useState<Role | null>(null);
-  const [secret, setSecret] = useState<string | null>(null);
-  const live = useRef(true);
-  useEffect(
-    () => () => {
-      live.current = false;
-    },
-    [],
-  );
-
-  const load = useCallback(async (s: VaultSession) => {
-    try {
-      const read = await readAccountState(s);
-      if (!live.current) return;
-      setState(read.ok ? read.state : null);
-      setProblem(read.ok ? null : read.reason);
-    } catch {
-      if (!live.current) return;
-      setState(null);
-      setProblem("damaged");
-    }
-  }, []);
-
-  const open = useCallback(
-    async (s: VaultSession, options: { secret?: string; rememberedUntil?: number | null } = {}) => {
-      setSession(s);
-      setDoor(s.role);
-      setSecret(options.secret ?? null);
-      setRememberedUntil(options.rememberedUntil ?? null);
-      await load(s);
-      if (live.current) setStatus("in");
-    },
-    [load],
-  );
-
+  const [control, setControl] = useState<SessionControl | null>(null);
   useEffect(() => {
-    let stopped = false;
-    (async () => {
-      try {
-        const resumed = await resumeSession(vault);
-        if (stopped) return;
-        if (resumed) {
-          await noteSeen(vault);
-          await open(resumed.session, { rememberedUntil: resumed.expiresAt });
-          return;
-        }
-        setStatus("out");
-      } catch {
-        if (stopped) return;
-        setProblem("storage");
-        setStatus("out");
-      }
-    })();
-    return () => {
-      stopped = true;
-    };
-  }, [vault, open]);
+    const made = createSessionControl(vault, { channel: openChannel() });
+    setControl(made);
+    void made.start();
+    return () => made.dispose();
+  }, [vault]);
 
-  const reload = useCallback(async () => {
-    if (session) await load(session);
-  }, [session, load]);
-
-  const logOut = useCallback(async () => {
-    const s = session;
-    setSecret(null);
-    if (s) {
-      try {
-        await vaultLogOut(vault, s);
-      } finally {
-        s.lock();
-      }
-    }
-    setSession(null);
-    setState(null);
-    setProblem(null);
-    setRememberedUntil(null);
-    setDoor(null);
-    setStatus("out");
-  }, [session, vault]);
+  const snapshot = useSyncExternalStore(control ? control.subscribe : nothing, control ? control.get : empty, empty);
+  const { status, session, state, problem, rememberedUntil, door, secret, hasRecoveryKey } = snapshot;
 
   const open_ = namesOpen(chain);
   const facts: SetupFacts = useMemo(
@@ -148,8 +87,9 @@ export function SessionProvider({ vault, chain, children }: { vault: VaultContex
     [session, door, state, open_],
   );
 
-  const value = useMemo<AccountContext>(
-    () => ({
+  const value = useMemo<AccountContext>(() => {
+    const idle = async () => {};
+    return {
       status,
       vault,
       chain,
@@ -159,16 +99,16 @@ export function SessionProvider({ vault, chain, children }: { vault: VaultContex
       rememberedUntil,
       door,
       secret,
+      hasRecoveryKey,
       namesOpen: open_,
       step: setupStep(facts),
       facts,
-      pickDoor: setDoor,
-      open,
-      reload,
-      forgetSecret: () => setSecret(null),
-      logOut,
-    }),
-    [status, vault, chain, session, state, problem, rememberedUntil, door, secret, open_, facts, open, reload, logOut],
-  );
+      pickDoor: (d) => control?.pickDoor(d),
+      open: control ? control.open : async (s) => s.lock(),
+      reload: control ? control.reload : idle,
+      forgetSecret: () => control?.forgetSecret(),
+      logOut: control ? control.logOut : idle,
+    };
+  }, [control, status, vault, chain, session, state, problem, rememberedUntil, door, secret, hasRecoveryKey, open_, facts]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

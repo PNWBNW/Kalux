@@ -1,7 +1,7 @@
 "use client";
 
 import { type FormEvent, useState } from "react";
-import { REMEMBER_MS, type Role, checkNewPassphrase, normalizeUsername, suggestPassphrase } from "@kalux/vault";
+import { type Role, checkNewPassphrase, normalizeUsername, suggestPassphrase } from "@kalux/vault";
 import { makeAccount } from "../../account/store";
 import { Button } from "../ui/Button";
 import { ACCOUNT_ERRORS, ACCOUNT_STEP, DOORS, STAY } from "./copy";
@@ -64,7 +64,7 @@ export function AccountStep({ door, onChangeDoor }: { door: Role; onChangeDoor: 
     try {
       const made = await makeAccount(account.vault, { username, role: door, passphrase, stayLoggedIn: stay });
       if (made.ok) {
-        await account.open(made.session, { secret: passphrase, rememberedUntil: stay ? made.session.loginAt + REMEMBER_MS : null });
+        await account.open(made.session, { secret: passphrase, rememberedUntil: made.rememberedUntil });
         return;
       }
       if (made.reason === "BAD_USERNAME") setErrors({ username: ACCOUNT_ERRORS.username });

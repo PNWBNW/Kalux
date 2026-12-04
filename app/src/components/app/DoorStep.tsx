@@ -16,7 +16,7 @@ export function DoorButton({ role, current, onPick }: { role: Role; current: boo
     <button
       type="button"
       onClick={() => onPick(role)}
-      aria-pressed={current}
+      aria-pressed={current ? true : undefined}
       className="group flex h-full w-full cursor-pointer items-start justify-between gap-4 rounded-md border border-line-strong bg-surface p-4 text-left text-text transition-colors hover:border-primary aria-pressed:border-primary aria-pressed:ring-1 aria-pressed:ring-primary sm:p-5"
     >
       <span className="flex flex-col gap-1.5">

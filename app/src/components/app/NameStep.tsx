@@ -17,7 +17,8 @@ import { StepHeading } from "./StepFrame";
 // The name: the rule as the person types, the reserved list and the look-alike warning, whether
 // it is free (read from the chain), and the register write through the wallet's one path. While
 // the names program is not live the page says so, nothing is sent, and the person may finish for
-// now with the account marked unfinished. A business also picks its field of work here.
+// now with the account marked unfinished (no name is asked for until then). A business also
+// picks its field of work here; it is public once a name is registered.
 
 export function typedNameNote(check: TypedName): { kind: "error" | "warning" | "ok"; text: string } | null {
   switch (check.state) {
@@ -130,6 +131,7 @@ export function NameStep() {
 
   async function register(event: FormEvent) {
     event.preventDefault();
+    if (!account.namesOpen) return finishLater();
     if (!session || !fieldOk()) return;
     if (check.state !== "ok" && check.state !== "look_alike") return setNameError(note?.text ?? NAME_STEP.nameHint);
     setNameError(null);
@@ -169,7 +171,12 @@ export function NameStep() {
           <SelectField
             id="field-of-work"
             label={NAME_STEP.field}
-            hint={NAME_STEP.fieldHint}
+            hint={
+              <span className="inline-flex flex-wrap items-center gap-2">
+                <VisibilityTag kind="public" label={NAME_STEP.public} />
+                <span>{NAME_STEP.fieldHint}</span>
+              </span>
+            }
             error={fieldError}
             value={field}
             onChange={(e) => {
@@ -186,6 +193,7 @@ export function NameStep() {
           </SelectField>
         ) : null}
 
+        {open ? (
         <TextField
           id="name"
           label={NAME_STEP.name}
@@ -202,6 +210,7 @@ export function NameStep() {
             setOutcome(null);
           }}
         />
+        ) : null}
 
         {open ? (
           <>

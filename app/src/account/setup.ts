@@ -137,3 +137,29 @@ export function putOffName(setup: SetupRecord, namesOpen: boolean): Move {
 export function resumeSetup(setup: SetupRecord): Move {
   return moved({ ...setup, walletLater: false, nameLater: false });
 }
+
+/** The signed-in app's pages: the person's side and profile, the setup steps, and logging in. */
+export type Place = "inside" | "setup" | "out";
+
+/** Where each page lives. */
+export const PLACE_PATHS = { side: "/side/", account: "/account/", login: "/login/", setup: SETUP_PATH } as const;
+
+/**
+ * Where the shell sends a page, or null to stay:
+ *
+ *   inside   the person's side and profile: a closed account goes to log in, and an unfinished
+ *            one to setup while setup has a step it can take
+ *   setup    the setup steps: a finished account goes to its side
+ *   out      logging in: an open account goes on to its side or its setup
+ *
+ * While the account is still loading nothing moves. `path` ends with a slash.
+ */
+export function placeRedirect(place: Place, status: "loading" | "out" | "in", step: SetupStep, path: string): string | null {
+  let to: string | null = null;
+  if (status === "in") {
+    if (place === "out") to = step === "done" ? PLACE_PATHS.side : PLACE_PATHS.setup;
+    else if (place === "setup") to = step === "done" ? PLACE_PATHS.side : null;
+    else to = setupRedirect(step, path);
+  } else if (status === "out" && place === "inside") to = PLACE_PATHS.login;
+  return to === path ? null : to;
+}

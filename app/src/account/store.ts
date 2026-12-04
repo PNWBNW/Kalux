@@ -17,22 +17,38 @@ export function newProfile(role: Role): Profile {
 }
 
 /**
+ * Keeps the open key on this device until 24 hours after the session's login ("stay logged in",
+ * which the person ticks; it is never ticked for them). Resolves when that ends, or null when
+ * nothing was kept: the login is already too old, or the browser's storage refused.
+ */
+export async function keepLoggedIn(ctx: VaultContext, session: VaultSession): Promise<number | null> {
+  try {
+    const kept = await rememberSession(ctx, session);
+    return kept.ok ? kept.expiresAt : null;
+  } catch {
+    return null;
+  }
+}
+
+export type MakeResult = Exclude<CreateResult, { ok: true }> | (Extract<CreateResult, { ok: true }> & { readonly rememberedUntil: number | null });
+
+/**
  * Makes the account and writes its first profile and setup record in one change. With
- * `stayLoggedIn` (which the person ticks; it is never ticked for them) the open key is kept on
- * this device for at most 24 hours.
+ * `stayLoggedIn` the open key is kept on this device for at most 24 hours (keepLoggedIn); the
+ * result says until when, or null when nothing was kept. The account is made either way.
  */
 export async function makeAccount(
   ctx: VaultContext,
   request: { username: string; role: Role; passphrase: string; stayLoggedIn: boolean },
-): Promise<CreateResult> {
+): Promise<MakeResult> {
   const made = await createAccount(ctx, { username: request.username, role: request.role, passphrase: request.passphrase });
   if (!made.ok) return made;
   await made.session.transaction(async (tx) => {
     tx.write(PROFILE_COLLECTION, newProfile(request.role));
     tx.write(SETUP_COLLECTION, NEW_SETUP);
   });
-  if (request.stayLoggedIn) await rememberSession(ctx, made.session);
-  return made;
+  const rememberedUntil = request.stayLoggedIn ? await keepLoggedIn(ctx, made.session) : null;
+  return { ...made, rememberedUntil };
 }
 
 export type StateRead = { readonly ok: true; readonly state: AccountState } | { readonly ok: false; readonly reason: "damaged" | "wrong_kind" };

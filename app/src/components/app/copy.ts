@@ -13,6 +13,7 @@ export const APP = {
   nav: "Your account",
   menu: "Menu",
   home: `${PRODUCT_NAME}, your side`,
+  front: `${PRODUCT_NAME}, front page`,
   skip: "Skip to the content",
   toDark: "Switch to the dark theme",
   toLight: "Switch to the light theme",
@@ -69,7 +70,7 @@ export const ACCOUNT_STEP = {
 } as const;
 
 export const STAY = {
-  label: "Stay logged in on this device for 24 hours",
+  label: "Keep me logged in here for 24 hours",
   hint: "Off unless you tick it. While it is on, anyone who can use this device, or copy this browser's files, can open your account until the 24 hours end. Log out to end it sooner.",
 } as const;
 
@@ -106,6 +107,8 @@ export const RECOVERY_STEP = {
   skipConfirmError: "Tick this to skip the recovery key.",
   skipDo: "Skip the recovery key",
   back: "Make one after all",
+  existing: "This account already has a recovery key, made earlier. Making a new one stops the old one working.",
+  keep: "Keep the key I already have",
 } as const;
 
 export const WALLET_STEP = {
@@ -144,9 +147,10 @@ export const NAME_STEP = {
   heading: "Your name",
   text: `Your name is how people find you on ${PRODUCT_NAME}.`,
   public: "Public",
-  publicText: "A registered name is public, with your Aleo account beside it, the kind of account and when it was registered.",
+  publicText:
+    "A registered name is public, with your Aleo account beside it, the kind of account, a business's field of work and when it was registered. The kind of account stays on record for that Shield account even if the name is given up.",
   field: "Your field of work",
-  fieldHint: "Customers will find businesses by the kind of work they do.",
+  fieldHint: "Customers will find businesses by the kind of work they do. It is public once your name is registered.",
   fieldPick: "Pick a field of work",
   fieldError: "Pick the field of work your business is in.",
   name: "Name",
@@ -194,6 +198,9 @@ export const LOGIN = {
   logIn: "Log in",
   opening: "Opening your account",
   noMatch: "That username and passphrase do not open an account on this device.",
+  unexpected: "The account could not be opened on this device. The browser may be refusing storage, as it can in a private window.",
+  stillRemembered:
+    "You are logged out, but this device may still keep your account open until 24 hours after you logged in. Log in and log out again to try once more. Clearing this site's data in the browser also ends it, but it deletes the account from this device too, so save a copy first.",
   damaged: "The account opened, but what is stored for it is damaged. A saved-account file is the way back.",
   which: "This username holds more than one account here. Which one do you want to open?",
   door: "Which account",
@@ -280,8 +287,11 @@ export const PROFILE = {
   stored: {
     heading: "Where your account is kept",
     text: "On this device only, in this browser's storage, encrypted with a key that only your passphrase (or your recovery key) opens. None of it is sent anywhere. Clearing this browser's data for the site deletes it, and a saved-account file is the only copy anywhere else.",
+    /** The same, once names are open: what then leaves this device. */
+    textOpen:
+      "On this device only, in this browser's storage, encrypted with a key that only your passphrase (or your recovery key) opens. None of it is sent anywhere, except what you register on the Aleo network, which is public there: your name, the kind of account and a business's field of work. Linking Shield also asks the Aleo explorer about that Shield account. Clearing this browser's data for the site deletes the account, and a saved-account file is the only copy anywhere else.",
     save: "Save a copy of this account",
-    saveHint: "Downloads a .kalux file, still encrypted. Keep it off this device; it opens with your passphrase or your recovery key.",
+    saveHint: "Downloads a .kalux file, still encrypted. Keep it off this device; it opens with your passphrase or your recovery key. The file's name does not say whose account it is: you need your username to open it.",
     saved: "Your browser was handed the file to save.",
     saving: "Preparing the file",
     failed: "The file could not be made. The stored account may be damaged.",

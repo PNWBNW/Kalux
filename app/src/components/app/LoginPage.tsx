@@ -3,18 +3,17 @@
 import Link from "next/link";
 import { type FormEvent, type KeyboardEvent, useState } from "react";
 import {
-  REMEMBER_MS,
   type Role,
   type VaultSession,
   checkNewPassphrase,
   importAccount,
   looksLikeRecoveryCode,
   normalizeUsername,
-  rememberSession,
   resetWithRecoveryKey,
   unlockAll,
 } from "@kalux/vault";
 import { DOOR_ORDER } from "../../account/doors";
+import { keepLoggedIn } from "../../account/store";
 import { Button } from "../ui/Button";
 import { AppShell } from "./AppShell";
 import { PassphraseNote } from "./AccountStep";
@@ -34,12 +33,9 @@ const doorOptions = DOOR_ORDER.map((role) => ({ value: role, label: DOORS[role].
 function useFinish() {
   const account = useAccount();
   return async (session: VaultSession, stay: boolean, secret?: string) => {
-    let until: number | null = null;
-    if (stay) {
-      const kept = await rememberSession(account.vault, session);
-      until = kept.ok ? kept.expiresAt : null;
-    }
-    await account.open(session, { ...(secret ? { secret } : {}), rememberedUntil: until ?? (stay ? session.loginAt + REMEMBER_MS : null) });
+    const until = stay ? await keepLoggedIn(account.vault, session) : null;
+    // The session keeps the passphrase only if the account's recovery step is still unanswered.
+    await account.open(session, { ...(secret ? { secret } : {}), rememberedUntil: until });
   };
 }
 
@@ -74,7 +70,7 @@ function PassphraseForm() {
       if (all.sessions.length === 1 && all.sessions[0]) return await finish(all.sessions[0], stay, passphrase);
       setChoices(all.sessions);
     } catch {
-      setError({ form: ACCOUNT_ERRORS.unexpected });
+      setError({ form: LOGIN.unexpected });
     } finally {
       setBusy(false);
     }
@@ -136,7 +132,7 @@ function RecoveryForm() {
       if (reset.reason === "WEAK_PASSPHRASE") setError({ passphrase: `${reset.problems.join(". ")}.` });
       else setError({ form: reset.reason === "DAMAGED" ? LOGIN.recovery.damaged : LOGIN.recovery.noMatch });
     } catch {
-      setError({ form: ACCOUNT_ERRORS.unexpected });
+      setError({ form: LOGIN.unexpected });
     } finally {
       setBusy(false);
     }
@@ -227,7 +223,7 @@ function FileForm() {
       }
       setError({ form: LOGIN.file.errors[opened.reason] });
     } catch {
-      setError({ form: ACCOUNT_ERRORS.unexpected });
+      setError({ form: LOGIN.unexpected });
     } finally {
       setBusy(false);
     }
@@ -299,6 +295,7 @@ function FileForm() {
 
 export function LoginForms({ initial = "passphrase" }: { initial?: Tab }) {
   const [tab, setTab] = useState<Tab>(initial);
+  const stillRemembered = useAccount().problem === "still_remembered";
   function onKey(e: KeyboardEvent<HTMLButtonElement>) {
     const at = TABS.indexOf(tab);
     let next: Tab | null = null;
@@ -317,6 +314,11 @@ export function LoginForms({ initial = "passphrase" }: { initial?: Tab }) {
       <div className="max-w-2xl">
         <StepHeading id="login-title">{LOGIN.heading}</StepHeading>
         <p className="mt-4 max-w-lead text-step-1 text-muted">{LOGIN.text}</p>
+        {stillRemembered ? (
+          <Banner kind="warning" className="mt-6">
+            {LOGIN.stillRemembered}
+          </Banner>
+        ) : null}
         <div role="tablist" aria-label={LOGIN.tabsLabel} className="mt-8 flex flex-wrap gap-1 border-b border-line">
           {TABS.map((t) => (
             <button
@@ -325,7 +327,7 @@ export function LoginForms({ initial = "passphrase" }: { initial?: Tab }) {
               type="button"
               role="tab"
               aria-selected={tab === t}
-              aria-controls={`login-panel-${t}`}
+              aria-controls={tab === t ? `login-panel-${t}` : undefined}
               tabIndex={tab === t ? 0 : -1}
               onClick={() => setTab(t)}
               onKeyDown={onKey}

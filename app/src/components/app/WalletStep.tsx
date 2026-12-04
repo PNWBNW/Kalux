@@ -68,7 +68,7 @@ export function WalletStep() {
       <p className="mt-4 max-w-lead text-step-1 text-muted">{WALLET_STEP.text}</p>
       <p className="mt-4 max-w-lead text-muted">{WALLET_STEP.oneKind}</p>
 
-      <div className="mt-8 grid gap-4" aria-live="polite">
+      <div className="mt-8 grid gap-4">
         <Banner kind={view.tone}>{view.message}</Banner>
         {note ? <Banner kind={note.kind}>{note.text}</Banner> : null}
         <div className="flex flex-wrap gap-3">

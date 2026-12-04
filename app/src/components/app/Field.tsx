@@ -47,7 +47,7 @@ export function TextField({ id, label, hint, error, note, after, className = "",
         <input
           id={id}
           aria-invalid={error ? true : undefined}
-          aria-describedby={describedBy(id, Boolean(hint), Boolean(error), note ? `${id}-note` : undefined)}
+          aria-describedby={describedBy(id, Boolean(hint), Boolean(error), !error && note ? `${id}-note` : undefined)}
           className={`${INPUT} min-w-0 flex-1`}
           {...rest}
         />

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { DOOR_ORDER, doorFrom, kindOfRole, roleFitsKind } from "./doors";
 import {
   NEW_SETUP,
+  PLACE_PATHS,
   SETUP_PATH,
   type SetupFacts,
   type SetupRecord,
@@ -10,6 +11,7 @@ import {
   isUnfinished,
   linkWallet,
   parseSetupRecord,
+  placeRedirect,
   putOffName,
   putOffWallet,
   resumeSetup,
@@ -150,5 +152,36 @@ describe("the stored record", () => {
       { ...NEW_SETUP, walletLater: "yes" },
     ];
     for (const raw of bad) expect(parseSetupRecord(raw), JSON.stringify(raw)).toBeNull();
+  });
+});
+
+describe("where the shell sends each page", () => {
+  const { side, account, login, setup } = PLACE_PATHS;
+
+  it("moves nothing while the account is loading", () => {
+    for (const place of ["inside", "setup", "out"] as const) for (const path of [side, account, login, setup]) expect(placeRedirect(place, "loading", "done", path)).toBeNull();
+  });
+
+  it("sends a closed account from its side or profile to log in, and leaves setup and log in alone", () => {
+    expect(placeRedirect("inside", "out", "door", side)).toBe(login);
+    expect(placeRedirect("inside", "out", "door", account)).toBe(login);
+    expect(placeRedirect("setup", "out", "door", setup)).toBeNull();
+    expect(placeRedirect("out", "out", "door", login)).toBeNull();
+  });
+
+  it("keeps an unfinished account on setup, whatever page it asks for", () => {
+    for (const step of ["recovery", "wallet", "name"] as const) {
+      expect(placeRedirect("inside", "in", step, side), step).toBe(setup);
+      expect(placeRedirect("inside", "in", step, account), step).toBe(setup);
+      expect(placeRedirect("out", "in", step, login), step).toBe(setup);
+      expect(placeRedirect("setup", "in", step, setup), step).toBeNull();
+    }
+  });
+
+  it("sends a finished account to its side from setup and log in (the back button included)", () => {
+    expect(placeRedirect("setup", "in", "done", setup)).toBe(side);
+    expect(placeRedirect("out", "in", "done", login)).toBe(side);
+    expect(placeRedirect("inside", "in", "done", side)).toBeNull();
+    expect(placeRedirect("inside", "in", "done", account)).toBeNull();
   });
 });

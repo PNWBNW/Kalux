@@ -14,10 +14,11 @@ import { type AccountState, makeAccount, readAccountState } from "../../account/
 import { NAMES_LIVE, PASSPHRASE, memoryVault, scriptedExplorer } from "../../account/test_support";
 import { walletView } from "../../account/wallet_view";
 import { EM_DASH, FISHING, readable, spoken, strings } from "../copy_rules";
-import { Account } from "./AccountPage";
+import { Account, savedFileName } from "./AccountPage";
 import { AccountStep } from "./AccountStep";
 import * as copy from "./copy";
 import { DoorStep } from "./DoorStep";
+import { TextField } from "./Field";
 import { EmptyState } from "./EmptyState";
 import { LoginForms } from "./LoginPage";
 import { NameStep, typedNameNote } from "./NameStep";
@@ -44,7 +45,7 @@ beforeAll(async () => {
   }
 }, 60_000);
 
-function contextFor(role: Role, open: boolean): AccountContext {
+function contextFor(role: Role, open: boolean, extra: Partial<AccountContext> = {}): AccountContext {
   const o = opened[role];
   if (!o) throw new Error("no account");
   const facts: SetupFacts = { door: role, setup: o.state.setup, profile: { name: o.state.profile.name, fieldOfWork: o.state.profile.fieldOfWork }, namesOpen: open };
@@ -59,6 +60,7 @@ function contextFor(role: Role, open: boolean): AccountContext {
     rememberedUntil: null,
     door: role,
     secret: null,
+    hasRecoveryKey: false,
     namesOpen: open,
     step: setupStep(facts),
     facts,
@@ -67,13 +69,14 @@ function contextFor(role: Role, open: boolean): AccountContext {
     reload: nothing,
     forgetSecret: () => {},
     logOut: nothing,
+    ...extra,
   };
 }
 
-function render(node: ReactNode, role: Role = "worker", open = false): string {
+function render(node: ReactNode, role: Role = "worker", open = false, extra: Partial<AccountContext> = {}): string {
   return renderToStaticMarkup(
     <ShieldProvider explorer={explorer} appName={PRODUCT_NAME} port={createFakeShield()}>
-      <AccountContextProvider value={contextFor(role, open)}>{node}</AccountContextProvider>
+      <AccountContextProvider value={contextFor(role, open, extra)}>{node}</AccountContextProvider>
     </ShieldProvider>,
   );
 }
@@ -112,11 +115,14 @@ function pages(): Record<string, string> {
     loginPassphrase: render(<LoginForms initial="passphrase" />),
     loginRecovery: render(<LoginForms initial="recovery" />),
     loginFile: render(<LoginForms initial="file" />),
+    loginStillRemembered: render(<LoginForms />, "worker", false, { status: "out", session: null, state: null, problem: "still_remembered" }),
   };
   for (const step of [...SETUP_STEPS, "done" as const]) out[`progress-${step}`] = render(<Progress step={step} />);
   for (const role of DOOR_ORDER) {
     out[`account-${role}`] = render(<AccountStep door={role} onChangeDoor={() => {}} />, role);
     out[`recovery-${role}`] = render(<RecoveryStep />, role);
+    out[`recovery-again-${role}`] = render(<RecoveryStep />, role, false, { hasRecoveryKey: true });
+    out[`profile-open-${role}`] = render(<Account />, role, true);
     out[`wallet-closed-${role}`] = render(<WalletStep />, role, false);
     out[`wallet-open-${role}`] = render(<WalletStep />, role, true);
     out[`name-closed-${role}`] = render(<NameStep />, role, false);
@@ -228,7 +234,91 @@ describe("the app's words", () => {
   });
 });
 
+describe("what the pages say about keys and storage", () => {
+  it("leaves stay logged in unticked on every login form", () => {
+    for (const [page, id] of [["loginPassphrase", "login-stay"], ["loginRecovery", "rec-stay"], ["loginFile", "file-stay"]] as const) {
+      const input = new RegExp(`<input[^>]*id="${id}"[^>]*>`).exec(html[page] ?? "")?.[0] ?? "";
+      expect(input, page).not.toBe("");
+      expect(input, page).not.toMatch(/\schecked/);
+      expect(readable(html[page] ?? ""), page).toContain(copy.STAY.hint);
+    }
+  });
+
+  it("warns on the recovery step when the account already has a key, and offers to keep it", () => {
+    for (const role of DOOR_ORDER) {
+      const again = readable(html[`recovery-again-${role}`] ?? "");
+      expect(again, role).toContain(copy.RECOVERY_STEP.existing);
+      expect(again, role).toContain(copy.RECOVERY_STEP.keep);
+      const first = readable(html[`recovery-${role}`] ?? "");
+      expect(first, role).not.toContain(copy.RECOVERY_STEP.existing);
+      expect(first, role).not.toContain(copy.RECOVERY_STEP.keep);
+    }
+  });
+
+  it("tells a person logged out whose kept session may remain, and nobody else", () => {
+    expect(readable(html.loginStillRemembered ?? "")).toContain(copy.LOGIN.stillRemembered);
+    expect(readable(html.loginPassphrase ?? "")).not.toContain(copy.LOGIN.stillRemembered);
+    // Clearing site data deletes the account too; the warning says so rather than sending people to do it blind.
+    expect(copy.LOGIN.stillRemembered).toContain("deletes the account");
+  });
+
+  it("names a saved-account file without the username or the kind of account", () => {
+    const name = savedFileName(Date.UTC(2026, 11, 4));
+    expect(name).toBe(`${PRODUCT_NAME.toLowerCase()}-account-2026-12-04.kalux`);
+    for (const role of DOOR_ORDER) {
+      expect(name).not.toContain(role);
+      expect(name).not.toContain(opened[role]?.session.username ?? "sample");
+    }
+    expect(copy.PROFILE.stored.saveHint).toContain("does not say whose account");
+  });
+
+  it("says what leaves the device only once names are open", () => {
+    for (const role of DOOR_ORDER) {
+      expect(readable(html[`profile-${role}`] ?? ""), role).toContain(copy.PROFILE.stored.text);
+      const open = readable(html[`profile-open-${role}`] ?? "");
+      expect(open, role).toContain(copy.PROFILE.stored.textOpen);
+      expect(open, role).not.toContain(copy.PROFILE.stored.text);
+    }
+  });
+});
+
+describe("what the name step says is public", () => {
+  it("lists a business's field of work among what a name makes public", () => {
+    expect(copy.NAME_STEP.publicText).toContain("field of work");
+    expect(copy.NAME_STEP.publicText).toContain("kind of account stays on record");
+  });
+
+  it("tags the field of work as public, next to the field", () => {
+    for (const open of ["closed", "open"]) {
+      const page = html[`name-${open}-business`] ?? "";
+      const hint = /<p id="field-of-work-hint"[^>]*>([\s\S]*?)<\/p>/.exec(page)?.[1] ?? "";
+      expect(readable(hint), open).toContain(copy.NAME_STEP.public);
+      expect(page.indexOf('id="field-of-work-hint"'), open).toBeLessThan(page.indexOf('id="field-of-work"'));
+    }
+  });
+
+  it("asks for no name while names are closed", () => {
+    for (const role of DOOR_ORDER) {
+      expect(html[`name-closed-${role}`], role).not.toContain('id="name"');
+      expect(html[`name-open-${role}`], role).toContain('id="name"');
+    }
+  });
+});
+
 describe("the app's fields", () => {
+  it("points aria-describedby only at what is on the page", () => {
+    const withError = renderToStaticMarkup(<TextField id="x" label="Sample" error="Sample" note="Sample" />);
+    expect(withError).not.toContain("x-note");
+    const withNote = renderToStaticMarkup(<TextField id="y" label="Sample" note="Sample" />);
+    expect(withNote).toContain('aria-describedby="y-note"');
+    expect(withNote).toContain('id="y-note"');
+    for (const [page, h] of Object.entries(html)) {
+      for (const m of h.matchAll(/aria-(?:describedby|controls|labelledby)="([^"]+)"/g)) {
+        for (const id of (m[1] ?? "").split(" ")) expect(h.includes(`id="${id}"`), `${page}: ${id}`).toBe(true);
+      }
+    }
+  });
+
   it("gives every field a label", () => {
     for (const [page, h] of Object.entries(html)) {
       for (const field of h.matchAll(/<(input|select|textarea)\b[^>]*>/g)) {

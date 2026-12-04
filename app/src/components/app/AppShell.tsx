@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useShield } from "@kalux/wallet";
 import { type ReactNode, useEffect, useState } from "react";
-import { setupRedirect } from "../../account/setup";
+import { PLACE_PATHS, type Place, placeRedirect } from "../../account/setup";
 import { LogoRow } from "../brand/Logo";
 import { SkipLink } from "../layout/SkipLink";
 import { ThemeSwitch } from "../theme/ThemeSwitch";
@@ -15,16 +15,12 @@ import { APP } from "./copy";
 import { useAccount } from "./session";
 
 // The frame of every signed-in page: the top bar (logo, the app's places, the theme switch, log
-// out), the main landmark and a short footer. It also keeps people where they belong:
-//
-//   inside   the person's side and profile: a closed account goes to log in, and an unfinished
-//            one to setup while setup has a step it can take (setup.ts, setupRedirect)
-//   setup    the setup steps: a finished account goes to its side
-//   out      logging in: an open account goes on to its side or its setup
+// out), the main landmark and a short footer. It also keeps people where they belong
+// (setup.ts, placeRedirect).
 
-export type Place = "inside" | "setup" | "out";
+export type { Place };
 
-export const PATHS = { side: "/side/", account: "/account/", login: "/login/", setup: "/start/" } as const;
+export const PATHS = PLACE_PATHS;
 
 const MAIN_ID = "main";
 
@@ -33,16 +29,11 @@ function useKeepInPlace(place: Place): boolean {
   const router = useRouter();
   const pathname = usePathname() ?? "/";
   const path = pathname.endsWith("/") ? pathname : `${pathname}/`;
-  let to: string | null = null;
-  if (account.status === "in") {
-    if (place === "out") to = account.step === "done" ? PATHS.side : PATHS.setup;
-    else if (place === "setup") to = account.step === "done" ? PATHS.side : null;
-    else to = setupRedirect(account.step, path);
-  } else if (account.status === "out" && place === "inside") to = PATHS.login;
+  const to = placeRedirect(place, account.status, account.step, path);
   useEffect(() => {
-    if (to && to !== path) router.replace(to);
-  }, [to, path, router]);
-  return account.status === "loading" || (to !== null && to !== path);
+    if (to) router.replace(to);
+  }, [to, router]);
+  return account.status === "loading" || to !== null;
 }
 
 export function AppShell({ place, children }: { place: Place; children: ReactNode }) {
@@ -77,7 +68,7 @@ export function AppShell({ place, children }: { place: Place; children: ReactNod
       <header className="site-header sticky top-0 z-40 border-b border-line bg-bg">
         <div className="page flex h-16 items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
-            <Link href={showPlaces ? PATHS.side : "/"} aria-label={APP.home} className="flex min-h-11 shrink-0 items-center rounded-md">
+            <Link href={showPlaces ? PATHS.side : "/"} aria-label={showPlaces ? APP.home : APP.front} className="flex min-h-11 shrink-0 items-center rounded-md">
               <LogoRow className="h-7 w-auto sm:h-9" />
             </Link>
             <span className="hidden sm:block">

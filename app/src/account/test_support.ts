@@ -1,10 +1,10 @@
 // For the tests only: a scripted explorer, a program table with the names program present, and a
 // quick vault context. Nothing shipped imports this file.
 
-import { type Explorer, type FetchLike, type ProgramTable, NETWORKS, buildProgramTable, createExplorer } from "@kalux/chain";
+import { type Explorer, type FetchLike, NAMES_MAPPINGS, NAMES_PROGRAM, type ProgramTable, NETWORKS, buildProgramTable, createExplorer } from "@kalux/chain";
 import { MemoryStore, type VaultContext, vaultContext } from "@kalux/vault";
 
-/** Answers by path after the network's base, e.g. "program/kalux_names_v1.aleo/mapping/owner_of/6513249field". Unknown paths answer `200 null`. */
+/** Answers by path after the network's base, as namesPath builds them. Unknown paths answer `200 null`. */
 export type Script = Readonly<Record<string, unknown>>;
 
 export function scriptedExplorer(script: Script = {}): { explorer: Explorer; asked: string[] } {
@@ -21,7 +21,15 @@ export function scriptedExplorer(script: Script = {}): { explorer: Explorer; ask
 }
 
 /** A testnet table in which the names program is deployed (the edition and hash are made up: no write reads them here). */
-export const NAMES_LIVE: ProgramTable = buildProgramTable("testnet", { kalux_names_v1: { edition: 0, sha256: "0".repeat(64) } });
+export const NAMES_LIVE: ProgramTable = buildProgramTable("testnet", { [NAMES_PROGRAM]: { edition: 0, sha256: "0".repeat(64) } });
+
+const namesEntry = NAMES_LIVE[NAMES_PROGRAM];
+
+/** The names program's id in NAMES_LIVE, as the explorer is asked for it. */
+export const NAMES_ID: string = namesEntry.present ? namesEntry.id : "";
+
+/** The explorer path of one key of one of the names program's mappings. */
+export const namesPath = (mapping: keyof typeof NAMES_MAPPINGS, key: string): string => `program/${NAMES_ID}/mapping/${mapping}/${key}`;
 
 /** A vault in memory, with this device's real key derivation (600,000 rounds). */
 export function memoryVault(now = () => 1_700_000_000_000): VaultContext {

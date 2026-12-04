@@ -1,8 +1,8 @@
 "use client";
 
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
-import { FIELDS_OF_WORK } from "@kalux/core";
-import { addRecoveryKey, describeKeySlots, exportAccount } from "@kalux/vault";
+import { FIELDS_OF_WORK, PRODUCT_NAME } from "@kalux/core";
+import { ACCOUNT_FILE_EXTENSION, addRecoveryKey, describeKeySlots, exportAccount } from "@kalux/vault";
 import { shortAddress } from "../../account/wallet_view";
 import { Button } from "../ui/Button";
 import { VisibilityTag } from "../ui/Tag";
@@ -26,6 +26,14 @@ function Row({ term, children }: { term: string; children: ReactNode }) {
   );
 }
 
+/**
+ * The saved-account file's name: the product and the date, never the username or the kind of
+ * account, so a Downloads folder, a backup or an attachment does not say whose account it holds.
+ */
+export function savedFileName(now: number): string {
+  return `${PRODUCT_NAME.toLowerCase()}-account-${new Date(now).toISOString().slice(0, 10)}${ACCOUNT_FILE_EXTENSION}`;
+}
+
 function SaveCopy() {
   const account = useAccount();
   const [state, setState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
@@ -40,7 +48,7 @@ function SaveCopy() {
       const url = URL.createObjectURL(new Blob([text], { type: "application/octet-stream" }));
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${session.username}-${session.role}.kalux`;
+      a.download = savedFileName(Date.now());
       document.body.append(a);
       a.click();
       a.remove();
@@ -59,7 +67,7 @@ function SaveCopy() {
         </Button>
       </div>
       <p className="max-w-text text-step--1 text-muted">{PROFILE.stored.saveHint}</p>
-      <div aria-live="polite">
+      <div>
         {state === "saved" ? <Banner kind="success">{PROFILE.stored.saved}</Banner> : null}
         {state === "failed" ? <Banner kind="error">{PROFILE.stored.failed}</Banner> : null}
       </div>
@@ -201,7 +209,7 @@ export function Account() {
       </dl>
 
       <Part id="stored-title" heading={PROFILE.stored.heading}>
-        <p className="max-w-lead">{PROFILE.stored.text}</p>
+        <p className="max-w-lead">{account.namesOpen ? PROFILE.stored.textOpen : PROFILE.stored.text}</p>
         <div className="mt-4">
           <SaveCopy />
         </div>

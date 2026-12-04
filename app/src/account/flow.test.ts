@@ -1,4 +1,4 @@
-import { NETWORKS, nameMappingKey } from "@kalux/chain";
+import { NAMES_PROGRAM, NETWORKS, nameMappingKey } from "@kalux/chain";
 import type { Name } from "@kalux/core";
 import { addRecoveryKey, exportAccount, importAccount, logOut, resetWithRecoveryKey, resumeSession, unlockAll, vaultContext, MemoryStore } from "@kalux/vault";
 import { type WriteResult, createConnection, createFakeShield, sendWrite } from "@kalux/wallet";
@@ -7,7 +7,7 @@ import { linkShield, registerName } from "./flow";
 import { availability, checkTypedName, namesOpen, registerRequest } from "./names";
 import { chooseRecovery, putOffName, putOffWallet, setupStep } from "./setup";
 import { makeAccount, readAccountState, saveMove } from "./store";
-import { ADDRESS_A, ADDRESS_B, NAMES_LIVE, PASSPHRASE, memoryVault, scriptedExplorer } from "./test_support";
+import { ADDRESS_A, ADDRESS_B, NAMES_LIVE, PASSPHRASE, memoryVault, namesPath, scriptedExplorer } from "./test_support";
 
 // Setup end to end, below the screens: the vault in memory, the fake Shield, and an explorer that
 // answers from a script. The program table is the real one (no program deployed) unless a test
@@ -19,8 +19,8 @@ const key = (name: string) => {
   if (!k.ok) throw new Error(k.reason);
   return k.value;
 };
-const ownerPath = (name: string) => `program/kalux_names_v1.aleo/mapping/owner_of/${key(name)}`;
-const kindPath = (address: string) => `program/kalux_names_v1.aleo/mapping/account_kind/${address}`;
+const ownerPath = (name: string) => namesPath("owner_of", key(name));
+const kindPath = (address: string) => namesPath("account_kind", address);
 
 async function connectedFake(address = ADDRESS_A) {
   const fake = createFakeShield({ address, connect: ["approve"] });
@@ -32,7 +32,7 @@ async function connectedFake(address = ADDRESS_A) {
   return { fake, address: state.address };
 }
 
-const accepted = (): WriteResult => ({ outcome: "accepted", handle: "h", transactionId: "at1", checked: ["kalux_names_v1"] }) as unknown as WriteResult;
+const accepted = (): WriteResult => ({ outcome: "accepted", handle: "h", transactionId: "at1", checked: [NAMES_PROGRAM] }) as unknown as WriteResult;
 
 describe("an account made at setup", () => {
   it("is made for each door, with a profile of the door's kind and a fresh setup record", async () => {
@@ -199,7 +199,7 @@ describe("registering a name", () => {
 
   it("builds the register request from core's codes", () => {
     const built = registerRequest(NAME, "business", "plumbing");
-    expect(built.ok && built.request).toMatchObject({ program: "kalux_names_v1", function: "register", fee: "public", touches: [] });
+    expect(built.ok && built.request).toMatchObject({ program: NAMES_PROGRAM, function: "register", fee: "public", touches: [] });
     expect(built.ok && built.request.inputs.slice(1)).toEqual(["1u8", "4u8"]);
     const person = registerRequest(NAME, "customer", "plumbing");
     expect(person.ok && person.request.inputs.slice(1)).toEqual(["2u8", "0u8"]);
@@ -238,10 +238,10 @@ describe("registering a name", () => {
     };
     const taken = scriptedExplorer({ [ownerPath(NAME)]: ADDRESS_B });
     expect(await registerName({ chain: { explorer: taken.explorer, table: NAMES_LIVE }, send }, session, { name: NAME, fieldOfWork: "none", address: ADDRESS_A })).toEqual({ state: "unavailable", why: "taken" });
-    const reserved = scriptedExplorer({ [`program/kalux_names_v1.aleo/mapping/reserved/${key(NAME)}`]: "true" });
+    const reserved = scriptedExplorer({ [namesPath("reserved", key(NAME))]: "true" });
     expect(await availability({ explorer: reserved.explorer, table: NAMES_LIVE }, NAME, ADDRESS_A)).toEqual({ state: "reserved" });
     const held = scriptedExplorer({
-      [`program/kalux_names_v1.aleo/mapping/released/${key(NAME)}`]: `{\n  by: ${ADDRESS_B},\n  height: 50u32\n}`,
+      [namesPath("released", key(NAME))]: `{\n  by: ${ADDRESS_B},\n  height: 50u32\n}`,
       "block/height/latest": 100,
     });
     expect(await availability({ explorer: held.explorer, table: NAMES_LIVE }, NAME, ADDRESS_A)).toEqual({ state: "held" });
