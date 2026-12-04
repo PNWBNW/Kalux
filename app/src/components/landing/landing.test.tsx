@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { FISHING } from "../copy_rules";
 import * as copy from "./copy";
+import { UNBROKEN_TERMS } from "./keep_together";
 import { LandingPage } from "./LandingPage";
 import { NotFoundPage } from "./NotFoundPage";
 import { DOORS, MAIN_ID, NAV_LINKS, SECTION_IDS } from "./sections";
@@ -277,9 +278,12 @@ describe("honesty (rule K-04)", () => {
 
   it("lists as public everything the privacy model makes public", () => {
     const [open, yours] = copy.PRIVACY.levels;
-    expect(open.items).toContain("That a request exists, and when");
+    // A request on the board is public words without the customer's name (decision 15); a
+    // private request is the customer's to show, to the businesses they pick.
+    expect(open.items).toContain("A request on the board, without your name");
     expect(open.items).toContain("That your account exists, and since when");
-    expect(yours.items).toContain("What a request says");
+    expect(yours.items).toContain("A request you send to businesses you pick");
+    for (const text of words) expect(text, text).not.toMatch(/read only by businesses in the field/);
     const kept = copy.QUESTIONS.items.find((item) => item.q === "Where will my data be kept?")?.a ?? "";
     expect(kept).toMatch(/sealed records on the Aleo network/);
     expect(kept).toMatch(/ever deleted/);
@@ -300,10 +304,88 @@ describe("honesty (rule K-04)", () => {
   });
 
   it("states the known limits wherever it describes the two locks", () => {
-    expect(sectionHtml("privacy")).toContain(copy.PRIVACY.locks.limits);
+    expect(readable(sectionHtml("privacy"))).toContain(copy.PRIVACY.locks.limits);
     expect(copy.PRIVACY.locks.limits).toMatch(/does not change/);
     expect(copy.PRIVACY.locks.limits).toMatch(/ever deleted/);
-    expect(sectionHtml("privacy")).toContain(copy.LABELS.planned);
+    // The cost of the signed first message: the recipient holds proof of who sent it.
+    expect(copy.PRIVACY.locks.limits).toMatch(/signed/);
+    expect(copy.PRIVACY.locks.limits).toMatch(/hold proof that your account sent/);
+    expect(copy.PRIVACY.locks.limits).toMatch(/only the outer lock/);
+    // The answer to a first message makes the key too, so the limit is on each side's first.
+    expect(copy.PRIVACY.locks.limits).toMatch(/first message each of you sends/);
+    // What the outer lock alone covers is not built to hold against quantum computers.
+    expect(copy.PRIVACY.locks.limits).toMatch(/who writes to whom are not built to hold against quantum computers/);
+    // Shield's proving service sees the signing account and the recipient of every message.
+    expect(copy.PRIVACY.locks.limits).toMatch(/for every message, which account sent it and who it goes to/);
+  });
+
+  // Shield's proving service sees which account applied to which posting (app/src/apply/README.md),
+  // so nothing may say that where someone applied is private or stays between two parties.
+  it("does not promise more about applying than the proving service allows", () => {
+    const [, , always] = copy.PRIVACY.levels;
+    expect(always.items).toContain("Who applied to what (nothing public shows it)");
+    expect(always.items).not.toContain("Who applied to what");
+    for (const text of words) {
+      expect(text, text).not.toMatch(/stay between you/i);
+      expect(text, text).not.toMatch(/where you applied will stay private/i);
+    }
+    expect(copy.WORK.points.join(" ")).toMatch(/Shield's proving service.* will see which posting you applied to/);
+  });
+
+  // kalux_requests_v1: the field check sorts answers and keeps nobody out, which business answered
+  // is public, and Shield's proving service sees the account that posts.
+  it("does not draw a field of work as a gate, and says who can see a request and its answers", () => {
+    for (const text of words) expect(text, text).not.toMatch(/only businesses in/i);
+    const [board, chosen] = copy.CUSTOMERS.points;
+    expect(board).toMatch(/Shield's proving service will see which account posted it/);
+    expect(board).toMatch(/which business answered will be public/);
+    expect(copy.BUSINESS.points.join(" ")).toMatch(/that you answered it will be public/);
+    // The private path is not built yet, and its first message is signed: no "only they can read it".
+    expect(chosen).toMatch(/is being built/);
+    expect(chosen).toMatch(/hold proof that it came from your account/);
+    for (const text of words) expect(text, text).not.toMatch(/only they will be able to read/i);
+  });
+
+  // kalux_cards_v1 keeps holder, issue height and shown in a public mapping, shown or not.
+  it("says hiding the card only asks apps not to draw it", () => {
+    expect(copy.CARD.text).toMatch(/asks apps not to draw it/);
+    expect(copy.CARD.text).toMatch(/still be able to see that it was issued, to which account, and when/);
+    expect(copy.CARD.text).not.toMatch(/choose whether it is shown/);
+  });
+
+  it("keeps each algorithm's name on one line", () => {
+    const privacy = sectionHtml("privacy");
+    for (const term of UNBROKEN_TERMS) {
+      const kept = privacy.split(`<span class="whitespace-nowrap">${term}</span>`).length - 1;
+      const all = privacy.split(term).length - 1;
+      expect(kept, term).toBeGreaterThan(0);
+      // Every time the term is drawn, it is inside a span that does not wrap. The screen-reader
+      // caption names no algorithm.
+      expect(kept, term).toBe(all);
+    }
+  });
+
+  it("draws the inner lock as the one built to hold against quantum computers, and not the outer", () => {
+    const { diagram } = copy.PRIVACY.locks;
+    const privacy = readable(sectionHtml("privacy"));
+    for (const text of [diagram.outer, diagram.outerNote, diagram.inner, diagram.innerNote, diagram.message, diagram.caption]) {
+      expect(privacy, text).toContain(text);
+    }
+    expect(diagram.innerNote).toMatch(/ML-KEM-768/);
+    expect(diagram.innerNote).toMatch(/Built to hold against quantum computers/);
+    expect(diagram.outerNote).toMatch(/Not built to hold against quantum computers/);
+    // No third layer: the post-quantum part is inside lock two, not planned around it.
+    expect(everything).not.toMatch(/third layer/);
+    expect(copy.PRIVACY.locks.text).toMatch(/ML-KEM-768/);
+    // The inner box comes inside the outer one, and the message inside both.
+    const at = (text: string) => html.indexOf(text);
+    expect(at(diagram.outer)).toBeLessThan(at(diagram.inner));
+    expect(at(diagram.inner)).toBeLessThan(at(`${diagram.message}</p>`));
+  });
+
+  it("says there is a network fee, so nothing is called free", () => {
+    for (const text of words) expect(text, text).not.toMatch(/\bfree\b/i);
+    expect(copy.COST.rows.map((row) => row.who)).toContain("Anything sent on Aleo");
   });
 
   it("does not say where the name comes from", () => {
@@ -332,7 +414,7 @@ describe("how the copy is written", () => {
     const document = readFileSync(path, "utf8").replace(/\s+/g, " ");
     for (const text of words) expect(document.includes(text), text).toBe(true);
     // And the document quotes nothing the page has dropped.
-    for (const gone of ["one cent", "Foundation", "Activity", "a little cyan"]) {
+    for (const gone of ["one cent", "Foundation", "Activity", "a little cyan", "third layer", "so far it is one page"]) {
       expect(document.includes(gone), gone).toBe(false);
     }
   });

@@ -1,5 +1,6 @@
 "use client";
 
+import { AccountProblem } from "./AccountProblem";
 import { AccountStep } from "./AccountStep";
 import { AppShell } from "./AppShell";
 import { ACCOUNT_ERRORS } from "./copy";
@@ -25,13 +26,9 @@ function Steps() {
       </StepFrame>
     );
   }
-  if (account.problem) {
-    return (
-      <StepFrame step={account.step}>
-        <Banner kind="error">{account.problem === "storage" ? ACCOUNT_ERRORS.unexpected : ACCOUNT_ERRORS.damaged}</Banner>
-      </StepFrame>
-    );
-  }
+  // An account that opened but cannot be used here: say what happened and the way on, in place of
+  // a step (AccountProblem.tsx). A newer version's account is left exactly as it is.
+  if (account.problem && account.problem !== "still_remembered") return <AccountProblem problem={account.problem} />;
   const step = account.step;
   return (
     <StepFrame step={step}>
