@@ -233,7 +233,11 @@ function nearProduct(forms: Forms): boolean {
   return SOUND_ALIKES.some((t) => nearFolded(forms.folded, t.folded));
 }
 
-/** The forms a name is compared by: as it is and without edge digits, each with 1 read as l and as i. */
+/**
+ * The forms a name is compared by: as it is and without edge digits, each with 1 read as l and as
+ * i, and each folded both ways (pairs merged first, and repeats kept once first, so "vverify"
+ * folds to "verify" as well as "werify"). The light form, for short words, is the same for both.
+ */
 const candidates = (name: string): Forms[] => {
   const texts = [name];
   const trimmed = withoutEdgeDigits(name);
@@ -242,11 +246,13 @@ const candidates = (name: string): Forms[] => {
   const out: Forms[] = [];
   for (const t of texts)
     for (const one of ["l", "i"] as const) {
-      const forms = { folded: foldName(t, one), light: lightFold(t, one) };
-      const key = `${forms.folded}/${forms.light}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        out.push(forms);
+      const light = lightFold(t, one);
+      for (const folded of [foldName(t, one), foldRepeatsFirst(t, one)]) {
+        const key = `${folded}/${light}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push({ folded, light });
+        }
       }
     }
   return out;
@@ -326,13 +332,13 @@ function foldRepeatsFirst(name: string, one: "l" | "i"): string {
 
 /**
  * Every folded form of a name for the look-alike check: both ways of reading
- * the digit 1, both orders of folding (pairs first, repeats first), and with
- * `trimEdges` also without digits at either end.
+ * the digit 1, both orders of folding (pairs first, repeats first), and also
+ * without digits at either end.
  */
-function lookAlikeForms(name: string, trimEdges: boolean): Set<string> {
+function lookAlikeForms(name: string): Set<string> {
   const texts = [name];
   const trimmed = withoutEdgeDigits(name);
-  if (trimEdges && trimmed.length > 0 && trimmed !== name) texts.push(trimmed);
+  if (trimmed.length > 0 && trimmed !== name) texts.push(trimmed);
   const out = new Set<string>();
   for (const t of texts)
     for (const one of ["l", "i"] as const) {
@@ -343,16 +349,27 @@ function lookAlikeForms(name: string, trimEdges: boolean): Set<string> {
 }
 
 /**
+ * Whether two folded forms are near for the look-alike check: equal, or, when
+ * the shorter has at least five letters, one letter added or dropped or two
+ * neighbours swapped. It gives the same answer with its arguments swapped.
+ */
+function nearEitherWay(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) < NEAR_MIN_LENGTH) return false;
+  return oneAdded(a, b) || oneAdded(b, a) || oneSwap(a, b);
+}
+
+/**
  * Whether `name` looks like `trusted` without being it: digits for letters,
  * doubled or dropped letters, swapped neighbours, added hyphens, or digits
- * added at either end. Each name is folded every way `lookAlikeForms` gives,
- * so the answer is the same whichever of the two is changed. The same name
- * is not a look-alike of itself.
+ * added at either end. Both names are folded every way `lookAlikeForms`
+ * gives and compared by `nearEitherWay`, so the answer is the same whichever
+ * of the two is changed. The same name is not a look-alike of itself.
  */
 export function isLookAlike(name: string, trusted: string): boolean {
   if (name === trusted) return false;
-  const targets = [...lookAlikeForms(trusted, false)];
-  for (const form of lookAlikeForms(name, true)) if (targets.some((t) => nearFolded(form, t))) return true;
+  const targets = [...lookAlikeForms(trusted)];
+  for (const form of lookAlikeForms(name)) if (targets.some((t) => nearEitherWay(form, t))) return true;
   return false;
 }
 

@@ -77,14 +77,16 @@ when every part is a reserved word or a filler word such as `the`, `and`, `custo
 name, or a run of whole parts is near it or a sound-alike (`kalux-pro`, `my-ka-lux`). A run starts
 and ends on part boundaries, so `alaska-luxury-homes` is free. Other reserved words count only as
 the whole name, because trades use them fairly (`ace-security-services`, `medical-billing`,
-`hand-hewn-tables`). Digits at either end are also tried removed.
+`hand-hewn-tables`). Digits at either end are also tried removed, and each form is folded both
+with pairs merged first and with repeats kept once first, so `vverify` is near `verify`.
 
 **Look-alikes.** `lookAlikeOf(name, trusted)` names the trusted name (one this account already
 talks to) that a new name folds near to, so the app can warn before a person replies. Both names
-are folded every way: the digit 1 as l and as i, and with repeats kept once both after and before
-`rn` and `vv` are merged, so `rivver-works` is near `river-works`. Near means equal, or for a
-folded name of five letters or more one letter added or dropped or two neighbours swapped, and the
-answer is the same whichever name was changed.
+are folded every way: the digit 1 as l and as i, with and without digits at either end, and with
+repeats kept once both after and before `rn` and `vv` are merged, so `rivver-works` is near
+`river-works`. Near means equal, or, when the shorter of the two folded forms has five letters or
+more, one letter added or dropped or two neighbours swapped. The answer is the same whichever name
+was changed (`river-works123` and `river-works` either way round; `team` and `steam` neither way).
 
 ## Closed lists
 
