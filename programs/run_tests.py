@@ -38,6 +38,16 @@ until `open_registration` runs. The runner fails unless it finds GATE_LINE exact
      with no line changed: `hello` called directly must give two records naming the development
      account, which signs, as `from`; and kalux_party_claim's `claim`, a third-party program that
      calls `hello` with bytes of its own, must be refused by the caller check.
+  5. Called by the signer, if the program has direct_tests/ (kalux_credentials_v1): `issue` and
+     `revoke` refuse any caller but the signer (`assert_eq(issuer, std::ctx::signer());`,
+     SIGNER_LINE, once in each), so as deployed every call from `leo test` is refused (tests/
+     checks that). In this pass the copy lets the test programs of direct_tests/ and
+     SIGNER_STAND_INS call as well (SIGNER_STAND_IN), so they stand in for two signing accounts,
+     and only direct_tests/ runs; SIGNER_MIDDLE, a program in the middle, is never let through.
+     Then `leo run` on the committed program, no line changed: `issue` and `revoke` called
+     directly must pass their circuit with the signer as `issuer`, and SIGNER_MIDDLE's `issue`
+     and `revoke` must be refused by the caller check. The runner fails unless it finds
+     SIGNER_LINE exactly SIGNER_LINES times.
 
 For each pass it runs `leo test` and reads the summary line ("N tests run: P passed, F failed").
 A pass fails unless F is 0, P is N, and N is the number of @test functions in the files it ran,
@@ -66,6 +76,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 PROGRAMS = ["kalux_names_v1", "kalux_letters_v1", "kalux_jobs_v1"]
 PROGRAMS += ["kalux_listings_v1", "kalux_requests_v1", "kalux_cards_v1"]
+PROGRAMS += ["kalux_credentials_v1"]
 PLACEHOLDER = "OTHER_SIGNER_PRIVATE_KEY"
 # The public address of the development account `leo test` uses by default. Public: it is printed
 # in Leo's own documentation, so it must never administer a deployed program.
@@ -84,6 +95,7 @@ ADMIN_CHECK = "assert_eq(admin_caller, std::ctx::program_owner());"
 # How many admin functions each program has; each holds ADMIN_LINE and ADMIN_CHECK once.
 ADMIN_FUNCTIONS = {"kalux_names_v1": 6, "kalux_letters_v1": 0, "kalux_jobs_v1": 3}
 ADMIN_FUNCTIONS |= {"kalux_listings_v1": 3, "kalux_requests_v1": 2, "kalux_cards_v1": 0}
+ADMIN_FUNCTIONS |= {"kalux_credentials_v1": 0}
 # kalux_letters_v1's `hello` takes only a direct call from the signer; in pass 3 the copy also
 # lets the test programs of hello_tests/ call (each `{program}` below is one of them).
 HELLO_PROGRAM = "kalux_letters_v1"
@@ -94,6 +106,17 @@ TEST_PROGRAM = re.compile(r"^program (test_[a-z0-9_]+)\.aleo \{", re.M)
 HELLO_RUN_TO = "aleo1ncruukxn5w0rk5hk657y8pheajyhzz2e757p08sc9cn2ygts0yzqjzs37e"
 # The instruction the caller check compiles to; pass 4 requires the refusal to name it.
 HELLO_REFUSED = "assert.eq self.caller self.signer"
+# kalux_credentials_v1's `issue` and `revoke` take only a direct call from the signer (pass 5).
+SIGNER_PROGRAM = "kalux_credentials_v1"
+SIGNER_LINE = "assert_eq(issuer, std::ctx::signer());"
+SIGNER_LINES = 2
+SIGNER_STAND_IN = "assert(issuer == std::ctx::signer(){programs});"
+# Programs in testing/ that stand in for a second signing account in pass 5, beside the test
+# programs; and the program in the middle, which must never be one of them.
+SIGNER_STAND_INS = ["kalux_party_issuer"]
+SIGNER_MIDDLE = "kalux_party_credentials"
+# What pass 5 runs with `leo run`, directly and through SIGNER_MIDDLE.
+SIGNER_RUNS = [("issue", ["5field"]), ("revoke", ["5field", "3u8"])]
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 KEYLIKE = re.compile(r"APrivateKey1[1-9A-HJ-NP-Za-km-z]+")
 SUMMARY = re.compile(r"(\d+) tests? run: (\d+) passed, (\d+) failed")
@@ -295,6 +318,69 @@ def run_direct(leo: str, name: str) -> bool:
         return ok
 
 
+def signer_lines_ok(name: str, text: str) -> bool:
+    """True when the program holds SIGNER_LINE exactly SIGNER_LINES times (and no stand-in)."""
+    found = text.count(SIGNER_LINE)
+    if found != SIGNER_LINES or "assert(issuer == std::ctx::signer()" in text:
+        print(f"{name}: FAIL - expected the signer check {SIGNER_LINES} times, found it {found} times")
+        return False
+    return True
+
+
+def run_signer(leo: str, name: str) -> bool:
+    """Pass 5, first half: direct_tests/ against a copy whose signer check lets the stand-ins call."""
+    with tempfile.TemporaryDirectory(prefix="kalux-leo-") as tmp:
+        tmp_path = Path(tmp)
+        program = copy_programs(tmp_path) / name
+        main = program / "src" / "main.leo"
+        text = main.read_text()
+        if not signer_lines_ok(name, text):
+            return False
+        direct_tests = program / "direct_tests"
+        names = sorted({m for p in direct_tests.glob("*.leo") for m in TEST_PROGRAM.findall(p.read_text())})
+        if not names:
+            print(f"{name}: FAIL - direct_tests/ names no test program")
+            return False
+        names += SIGNER_STAND_INS
+        if SIGNER_MIDDLE in names:
+            print(f"{name}: FAIL - {SIGNER_MIDDLE} must never stand in for a signer")
+            return False
+        allowed = "".join(f" || issuer == {n}.aleo" for n in names)
+        main.write_text(text.replace(SIGNER_LINE, SIGNER_STAND_IN.format(programs=allowed)))
+        tests = program / "tests"
+        for old in tests.glob("*.leo"):
+            old.unlink()
+        fill_signer(leo, direct_tests, tests, tmp_path)
+        return leo_test(leo, f"{name} (called by the signer)", program)
+
+
+def run_signer_direct(leo: str, name: str) -> bool:
+    """Pass 5, second half: the committed caller check, unchanged, run directly and through
+    SIGNER_MIDDLE with `leo run` (the circuit only; no on-chain code runs)."""
+    with tempfile.TemporaryDirectory(prefix="kalux-leo-") as tmp:
+        copy = copy_programs(Path(tmp))
+        program = copy / name
+        if not signer_lines_ok(name, (program / "src" / "main.leo").read_text()):
+            return False
+        print(f"===== {name}: leo run =====")
+        ok = True
+        for function, inputs in SIGNER_RUNS:
+            code, out = leo_run(leo, program, [function, *inputs])
+            issuers = re.findall(r"^\s*issuer: (aleo1[a-z0-9]+),?$", out, re.M)
+            direct = code == 0 and issuers == [DEV_ADDRESS]
+            print(f"{function} called directly by the signer: {'accepted, issuer is the signer' if direct else 'FAIL'}"
+                  f" (exit code {code}, issuer {issuers})")
+            code, out = leo_run(leo, copy / "testing" / SIGNER_MIDDLE, [function, *inputs])
+            refused = code != 0 and HELLO_REFUSED in out
+            print(f"{function} called through {SIGNER_MIDDLE}: {'refused by the caller check' if refused else 'FAIL'}"
+                  f" (exit code {code})")
+            if not refused:
+                print("\n".join(out.splitlines()[-6:]))
+            ok = ok and direct and refused
+        print(f"{name} (run directly): {'PASS' if ok else 'FAIL'}")
+        return ok
+
+
 def run_one(leo: str, name: str) -> bool:
     ok = run_deployed(leo, name)
     if (ROOT / name / "hello_tests").is_dir():
@@ -304,6 +390,9 @@ def run_one(leo: str, name: str) -> bool:
         ok = False
     if name == HELLO_PROGRAM:
         ok = run_direct(leo, name) and ok
+    if name == SIGNER_PROGRAM:
+        ok = run_signer(leo, name) and ok
+        ok = run_signer_direct(leo, name) and ok
     if (ROOT / name / "admin_tests").is_dir():
         ok = run_admin(leo, name) and ok
     elif ADMIN_FUNCTIONS[name]:
