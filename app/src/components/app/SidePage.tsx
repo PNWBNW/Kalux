@@ -9,6 +9,8 @@ import { saveMove } from "../../account/store";
 import Link from "next/link";
 import { JOBS } from "../jobs/copy";
 import { JOBS_PATHS } from "../jobs/paths";
+import { RESUME } from "../resume/copy";
+import { RESUME_PATHS } from "../resume/paths";
 import { Button, buttonClass } from "../ui/Button";
 import { AppShell, PATHS } from "./AppShell";
 import { APP, SIDE } from "./copy";
@@ -43,7 +45,10 @@ export function WorkerSide() {
       <p className="mt-4 max-w-lead text-step-1 text-muted">{SIDE.worker.text}</p>
       <div className="mt-8">
         <EmptyState title={SIDE.worker.empty} line={SIDE.worker.emptyNext} tag={APP.beingBuilt}>
-          <Link href={JOBS_PATHS.board} className={buttonClass("secondary", "medium", "mt-4")}>{JOBS.side.board}</Link>
+          <div className="mt-4 flex flex-wrap gap-3">
+            <Link href={JOBS_PATHS.board} className={buttonClass("secondary")}>{JOBS.side.board}</Link>
+            <Link href={RESUME_PATHS.mine} className={buttonClass("secondary")}>{RESUME.side.worker}</Link>
+          </div>
         </EmptyState>
       </div>
     </section>
@@ -60,6 +65,11 @@ export function BusinessSide({ field }: { field: FieldOfWork }) {
     <section aria-labelledby="side-title">
       <StepHeading id="side-title">{SIDE.business.heading}</StepHeading>
       {field !== "none" ? <p className="mt-4 text-step-1 text-muted">{SIDE.business.field(label(field))}</p> : null}
+      <p className="mt-4">
+        <Link href={RESUME_PATHS.check} className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
+          {RESUME.side.business}
+        </Link>
+      </p>
       <div className="mt-8 grid gap-8 lg:grid-cols-3 lg:gap-6">
         {parts.map((p) => (
           <section key={p.id} aria-labelledby={`${p.id}-title`}>
