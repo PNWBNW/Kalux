@@ -360,6 +360,9 @@ describe("what the pages derive", () => {
     expect(typedNameNote(checkTypedName("admin"))?.kind).toBe("error");
     expect(typedNameNote(checkTypedName("river-works"))).toEqual({ kind: "ok", text: copy.NAME_STEP.fits("river-works") });
     expect(typedNameNote(checkTypedName("r1ver-works", ["river-works"]))?.kind).toBe("warning");
+    expect(typedNameNote(checkTypedName("paypal"))).toEqual({ kind: "error", text: copy.NAME_STEP.business("paypal") });
+    expect(typedNameNote(checkTypedName("paypa1"))).toEqual({ kind: "error", text: copy.NAME_STEP.businessClose("paypa1", "paypal") });
+    expect(typedNameNote(checkTypedName("delta-plumbing"))?.kind).toBe("ok");
   });
 
   it("starts a new account at the recovery step", () => {

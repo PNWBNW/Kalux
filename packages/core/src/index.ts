@@ -6,6 +6,8 @@ export * from "./result";
 export * from "./product";
 export * from "./names";
 export * from "./reserved";
+export * from "./business_list";
+export * from "./business_names";
 export * from "./codes";
 export * from "./vocabulary";
 export * from "./text";

@@ -27,6 +27,7 @@ export function typedNameNote(check: TypedName): { kind: "error" | "warning" | "
     case "bad":
       return { kind: "error", text: check.message };
     case "reserved":
+      if (check.kept === "business") return { kind: "error", text: check.exact ? NAME_STEP.business(check.name) : NAME_STEP.businessClose(check.name, check.word) };
       return { kind: "error", text: check.exact ? NAME_STEP.reserved(check.name) : NAME_STEP.tooClose(check.name, check.word) };
     case "look_alike":
       return { kind: "warning", text: NAME_STEP.lookAlike(check.like) };
