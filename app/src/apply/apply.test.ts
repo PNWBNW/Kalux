@@ -1,19 +1,19 @@
 // Applying to a job through the messages' fake chain, and once through the wallet's real write
 // path with fake Shield: an application reaching the business sealed, the applicant's sent state,
-// a second application refused before anything is sealed, a duplicate letter dropped and a second
-// application under the same name kept and marked on the business's side, closed and expired
-// postings refused (also when they close while the page is open), junk ignored, names nobody holds
-// dealt with once, the business's side never confirmed, lock and reopen, giving up, two tabs.
+// a second application refused before anything is sealed, a duplicate record dropped, an
+// application whose signer does not hold its name refused, and a second one from the name's
+// account kept and marked on the business's side, closed and expired postings refused (also when
+// they close while the page is open), junk ignored, names nobody holds dealt with once, the
+// business replying, lock and reopen, giving up, two tabs.
 
 import { describe, expect, it } from "vitest";
 import { type LocalId, type ResumeFact, applicantsCollection, makeMessage, messageIdFrom, readCollection } from "@kalux/core";
 import { applicationLookupId, sealApplication } from "@kalux/crypto";
-import { sendInputs } from "@kalux/chain";
+import { decodeLetterRecord, helloInputs, sendInputs } from "@kalux/chain";
 import { createFakeShield, readRecords, sendWrite } from "@kalux/wallet";
 import { unlockAccount } from "@kalux/vault";
 import { ADDRESS_A, ADDRESS_B, PASSPHRASE, scriptedExplorer } from "../account/test_support";
 import { refresh, sendText } from "../messages/service";
-import { isConfirmed } from "../messages/seen";
 import { LETTERS } from "../messages/letters";
 import { lettersPort } from "../messages/wallet_port";
 import { ADDRESS_C, fakeChain, namesTable, randomBytes, recordText } from "../messages/test_support";
@@ -66,10 +66,13 @@ describe("an application", () => {
     expect(sent.ok && sent.outcome).toEqual({ kind: "on_chain" });
     expect(stages).toEqual(["checking", "asking", "sent"]);
 
-    // On chain, one letter to the business under the posting's application lookup id; its bytes are sealed.
+    // On chain, one signed hello record to the business under the posting's application lookup id,
+    // naming Ana's account as its sender; its bytes are sealed (the hybrid answer, then the envelope).
     expect(chain.log.filter((r) => r.owner === ADDRESS_B)).toHaveLength(1);
     const text = chain.log.find((r) => r.owner === ADDRESS_B)!.text;
     expect(text).not.toContain("five years");
+    const record = decodeLetterRecord(text);
+    expect(record.ok && record.value.kind === "signed_hello" && [record.value.from, record.value.bytes[0]]).toEqual([ADDRESS_A, 1]);
 
     const mine = await store(ana.session);
     const rows = myApplicationRows(mine.book, mine.applications, mine.applying);
@@ -91,7 +94,7 @@ describe("an application", () => {
     expect(theirs.book.keys.pairs[c.id]).toBeDefined();
   });
 
-  it("starts a conversation in messages: the applicant can write in it; the business reads it and its reply waits for a check of the name", async () => {
+  it("starts a conversation in messages: the applicant can write in it, and the business reads it and replies", async () => {
     const { ana, cedar, posting } = await setup();
     await apply(ana.deps, posting, { note: "", facts: [] });
     await receiveApplications(cedar.deps);
@@ -105,7 +108,16 @@ describe("an application", () => {
     expect(back.ok && back.report.added).toBe(1);
     const theirs = await store(cedar.session);
     expect(theirs.book.conversations.get(id)!.messages.map((m) => m.message.kind)).toEqual(["application", "text"]);
-    expect(await sendText({ ...cedar.deps, refused: new Set() }, id, "Thanks. Can you start Monday?")).toEqual({ ok: false, reason: "not_confirmed" });
+    const reply = await sendText({ ...cedar.deps, refused: new Set() }, id, "Thanks. Can you start Monday?");
+    expect(reply.ok && reply.outcome).toEqual({ kind: "on_chain" });
+    const read = await refresh({ ...ana.deps, refused: new Set() });
+    expect(read.ok && read.report.added).toBe(1);
+    const ours = (await store(ana.session)).book.conversations.get(myId)!;
+    expect(ours.messages.map((m) => (m.message.kind === "text" ? `${m.mine ? ">" : "<"}${m.message.body.text}` : m.message.kind))).toEqual([
+      "application",
+      ">I can start Monday.",
+      "<Thanks. Can you start Monday?",
+    ]);
   });
 
   it("is refused a second time before anything is sealed or asked", async () => {
@@ -179,66 +191,77 @@ describe("the business's side", () => {
     expect((await listOf(cedar)).applicants).toHaveLength(1);
   });
 
-  it("keeps a second application under the same name, from another account, beside the first and marked", async () => {
+  it("refuses an application signed by an account that does not hold its name, and keeps a second one from the name's account, marked", async () => {
     const { chain, ana, cedar, posting } = await setup();
-    // Someone else (ivy's account) applies first under ana-k's name.
+    // Another account (ivy's) applies first under ana-k's name: the record names ivy's account.
     const forger = await party(chain, ADDRESS_C, "ana-k", "person", NAMES);
     const first = await apply(forger.deps, posting, { note: "From somewhere else", facts: [] });
     expect(first.ok && first.outcome).toEqual({ kind: "on_chain" });
     const one = await receiveApplications(cedar.deps);
-    expect(one.ok && one.report).toMatchObject({ added: 1, repeats: 0 });
-    // The real ana-k applies afterwards: not set aside unseen, but kept and marked.
+    expect(one.ok && one.report).toMatchObject({ added: 0, forged: 1 });
+    expect((await store(cedar.session)).book.conversations.size).toBe(0);
+    // The real ana-k applies, then again from another device that does not know of the first.
     await apply(ana.deps, posting, { note: "From my phone", facts: [] });
+    const other = await party(chain, ADDRESS_A, "ana-k", "person", NAMES);
+    await apply(other.deps, posting, { note: "From my laptop", facts: [] });
+    // A page that remembers nothing refuses the forged one again.
     const two = await receiveApplications(cedar.deps);
-    expect(two.ok && two.report).toMatchObject({ added: 1, repeats: 1 });
+    expect(two.ok && two.report).toMatchObject({ added: 2, repeats: 1, forged: 1 });
     const list = await listOf(cedar);
     expect(list.applicants.map((a) => a.name)).toEqual(["ana-k", "ana-k"]);
     const rows = receivedOn((await store(cedar.session)).book, list);
-    expect(rows.map((r) => [r.note, r.second])).toEqual([
-      ["From my phone", true],
-      ["From somewhere else", false],
-    ]);
+    expect(rows.map((r) => r.note).sort()).toEqual(["From my laptop", "From my phone"]);
+    expect(rows.filter((r) => r.second)).toHaveLength(1);
+    // A later page: the two on the list are duplicates, the forged one refused again, nothing added.
+    const later = await receiveApplications(cedar.deps, newKnown());
+    expect(later.ok && later.report).toMatchObject({ added: 0, forged: 1, duplicates: 2 });
   });
 
-  it("never shows the business's side of an application as confirmed: whoever wrote it can keep writing under the name", async () => {
-    const { chain, cedar, posting } = await setup();
+  it("is from the name's account once taken: the business replies, and a forger's later letters reach nothing", async () => {
+    const { chain, ana, cedar, posting } = await setup();
     const forger = await party(chain, ADDRESS_C, "ana-k", "person", NAMES);
     await apply(forger.deps, posting, { note: "I am Ana", facts: [] });
-    await receiveApplications(cedar.deps);
-    // The writer holds the pair key, so it can send more under it, and the business reads it.
+    await apply(ana.deps, posting, { note: "It is me", facts: [] });
+    const got = await receiveApplications(cedar.deps);
+    expect(got.ok && got.report).toMatchObject({ added: 1, forged: 1 });
+    // The forger holds a pair key with the business's hiring key, but the business kept no conversation for it.
     const fs = await store(forger.session);
     const theirId = [...fs.book.conversations.keys()][0]!;
-    expect(isConfirmed(fs.book.conversations.get(theirId)!, fs.book.seen)).toBe(true);
     const follow = await sendText({ ...forger.deps, refused: new Set() }, theirId, "Send the offer to another account");
     expect(follow.ok && follow.outcome).toEqual({ kind: "on_chain" });
     const back = await refresh({ ...cedar.deps, refused: new Set() });
-    expect(back.ok && back.report.added).toBe(1);
+    expect(back.ok && back.report.added).toBe(0);
     const cs = await store(cedar.session);
     const c = [...cs.book.conversations.values()][0]!;
-    expect(c.them.name).toBe("ana-k");
-    expect(c.messages.map((m) => m.message.kind)).toEqual(["application", "text"]);
-    // A message under the pair key proves nothing about who holds the name.
-    expect(isConfirmed(c, cs.book.seen)).toBe(false);
-    // And the business's reply waits for a check by the name's own account.
-    expect(await sendText({ ...cedar.deps, refused: new Set() }, c.id, "Thanks")).toEqual({ ok: false, reason: "not_confirmed" });
+    expect([c.them, c.messages.map((m) => m.message.kind)]).toEqual([{ name: "ana-k", address: ADDRESS_A }, ["application"]]);
+    const reply = await sendText({ ...cedar.deps, refused: new Set() }, c.id, "Thanks");
+    expect(reply.ok && reply.outcome).toEqual({ kind: "on_chain" });
+    // The reply goes to Ana's account.
+    expect(chain.log.filter((r) => r.from === ADDRESS_B).map((r) => r.owner)).toContain(ADDRESS_A);
+    expect(chain.log.filter((r) => r.from === ADDRESS_B && r.owner === ADDRESS_C)).toEqual([]);
   });
 
   it("ignores junk under the posting's lookup id, a letter sealed for another posting, and names it cannot take", async () => {
     const { chain, ana, cedar, posting } = await setup();
     const lid = applicationLookupId(postingIdBytes(posting.postingId));
+    // An ordinary letter under the lookup id names no sender, so it is not even opened.
     const junk = sendInputs(ADDRESS_B, lid, randomBytes(300));
     if (!junk.ok) throw new Error();
     chain.plant(ADDRESS_B, recordText(junk.value.inputs, ADDRESS_B));
+    // A signed hello record of junk under the lookup id.
+    const signedJunk = helloInputs(ADDRESS_B, lid, randomBytes(1_500));
+    if (!signedJunk.ok) throw new Error();
+    chain.plant(ADDRESS_B, recordText(signedJunk.value.inputs, ADDRESS_B, ADDRESS_A));
     // Sealed to this posting's key, but naming another posting.
     const id = messageIdFrom(randomBytes(16));
     if (!id.ok) throw new Error();
     const wrong = makeMessage(id.value, "application", { postingId: newPostingId(), name: "ana-k" as never, note: "", facts: [] });
     if (!wrong.ok) throw new Error();
-    const sealed = await sealApplication({ postingId: postingIdBytes(posting.postingId), hiringPublicKey: posting.hiringKey, application: wrong.value as never });
+    const sealed = await sealApplication({ postingId: postingIdBytes(posting.postingId), hiringKey: posting.hiringOffer, application: wrong.value as never });
     if (!sealed.ok) throw new Error();
-    const w = sendInputs(ADDRESS_B, sealed.value.lookupId, sealed.value.parcel);
+    const w = helloInputs(ADDRESS_B, sealed.value.lookupId, sealed.value.parcel);
     if (!w.ok) throw new Error();
-    chain.plant(ADDRESS_B, recordText(w.value.inputs, ADDRESS_B));
+    chain.plant(ADDRESS_B, recordText(w.value.inputs, ADDRESS_B, ADDRESS_A));
     // Under the name of a business, and under a name nobody holds.
     const asBusiness = await party(chain, ADDRESS_C, "oak-builders", "person", NAMES);
     await apply(asBusiness.deps, posting, { note: "", facts: [] });
@@ -255,16 +278,27 @@ describe("the business's side", () => {
     expect(after.ok && after.report.added).toBe(1);
   });
 
-  it("does nothing for a posting whose hiring key is not on this device", async () => {
-    const { ana, cedar, posting } = await setup();
-    await apply(ana.deps, posting, { note: "", facts: [] });
-    await cedar.session.transaction(async (tx) => {
-      const r = readCollection("keys", await tx.read("keys"));
-      if (!r.ok || r.value.kind !== "keys") throw new Error();
-      tx.write("keys", { ...r.value.value, hiring: {} });
-    });
-    const got = await receiveApplications(cedar.deps);
-    expect(got.ok && got.report).toMatchObject({ added: 0, noKey: 1 });
+  it("does nothing for a posting whose hiring key, or its ML-KEM seed, is not on this device", async () => {
+    for (const drop of ["hiring", "kemHiring"] as const) {
+      const { ana, cedar, posting } = await setup();
+      await apply(ana.deps, posting, { note: "", facts: [] });
+      await cedar.session.transaction(async (tx) => {
+        const r = readCollection("keys", await tx.read("keys"));
+        if (!r.ok || r.value.kind !== "keys") throw new Error();
+        tx.write("keys", { ...r.value.value, [drop]: {} });
+      });
+      const got = await receiveApplications(cedar.deps);
+      expect(got.ok && got.report).toMatchObject({ added: 0, noKey: 1 });
+    }
+  });
+
+  it("is refused before anything is sealed when the posting's hiring key has no ML-KEM part", async () => {
+    const { chain, ana, posting } = await setup();
+    const p256Only = Uint8Array.of(1, ...posting.hiringOffer.subarray(1, 34));
+    expect(await apply(ana.deps, { ...posting, hiringOffer: p256Only }, { note: "", facts: [] })).toEqual({ ok: false, reason: "bad_hiring_key" });
+    expect(await apply(ana.deps, { ...posting, hiringOffer: posting.hiringOffer.subarray(1, 34) }, { note: "", facts: [] })).toEqual({ ok: false, reason: "bad_hiring_key" });
+    expect(chain.log).toHaveLength(0);
+    expect((await store(ana.session)).applications.markers).toEqual([]);
   });
 });
 

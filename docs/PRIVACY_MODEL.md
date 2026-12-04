@@ -44,14 +44,25 @@ Hewn calls this **twin-curve**: every message has two locks, on two different cu
 1. **The outer lock is Aleo's.** The message is a private record, encrypted to the recipient's
    account. The chain shows that a record exists and nothing about what is in it.
 2. **The inner lock is the conversation's.** Inside the record, the message is sealed again with a
-   key only the two parties hold. They make that key by key exchange (P-256), each from a private
-   half that never leaves their own vault. So someone who obtains a view key opens the outer lock
-   and still cannot read the message.
+   key only the two parties hold. They make that key by a hybrid key exchange, P-256 and
+   ML-KEM-768 together, each from private halves that never leave their own vault. So someone who
+   obtains a view key opens the outer lock and still cannot read the message.
 
-**The third layer, planned (Joshua):** ML-KEM-1024, a post-quantum key exchange, mixed into the
-conversation key alongside the other two, so the key holds even if one of the three methods is
-broken. Hewn has this built and tested as a library (`packages/pair-keys`); it is not yet wired
-into the messages. Kalux can be the first to ship it.
+**The post-quantum part, built (Joshua, 2026-12-04):** ML-KEM-768, a post-quantum key exchange, is
+mixed into every conversation key alongside P-256, so the key holds while either one does. A
+conversation recorded today cannot be read later by breaking P-256 alone, for example with a
+quantum computer. There is no P-256-only form: a hello without its ML-KEM part is refused.
+ML-KEM-1024 is reserved for later; the sizes leave room for it.
+
+**The first message is signed.** The hello that starts a conversation, and the answer to it, are
+signed by the sender's wallet in Shield, and the letters program writes the signing account into
+the record as its sender. The app takes a hello as from a name only when that account holds the
+name, so nobody can start a conversation under someone else's name. The program refuses a hello
+that comes through another program: only a direct call from the signer's own transaction makes
+one, so a program the signer calls for something else cannot make a hello in the signer's name.
+An application to a job is signed the same way. The cost: the recipient holds a record proving which account sent the first
+message (or the application), so it is not deniable. Messages after the hello do not name their
+sender.
 
 Known gaps to close, from Hewn: the conversation key does not rotate yet (no forward secrecy), and
 nothing on chain is ever deleted.

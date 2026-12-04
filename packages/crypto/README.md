@@ -3,7 +3,7 @@
 The cryptographic floor of Kalux: what messages, applications and disclosures are built on.
 
 This package is the lowest layer (rule K-08). It has no network, no storage and no DOM. It uses
-`@noble/hashes` for BLAKE3 and SHA3-256 and the platform's WebCrypto (`globalThis.crypto`) and compression
+`@noble/hashes` for BLAKE3, SHA3-256 and SHA-256, `@noble/post-quantum` for ML-KEM-768, and the platform's WebCrypto (`globalThis.crypto`) and compression
 streams for everything else, which browsers and Node 22 both have. Everything public is exported
 from `src/index.ts`.
 
@@ -23,7 +23,8 @@ It has not been reviewed by anyone outside the project.
 | `point.ts` | P-256 public keys as 33-byte points, and their validation |
 | `keys.ts` | Key pairs: making, saving, loading |
 | `agreement.ts` | The pair key two parties agree by ECDH |
-| `application.ts` | Applying to a posting: the one-time key exchange and the applied marker |
+| `hybrid.ts` | The hybrid pair key: P-256 ECDH and ML-KEM-768 together, with its offer and answer |
+| `application.ts` | Applying to a posting: the hybrid one-time key exchange and the applied marker |
 | `canonical.ts` | Canonical bytes of a small typed record |
 | `merkle.ts` | Merkle root, proof and verification |
 | `disclosure.ts` | Committing to a list of facts and showing some of them |
@@ -64,7 +65,9 @@ a value is built gets a new tag, never an edit under the old one.
 | `ENVELOPE_AAD` | First bytes of an envelope's associated data |
 | `LOOKUP` | Lookup ids of a conversation |
 | `CONVERSATION_PAIR` | HKDF salt for the pair key of two accounts |
-| `APPLICATION_PAIR` | HKDF salt for the pair key of an application |
+| `HYBRID_CONVERSATION_PAIR` | HKDF salt for the hybrid (P-256 and ML-KEM) pair key of two accounts |
+| `HYBRID_APPLICATION_PAIR` | HKDF salt for the hybrid pair key of an application and a posting's hiring key |
+| `HYBRID_ENCAPS` | HKDF salt for the ML-KEM encapsulation randomness of a derived answer |
 | `APPLICATION_KEY` | HKDF salt for the key an application is sealed under |
 | `APPLICATION_LOOKUP` | The lookup id every application to a posting is sent under |
 | `APPLIED_MARKER` | An applicant's own "I have applied" marker |
@@ -176,7 +179,7 @@ one 1024-byte slice at a time.
 | `exportKeyPair(pair)` | The saved form of a storable pair: `{ publicKey, scalar }` |
 | `importKeyPair(saved, kind?)` | A pair back from its saved form, as a session pair unless asked otherwise |
 | `parsePublicKey(bytes)`, `isPublicKey(bytes)` | Checks a public key from outside |
-| `derivePairKey(mine, theirs, purpose, context?)` | The 32-byte pair key, the same for both parties |
+| `derivePairKey(mine, theirs, purpose, context?)` | The 32-byte P-256-only pair key. Not exported from the package (only from its own module, for the hybrid code and the tests), so no caller can make a P-256-only conversation |
 | `sideOf(mine, theirs)` | Which side I am: `"low"` when my public key sorts first |
 | `KeyPair`, `SavedKeyPair`, `KeyPairKind`, `PairPurpose`, `PointFailure`, `AgreementFailure` | Their types |
 | `PUBLIC_KEY_BYTES` (33), `PRIVATE_SCALAR_BYTES` (32), `MAX_CONTEXT_BYTES` (128) | Sizes |
@@ -226,37 +229,96 @@ ECDH gives only an x coordinate, so check 3 cannot tell a point from its mirror 
 x, the other y, which is the public key of n - scalar). A pair saved with the wrong first byte
 is refused by check 2 alone.
 
+### The hybrid pair key
+
+| Export | For |
+|---|---|
+| `newKemSeed()` | 64 random bytes an ML-KEM key pair is made from. Secret: it goes to the vault |
+| `hybridOffer(p256PublicKey, kemSeed, alg?)` | The initiator's half: `alg ‖ P-256 public key ‖ ML-KEM encapsulation key` |
+| `answerOffer({ mine, offer, purpose, context? })` | The responder's side. Returns `{ answer, pairKey }` or a reason |
+| `completeOffer({ mine, kemSeed, answer, purpose, context?, alg? })` | The initiator's side. Returns the pair key or a reason |
+| `answerOfferDerived({ mine, offer, purpose, context? })` | The responder's side with derived encapsulation randomness: `mine` is the saved form `{ publicKey, scalar }`, and the same key pair and offer always give the same answer and pair key |
+| `offerTag(offer)`, `OFFER_TAG_BYTES` (16) | The first 16 bytes of SHA-256 of an offer, so an answer can say which offer it answers |
+| `parseOffer(bytes)`, `parseAnswer(bytes)` | Check an offer or an answer from outside, every part |
+| `HYBRID_ALG`, `HYBRID_DEFAULT_ALG`, `hybridOfferBytes(alg)` | The algorithm ids and the offer's length for each |
+| `HybridPurpose`, `HybridFailure`, `ParsedOffer`, `ParsedAnswer`, `AnsweredOffer`, `HybridAlg` | Their types |
+| `HYBRID_OFFER_BYTES` (1,218), `HYBRID_ANSWER_BYTES` (1,122), `MAX_HYBRID_BYTES` (1,602), `KEM_SEED_BYTES` (64), `MAX_HYBRID_CONTEXT_BYTES` (128) | Sizes |
+
+Two messages. The initiator makes a P-256 pair and an ML-KEM-768 pair (FIPS 203, from a 64-byte
+seed) and sends the offer. The responder checks it, does ECDH with its own P-256 pair,
+encapsulates to the encapsulation key, and sends the answer. Both then derive:
+
+```
+offer   = alg(1) ‖ initiator P-256(33) ‖ ek                 ek: 1,184 bytes for ML-KEM-768
+answer  = alg(1) ‖ responder P-256(33) ‖ ct                 ct: 1,088 bytes for ML-KEM-768
+ikm     = 0x01 ‖ u32be(32) ‖ ECDH-P256 shared(32) ‖ 0x02 ‖ u32be(32) ‖ ML-KEM shared(32)
+info    = alg(1) ‖ u32be(len context) ‖ context ‖ initiator P-256(33) ‖ responder P-256(33)
+          ‖ SHA-256(ek)(32) ‖ SHA-256(ct)(32)
+pairKey = HKDF(ikm, HYBRID_CONVERSATION_PAIR or HYBRID_APPLICATION_PAIR, info)
+```
+
+Both secrets are in the extract step, so the pair key stays unknown while either one is: an
+attacker must break P-256 and ML-KEM. Everything that travelled is in the info in a fixed place,
+so no part can be swapped, changed or dropped without changing the key. The encapsulation key and
+the ciphertext enter as their SHA-256 digests because WebCrypto's HKDF in Node refuses an info
+longer than 1,024 bytes.
+
+The algorithm id is one byte. `1` is P-256 with ML-KEM-768 and the only one accepted. `2` is held
+for P-256 with ML-KEM-1024 (encapsulation key and ciphertext 1,568 bytes each) and is refused
+today; every size limit in this package and in the programs leaves room for it, so it can be
+turned on with an app change only. Any other id is refused, as is any length that is not exactly
+the algorithm's, a P-256 part that is not a valid compressed point, and an encapsulation key that
+fails FIPS 203's modulus check. There is no P-256-only form: an offer or an answer without its
+ML-KEM part is the wrong length and is refused, so nothing can be downgraded to P-256 alone.
+
+ML-KEM's decapsulation does not fail on a changed ciphertext: it gives another shared secret
+(implicit rejection). The initiator then has another pair key, and the first message sealed under
+the responder's key does not open.
+
+The ML-KEM seed is secret and lives in the vault, beside the P-256 scalar; the decapsulation key is
+made from it when needed and overwritten. The pair key is returned as bytes, as `derivePairKey`'s
+is, because the vault stores it. This agreement authenticates nobody: who sent an offer or an
+answer is for the caller to establish.
+
+`answerOfferDerived` takes the encapsulation's 32 random bytes from HKDF instead of the platform:
+`m = HKDF-SHA256(ikm = the responder's P-256 scalar, salt = HYBRID_ENCAPS, info = SHA-256(offer))`.
+Everything else is `answerOffer`'s. So a responder that kept its P-256 key pair and the offer can
+make the same answer and the same pair key again, on any device, and a retry sends the same bytes.
+`m` is secret while the scalar is (it is a pseudorandom function of it); the offer in the info
+means no two offers share an `m`; and the HKDF salt keeps it apart from every other use of the
+scalar. The known answers include one derived answer (`scripts/known_answers.py`).
+
 ### The application exchange
 
 | Export | For |
 |---|---|
-| `sealApplication({ postingId, hiringPublicKey, application })` | The applicant's side. Returns `{ lookupId, parcel, pairKey, oneTimePublicKey }` |
-| `openApplication({ postingId, hiring, parcel })` | The business's side. Returns `{ application, pairKey, oneTimePublicKey }` or a reason |
+| `sealApplication({ postingId, hiringKey, application })` | The applicant's side. Returns `{ lookupId, parcel, pairKey, oneTimePublicKey }` |
+| `openApplication({ postingId, hiring, kemSeed, parcel })` | The business's side. Returns `{ application, pairKey, oneTimePublicKey }` or a reason |
 | `applicationLookupId(postingId)` | Where every application to a posting is addressed |
 | `appliedMarker(markerSecret, postingId)` | The applicant's own marker for a posting |
 | `SealedApplication`, `OpenedApplication`, `SealApplicationFailure`, `OpenApplicationFailure` | Their types |
-| `APPLICATION_OVERHEAD` (62), `MAX_POSTING_ID_BYTES` (128), `MARKER_SECRET_BYTES` (32) | Sizes |
+| `APPLICATION_OVERHEAD` (1,151), `MAX_APPLICATION_OVERHEAD` (1,631), `MAX_POSTING_ID_BYTES` (128), `MARKER_SECRET_BYTES` (32) | Sizes |
 
-The business makes a hiring key pair for each posting with `generateKeyPair("storable")`, puts the
-public key in the posting and keeps the pair in its vault. A posting id is 1 to 128 bytes.
+The business makes a hiring key for each posting: a P-256 pair with `generateKeyPair("storable")`
+and an ML-KEM seed with `newKemSeed()`. It publishes the hybrid offer of the two as the posting's
+hiring key and keeps the pair and the seed in its vault. A posting id is 1 to 128 bytes.
 
 ```
-one-time pair  = a fresh session key pair, made inside sealApplication
-shared         = ECDH-P256(one-time private, hiring public)
-               = ECDH-P256(hiring private, one-time public)
-pairKey        = HKDF(shared, APPLICATION_PAIR,
-                      info = u32be(len postingId) ‖ postingId ‖ oneTimePublic(33) ‖ hiringPublic(33))
-applicationKey = HKDF(pairKey, APPLICATION_KEY, info = empty)   an AES-256-GCM key
-lookupId       = taggedHash(APPLICATION_LOOKUP, postingId)
-parcel         = oneTimePublic(33) ‖ envelope
+one-time pair     = a fresh session key pair, made inside sealApplication
+answer, pairKey   = the hybrid pair key above: the one-time pair answers the hiring key,
+                    purpose application, context = postingId
+applicationKey    = HKDF(pairKey, APPLICATION_KEY, info = empty)   an AES-256-GCM key
+lookupId          = taggedHash(APPLICATION_LOOKUP, postingId)
+parcel            = answer(1,122) ‖ envelope
 ```
 
 The envelope is the one above, with `applicationKey` as its key and this `lookupId` in its
 associated data. The one-time private key is never readable and is dropped when `sealApplication`
-returns. After the application the two talk with `seal` and `open` under `pairKey`, each side
-counting from 0, sides from `sideOf(oneTimePublic, hiringPublic)`. The application is not a slot of
-that conversation: it has its own key. The applicant keeps `pairKey` and `oneTimePublicKey` in the
-vault.
+returns. A hiring key that is not an accepted hybrid offer (a P-256 key alone, say) is refused as
+`bad_hiring_key`; a parcel without its ML-KEM part is refused. After the application the two talk
+with `seal` and `open` under `pairKey`, each side counting from 0, sides from
+`sideOf(oneTimePublic, hiringPublic)`. The application is not a slot of that conversation: it has
+its own key. The applicant keeps `pairKey` and `oneTimePublicKey` in the vault.
 
 ```
 marker = taggedHash(APPLIED_MARKER, markerSecret(32), postingId)
@@ -365,7 +427,16 @@ seal.
 - **The conversation key does not rotate.** A pair key is fixed for the life of a conversation.
   Whoever gets it, or either party's private key, can read every message of that conversation,
   past and future. There is no forward secrecy.
-- **No post-quantum layer yet.** Key agreement is P-256 only.
+- **Post-quantum: ML-KEM-768, not 1024.** The hybrid pair key (P-256 with ML-KEM-768) is used for
+  conversations and applications. ML-KEM-768 is NIST's category 3; ML-KEM-1024 (category 5) has
+  an id reserved and room in every limit, but is not accepted yet. `derivePairKey` (P-256 alone)
+  is no longer exported from the package. The ML-KEM implementation is
+  `@noble/post-quantum` 0.7.1, which has not been audited by a third party.
+- **An ML-KEM pair key cannot be made again from the keys alone, unless the answer was derived.** With
+  `answerOffer` the responder's encapsulation is random, so the pair key exists only where it was
+  derived and stored: a side that loses it and did not keep the ciphertext and its own secrets
+  cannot get it back. With `answerOfferDerived` the responder makes it again from its key pair and
+  the offer; the initiator still needs its ML-KEM seed and the answer.
 - **Nothing on chain is ever deleted.** A sealed message that has been sent stays where it is, so
   the two points above do not fade with time.
 - **Key agreement authenticates nobody.** Whoever supplies a public key can agree a key under it.
@@ -437,7 +508,9 @@ seal.
 ## Tests
 
 `pnpm test` runs them. They cover round trips, every bit of an envelope and of a parcel flipped,
-wrong keys, counters and sides, invalid public keys given as concrete encodings, decompression
+wrong keys, counters and sides, invalid public keys given as concrete encodings, the hybrid pair
+key (both sides agree, every transcript input changes it, either secret alone gives another key, a
+changed ciphertext, unknown and reserved algorithm ids, wrong lengths, a downgrade to P-256 alone), decompression
 bombs, messages nested too deep or carrying a `__proto__` key, the application exchange and
 hostile parcels built from a posting's public values alone, Merkle proofs with changed leaves,
 salts and roots, leaf-as-node forgeries and sparse lists, a seed used for two lists, and the
@@ -450,10 +523,11 @@ end, as Chromium does, and counts what comes out; the bomb tests put it in place
 platform's stream and hold the count to the stated length plus one slice.
 
 `known_answers.test.ts` holds fixed values, each also computed outside this package from the
-descriptions above with other implementations (the reference BLAKE3, and OpenSSL for P-256, HKDF
-and AES-GCM), and opens envelopes sealed by that other code. `scripts/known_answers.py` is that
+descriptions above with other implementations (the reference BLAKE3, OpenSSL for P-256, HKDF
+and AES-GCM, and kyber-py for ML-KEM-768), and opens envelopes and a hybrid parcel sealed by that
+other code. `scripts/known_answers.py` is that
 other code; its header says how to run it, and `--check` derives every value again and looks for
-each in the test file. It needs two Python packages that are not dependencies of this project,
+each in the test file. It needs three Python packages that are not dependencies of this project,
 so CI does not run it. `separation.test.ts` shows that a
 value sealed, hashed or agreed the way Hewn does it, with the same keys, does not open or verify
 here.

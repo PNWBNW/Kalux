@@ -49,6 +49,8 @@ async function samples(): Promise<Record<string, unknown>> {
       hello: { [localId()]: { publicKey: toBase64Url(pair.publicKey), scalar: b64(32, 2) } },
       pairs: { [localId()]: b64(32, 3) },
       factSeeds: { [localId()]: b64(32, 4) },
+      kemHiring: { [postingId(1)]: b64(64, 5) },
+      kemHello: { [localId()]: b64(64, 6) },
     },
     conversations: {
       v: 1,
@@ -93,6 +95,11 @@ describe("every collection", () => {
     }
   });
 
+  it("keys written before the ML-KEM seeds read as having none", () => {
+    const { kemHiring: _h, kemHello: _k, ...older } = emptyKeys();
+    expect(readCollection("keys", { ...older, pairs: { [localId()]: b64(32) } })).toMatchObject({ ok: true, value: { kind: "keys", value: { kemHiring: {}, kemHello: {} } } });
+  });
+
   it("says a version it never wrote, or a newer one, plainly", async () => {
     const all = await samples();
     for (const [name, value] of Object.entries(all)) {
@@ -106,6 +113,8 @@ describe("every collection", () => {
     ["profile with a control character", { v: 1, accountKind: "person", name: null, fieldOfWork: "none", area: "a\u0007", about: "" }],
     ["keys with a short secret", { ...emptyKeys(), markerSecret: b64(31) }],
     ["keys under a bad id", { ...emptyKeys(), pairs: { nope: b64(32) } }],
+    ["keys with a short ML-KEM seed", { ...emptyKeys(), kemHello: { [localId()]: b64(32) } }],
+    ["keys with one of the two ML-KEM maps", (({ kemHello: _, ...rest }) => rest)(emptyKeys())],
     ["keys with a prototype entry", JSON.parse(`{"v":1,"markerSecret":null,"hiring":{},"hello":{},"pairs":{"__proto__":"${b64(32)}"},"factSeeds":{}}`)],
     ["applications with a marker twice", { v: 1, entries: [], markers: [b64(32), b64(32)] }],
     ["drafts with a nested object", { v: 1, entries: [{ id: localId(), kind: "posting", updatedAt: 1, fields: { a: { b: 1 } } }] }],

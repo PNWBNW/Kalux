@@ -4,28 +4,28 @@
 //
 // The applicant's side. An application is core's `application` message (which posting, the
 // applicant's name, a short note, the resume facts they chose), sealed by crypto's application
-// exchange to the posting's hiring key, and sent as a letter of the letters program to the account
-// that posted the job, under the posting's application lookup id. It goes through the messages'
-// letters port, which is the wallet's one write path. Before anything is sealed the app refuses:
-// a posting that is not open, a business name no longer held by the poster, and a posting this
-// account has applied to before (core's applied marker, kept in the vault's `applications`
-// collection, written when the application is sealed, before Shield is asked). Nothing is shown
-// as sent until the chain accepted it.
+// exchange to the posting's hybrid hiring key (P-256 and ML-KEM-768; chain's `hiringOffer`), and
+// sent through the letters program's signed `hello` function to the account that posted the job,
+// under the posting's application lookup id. Shield asks the person to sign it, and the program
+// writes their account into the record as its sender. It goes through the messages' letters port,
+// which is the wallet's one write path. Before anything is sealed the app refuses: a posting that
+// is not open, a business name no longer held by the poster, an application too long for one
+// hello record, and a posting this account has applied to before (core's applied marker, kept in
+// the vault's `applications` collection, written when the application is sealed, before Shield is
+// asked). Nothing is shown as sent until the chain accepted it.
 //
-// The business's side. Every letter under one of its postings' application lookup ids is opened
-// with that posting's hiring key; the name in it is looked up on the names program (it must be
-// registered to a person's account); core's applicant list then refuses one it already holds (the
-// same one-time key). A second application under a name already on the list is kept and marked,
-// beside the first. Anything that does not open is set aside.
+// The business's side. Every hello record under one of its postings' application lookup ids is
+// opened with that posting's hiring key (its P-256 pair and ML-KEM seed); the name in it is looked
+// up on the names program: it must be registered to a person's account, and that account must be
+// the record's sender. One whose sender does not hold the name it carries is refused. Core's
+// applicant list then refuses one it already holds (the same one-time key). A second application
+// from the name's account is kept and marked, beside the first. Anything that does not open is
+// set aside. An application taken is from the name's account, so the business can reply.
 //
 // What the chain does NOT stop (rule K-04): the marker is this app's own check, on this account.
-// A person who makes a second account, or another app, can apply to the same posting again; the
-// letters program takes any letter from anyone. A record does not say who sent it, so the name in
-// an application is what its writer put there: this app checks the name is registered to a
-// person, not that the holder of the name sent it. Whoever wrote it holds the conversation's key,
-// so it can keep writing in that conversation under the name; the business's side of an
-// application conversation is never shown as confirmed (messages/seen.ts). A reply goes to the
-// name's holder, so a writer using someone else's name never reads it.
+// Another app, or this app on a device without this account's applications, can apply to the same
+// posting again; the letters program takes any record from anyone. The cost of the signature: the
+// business keeps a record that proves which account sent the application, so it cannot be denied.
 
 import {
   type ConversationKeys,
@@ -58,19 +58,22 @@ import {
 } from "@kalux/core";
 import {
   APPLICATION_OVERHEAD,
+  KEM_SEED_BYTES,
+  concatBytes,
   MARKER_SECRET_BYTES,
   applicationLookupId,
   appliedMarker,
   fromBase64Url,
   importKeyPair,
   openApplication,
+  parseOffer,
   sealApplication,
   sideOf,
   toBase64Url,
   toHex,
   utf8,
 } from "@kalux/crypto";
-import { LETTER_BYTES, MAX_PAGED_BYTES, PAGE_BYTES, type NameCheck, messageCalls } from "@kalux/chain";
+import { HELLO_BYTES, type NameCheck, helloInputs } from "@kalux/chain";
 import type { VaultSession, VaultTransaction } from "@kalux/vault";
 import { type Book, hasRoom, putConversation, readBook, writeBook } from "../messages/book";
 import { gather } from "../messages/incoming";
@@ -116,7 +119,8 @@ export type PostingToApply = {
   readonly postingId: PostingId;
   readonly business: string;
   readonly title: string;
-  readonly hiringKey: Uint8Array;
+  /** The posting's whole hybrid hiring key (crypto's `parseOffer`), from chain's reader. */
+  readonly hiringOffer: Uint8Array;
   /** The posting's status at the height it was read (core's `postingStatus`). */
   readonly status: PostingStatus;
   readonly businessName: NameCheck;
@@ -194,9 +198,9 @@ export type DraftRefusal = "not_a_worker" | "no_name" | "own_posting" | "closed"
 
 export type Draft = {
   readonly body: Message<"application">["body"];
-  /** The most bytes the sealed parcel can take (before compression, which may shrink it). */
+  /** The most bytes the sealed parcel can take (before compression, which may shrink it). At most one hello record. */
   readonly largest: number;
-  /** How many calls it may take: 1 when it surely fits one letter, otherwise the pages. */
+  /** How many calls it takes: always one signed hello. */
   readonly calls: number;
 };
 
@@ -218,9 +222,9 @@ export function draftApplication(me: Me, posting: PostingToApply, choice: Applic
   const made = makeMessage(DRAFT_ID, "application", body);
   if (!made.ok) return { ok: false, reason: made.reason === "too_large" ? "too_long" : "bad_note" };
   const largest = largestParcel(made.value);
-  if (largest > MAX_PAGED_BYTES) return { ok: false, reason: "too_long" };
-  const calls = largest <= LETTER_BYTES ? 1 : Math.ceil(largest / PAGE_BYTES);
-  return { ok: true, draft: { body: made.value.body, largest, calls } };
+  // One signed hello carries it, so it must fit one hello record (7,936 bytes) at its largest.
+  if (largest > HELLO_BYTES) return { ok: false, reason: "too_long" };
+  return { ok: true, draft: { body: made.value.body, largest, calls: 1 } };
 }
 
 // ---- Applying ---------------------------------------------------------------------------------
@@ -290,12 +294,14 @@ export async function apply(deps: ApplyDeps, shown: PostingToApply, choice: Appl
     const message = makeMessage(newMessageId(deps), "application", drafted.draft.body);
     if (!message.ok) return { refused: "bad_note" };
     const idBytes = postingIdBytes(posting.postingId);
-    const sealed = await sealApplication({ postingId: idBytes, hiringPublicKey: posting.hiringKey, application: message.value as unknown as Record<string, unknown> });
+    const offer = parseOffer(posting.hiringOffer);
+    if (!offer.ok) return { refused: "bad_hiring_key" };
+    const sealed = await sealApplication({ postingId: idBytes, hiringKey: posting.hiringOffer, application: message.value as unknown as Record<string, unknown> });
     if (!sealed.ok) return { refused: "bad_hiring_key" };
     const { lookupId, parcel, pairKey, oneTimePublicKey } = sealed.value;
     try {
-      const calls = messageCalls(posting.poster, lookupId, parcel);
-      if (!calls.ok) return { refused: calls.reason };
+      const call = helloInputs(posting.poster, lookupId, parcel);
+      if (!call.ok) return { refused: call.reason === "too_long" ? "too_long" : call.reason };
       const conversationId = newLocalId(deps);
       const entry: ApplyingEntry = {
         conversationId,
@@ -305,7 +311,7 @@ export async function apply(deps: ApplyDeps, shown: PostingToApply, choice: Appl
         message: message.value,
         lookupId: toBase64Url(lookupId),
         sealed: toBase64Url(parcel),
-        mySide: sideOf(oneTimePublicKey, posting.hiringKey),
+        mySide: sideOf(oneTimePublicKey, offer.value.p256),
         done: 0,
         status: "waiting",
         problem: null,
@@ -351,8 +357,9 @@ async function deliverHeld(deps: ApplyDeps, conversationId: LocalId, onStage?: (
   const lookupId = fromBase64Url(entry.lookupId);
   const sealed = fromBase64Url(entry.sealed);
   if (!lookupId || !sealed) return { ok: false, reason: "damaged" };
-  const calls = messageCalls(entry.poster, lookupId, sealed);
-  if (!calls.ok) return { ok: false, reason: calls.reason };
+  const one = helloInputs(entry.poster, lookupId, sealed);
+  if (!one.ok) return { ok: false, reason: one.reason };
+  const calls = { value: [one.value] };
 
   let done = entry.done;
   let outcome: SendOutcome = { kind: "on_chain" };
@@ -446,21 +453,23 @@ async function giveUpHeld(deps: Pick<ApplyDeps, "session">, conversationId: Loca
 export type ReceiveReport = {
   /** Applications added to a posting's list. */
   added: number;
-  /** Letters that are an application already on the list: the same one-time key, handed in again. */
+  /** Applications already on the list: the same one-time key, handed in again. */
   duplicates: number;
   /** Of those added, applications under a name already on the posting's list: kept and marked, beside the first. */
   repeats: number;
-  /** Letters under a posting's lookup id that did not open, or opened to something that is not an application for it. */
+  /** Hello records under a posting's lookup id that did not open, or opened to something that is not an application for it. */
   ignored: number;
   /** Applications under a name nobody holds, a business's name, a reserved name, or this account's own. */
   refusedNames: number;
+  /** Applications whose sender does not hold the name they carry: refused. */
+  forged: number;
   /** Applications left for a later read: names not looked up this time, or the names program could not be read. */
   deferred: number;
   /** Postings this account has no hiring key for on this device. */
   noKey: number;
 };
 
-export const emptyReceiveReport = (): ReceiveReport => ({ added: 0, duplicates: 0, repeats: 0, ignored: 0, refusedNames: 0, deferred: 0, noKey: 0 });
+export const emptyReceiveReport = (): ReceiveReport => ({ added: 0, duplicates: 0, repeats: 0, ignored: 0, refusedNames: 0, forged: 0, deferred: 0, noKey: 0 });
 
 /** The most names looked up in one read. */
 export const MAX_NAMES_PER_READ = 8;
@@ -475,7 +484,17 @@ export type Known = { readonly parcels: Set<string>; readonly refusedNames: Set<
 
 export const newKnown = (): Known => ({ parcels: new Set(), refusedNames: new Set() });
 
-type Opened = { readonly key: string; readonly posting: MyPosting; readonly name: Name; readonly application: Message<"application">; readonly pairKey: Uint8Array; readonly oneTimePublicKey: Uint8Array; readonly hiringPublic: Uint8Array };
+type Opened = {
+  readonly key: string;
+  readonly posting: MyPosting;
+  readonly name: Name;
+  /** The record's sender, as the letters program wrote it. */
+  readonly from: string;
+  readonly application: Message<"application">;
+  readonly pairKey: Uint8Array;
+  readonly oneTimePublicKey: Uint8Array;
+  readonly hiringPublic: Uint8Array;
+};
 
 const bytesKey = async (b: Uint8Array): Promise<string> => toHex(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", new Uint8Array(b))));
 
@@ -516,17 +535,18 @@ export async function receiveApplications(deps: ApplyDeps, known: Known = newKno
 
   for (const posting of first.postings) {
     const lid = toHex(applicationLookupId(postingIdBytes(posting.postingId)));
-    const found = gathered.byId.get(lid);
+    const found = gathered.hellos.get(lid);
     if (!found) continue;
     const hiring = await hiringPair(first.book.book.keys.hiring[posting.postingId]);
-    if (!hiring) {
+    const kemSeed = fromBase64Url(first.book.book.keys.kemHiring[posting.postingId]);
+    if (!hiring || !kemSeed || kemSeed.length !== KEM_SEED_BYTES) {
       report.noKey++;
       continue;
     }
     for (const cand of found) {
-      const key = await bytesKey(cand.bytes);
+      const key = await bytesKey(concatBytes(utf8(cand.from), Uint8Array.of(0), cand.bytes));
       if (known.parcels.has(key)) continue;
-      const o = await openApplication({ postingId: postingIdBytes(posting.postingId), hiring, parcel: cand.bytes });
+      const o = await openApplication({ postingId: postingIdBytes(posting.postingId), hiring, kemSeed, parcel: cand.bytes });
       const parsed = o.ok ? parseMessage(o.value.application) : null;
       if (!o.ok || !parsed || !parsed.ok || parsed.value.kind !== "application" || parsed.value.body.postingId !== posting.postingId) {
         if (o.ok) o.value.pairKey.fill(0);
@@ -541,8 +561,9 @@ export async function receiveApplications(deps: ApplyDeps, known: Known = newKno
         report.refusedNames++;
         continue;
       }
-      opened.push({ key, posting, name, application: parsed.value as Message<"application">, pairKey: o.value.pairKey, oneTimePublicKey: o.value.oneTimePublicKey, hiringPublic: hiring.publicKey });
+      opened.push({ key, posting, name, from: cand.from, application: parsed.value as Message<"application">, pairKey: o.value.pairKey, oneTimePublicKey: o.value.oneTimePublicKey, hiringPublic: hiring.publicKey });
     }
+    kemSeed.fill(0);
   }
 
   try {
@@ -576,6 +597,12 @@ export async function receiveApplications(deps: ApplyDeps, known: Known = newKno
           refused.push(o.name);
           continue;
         }
+        if (owner.address !== o.from) {
+          // Signed by an account that does not hold the name: refused. The name's own applications are still taken.
+          report.forged++;
+          dealt.push(o.key);
+          continue;
+        }
         let list = lists.get(o.posting.ref);
         if (!list) {
           const raw = await tx.read(applicantsCollection(o.posting.ref));
@@ -597,8 +624,8 @@ export async function receiveApplications(deps: ApplyDeps, known: Known = newKno
           report.duplicates++;
           continue;
         }
-        // A repeat (a second application under a name already on the list) is kept, marked, beside
-        // the first: either may be from someone using the name.
+        // A repeat (a second application from the name's account, already on the list) is kept,
+        // marked, beside the first: the person may have sent it from another app or device.
         if ((admission.kind !== "new" && admission.kind !== "repeat") || !hasRoom(book)) {
           report.deferred++;
           continue;
@@ -674,6 +701,6 @@ export async function loadPageData(session: ApplyDeps["session"]): Promise<{ ok:
 }
 
 /** What an applicant reads of a posting, from what chain's reader gave. */
-export function toApply(p: { key: { poster: string; id: PostingId }; business: string; posting: { title: string; hiringKey: Uint8Array }; status: PostingStatus; businessName: NameCheck }): PostingToApply {
-  return { poster: p.key.poster, postingId: p.key.id, business: p.business, title: p.posting.title, hiringKey: p.posting.hiringKey, status: p.status, businessName: p.businessName };
+export function toApply(p: { key: { poster: string; id: PostingId }; business: string; posting: { title: string }; hiringOffer: Uint8Array; status: PostingStatus; businessName: NameCheck }): PostingToApply {
+  return { poster: p.key.poster, postingId: p.key.id, business: p.business, title: p.posting.title, hiringOffer: p.hiringOffer, status: p.status, businessName: p.businessName };
 }

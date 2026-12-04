@@ -1,4 +1,4 @@
-import { generateKeyPair, openApplication, sealApplication, sideOf, toBase64Url } from "@kalux/crypto";
+import { generateKeyPair, hybridOffer, newKemSeed, openApplication, sealApplication, sideOf, toBase64Url } from "@kalux/crypto";
 import { describe, expect, it } from "vitest";
 import { addApplicant, admitAndStart, admitApplication, emptyApplicantList, MAX_APPLICANTS, oneTimeKeyText, parseApplicantList } from "./applicants";
 import { conversationCollection, conversationPageCollection, readCollection } from "./collections";
@@ -428,18 +428,20 @@ describe("receiving", () => {
 describe("an application, end to end with the crypto package's exchange", () => {
   it("applies, is opened once, and runs through to an accepted offer", async () => {
     const hiring = await generateKeyPair("session");
+    const kemSeed = newKemSeed();
+    const hiringKey = hybridOffer(hiring.publicKey, kemSeed);
 
     // The applicant.
     let applicant = unwrap(startApplication(localId(), pid, ridge));
     expect(applicant.application?.state).toBe("drafted");
     const application = msg("application", applicationBody());
-    const sealed = unwrap(await sealApplication({ postingId: postingIdBytes(pid), hiringPublicKey: hiring.publicKey, application: application as never }));
+    const sealed = unwrap(await sealApplication({ postingId: postingIdBytes(pid), hiringKey, application: application as never }));
     const applicantKeys: ConversationKeys = { mySide: sideOf(sealed.oneTimePublicKey, hiring.publicKey), pairKeyRef: localId() };
     applicant = unwrap(recordApplicationSent(applicant, application, applicantKeys, 1));
     expect(applicant.application?.state).toBe("sent");
 
     // The business: admitted against the list and started in one call.
-    const opened = unwrap(await openApplication({ postingId: postingIdBytes(pid), hiring, parcel: sealed.parcel }));
+    const opened = unwrap(await openApplication({ postingId: postingIdBytes(pid), hiring, kemSeed, parcel: sealed.parcel }));
     expect(opened.pairKey).toEqual(sealed.pairKey);
     const businessKeys: ConversationKeys = { mySide: sideOf(hiring.publicKey, opened.oneTimePublicKey), pairKeyRef: localId() };
     expect(businessKeys.mySide).not.toBe(applicantKeys.mySide);
@@ -452,7 +454,7 @@ describe("an application, end to end with the crypto package's exchange", () => 
     expect(admitted.list.applicants).toEqual([{ oneTimeKey: oneTimeKeyText(opened.oneTimePublicKey), conversationId: business.id, name: "sam-rivera" }]);
 
     // The same parcel handed in again is the same application.
-    const again = unwrap(await openApplication({ postingId: postingIdBytes(pid), hiring, parcel: sealed.parcel }));
+    const again = unwrap(await openApplication({ postingId: postingIdBytes(pid), hiring, kemSeed, parcel: sealed.parcel }));
     expect(admitAndStart(admitted.list, again, { ...startArgs, id: localId() })).toEqual({ ok: false, reason: { kind: "duplicate", conversationId: business.id } });
 
     // Back and forth, each side's message read in the other's slot.
@@ -489,9 +491,11 @@ describe("an application, end to end with the crypto package's exchange", () => 
 
   it("an application sealed to one posting but naming another is refused", async () => {
     const hiring = await generateKeyPair("session");
+    const kemSeed = newKemSeed();
+    const hiringKey = hybridOffer(hiring.publicKey, kemSeed);
     const lying = msg("application", applicationBody("sam-rivera", otherPid));
-    const sealed = unwrap(await sealApplication({ postingId: postingIdBytes(pid), hiringPublicKey: hiring.publicKey, application: lying as never }));
-    const opened = unwrap(await openApplication({ postingId: postingIdBytes(pid), hiring, parcel: sealed.parcel }));
+    const sealed = unwrap(await sealApplication({ postingId: postingIdBytes(pid), hiringKey, application: lying as never }));
+    const opened = unwrap(await openApplication({ postingId: postingIdBytes(pid), hiring, kemSeed, parcel: sealed.parcel }));
     const args = { id: localId(), application: opened.application, openedFor: pid, keys, them: { name: null, address: null }, at: 1 };
     expect(startFromApplication(args)).toEqual({ ok: false, reason: "wrong_posting" });
     expect(admitAndStart(emptyApplicantList(pid), opened, args)).toEqual({ ok: false, reason: { kind: "refused", reason: "wrong_posting" } });

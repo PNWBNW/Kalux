@@ -10,6 +10,8 @@ import {
   BUSINESS_SLOT_STRUCT,
   DEFAULT_OPEN_CAP,
   FACTS_STRUCT,
+  HIRING_KEM_BYTES,
+  HIRING_KEM_STRUCT,
   JOBS_FUNCTIONS,
   JOBS_MAPPINGS,
   MAX_DAYS,
@@ -22,7 +24,7 @@ import {
   STATUS_OPEN,
   STATUS_REMOVED,
 } from "./jobs";
-import { LETTERS_FUNCTIONS, LETTER_BYTES, LETTER_FIELDS, LETTER_RECORD, MAX_PAGES, PAGE_BYTES, PAGE_FIELDS, PAGE_RECORD, ZERO_ADDRESS } from "./letters";
+import { HELLO_BYTES, HELLO_RECORD, LETTERS_FUNCTIONS, LETTER_BYTES, LETTER_FIELDS, LETTER_RECORD, MAX_PAGES, PAGE_BYTES, PAGE_FIELDS, PAGE_RECORD, ZERO_ADDRESS } from "./letters";
 import { BLOCKS_PER_DAY, KIND_BUSINESS, KIND_PERSON, NAME_INFO_STRUCT, NAMES_FUNCTIONS, NAMES_MAPPINGS, RELEASE_HOLD_BLOCKS, RELEASE_STRUCT } from "./names";
 import { BODY_BYTES } from "./posting_body";
 import { JOBS_PROGRAM, LETTERS_PROGRAM, NAMES_PROGRAM } from "../program_names";
@@ -51,7 +53,7 @@ describe("the tables match the programs' source", () => {
     expect(leoStructs(SOURCES.names)).toEqual({ NameInfo: pairs(NAME_INFO_STRUCT), Release: pairs(RELEASE_STRUCT) });
   });
 
-  it("letters: every function and its inputs, the two records", () => {
+  it("letters: every function and its inputs, the three records", () => {
     expect(leoFunctions(SOURCES.letters)).toEqual(Object.fromEntries(Object.entries(LETTERS_FUNCTIONS as Record<string, FunctionSpec>).map(([k, v]) => [k, inputSpecs(v)])));
     expect(leoMappings(SOURCES.letters)).toEqual({});
     const s = leoStructs(SOURCES.letters);
@@ -59,6 +61,13 @@ describe("the tables match the programs' source", () => {
     expect(s.Page).toEqual(pairs(PAGE_RECORD));
     expect(pairs(LETTER_RECORD).at(-1)).toEqual(["body", "[field; 32]"]);
     expect(pairs(PAGE_RECORD).at(-1)).toEqual(["body", "[field; 256]"]);
+    expect(s.Hello).toEqual(pairs(HELLO_RECORD));
+    expect(pairs(HELLO_RECORD).slice(0, 2)).toEqual([["owner", "address"], ["from", "address"]]);
+    // A hello's capacity is a page's: the program checks its length against PAGE_BYTES.
+    expect(HELLO_BYTES).toBe(PAGE_BYTES);
+    expect(/fn hello\([^)]*\)[^{]*\{[^}]*length <= PAGE_BYTES/s.test(SOURCES.letters)).toBe(true);
+    // `from` is the signer, never an input and never the caller.
+    expect(/from: signer/.test(SOURCES.letters) && /let signer: address = std::ctx::signer\(\);/.test(SOURCES.letters)).toBe(true);
   });
 
   it("jobs: every function and its inputs, every mapping, every struct's members and their types in order", () => {
@@ -70,7 +79,12 @@ describe("the tables match the programs' source", () => {
       Body: pairs(BODY_STRUCT),
       PostingKey: pairs(POSTING_KEY_STRUCT),
       BusinessSlot: pairs(BUSINESS_SLOT_STRUCT),
+      HiringKem: pairs(HIRING_KEM_STRUCT),
     });
+    // The algorithm and length the program accepts are the ones the binding sends.
+    expect(constant(SOURCES.jobs, "KEM_ML_KEM_768")).toBe("1u8");
+    expect(constant(SOURCES.jobs, "KEM_768_BYTES")).toBe(`${HIRING_KEM_BYTES[1]}u16`);
+    expect(pairs(HIRING_KEM_STRUCT).at(-1)).toEqual(["words", "[field; 51]"]);
     expect(pairs(BODY_STRUCT)).toEqual([["length", "u16"], ["words", "[field; 48]"]]);
   });
 
