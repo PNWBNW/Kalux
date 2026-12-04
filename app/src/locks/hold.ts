@@ -19,8 +19,12 @@
 //     take it while the first is still waiting on Shield.
 //
 // Neither is the only guard: each service also checks, in the vault transaction that marks an entry
-// "asking", that the entry is still as it read it, so a second tab that got past the lock still
-// signs nothing.
+// "asking", that the entry is still as it read it. That stops a second tab that read the entry
+// before the first marked it. It does not stop one that reads it after it was marked "asking" (a
+// lease that lapsed while the first tab still waits on Shield): the entry then reads as left behind
+// by a page that went away. Posts still refuse that case for RESEND_WAIT_MS (`still_pending`);
+// applications, messages and requests send it again, so a lapsed lease can ask Shield twice for one
+// of them.
 
 import type { VaultSession } from "@kalux/vault";
 

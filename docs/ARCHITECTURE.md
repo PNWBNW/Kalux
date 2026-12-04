@@ -195,7 +195,8 @@ Give up deletes the seeds, the line and the entry,
 unless the send may have landed; then the seeds and the line are kept, and the post is "given up".
 Every post names the last block it may land in (`valid_until`, 1,200 blocks after the height read
 before Shield is asked; `kalux_jobs_v1` refuses it later). Once the chain is more than 100 blocks
-past the last such block of any try and the posting is not there, it never landed, and the
+past the last such block of any try, the posting is not there (read twice) and no transaction id
+Shield gave for a try reads as accepted, it never landed, and the
 business can clear it: only then are its seeds deleted. A posting the administrator removed keeps
 its seeds too, and its page shows the business that posted it the applications it received. Each
 send, and its giving up, holds a lock per entry across tabs (the browser's Web Locks, or a lease in

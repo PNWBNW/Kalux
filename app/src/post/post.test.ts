@@ -18,7 +18,7 @@ import { apply, receiveApplications, toApply } from "../apply/service";
 import { party } from "../apply/test_support";
 import { jobsOutcomeOf, jobsPort } from "./jobs_port";
 import { type PostDeps, POST_WINDOW_BLOCKS, RESEND_WAIT_MS, closeJob, deliver, discard, editJob, landed, loadPostData, measureBody, postJob, readStanding, settle } from "./service";
-import { SENDS_COLLECTION, parseSends, postingBack } from "./sending";
+import { MAX_TX_IDS, SENDS_COLLECTION, parseSends, postingBack } from "./sending";
 import { type FakeJobs, fakeJobs, txId } from "./test_support";
 
 const NAMES = {
@@ -704,7 +704,15 @@ describe("the jobs outcome", () => {
     expect(parseSends(variant({ baseUpdatedAt: 5 }))).toBeNull();
     expect(parseSends(variant({ action: "update", baseUpdatedAt: null }))).toBeNull();
     expect(parseSends(variant({ action: "update", baseUpdatedAt: 5 }))).toBeNull();
-    expect(parseSends(variant({ action: "update", baseUpdatedAt: 5, landBy: null }))?.entries[0]).toMatchObject({ baseUpdatedAt: 5, landBy: null });
+    expect(parseSends(variant({ action: "update", baseUpdatedAt: 5, landBy: null }))).toBeNull();
+    expect(parseSends(variant({ action: "update", baseUpdatedAt: 5, landBy: null, txIds: [] }))?.entries[0]).toMatchObject({ baseUpdatedAt: 5, landBy: null, txIds: [] });
+    // A post keeps the id of each try Shield gave one for: well formed, each once, at most MAX_TX_IDS.
+    expect(parseSends(good)?.entries[0]).toMatchObject({ txIds: [id] });
+    expect(parseSends(variant({ txIds: ["at1nope"] }))).toBeNull();
+    expect(parseSends(variant({ txIds: [id, id] }))).toBeNull();
+    expect(parseSends(variant({ txIds: id }))).toBeNull();
+    expect(parseSends(variant({ txIds: Array.from({ length: MAX_TX_IDS + 1 }, (_, i) => txId(50 + i)) }))).toBeNull();
+    expect(parseSends(variant({ txIds: Array.from({ length: MAX_TX_IDS }, (_, i) => txId(50 + i)) }))?.entries[0]?.txIds).toHaveLength(MAX_TX_IDS);
     // The post's last block is kept; only a post carries one, and only a post is given up.
     expect(parseSends(good)?.entries[0]).toMatchObject({ landBy: s.jobs.height + POST_WINDOW_BLOCKS });
     expect(parseSends(variant({ landBy: -1 }))).toBeNull();
@@ -712,8 +720,10 @@ describe("the jobs outcome", () => {
     expect(parseSends(variant({ landBy: "5" }))).toBeNull();
     expect(parseSends(variant({ action: "close", posting: null, days: null, landBy: null, status: "given_up" }))).toBeNull();
     // An entry kept before the bound existed reads with none.
-    const { landBy: _none, ...older } = good.entries[0]!;
-    expect(parseSends({ v: 1, entries: [older] })?.entries[0]).toMatchObject({ landBy: null });
+    const { landBy: _none, txIds: _ids, ...older } = good.entries[0]!;
+    expect(parseSends({ v: 1, entries: [older] })?.entries[0]).toMatchObject({ landBy: null, txIds: [id] });
+    const { txIds: _only, ...noIds } = good.entries[0]!;
+    expect(parseSends({ v: 1, entries: [noIds] })).toBeNull();
     const { baseUpdatedAt: _gone, ...without } = good.entries[0]!;
     expect(parseSends({ v: 1, entries: [without] })).toBeNull();
   });

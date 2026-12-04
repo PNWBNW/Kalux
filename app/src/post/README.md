@@ -46,6 +46,8 @@ it failed, and the pages list it with Try again and Give up.
   (`still_pending`) until 15 minutes after Shield was asked (`RESEND_WAIT_MS`, this app's choice).
   After that it can send again; if the first copy still lands, a post's second copy is rejected
   (the id is used) and an edit's lands too, and either way a second fee is paid.
+- **A post given up in another tab** while this tab's try was with Shield stays given up when the
+  try ends (its transaction id is kept): it is never sent again. If the try landed, it is finished.
 - **If the vault cannot record** how a try ended (it was locked by Log out while Shield asked),
   the outcome is still shown, and the entry stays "asking" until a page reads the chain for it.
 - **Give up** deletes the seeds, the posting's line and the entry, in one transaction. When the
@@ -73,9 +75,14 @@ height or later.
 - No try was ever handed to Shield: **never**.
 - No `landBy` was kept (an entry from before it was recorded): **unbounded**. Nothing can show it
   never landed, so it is never cleared.
-- The height is more than `SETTLED_BLOCKS` (100) past `landBy`: **never**. Every try's block
-  limit has passed, so no try can land, and the margin covers an explorer a little behind the
-  network.
+- The height is more than `SETTLED_BLOCKS` (100) past `landBy`: **never**, but only after two
+  more checks, since "never" lets the hiring key be deleted and it cannot be made again. Every
+  transaction id Shield gave for a try (`txIds`, kept through later tries and through giving up)
+  is looked up: one the explorer shows accepted means **landed**, whatever the posting read said,
+  and one it cannot read refuses. Then the height and the posting are read a second time, and
+  that reading must say "never" too. Every try's block limit has passed, so no try can land, and
+  the margin covers an explorer a little behind the network. A post keeps at most 16 ids
+  (`MAX_TX_IDS`); one tried that many times is not tried again (`too_many_tries`).
 - Otherwise: **may still land**, from block `landBy + 101` on it can be decided.
 
 **Check and clear** (`clearGivenUp`), on a given-up post in "Your postings": "never" deletes the
@@ -108,8 +115,13 @@ a change being sent twice:
   90 seconds and is renewed every 20 while its send runs; a tab that crashes holds it until it runs
   out, and the page says so.
 - **The check in the transaction** that marks the entry "asking" (and in give-up and clear): the
-  entry must be as this tab read it, or it is refused (`in_progress`). So a tab that got past the
-  lock, or ran without one, still signs nothing once another tab has started a try.
+  entry must be as this tab read it, or it is refused (`in_progress`). It stops a tab that read
+  the entry before another tab marked it. It does not stop a tab that reads the entry after it
+  was marked "asking", for instance once a lease has lapsed while the first tab still waits on
+  Shield: such an entry reads as left behind by a page that went away. For a post that case is
+  still refused, since a post's last try waits `RESEND_WAIT_MS` (`still_pending`) unless the chain
+  shows how it ended. For applications, messages and requests it is not: a lapsed lease can let a
+  second tab ask Shield again for the same one.
 
 ## Editing and closing
 

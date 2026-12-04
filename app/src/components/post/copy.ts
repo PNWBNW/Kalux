@@ -168,7 +168,7 @@ export const POST = {
     body_too_long: "Packed, the posting is too long. Shorten the description.",
     bad_days: "Choose from 1 to 30 days.",
     pending: "A change to this posting is already on its way. Finish it or give it up first.",
-    in_progress: "This posting is being sent from another tab or window. Wait for it there.",
+    in_progress: "Another tab or window is working on this posting (sending, giving up, checking or clearing it). Nothing was done here; try again in a moment.",
     no_posting: "There is no such posting from this business on the network.",
     not_yours: "That posting is not this business's.",
     not_open: "This posting is not open any more, so it cannot be changed or closed.",

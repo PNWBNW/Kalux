@@ -108,6 +108,7 @@ function sampleStore(board: SampleBoard, stage: UseWriteStage): Store {
       lastTry: { at: T0, transactionId: null },
       baseUpdatedAt: null,
       landBy: board.height - 400,
+      txIds: [],
       at: T0,
     },
     {
@@ -123,6 +124,7 @@ function sampleStore(board: SampleBoard, stage: UseWriteStage): Store {
       lastTry: { at: T0, transactionId: null },
       baseUpdatedAt: 0,
       landBy: null,
+      txIds: [],
       at: T0,
     },
     {
@@ -138,6 +140,7 @@ function sampleStore(board: SampleBoard, stage: UseWriteStage): Store {
       lastTry: { at: T0, transactionId: null },
       baseUpdatedAt: null,
       landBy: board.height + 900,
+      txIds: [],
       at: T0,
     },
   ];

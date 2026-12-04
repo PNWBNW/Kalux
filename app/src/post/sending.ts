@@ -14,6 +14,12 @@ import type { OutboxProblem } from "../messages/outbox";
 export const SENDS_COLLECTION = "posting_sends";
 /** The most entries waiting at once. A business has at most 25 postings open by default. */
 export const MAX_SENDS = 50;
+/**
+ * The most transaction ids kept for one post. Each is a try Shield answered without saying how it
+ * ended; a post tried this many times is not tried again (`too_many_tries`): it is given up, and
+ * cleared once the chain shows it never landed.
+ */
+export const MAX_TX_IDS = 16;
 
 export type SendAction = "post" | "update" | "close";
 
@@ -65,6 +71,13 @@ export type SendEntry = {
    * Null when no try was handed to Shield, and always for an edit or a close.
    */
   readonly landBy: number | null;
+  /**
+   * For a post: the transaction id of every try Shield gave one for, oldest first, kept through
+   * later tries and through giving up. Before a post is cleared each is looked up, so a try the
+   * explorer shows accepted keeps the hiring key even when the posting does not read yet. Always
+   * empty for an edit or a close.
+   */
+  readonly txIds: readonly string[];
   /** When it was kept, by this device's clock. */
   readonly at: number;
 };
@@ -75,8 +88,8 @@ export const EMPTY_SENDS: Sends = { v: 1, entries: [] };
 
 const ACTIONS: readonly SendAction[] = ["post", "update", "close"];
 const STATUSES: readonly SendStatus[] = ["waiting", "asking", "failed", "given_up"];
-const KEYS = "action,at,baseUpdatedAt,business,days,detail,landBy,lastTry,mayHaveLanded,posting,postingId,problem,status";
-/** The shape round seven kept, before `landBy`: read as no bound known. */
+const KEYS = "action,at,baseUpdatedAt,business,days,detail,landBy,lastTry,mayHaveLanded,posting,postingId,problem,status,txIds";
+/** The shape round seven kept, before `landBy` and `txIds`: read as no bound known, and the last try's id as the only one. */
 const KEYS_BEFORE_BOUND = "action,at,baseUpdatedAt,business,days,detail,lastTry,mayHaveLanded,posting,postingId,problem,status";
 const MAX_HEIGHT = 0xffff_ffff;
 const PROBLEMS: readonly OutboxProblem[] = ["declined", "not_allowed", "refused", "rejected", "wallet_failed", "uncertain"];
@@ -116,6 +129,17 @@ function parseLastTry(raw: unknown): LastTry | null | undefined {
   return { at: raw.at, transactionId: raw.transactionId };
 }
 
+function parseTxIds(raw: unknown): string[] | null {
+  if (!Array.isArray(raw) || raw.length > MAX_TX_IDS) return null;
+  const ids: string[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const id: unknown = raw[i];
+    if (!Object.hasOwn(raw, i) || !isTransactionId(id) || ids.includes(id)) return null;
+    ids.push(id);
+  }
+  return ids;
+}
+
 function parseEntry(raw: unknown): SendEntry | null {
   if (!isRecordOf(raw)) return null;
   const bounded = keysAre(raw, KEYS);
@@ -137,6 +161,9 @@ function parseEntry(raw: unknown): SendEntry | null {
   const lastTry = parseLastTry(raw.lastTry);
   if (lastTry === undefined) return null;
   const landBy = bounded ? raw.landBy : null;
+  const txIds = bounded ? parseTxIds(raw.txIds) : lastTry?.transactionId && action === "post" ? [lastTry.transactionId] : [];
+  // Only a post keeps transaction ids.
+  if (txIds === null || (action !== "post" && txIds.length > 0)) return null;
   // Only a post carries a bound; a given-up entry is always a post.
   if (!(landBy === null || (action === "post" && isWhole(landBy) && landBy <= MAX_HEIGHT))) return null;
   if (raw.status === "given_up" && action !== "post") return null;
@@ -153,6 +180,7 @@ function parseEntry(raw: unknown): SendEntry | null {
     lastTry,
     baseUpdatedAt: action === "update" ? (raw.baseUpdatedAt as number) : null,
     landBy: landBy as number | null,
+    txIds,
     at: raw.at,
   };
 }

@@ -26,8 +26,10 @@ import { APPLY } from "../components/apply/copy";
 import { ApplyModelProvider } from "../components/apply/model";
 import { SAMPLE_PICK, loadSample } from "../components/apply/sample";
 import { POST_ENDS } from "../components/post/ends_copy";
-import { type PostDeps, POST_WINDOW_BLOCKS, SETTLED_BLOCKS, clearGivenUp, deliver, discard, loadPostData, postJob, readStanding } from "./service";
-import { SENDS_COLLECTION } from "./sending";
+import { POST } from "../components/post/copy";
+import { type PostDeps, POST_WINDOW_BLOCKS, RESEND_WAIT_MS, SETTLED_BLOCKS, clearGivenUp, deliver, discard, loadPostData, postJob, readStanding } from "./service";
+import { MAX_TX_IDS, SENDS_COLLECTION } from "./sending";
+import type { SendOutcome } from "./jobs_port";
 import { fakeJobs, txId } from "./test_support";
 
 const NAMES = {
@@ -286,6 +288,167 @@ function sideBySide(chain: PostDeps["chain"], tabs: number): (() => PostDeps["ch
     return { ...chain, explorer } as PostDeps["chain"];
   };
 }
+
+/** Takes the posting out of what the explorer answers, as an index that trails or a stale read would; returns a function that puts it back. */
+function hidePosting(s: Setup): () => void {
+  const list = s.jobs.postings as unknown as unknown[];
+  const hidden = list.splice(0, list.length);
+  return () => void list.push(...hidden);
+}
+
+describe("a posting the explorer does not show yet", () => {
+  it("a given-up post whose transaction the explorer shows accepted is kept, though the posting read absent past its window", async () => {
+    const s = await setup();
+    const id = txId(11);
+    const { postingId, landBy } = await givenUp(s, id);
+    expect((await kept(s.cedar.session)).sends.entries[0]!.txIds).toEqual([id]);
+    expect(s.jobs.mine(id)).toBe("accepted");
+    const show = hidePosting(s);
+    s.jobs.height = landBy + SETTLED_BLOCKS + 1;
+    expect(await clearGivenUp(s.deps, postingId)).toEqual({ ok: true, result: "landed" });
+    const store = await kept(s.cedar.session);
+    expect(Object.keys(store.keys.hiring)).toEqual([postingId]);
+    expect(Object.keys(store.keys.kemHiring)).toEqual([postingId]);
+    expect(store.postings.entries).toHaveLength(1);
+    show();
+    expect(s.jobs.postings).toHaveLength(1);
+  });
+
+  it("an id is kept after a later try that surely failed, and still keeps the key on give-up", async () => {
+    const s = await setup();
+    const clock = { t: 1_700_000_000_000 };
+    const deps: PostDeps = { ...s.deps, now: () => clock.t };
+    const id = txId(12);
+    s.jobs.failNext(ADDRESS_B, { outcome: { kind: "maybe", detail: "time_limit", transactionId: id }, pending: id }, { kind: "not_sent", problem: "declined", detail: "declined" });
+    const out = await postJob(deps, posting(), 30);
+    if (!out.ok) throw new Error(out.reason);
+    // After the wait, Try again sends a second try, which Shield's user declines: the last try is now none.
+    clock.t += RESEND_WAIT_MS;
+    const again = await deliver(deps, out.postingId);
+    expect(again.ok && again.outcome.kind).toBe("not_sent");
+    const entry = (await kept(s.cedar.session)).sends.entries[0]!;
+    expect(entry).toMatchObject({ lastTry: null, mayHaveLanded: true, txIds: [id] });
+    // The first try lands; the explorer's posting read trails.
+    expect(s.jobs.mine(id)).toBe("accepted");
+    const show = hidePosting(s);
+    s.jobs.height = entry.landBy! + SETTLED_BLOCKS + 1;
+    expect(await discard(deps, out.postingId)).toEqual({ ok: true, kept: true });
+    const store = await kept(s.cedar.session);
+    expect(Object.keys(store.keys.hiring)).toEqual([out.postingId]);
+    expect(store.sends.entries).toEqual([]);
+    show();
+  });
+
+  it("a transaction the explorer cannot read refuses the clear, and deletes nothing", async () => {
+    const s = await setup();
+    const id = txId(13);
+    const { postingId, landBy } = await givenUp(s, id);
+    s.jobs.height = landBy + SETTLED_BLOCKS + 1;
+    s.jobs.failing.add(`transaction/confirmed/${id}`);
+    expect(await clearGivenUp(s.deps, postingId)).toEqual({ ok: false, reason: "chain_unreadable" });
+    expect(Object.keys((await kept(s.cedar.session)).keys.hiring)).toEqual([postingId]);
+  });
+
+  it("one absent posting read is not enough: the posting is read a second time before the key is deleted", async () => {
+    const s = await setup();
+    const id = txId(15);
+    const { postingId, landBy } = await givenUp(s, id);
+    expect(s.jobs.mine(id)).toBe("accepted");
+    // The explorer does not know the transaction, and its first posting read is stale.
+    s.jobs.transactions.delete(id);
+    const show = hidePosting(s);
+    s.jobs.height = landBy + SETTLED_BLOCKS + 1;
+    const explorer = new Proxy(s.deps.chain.explorer, {
+      get(target, key, receiver) {
+        const v = Reflect.get(target, key, receiver) as unknown;
+        if (typeof v !== "function") return v;
+        if (key !== "transactionStatus") return v.bind(target);
+        return async (...args: unknown[]) => {
+          // Between the first reading and the second, the posting shows.
+          show();
+          return (v as (...a: unknown[]) => unknown).apply(target, args);
+        };
+      },
+    });
+    const deps = { ...s.deps, chain: { ...s.deps.chain, explorer } } as PostDeps;
+    expect(await clearGivenUp(deps, postingId)).toEqual({ ok: true, result: "landed" });
+    expect(Object.keys((await kept(s.cedar.session)).keys.hiring)).toEqual([postingId]);
+  });
+
+  it("a post tried as many times as ids are kept is not tried again", async () => {
+    const s = await setup();
+    s.jobs.failNext(ADDRESS_B, { kind: "not_sent", problem: "declined", detail: "declined" });
+    const out = await postJob(s.deps, posting(), 30);
+    if (!out.ok) throw new Error(out.reason);
+    await s.cedar.session.transaction(async (tx) => {
+      const raw = (await tx.read(SENDS_COLLECTION)) as { v: 1; entries: Record<string, unknown>[] };
+      tx.write(SENDS_COLLECTION, { ...raw, entries: raw.entries.map((e) => ({ ...e, txIds: Array.from({ length: MAX_TX_IDS }, (_, i) => txId(100 + i)) })) });
+    });
+    expect(await deliver(s.deps, out.postingId)).toEqual({ ok: false, reason: "too_many_tries" });
+    expect(s.port.shield.calls.execute).toHaveLength(1);
+    expect(POST.refusal.too_many_tries).toMatch(/Nothing was sent/);
+  });
+});
+
+describe("a give-up while a try is with Shield", () => {
+  it("the post stays given up when the try ends, and is never sent again", async () => {
+    const s = await setup();
+    s.jobs.failNext(ADDRESS_B, { kind: "not_sent", problem: "declined", detail: "declined" });
+    const out = await postJob(s.deps, posting(), 30);
+    if (!out.ok) throw new Error(out.reason);
+    const id = txId(14);
+    let release!: (o: SendOutcome) => void;
+    let entered!: () => void;
+    const inside = new Promise<void>((r) => (entered = r));
+    const blocked: PostDeps = {
+      ...s.deps,
+      jobs: {
+        send: () => {
+          entered();
+          return new Promise<SendOutcome>((r) => (release = r));
+        },
+      },
+    };
+    const sending = deliver(blocked, out.postingId);
+    await inside;
+    // Another tab (no lock here) gives it up while Shield is asking.
+    expect(await discard(s.deps, out.postingId)).toEqual({ ok: true, kept: true });
+    release({ kind: "maybe", detail: "time_limit", transactionId: id });
+    const done = await sending;
+    expect(done.ok && done.entry).toMatchObject({ status: "given_up", txIds: [id] });
+    const entry = (await kept(s.cedar.session)).sends.entries[0]!;
+    expect(entry).toMatchObject({ status: "given_up", mayHaveLanded: true, lastTry: { transactionId: id }, txIds: [id] });
+    expect(await deliver(s.deps, out.postingId)).toEqual({ ok: false, reason: "given_up" });
+  });
+
+  it("one whose try landed meanwhile is finished, with its key kept", async () => {
+    const s = await setup();
+    s.jobs.failNext(ADDRESS_B, { kind: "not_sent", problem: "declined", detail: "declined" });
+    const out = await postJob(s.deps, posting(), 30);
+    if (!out.ok) throw new Error(out.reason);
+    let release!: (o: SendOutcome) => void;
+    let entered!: () => void;
+    const inside = new Promise<void>((r) => (entered = r));
+    const sending = deliver({ ...s.deps, jobs: { send: () => (entered(), new Promise<SendOutcome>((r) => (release = r))) } }, out.postingId);
+    await inside;
+    expect(await discard(s.deps, out.postingId)).toEqual({ ok: true, kept: true });
+    release({ kind: "on_chain" });
+    await sending;
+    const store = await kept(s.cedar.session);
+    expect(store.sends.entries).toEqual([]);
+    expect(Object.keys(store.keys.hiring)).toEqual([out.postingId]);
+  });
+});
+
+describe("the words for the loose ends", () => {
+  it("say what the code does: another tab at work on the posting, and the block a given-up post can be cleared from", () => {
+    expect(POST.refusal.in_progress).not.toMatch(/being sent/);
+    expect(POST.refusal.in_progress).toMatch(/sending, giving up, checking or clearing/);
+    expect(POST_ENDS.givenUp.line(1_000)).toContain(`cleared from block ${(1_000 + SETTLED_BLOCKS + 1).toLocaleString("en-US")}`);
+    expect(POST_ENDS.givenUp.how).toMatch(/reaches that block/);
+    expect(POST_ENDS.refusal.may_still_land).not.toMatch(/not yet past/);
+  });
+});
 
 describe("two tabs on one account", () => {
   it("without any lock, both pressing Try again at once ask Shield once: the check in the vault transaction refuses the second", async () => {
