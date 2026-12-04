@@ -308,7 +308,7 @@ export function ApplyForm({ posting, model }: { posting: ChainPosting; model: Ap
             <FactsList facts={facts} empty={APPLY.panel.previewNoFacts} />
           </Row>
         </dl>
-        {draft?.ok ? <p className="mt-3 max-w-text text-step--1 text-muted">{draft.draft.calls === 1 ? APPLY.panel.oneLetter : APPLY.panel.pages(draft.draft.calls)}</p> : null}
+        {draft?.ok ? <p className="mt-3 max-w-text text-step--1 text-muted">{APPLY.panel.oneLetter}</p> : null}
         <p className="mt-2 max-w-text text-step--1 text-muted">{APPLY.panel.whoReads}</p>
         <p className="mt-2 max-w-text text-step--1 text-muted">{APPLY.panel.prover}</p>
       </section>

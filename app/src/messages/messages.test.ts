@@ -498,6 +498,38 @@ describe("keeping and recovering", () => {
   });
 });
 
+describe("the side that answered, on a second device", () => {
+  it("connects from its own answer's copy, with the pair key the file holds, and reads what follows", async () => {
+    const chain = fakeChain();
+    const ana = await party(chain, ADDRESS_A, "ana-k", "person", NAMES);
+    const ben = await party(chain, ADDRESS_B, "ben-works", "business", NAMES);
+    const s = await startConversation(ana.deps, "ben-works");
+    if (!s.ok) throw new Error();
+    await sayHello(ana.deps, s.id, "hi");
+    await refresh(ben.deps);
+    const benId = await only(ben);
+    // Ben's answer is made, and its pair key kept, when it is first queued: a declined send leaves both.
+    chain.failNext(ADDRESS_B, { kind: "not_sent", problem: "declined", detail: "declined" });
+    await sayHello(ben.deps, benId, "hello");
+    const kept = await book(ben);
+    expect([kept.keys.pairs[benId] !== undefined, Object.keys(kept.seen.answers)]).toEqual([true, [benId]]);
+    const file = await exportAccount(ben.ctx, ben.session);
+    // Trying again sends the same answer.
+    const entry = kept.outbox.entries[0]!;
+    await deliver(ben.deps, entry.id);
+    await refresh(ana.deps);
+    await send(ana, s.id, "for both of Ben's devices");
+    const other = vaultContext({ store: new MemoryStore() });
+    const opened = await importAccount(other, { file, username: ben.username, role: ben.role, passphrase: PASSPHRASE });
+    if (!opened.ok) throw new Error(opened.reason);
+    const deps: Deps = { ...ben.deps, session: opened.session };
+    const r = await refresh(deps);
+    expect(r.ok && [r.report.recovered, r.report.added]).toEqual([1, 1]);
+    const second: Party = { ...ben, ctx: other, session: opened.session, deps };
+    expect(await texts(second, benId)).toEqual(["<for both of Ben's devices"]);
+  });
+});
+
 describe("the composer's count", () => {
   it("counts UTF-8 bytes of the text as it will be kept, at the boundary", () => {
     expect(countText("a".repeat(MAX_TEXT_BYTES))).toMatchObject({ bytes: MAX_TEXT_BYTES, left: 0, over: false });

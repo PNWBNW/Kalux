@@ -104,12 +104,12 @@ describe("the application pages' words", () => {
   it("says plainly what the chain does not stop", () => {
     const limits = A.limits.items.join(" ");
     expect(limits).toContain("a second account could apply again");
-    expect(limits).toContain("A letter does not say who sent it");
+    // The cost of the signature, said on both sides (rule K-04): the record proves who sent it.
+    expect(limits).toContain("the business keeps a record that proves your account sent it, so it cannot be denied later");
     const theirs = A.received.limits.items.join(" ");
-    expect(theirs).toContain("not that the holder of the name wrote it");
-    // A forger holds the conversation's key: it can keep writing under the name, so replying waits.
-    expect(theirs).toContain("can keep writing in its conversation under that name");
-    expect(theirs).toContain("replying to applications is being built");
+    expect(theirs).toContain("takes one only when that account holds the name in it");
+    expect(theirs).toContain("you keep a record that proves which account sent it");
+    expect(theirs).not.toContain("being built");
     // A second application under a name is kept and marked, never set aside unseen.
     expect(theirs).toContain("kept and marked, beside the first");
     expect(theirs).toContain("The chain delivers letters to closed and ended postings too");

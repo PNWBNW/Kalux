@@ -19,7 +19,8 @@ export const APPLY = {
     open: "Apply",
     close: "Close",
     title: "Apply to this job",
-    to: (business: string) => `Your application goes to ${business}, as a private letter to the account that posted the job.`,
+    to: (business: string) =>
+      `Your application goes to ${business}, as a private record to the account that posted the job. Shield asks you to sign it, and the record names your account as its sender.`,
 
     visitorTitle: "Log in to apply",
     visitorText: "Applying needs a person's account on this app, with a registered name and a linked Shield account. Log in and you come back to this posting.",
@@ -63,11 +64,9 @@ export const APPLY = {
     previewNoNote: "No note",
     previewFacts: "Resume",
     previewNoFacts: "None",
-    oneLetter: "It goes as one letter: one approval in Shield, with one fee.",
-    pages: (count: number) =>
-      `It is long enough that it may go as up to ${n(count)} pages. Each page is its own approval in Shield, with its own fee, and a page leaves no copy for its sender.`,
+    oneLetter: "It goes as one signed record: one approval in Shield, with one fee.",
     whoReads:
-      "The business opens it in its browser with a key made for this posting. Anyone can see that a transaction called the letters program, which function it called, and its fee.",
+      "The business opens it in its browser with a key made for this posting: P-256 and ML-KEM-768 together, so recording it now and breaking P-256 later is not enough to read it. Anyone can see that a transaction called the letters program, which function it called, and its fee.",
     prover:
       "Shield's proving service sees which account sends it, and that it goes to this posting's account under this posting's application id, so it can tell you applied to this job. It sees only the sealed text, never what you wrote.",
 
@@ -84,7 +83,7 @@ export const APPLY = {
       removed: "This posting was removed. This app sends no applications to it.",
       name_not_held: "The business name on this posting is no longer held by the account that posted it, so nothing is sent.",
       name_unchecked: "The business name on this posting could not be checked. Try again in a moment.",
-      too_long: "This application is too long to send. Shorten the note or tick fewer parts of your resume.",
+      too_long: "This application is too long to send as one signed record. Shorten the note or tick fewer parts of your resume.",
       bad_note: "The note has characters that cannot be sent. Remove them and try again.",
     } satisfies Record<DraftRefusal, string>,
     refusedOther: {
@@ -158,7 +157,7 @@ export const APPLY = {
 
   received: {
     heading: "Applications received",
-    text: "Each one is opened here, in your browser, with this posting's key. The name in it is checked as registered to a person's account, not as written by that account.",
+    text: "Each one is opened here, in your browser, with this posting's key. One is taken only when the account that signed it holds the name it carries, and that account is a person's.",
     check: "Check for applications",
     checking: "Checking",
     none: "No applications yet.",
@@ -173,10 +172,10 @@ export const APPLY = {
     noKey: "This posting's key is not in this account, so its applications cannot be opened here.",
     dropped: (count: number) =>
       count === 1
-        ? "1 letter was set aside: a second copy, one that did not open, or one under a name this app does not take."
-        : `${n(count)} letters were set aside: second copies, ones that did not open, or ones under names this app does not take.`,
+        ? "1 record was set aside: a second copy, one that did not open, one under a name this app does not take, or one signed by an account that does not hold its name."
+        : `${n(count)} records were set aside: second copies, ones that did not open, ones under names this app does not take, or ones signed by an account that does not hold their name.`,
     repeats: (count: number) => (count === 1 ? "1 of them is under a name already on this list. It is marked." : `${n(count)} of them are under names already on this list. They are marked.`),
-    claimed: "An application that says it is from",
+    claimed: "An application from",
     second: "A second application under this name",
     from: "From",
     note: "Note",
@@ -189,9 +188,9 @@ export const APPLY = {
     limits: {
       heading: "What this app does not stop",
       items: [
-        "The name in an application is the one its writer put there. A letter does not say who sent it, so this app checks the name is registered to a person, not that the holder of the name wrote it.",
-        "Whoever wrote an application can keep writing in its conversation under that name; nothing confirms the name's holder wrote it. So replying to applications is being built: it opens once the name's own account can confirm an application.",
-        "A second application under a name already on this list is kept and marked, beside the first. Either may be from someone using the name.",
+        "An application is signed in the applicant's Shield, and the letters program writes their account into the record as its sender. This app takes one only when that account holds the name in it. The cost to them: you keep a record that proves which account sent it.",
+        "Your reply goes to the account that holds the name.",
+        "A second application under a name already on this list is kept and marked, beside the first. Both come from the account that holds the name, perhaps from another app or device.",
         "The chain delivers letters to closed and ended postings too. This list shows them.",
         "Anyone can work out a posting's application id from the posting. Shield's proving service, and anyone who can read this account's letters, can count the letters that came under it.",
         "Each account can apply once from this app. Someone with a second account, or another app, can apply again.",
@@ -203,10 +202,10 @@ export const APPLY = {
     heading: "What this app does not stop",
     items: [
       "Applying once is this app's own rule, kept in your account. The chain takes any letter, so a second account could apply again.",
-      "A letter does not say who sent it. The business checks that your name is registered to a person, and its reply goes to the account that holds your name.",
+      "Your application is signed in Shield, and the letters program writes your account into the record as its sender, so the business knows it comes from the account that holds your name. The cost: the business keeps a record that proves your account sent it, so it cannot be denied later.",
       "Anyone can see that a transaction called the letters program, and its fee.",
       "Shield's proving service sees which account sent an application and that it went to a posting's account under that posting's application id, so it can tell which jobs you applied to. It never sees what you wrote.",
-      "Your own copy of a one-letter application carries the posting's application id, so anyone who can read your letters can tell which postings you applied to.",
+      "Your own copy of an application carries the posting's application id, so anyone who can read your letters can tell which postings you applied to.",
       "Closing a posting is the business's step on the job board. This app sends nothing to a closed posting, but the chain would deliver a letter to one.",
     ],
   },
