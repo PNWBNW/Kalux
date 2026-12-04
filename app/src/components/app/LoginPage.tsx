@@ -14,7 +14,7 @@ import {
   resetWithRecoveryKey,
   unlockAll,
 } from "@kalux/vault";
-import { DOOR_ORDER } from "@/account/doors";
+import { DOOR_ORDER } from "../../account/doors";
 import { Button } from "../ui/Button";
 import { AppShell } from "./AppShell";
 import { PassphraseNote } from "./AccountStep";

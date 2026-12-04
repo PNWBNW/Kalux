@@ -3,10 +3,10 @@
 import { type FormEvent, useState } from "react";
 import { FIELDS_OF_WORK, type FieldOfWork } from "@kalux/core";
 import { useShield, useWrite } from "@kalux/wallet";
-import { type RegisterOutcome, registerName } from "@/account/flow";
-import { type Availability, type TypedName, availability, checkTypedName } from "@/account/names";
-import { putOffName } from "@/account/setup";
-import { saveFieldOfWork, saveMove } from "@/account/store";
+import { type RegisterOutcome, registerName } from "../../account/flow";
+import { type Availability, type TypedName, availability, checkTypedName } from "../../account/names";
+import { putOffName } from "../../account/setup";
+import { saveFieldOfWork, saveMove } from "../../account/store";
 import { Button } from "../ui/Button";
 import { StateTag, VisibilityTag } from "../ui/Tag";
 import { NAME_STEP } from "./copy";

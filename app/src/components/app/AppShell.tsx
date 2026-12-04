@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useShield } from "@kalux/wallet";
 import { type ReactNode, useEffect, useState } from "react";
-import { setupRedirect } from "@/account/setup";
+import { setupRedirect } from "../../account/setup";
 import { LogoRow } from "../brand/Logo";
 import { SkipLink } from "../layout/SkipLink";
 import { ThemeSwitch } from "../theme/ThemeSwitch";

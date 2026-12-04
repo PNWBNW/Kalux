@@ -2,8 +2,8 @@
 
 import { type FormEvent, useState } from "react";
 import { addRecoveryKey } from "@kalux/vault";
-import { chooseRecovery } from "@/account/setup";
-import { saveMove } from "@/account/store";
+import { chooseRecovery } from "../../account/setup";
+import { saveMove } from "../../account/store";
 import { Button } from "../ui/Button";
 import { RECOVERY_STEP } from "./copy";
 import { Banner, CheckField, TextField } from "./Field";

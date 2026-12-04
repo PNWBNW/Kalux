@@ -3,7 +3,7 @@
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { FIELDS_OF_WORK } from "@kalux/core";
 import { addRecoveryKey, describeKeySlots, exportAccount } from "@kalux/vault";
-import { shortAddress } from "@/account/wallet_view";
+import { shortAddress } from "../../account/wallet_view";
 import { Button } from "../ui/Button";
 import { VisibilityTag } from "../ui/Tag";
 import { AppShell } from "./AppShell";
@@ -178,7 +178,7 @@ function Part({ id, heading, children }: { id: string; heading: string; children
   );
 }
 
-function Account() {
+export function Account() {
   const account = useAccount();
   const { session, state } = account;
   if (!session || !state) return null;

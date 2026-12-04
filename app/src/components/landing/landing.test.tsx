@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { FISHING } from "../copy_rules";
 import * as copy from "./copy";
 import { LandingPage } from "./LandingPage";
 import { NotFoundPage } from "./NotFoundPage";
@@ -318,27 +319,8 @@ describe("how the copy is written", () => {
     for (const text of words) expect(text.includes(emDash), text).toBe(false);
   });
 
-  // The salmon and the river are the visitor's strength, never prey. No word from
-  // fishing, anywhere a visitor or a search engine can read (DESIGN.md, Voice).
-  const FISHING: readonly RegExp[] = [
-    /\bcatch(es|ing)?\b/,
-    /\bcaught\b/,
-    /\bhook(s|ed|ing)?\b/,
-    /\bbait(s|ed|ing)?\b/,
-    /\blur(e|es|ed|ing)\b/,
-    /\bnet(s|ted|ting)?\b/,
-    /\breel(s|ed|ing)?\b/,
-    /\bcast(s|ing)?\b/,
-    /\btackl(e|es|ed|ing)\b/,
-    /\bangl(e|es|ed|er|ers|ing)\b/,
-    /\bland(s|ed|ing)? (a|the|that|your) job\b/,
-    /\bschool of\b/,
-    /\bplenty of fish\b/,
-    /phish/,
-    /\bfish(es|ed|ing|ery)?\b/,
-    /\bprey\b/,
-  ];
-
+  // No word from fishing, anywhere a visitor or a search engine can read (DESIGN.md, Voice).
+  // The list is shared with the app's test (../copy_rules.ts).
   it("uses no word from fishing, on either page or in what is sent to search engines", () => {
     expect(everything).toContain(copy.SITE.description.toLowerCase());
     expect(everything).toContain(copy.NOT_FOUND.text.toLowerCase());

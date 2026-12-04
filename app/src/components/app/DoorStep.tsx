@@ -3,7 +3,7 @@
 import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import type { Role } from "@kalux/vault";
-import { DOOR_ORDER } from "@/account/doors";
+import { DOOR_ORDER } from "../../account/doors";
 import { DOORS, DOOR_STEP } from "./copy";
 import { StepHeading } from "./StepFrame";
 

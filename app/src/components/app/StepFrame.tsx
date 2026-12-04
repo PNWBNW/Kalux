@@ -2,7 +2,7 @@
 
 import { Check } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
-import { SETUP_STEPS, type SetupStep } from "@/account/setup";
+import { SETUP_STEPS, type SetupStep } from "../../account/setup";
 import { STEPS } from "./copy";
 
 // One step of setup: the progress list, then the step's own heading, which takes focus when the

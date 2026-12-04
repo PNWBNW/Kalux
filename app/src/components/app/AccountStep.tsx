@@ -2,7 +2,7 @@
 
 import { type FormEvent, useState } from "react";
 import { REMEMBER_MS, type Role, checkNewPassphrase, normalizeUsername, suggestPassphrase } from "@kalux/vault";
-import { makeAccount } from "@/account/store";
+import { makeAccount } from "../../account/store";
 import { Button } from "../ui/Button";
 import { ACCOUNT_ERRORS, ACCOUNT_STEP, DOORS, STAY } from "./copy";
 import { Banner, CheckField, TextField } from "./Field";

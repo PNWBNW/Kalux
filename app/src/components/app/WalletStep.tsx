@@ -3,11 +3,11 @@
 import { ArrowUpRight } from "lucide-react";
 import { useState } from "react";
 import { useShield } from "@kalux/wallet";
-import { linkShield } from "@/account/flow";
-import { putOffWallet } from "@/account/setup";
-import { saveMove } from "@/account/store";
-import { walletView } from "@/account/wallet_view";
-import type { WalletKindCheck } from "@/account/wallet_kind";
+import { linkShield } from "../../account/flow";
+import { putOffWallet } from "../../account/setup";
+import { saveMove } from "../../account/store";
+import { walletView } from "../../account/wallet_view";
+import type { WalletKindCheck } from "../../account/wallet_kind";
 import { Button, ButtonLink } from "../ui/Button";
 import { WALLET_STEP } from "./copy";
 import { Banner } from "./Field";

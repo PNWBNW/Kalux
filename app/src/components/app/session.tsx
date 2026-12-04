@@ -11,9 +11,9 @@
 import type { ChainContext } from "@kalux/chain";
 import { type Role, type VaultContext, type VaultSession, logOut as vaultLogOut, noteSeen, resumeSession } from "@kalux/vault";
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { namesOpen } from "@/account/names";
-import { type SetupFacts, setupStep, type SetupStep } from "@/account/setup";
-import { type AccountState, readAccountState } from "@/account/store";
+import { namesOpen } from "../../account/names";
+import { type SetupFacts, setupStep, type SetupStep } from "../../account/setup";
+import { type AccountState, readAccountState } from "../../account/store";
 
 export type SessionStatus = "loading" | "out" | "in";
 
@@ -41,6 +41,9 @@ export type AccountContext = {
 };
 
 const Context = createContext<AccountContext | null>(null);
+
+/** The context itself, so a test can render a page with an account it made. The app uses SessionProvider. */
+export const AccountContextProvider = Context.Provider;
 
 export function useAccount(): AccountContext {
   const value = useContext(Context);
