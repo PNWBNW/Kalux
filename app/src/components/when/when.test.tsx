@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BLOCKS_PER_DAY, type ChainContext, type FetchLike, NETWORKS, createExplorer } from "@kalux/chain";
 import { EM_DASH, FISHING, readable, strings } from "../copy_rules";
 import { CardFaceView, ListingCard } from "../directory/parts";
@@ -247,7 +247,13 @@ describe("the pages, from real block times and from the fallback", () => {
     blockTimesFor(chain.explorer).want(item.listing.listedAt);
     await new Promise((r) => setTimeout(r, 50));
     const days = Math.floor((blocksAgo * 2.45) / DAY_S);
-    expect(html(<BlockTimesProvider chain={chain}>{card}</BlockTimesProvider>)).toContain(`Listed ${days === 1 ? "1 day" : `${days} days`} ago`);
+    // The sample's block times count back from NOW_S, so the page's clock reads NOW_S too.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(NOW_S * 1000);
+    try {
+      expect(html(<BlockTimesProvider chain={chain}>{card}</BlockTimesProvider>)).toContain(`Listed ${days === 1 ? "1 day" : `${days} days`} ago`);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("a card: the date its block records once read; the block and an estimate, or the block alone, until then", async () => {

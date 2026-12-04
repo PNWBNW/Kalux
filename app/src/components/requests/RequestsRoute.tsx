@@ -1,8 +1,9 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
 import { type ReactNode, Suspense } from "react";
+import { useAddress } from "../address/useAddress";
 import { AppShell } from "../app/AppShell";
+import { REQUEST_KEYS } from "./copy";
 import { OneRequest, RequestsHome, WriteRequest, idFromQuery } from "./RequestsPages";
 import { LiveRequests } from "./model";
 
@@ -33,9 +34,15 @@ export function WriteRequestRoute() {
   );
 }
 
+/**
+ * The request named after "#" in the address. Another id there (a link, Back, or an edit of the
+ * address) opens that request afresh, with nothing kept from the one before.
+ */
 export function OneRequestFromQuery() {
-  const params = useSearchParams();
-  return <OneRequest id={idFromQuery(params.get("id"))} />;
+  const address = useAddress(REQUEST_KEYS);
+  if (address === null) return null;
+  const id = idFromQuery(address.get("id"));
+  return <OneRequest key={id ?? ""} id={id} />;
 }
 
 export function OneRequestRoute() {

@@ -2,7 +2,6 @@
 
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { type ReactNode, Suspense, useCallback, useEffect, useState } from "react";
 import type { ChainPosting } from "@kalux/chain";
 import type { PostingId } from "@kalux/core";
@@ -17,7 +16,8 @@ import { buttonClass } from "../ui/Button";
 import { POST, postRefusalText } from "./copy";
 import { LivePost, type PostModel, usePostModel } from "./model";
 import { CloseConfirm, Done, PendingList, PostForm, SampleMark, SendBanners, StandingLine, daysLeft } from "./PostParts";
-import { postingIdIn } from "./paths";
+import { useAddress } from "../address/useAddress";
+import { POST_ID_KEYS, postingIdIn } from "./paths";
 
 // The three posting pages: "Post a job", "Edit the posting" and "Close the posting". Each needs a
 // business's open account, and reads and sends through the posting model (model.tsx). With the
@@ -206,9 +206,13 @@ export function CloseBody({ id }: { id: PostingId | null }) {
   );
 }
 
+// The posting id after "#" in the address. Another id there (a link, Back, or an edit of the
+// address) starts the page afresh: a half-filled form for one posting never carries over to another.
 function FromAddress({ page }: { page: "edit" | "close" }) {
-  const id = postingIdIn(useSearchParams());
-  return page === "edit" ? <EditBody id={id} /> : <CloseBody id={id} />;
+  const address = useAddress(POST_ID_KEYS);
+  if (address === null) return null;
+  const id = postingIdIn(address);
+  return page === "edit" ? <EditBody key={id ?? ""} id={id} /> : <CloseBody key={id ?? ""} id={id} />;
 }
 
 function Frame({ children }: { children: ReactNode }) {

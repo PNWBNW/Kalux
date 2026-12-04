@@ -5,12 +5,17 @@
 import { MAX_HELLO_LINE_BYTES, MAX_TEXT_BYTES, type HelloStatus } from "@kalux/core";
 import type { OutboxProblem } from "../../messages/outbox";
 import type { StartRefusal } from "../../messages/service";
+import { fragmentHref } from "../address/fragment";
 
 const n = (x: number) => x.toLocaleString("en-US");
 
 export const MESSAGES_PATHS = { list: "/messages/", start: "/messages/new/", thread: "/messages/thread/" } as const;
 
-export const threadHref = (id: string) => `${MESSAGES_PATHS.thread}?id=${id}`;
+/** The key of a conversation page's address. */
+export const THREAD_KEYS = ["id"] as const;
+
+/** A conversation's page, by its local id, after "#". */
+export const threadHref = (id: string) => fragmentHref(MESSAGES_PATHS.thread, { id });
 
 export const MESSAGES = {
   link: "Messages",

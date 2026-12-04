@@ -254,8 +254,8 @@ describe("a business's board and answering", () => {
     expect(t).toContain(R.board.hidden(2));
     expect(t).toContain(R.board.more);
     expect(t).toContain(R.board.answered);
-    expect(copy.requestHref("2001")).toBe("/requests/request/?id=2001");
-    expect(html.board).toMatch(/href="\/requests\/request\/?\?id=2001"/);
+    expect(copy.requestHref("2001")).toBe("/requests/request/#id=2001");
+    expect(html.board).toMatch(/href="\/requests\/request\/?#id=2001"/);
   });
 
   it("with the programs absent, says so; with no field, says why", () => {

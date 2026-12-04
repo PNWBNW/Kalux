@@ -2,7 +2,6 @@
 
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { normalizeName } from "@kalux/core";
 import type { ProfileCard } from "../../directory/card";
@@ -11,7 +10,8 @@ import { JobsFrame } from "../jobs/JobsFrame";
 import { DIRECTORY } from "./copy";
 import { BlockTimesProvider } from "../when/When";
 import { CardFaceView, DirectoryPageFrame, FailureBanner, NotLive, SampleNotice } from "./parts";
-import { DIRECTORY_PATHS } from "./paths";
+import { useAddress } from "../address/useAddress";
+import { DIRECTORY_PATHS, PROFILE_KEYS } from "./paths";
 import { type OneState, useProfileCard } from "./reads";
 import { SAMPLE_BUILD, useDirectorySource } from "./source";
 
@@ -45,11 +45,18 @@ export function ProfileBody({ state, onRetry }: { state: OneState<ProfileCard>; 
   return <EmptyState title={words.title} line={words.line} />;
 }
 
+// The name after "#" in the address. Another name there (a link, Back, or an edit of the
+// address) starts the profile afresh, with nothing kept from the one before.
 function FromAddress() {
-  const params = useSearchParams();
-  const parsed = normalizeName(params?.get("name") ?? "");
-  const source = useDirectorySource();
+  const address = useAddress(PROFILE_KEYS);
+  if (address === null) return null;
+  const parsed = normalizeName(address.get("name") ?? "");
   const name = parsed.ok ? parsed.value : null;
+  return <ProfileAt key={name ?? ""} name={name} />;
+}
+
+function ProfileAt({ name }: { name: string | null }) {
+  const source = useDirectorySource();
   const { state, retry } = useProfileCard(source.chain, name);
   if (name === null) return <EmptyState title={DIRECTORY.profile.bad.title} line={DIRECTORY.profile.bad.line} />;
   return (

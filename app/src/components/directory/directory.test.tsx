@@ -293,7 +293,7 @@ describe("the directory's states", () => {
     expect(readable(a)).toContain("Home care");
     expect(readable(a)).toContain(copy.DIRECTORY.card.notTaking);
     // Next writes a link's address without the trailing slash; the export serves both.
-    expect(a).toContain(listingHref({ poster: SAMPLE_ACCOUNTS[1], id: sampleListingId(15) }).replace("/?", "?").replace(/&/g, "&amp;"));
+    expect(a).toContain(listingHref({ poster: SAMPLE_ACCOUNTS[1], id: sampleListingId(15) }).replace("/#", "#").replace(/&/g, "&amp;"));
   });
 });
 
@@ -301,7 +301,7 @@ describe("one listing's states", () => {
   it("shows every fact, that it is public, the business's card and Contact", () => {
     const o = readable(html.listingOpen ?? "");
     for (const words of ["Sample: coffee cart for markets and fairs", "sample-harbor-cafe", "Catering", "Astoria, Oregon", copy.DIRECTORY.listing.public, copy.DIRECTORY.listing.cardHeading, copy.DIRECTORY.contact.button, copy.DIRECTORY.contact.line]) expect(o).toContain(words);
-    expect(html.listingOpen).toContain(profileHref("sample-harbor-cafe").replace("/?", "?"));
+    expect(html.listingOpen).toContain(profileHref("sample-harbor-cafe").replace("/#", "#"));
   });
 
   it("warns when the business name is no longer held in its field, and offers no Contact or card then", () => {

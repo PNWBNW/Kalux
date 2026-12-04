@@ -265,7 +265,7 @@ describe("with the jobs program present", () => {
 
   it("a finished send says only what the chain has, with the way to the posting", () => {
     expect(readable(html.donePost!)).toContain(P.done.post.title);
-    expect(html.donePost).toMatch(new RegExp(`href="/jobs/posting/?\\?poster=${CEDAR}`));
+    expect(html.donePost).toMatch(new RegExp(`href="/jobs/posting/?#poster=${CEDAR}`));
     expect(readable(html.doneEdit!)).toContain(P.done.edit.title);
     expect(readable(html.doneClose!)).toContain(P.done.close.text);
     expect(fromDone({ ok: true, postingId: open.key.id, outcome: { kind: "maybe", detail: "x" }, entry: null })).toEqual({ ok: false, reason: "uncertain", shown: true });
@@ -276,7 +276,7 @@ describe("with the jobs program present", () => {
   it("Your postings: Post a job, the count, and each card's applications, edit and close while it takes them", () => {
     expect(readable(html.tools!)).toContain(P.yours.post);
     // Links are written without their last slash by the router; the paths are the same pages.
-    const path = (href: string) => href.replace(/\/(\?|$)/, "$1");
+    const path = (href: string) => href.replace(/\/(#|$)/, "$1");
     expect(html.tools).toContain(`href="${path(POST_PATHS.new)}"`);
     expect(html.actionsOpen).toContain(`href="${path(editHref(open.key.id))}"`);
     expect(html.actionsOpen).toContain(`href="${path(closeHref(open.key.id))}"`);

@@ -276,7 +276,7 @@ describe("the board's states", () => {
     expect(all).toContain("Posted less than an hour ago · Closes in about 30 days");
     // Each card is one link to its posting, by poster and id.
     // (Outside the built site the link drops the folder's trailing slash; the export keeps it.)
-    expect(html.boardAll).toMatch(new RegExp(`href="/jobs/posting/?\\?poster=${SAMPLE_ACCOUNTS[0]}&amp;id=${sampleId(SAMPLE_POSTINGS.length)}"`));
+    expect(html.boardAll).toMatch(new RegExp(`href="/jobs/posting/?#poster=${SAMPLE_ACCOUNTS[0]}&amp;id=${sampleId(SAMPLE_POSTINGS.length)}"`));
   });
 
   it("says when no posting read so far fits the filters", () => {
@@ -301,7 +301,7 @@ describe("one posting's states", () => {
     const open = readable(html.postingApply ?? "");
     expect(open).toContain(applyCopy.APPLY.panel.visitorTitle);
     expect(open).toContain(applyCopy.APPLY.panel.logIn);
-    expect(html.postingApply).toMatch(/href="\/login\/?\?back=%2Fjobs%2Fposting%2F%3Fposter%3D/);
+    expect(html.postingApply).toMatch(/href="\/login\/?#back=%2Fjobs%2Fposting%2F%23poster%3D/);
     expect(html.postingApply).toMatch(/aria-expanded="true"/);
     expect(html.postingApply).not.toContain(applyCopy.APPLY.panel.send);
     // Signed in but with nothing to send through: it says applying opens when the program is live.

@@ -1,8 +1,9 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
 import { type ReactNode, Suspense } from "react";
+import { useAddress } from "../address/useAddress";
 import { AppShell } from "../app/AppShell";
+import { THREAD_KEYS } from "./copy";
 import { MessagesList, StartConversation, ThreadView, idFromQuery } from "./MessagesPages";
 import { LiveMessages } from "./model";
 
@@ -33,9 +34,15 @@ export function StartConversationRoute() {
   );
 }
 
+/**
+ * The conversation named after "#" in the address. Another id there (a link, Back, or an edit of
+ * the address) opens that conversation afresh, with nothing kept from the one before.
+ */
 export function Thread() {
-  const params = useSearchParams();
-  return <ThreadView id={idFromQuery(params.get("id"))} />;
+  const address = useAddress(THREAD_KEYS);
+  if (address === null) return null;
+  const id = idFromQuery(address.get("id"));
+  return <ThreadView key={id ?? ""} id={id} />;
 }
 
 export function ThreadRoute() {
