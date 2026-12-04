@@ -28,3 +28,4 @@ export * from "./conversation";
 export * from "./applicants";
 export * from "./schema";
 export * from "./collections";
+export * from "./listing_body";

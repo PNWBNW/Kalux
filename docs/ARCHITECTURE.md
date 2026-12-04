@@ -199,3 +199,23 @@ the vault, so applications received before or after the close still open. The de
 `app/src/post/README.md`.
 
 Until `kalux_jobs_v1` is deployed, the pages show what would be sent and send nothing.
+
+## The directory and the card
+
+The directory reads `kalux_listings_v1`'s indexes through chain's readers, a page of 12 at a time,
+newest first: every listing (`board_count`, `board_at`), one field of work (`field_count`,
+`field_at`) or one business (`business_count`, `business_at`). Each listing is checked against
+the names program as it is read: if the account that published it no longer holds the business
+name in that field, the listing is hidden unless the person asks to see it, and marked when shown.
+A listing's status is looked at before its words: a removed one is never shown and a withdrawn one
+is left out and counted, whatever their bodies hold. A listing that cannot be read, or a listed one
+whose body this app could not have written, is a gap at its place, so one bad entry never blanks a
+page. A listing's words are core's listing body
+(`packages/core/src/listing_body.ts`), deflated when that makes it shorter, and it must fit the program's body.
+
+The card is `kalux_cards_v1`'s one public entry per name key: the account that issued it, the
+height and whether it is shown. A profile (`/profile/?name=`) draws it only when it is shown and
+its issuer still holds the name; it shows the name, the kind of account and the block it was
+issued in (not a date: the app does not read block times yet). Issuing, showing and hiding are public and permanent, and the card page says so before
+anything is signed. "Contact" on a listing calls the messages slice's `startConversation`. The
+logic is in `app/src/directory/` (its README has the details).
