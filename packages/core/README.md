@@ -29,6 +29,7 @@ given (ids, times, the number of messages) and gives back only a value the vault
 | `posting_body.ts` | The posting body's bytes: `encodePostingBody`, `decodePostingBody`; a whole posting off chain: `parsePosting` |
 | `posting_status.ts` | `postingStatus`: open, closed, expired or removed |
 | `listing.ts` | `validateListing`: a person or business offering a service |
+| `listing_body.ts` | A listing's body as bytes (headline, area, description): `encodeListingBody`, `decodeListingBody` |
 | `request.ts` | `validateRequest`: someone asking for a service |
 | `resume.ts` | Resume facts, their groups for selective disclosure, `validateResume` |
 | `resume_disclosure.ts` | A resume committed as 64 places under one root; `discloseResume` shows chosen facts, `checkResumeDisclosure` is the reader's check (the format and what a reader learns are at the top of the file) |

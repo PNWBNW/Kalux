@@ -258,6 +258,26 @@ describe("reading one listing", () => {
     // Too few words.
     expect(await withBody(`{ length: 1u16, words: [1field] }`)).toEqual({ ok: false, reason: "bad_value", problem: "wrong_type" });
   });
+
+  it("keeps a withdrawn or removed listing's status when its body is missing or malformed, with an empty body", async () => {
+    // The program checks only a body's length, so a body packing could not have made can be
+    // published and then withdrawn; a reader must still see it as withdrawn or removed, not as a gap.
+    const padded = `{ length: 1u16, words: [${["65535field", ...Array(47).fill("0field")].join(", ")}] }`;
+    const read = (status: string, body: string | null) =>
+      one({ [`listings/${keyOf(ANA, 258n)}`]: json(listingText({ status })), ...(body === null ? {} : { [`bodies/${keyOf(ANA, 258n)}`]: json(body) }), ...held });
+    for (const [status, stored] of [["2u8", "withdrawn"], ["3u8", "removed"]] as const) {
+      for (const body of [padded, null]) {
+        const r = await read(status, body);
+        expect(r).toMatchObject({ ok: true, value: { stored, businessName: "held" } });
+        expect(r.ok && r.value !== null && r.value.body.length).toBe(0);
+      }
+      // A good body is still kept as published.
+      expect(await read(status, bodyText())).toMatchObject({ ok: true, value: { stored, body: BODY } });
+    }
+    // Listed, the same body is still refused.
+    expect(await read("1u8", padded)).toEqual({ ok: false, reason: "bad_value", problem: "bad_packing" });
+    expect(await read("1u8", null)).toEqual({ ok: false, reason: "bad_value", problem: "body_missing" });
+  });
 });
 
 describe("decoders", () => {

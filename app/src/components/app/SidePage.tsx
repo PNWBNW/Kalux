@@ -11,6 +11,8 @@ import { JOBS } from "../jobs/copy";
 import { JOBS_PATHS } from "../jobs/paths";
 import { POST } from "../post/copy";
 import { POST_PATHS } from "../post/paths";
+import { DIRECTORY } from "../directory/copy";
+import { DIRECTORY_PATHS } from "../directory/paths";
 import { RESUME } from "../resume/copy";
 import { RESUME_PATHS } from "../resume/paths";
 import { Button, buttonClass } from "../ui/Button";
@@ -50,6 +52,8 @@ export function WorkerSide() {
           <div className="mt-4 flex flex-wrap gap-3">
             <Link href={JOBS_PATHS.board} className={buttonClass("secondary")}>{JOBS.side.board}</Link>
             <Link href={RESUME_PATHS.mine} className={buttonClass("secondary")}>{RESUME.side.worker}</Link>
+            <Link href={DIRECTORY_PATHS.all} className={buttonClass("secondary")}>{DIRECTORY.side.directory}</Link>
+            <Link href={DIRECTORY_PATHS.card} className={buttonClass("secondary")}>{DIRECTORY.side.card}</Link>
           </div>
         </EmptyState>
       </div>
@@ -80,6 +84,14 @@ export function BusinessSide({ field }: { field: FieldOfWork }) {
           {POST.side.yours}
         </Link>
       </p>
+      <p className="mt-2 flex flex-wrap gap-x-4">
+        <Link href={DIRECTORY_PATHS.yours} className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
+          {DIRECTORY.side.yours}
+        </Link>
+        <Link href={DIRECTORY_PATHS.card} className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
+          {DIRECTORY.side.card}
+        </Link>
+      </p>
       <div className="mt-8 grid gap-8 lg:grid-cols-3 lg:gap-6">
         {parts.map((p) => (
           <section key={p.id} aria-labelledby={`${p.id}-title`}>
@@ -103,6 +115,14 @@ export function CustomerSide() {
     <section aria-labelledby="side-title">
       <StepHeading id="side-title">{SIDE.customer.heading}</StepHeading>
       <p className="mt-4 max-w-lead text-step-1 text-muted">{SIDE.customer.text}</p>
+      <p className="mt-4 flex flex-wrap gap-x-6">
+        <Link href={DIRECTORY_PATHS.all} className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
+          {DIRECTORY.side.directory}
+        </Link>
+        <Link href={DIRECTORY_PATHS.card} className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
+          {DIRECTORY.side.card}
+        </Link>
+      </p>
       <SelectField id={`${id}-field`} label={SIDE.customer.filter} className="mt-8 max-w-sm" value={field} onChange={(e) => setField(e.target.value as FieldOfWork | "")}>
         <option value="">{SIDE.customer.any}</option>
         {FIELDS_OF_WORK.entries
