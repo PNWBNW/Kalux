@@ -148,7 +148,7 @@ describe("look-alikes", () => {
     ["bob", "bobs"],
     ["team", "steam"],
     ["acme-plumbing", "plumbing-acme"],
-    // Not caught: one letter put for another outside the folds (l for i, m for n). See the README.
+    // Not found: one letter put for another outside the folds (l for i, m for n). See the README.
     ["acme-plumbing", "acme-plumblng"],
     ["joes-roofing", "joes-roofimg"],
   ])("%s and %s do not", (trusted, name) => {

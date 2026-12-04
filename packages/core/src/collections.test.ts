@@ -1,0 +1,198 @@
+import { generateKeyPair, toBase64Url } from "@kalux/crypto";
+import { describe, expect, it } from "vitest";
+import {
+  DEFAULT_SETTINGS,
+  MAX_CONVERSATIONS,
+  MAX_MY_POSTINGS,
+  MAX_PAGES,
+  MAX_TOTAL_PAGES,
+  SCHEMAS,
+  VAULT_COLLECTION_LIMIT,
+  applicantsCollection,
+  collectionKind,
+  conversationCollection,
+  conversationPageCollection,
+  emptyKeys,
+  hasApplied,
+  isHidden,
+  readCollection,
+} from "./collections";
+import { receive, startWithHello } from "./conversation";
+import { makeMessage } from "./message";
+import type { Name } from "./names";
+import { type Schema, firstVersion, readWith } from "./schema";
+import { fail, isRecord, ok } from "./result";
+import { localId, messageId, postingId } from "./test_support";
+
+const b64 = (n: number, fill = 7) => toBase64Url(new Uint8Array(n).fill(fill));
+const json = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+
+async function samples(): Promise<Record<string, unknown>> {
+  const pair = await generateKeyPair("session");
+  const convId = localId();
+  const text = makeMessage(messageId(), "text", { text: "Hello." });
+  if (!text.ok) throw new Error("message");
+  const conversation = startWithHello(convId, { name: "ridge-homes" as Name, address: null });
+  const stored = { message: text.value, mine: true, counter: 0, at: 5 };
+  const ref = localId();
+  return {
+    profile: { v: 1, accountKind: "business", name: "ridge-homes", fieldOfWork: "roofing", area: "Yakima", about: "Roofs since 1998.\nLicensed." },
+    keys: {
+      v: 1,
+      markerSecret: b64(32),
+      hiring: { [postingId(1)]: { publicKey: toBase64Url(pair.publicKey), scalar: b64(32, 1) } },
+      hello: { [localId()]: { publicKey: toBase64Url(pair.publicKey), scalar: b64(32, 2) } },
+      pairs: { [localId()]: b64(32, 3) },
+      factSeeds: { [localId()]: b64(32, 4) },
+    },
+    conversations: {
+      v: 1,
+      entries: [{ id: convId, them: { name: "ridge-homes", address: null }, postingId: null, hello: "connected", lastAt: 9, unread: 2 }],
+    },
+    [conversationCollection(convId)]: json(receive(conversation, 0, { v: 1 }, 1).conversation),
+    [conversationPageCollection(convId, 3)]: { v: 1, conversationId: convId, page: 3, messages: [stored] },
+    postings: { v: 1, entries: [{ ref, postingId: postingId(1), title: "Roofer", createdAt: 1 }] },
+    [applicantsCollection(ref)]: { v: 1, postingId: postingId(1), applicants: [{ oneTimeKey: toBase64Url(pair.publicKey), conversationId: convId, name: "sam-rivera" }] },
+    applications: { v: 1, entries: [{ postingId: postingId(2), conversationId: localId(), appliedAt: 3 }], markers: [b64(32, 9)] },
+    drafts: { v: 1, entries: [{ id: localId(), kind: "posting", updatedAt: 4, fields: { title: "Roo", payMin: 2000, remote: false, location: null } }] },
+    settings: { ...DEFAULT_SETTINGS, defaultArea: "Yakima" },
+    hidden: { v: 1, names: ["spam-co"] },
+    resume: { v: 1, facts: [{ kind: "skill", fields: { name: "Roofing" } }] },
+  };
+}
+
+describe("every collection", () => {
+  it("round-trips: what is read is what was kept, at version 1, not migrated", async () => {
+    const all = await samples();
+    const kinds = new Set<string>();
+    for (const [name, value] of Object.entries(all)) {
+      const read = readCollection(name, json(value));
+      expect(read.ok, name).toBe(true);
+      if (!read.ok) continue;
+      kinds.add(read.value.kind);
+      expect(read.migrated).toBe(false);
+      expect(json(read.value.value)).toEqual(json(value));
+    }
+    expect([...kinds].sort()).toEqual(Object.keys(SCHEMAS).sort());
+  });
+
+  it("refuses damage: an extra field, a wrong type, a missing field, not an object", async () => {
+    const all = await samples();
+    for (const [name, value] of Object.entries(all)) {
+      const v = value as Record<string, unknown>;
+      const firstField = Object.keys(v).find((k) => k !== "v") as string;
+      const { [firstField]: _, ...missing } = v;
+      for (const bad of [{ ...v, extra: 1 }, { ...v, [firstField]: Symbol.for("x") }, missing, [v], "text"])
+        expect(readCollection(name, bad), `${name} ${JSON.stringify(Object.keys(bad as object))}`).toEqual({ ok: false, reason: "damaged" });
+    }
+  });
+
+  it("says a version it never wrote, or a newer one, plainly", async () => {
+    const all = await samples();
+    for (const [name, value] of Object.entries(all)) {
+      expect(readCollection(name, { ...(value as object), v: 2 })).toEqual({ ok: false, reason: "newer_version" });
+      for (const v of [0, -1, 1.5, "1", null, undefined]) expect(readCollection(name, { ...(value as object), v })).toEqual({ ok: false, reason: "unknown_version" });
+    }
+  });
+
+  it.each<[string, unknown]>([
+    ["profile with an unknown kind of account", { v: 1, accountKind: "robot", name: null, fieldOfWork: "none", area: "", about: "" }],
+    ["profile with a control character", { v: 1, accountKind: "person", name: null, fieldOfWork: "none", area: "a\u0007", about: "" }],
+    ["keys with a short secret", { ...emptyKeys(), markerSecret: b64(31) }],
+    ["keys under a bad id", { ...emptyKeys(), pairs: { nope: b64(32) } }],
+    ["keys with a prototype entry", JSON.parse(`{"v":1,"markerSecret":null,"hiring":{},"hello":{},"pairs":{"__proto__":"${b64(32)}"},"factSeeds":{}}`)],
+    ["applications with a marker twice", { v: 1, entries: [], markers: [b64(32), b64(32)] }],
+    ["drafts with a nested object", { v: 1, entries: [{ id: localId(), kind: "posting", updatedAt: 1, fields: { a: { b: 1 } } }] }],
+    ["drafts of an unknown kind", { v: 1, entries: [{ id: localId(), kind: "invoice", updatedAt: 1, fields: {} }] }],
+    ["hidden with a name twice", { v: 1, names: ["spam-co", "spam-co"] }],
+    ["settings with a word for a switch", { ...DEFAULT_SETTINGS, lookAlikeWarnings: "yes" }],
+  ])("refuses %s", (label, raw) => {
+    const name = label.split(" ")[0] as string;
+    expect(readCollection(name, raw)).toEqual({ ok: false, reason: "damaged" });
+  });
+
+  it("small helpers answer from what was read", () => {
+    expect(hasApplied({ v: 1, entries: [], markers: [b64(32)] }, b64(32))).toBe(true);
+    expect(hasApplied({ v: 1, entries: [], markers: [] }, b64(32))).toBe(false);
+    expect(isHidden({ v: 1, names: ["spam-co" as Name] }, "spam-co" as Name)).toBe(true);
+  });
+});
+
+describe("names", () => {
+  it("routes every name this app uses, and no other", () => {
+    const id = localId();
+    expect(collectionKind("profile")).toBe("profile");
+    expect(collectionKind(conversationCollection(id))).toBe("conversation");
+    expect(collectionKind(conversationPageCollection(id, 0))).toBe("conversation_page");
+    expect(collectionKind(conversationPageCollection(id, MAX_PAGES - 1))).toBe("conversation_page");
+    expect(collectionKind(applicantsCollection(id))).toBe("applicants");
+    for (const name of ["", "Profile", "profile ", "conversation.", `conversation.${id}.${MAX_PAGES}`, `conversation.${id}.01`, `conversation.${id.toUpperCase()}`, "applicants.x", "__proto__", "toString"])
+      expect(collectionKind(name), name).toBeNull();
+    expect(readCollection("letters", {})).toEqual({ ok: false, reason: "unknown_name" });
+    expect(readCollection(5 as unknown as string, {})).toEqual({ ok: false, reason: "unknown_name" });
+  });
+
+  it("every name fits the vault's pattern for collection names", () => {
+    const id = localId();
+    for (const name of ["profile", conversationCollection(id), conversationPageCollection(id, MAX_PAGES - 1), applicantsCollection(id)]) expect(name).toMatch(/^[a-z0-9._-]{1,64}$/);
+  });
+
+  it("a conversation or a page kept under another's name reads as damaged", async () => {
+    const all = await samples();
+    const [convName, conv] = Object.entries(all).find(([n]) => collectionKind(n) === "conversation") as [string, unknown];
+    const [pageName, page] = Object.entries(all).find(([n]) => collectionKind(n) === "conversation_page") as [string, unknown];
+    expect(readCollection(convName, conv).ok).toBe(true);
+    expect(readCollection(conversationCollection(localId()), conv)).toEqual({ ok: false, reason: "damaged" });
+    expect(readCollection(pageName, page).ok).toBe(true);
+    expect(readCollection(pageName.replace(/\.3$/, ".4"), page)).toEqual({ ok: false, reason: "damaged" });
+  });
+
+  it("the most collections this app makes fit the vault's limit", () => {
+    expect(MAX_TOTAL_PAGES).toBe(339);
+    expect(9 + MAX_CONVERSATIONS + MAX_MY_POSTINGS + MAX_TOTAL_PAGES).toBe(VAULT_COLLECTION_LIMIT);
+  });
+});
+
+describe("migrations", () => {
+  type V3 = { v: 3; name: string; tags: string[] };
+  const parseV3 = (raw: unknown) =>
+    isRecord(raw) && raw.v === 3 && typeof raw.name === "string" && Array.isArray(raw.tags) ? ok(raw as V3) : fail("damaged" as const);
+  const schema: Schema<V3> = {
+    version: 3,
+    parse: parseV3,
+    migrations: {
+      1: (old) => ({ v: 2, name: String(old.title) }),
+      2: (old) => ({ ...old, v: 3, tags: [] }),
+    },
+  };
+
+  it("runs each step in turn, from any older version, and says it did", () => {
+    expect(readWith(schema, { v: 1, title: "Roofer" })).toEqual({ ok: true, value: { v: 3, name: "Roofer", tags: [] }, migrated: true });
+    expect(readWith(schema, { v: 2, name: "Roofer" })).toEqual({ ok: true, value: { v: 3, name: "Roofer", tags: [] }, migrated: true });
+    expect(readWith(schema, { v: 3, name: "Roofer", tags: ["a"] })).toEqual({ ok: true, value: { v: 3, name: "Roofer", tags: ["a"] }, migrated: false });
+  });
+
+  it("a step that throws, gives the wrong version or gives something the parser refuses is damage", () => {
+    const throwing: Schema<V3> = { ...schema, migrations: { ...schema.migrations, 1: () => { throw new Error("no"); } } };
+    expect(readWith(throwing, { v: 1, title: "x" })).toEqual({ ok: false, reason: "damaged" });
+    const skipping: Schema<V3> = { ...schema, migrations: { ...schema.migrations, 1: () => ({ v: 3, name: "x", tags: [] }) } };
+    expect(readWith(skipping, { v: 1 })).toEqual({ ok: false, reason: "damaged" });
+    const notObject: Schema<V3> = { ...schema, migrations: { ...schema.migrations, 2: () => "v3" } };
+    expect(readWith(notObject, { v: 2, name: "x" })).toEqual({ ok: false, reason: "damaged" });
+    const bad: Schema<V3> = { ...schema, migrations: { ...schema.migrations, 2: (old) => ({ ...old, v: 3 }) } };
+    expect(readWith(bad, { v: 2, name: "x" })).toEqual({ ok: false, reason: "damaged" });
+  });
+
+  it("an old version with no step left is unknown", () => {
+    const dropped: Schema<V3> = { ...schema, migrations: { 2: schema.migrations[2] as never } };
+    expect(readWith(dropped, { v: 1, title: "x" })).toEqual({ ok: false, reason: "unknown_version" });
+  });
+
+  it("every collection is at its first version, with no steps yet", () => {
+    for (const s of Object.values(SCHEMAS)) {
+      expect(s.version).toBe(1);
+      expect(s.migrations).toEqual({});
+    }
+    expect(firstVersion(parseV3).version).toBe(1);
+  });
+});

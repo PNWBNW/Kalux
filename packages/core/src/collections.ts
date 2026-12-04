@@ -18,10 +18,15 @@
 // A new message rewrites its own conversation and the short index line, and
 // nothing else: not the other conversations, not the keys. A conversation's
 // collection holds at most 200 messages (MAX_KEPT_MESSAGES); older ones move
-// to pages that are never rewritten. The vault allows 2,048 collections an
-// account, so this app keeps at most 1,500 conversations and 200 postings,
-// which with their pages and applicant lists stays under it. (`pageOut` in
-// conversation.ts splits a conversation; MAX_PAGES caps the pages kept.)
+// to pages that are never rewritten (`pageOut` in conversation.ts).
+//
+// The vault allows 2,048 collections an account. The fixed collections, at
+// most 1,500 conversations and an applicant list for each of at most 200
+// postings come to 1,709, which leaves 339 for pages of older messages, for
+// all conversations together (MAX_TOTAL_PAGES). MAX_PAGES caps one
+// conversation. Counting pages across conversations, and dropping the oldest
+// when the total is reached, is the app's job: this module reads one
+// collection at a time and cannot see the others.
 //
 // Secrets are kept as unpadded base64url text, inside the sealed collection.
 // ---------------------------------------------------------------------------
@@ -47,6 +52,8 @@ export const MAX_HIDDEN_NAMES = 1_000;
 export const MAX_PAGES = 50;
 /** The most bytes of one value in a draft. */
 export const MAX_DRAFT_VALUE_BYTES = 20_000;
+/** The vault's limit on collections for one account. */
+export const VAULT_COLLECTION_LIMIT = 2_048;
 
 const SECRET_BYTES = 32;
 const isB64 = (v: unknown, length: number): v is string => fromBase64Url(v)?.length === length;
@@ -358,6 +365,9 @@ export const SCHEMAS = {
 } as const satisfies Record<CollectionValue["kind"], Schema<unknown>>;
 
 const FIXED = ["profile", "keys", "conversations", "postings", "applications", "drafts", "settings", "hidden", "resume"] as const;
+
+/** The pages of older messages the vault has room for, across every conversation. */
+export const MAX_TOTAL_PAGES = VAULT_COLLECTION_LIMIT - FIXED.length - MAX_CONVERSATIONS - MAX_MY_POSTINGS;
 const CONVERSATION = /^conversation\.([0-9a-f]{32})$/;
 const PAGE = /^conversation\.([0-9a-f]{32})\.(0|[1-9][0-9]?)$/;
 const APPLICANTS = /^applicants\.([0-9a-f]{32})$/;

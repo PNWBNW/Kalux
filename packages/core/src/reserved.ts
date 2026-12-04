@@ -19,7 +19,7 @@
 // at least five letters, one letter away by a letter dropped or added, or two
 // neighbours swapped. Shorter targets need an exact match, or "steam" would
 // be a near-miss of "team". A name is also compared with its digits at either end removed, so
-// "kalux1" and "2admin" are caught.
+// "kalux1" and "2admin" are found.
 //
 // A name is reserved when:
 //   - it is near a reserved word;
