@@ -192,7 +192,7 @@ function workerData(byIndex: (i: number) => ChainPosting, resume: SampleQuery["r
   return { book, applying, applications: { v: 1, entries, markers: [] }, postings: [], lists: {}, resume: kept };
 }
 
-/** The business's side: five applications on one posting (one a second under the same name, two from one resume, one with facts changed, one with none), and a posting whose key is not in this account. */
+/** The business's side: six applications on one posting (one a second under the same name, so two from one resume under one name; two from another resume under two names; one with facts changed; one with none), and a posting whose key is not in this account. */
 async function businessData(byIndex: (i: number) => ChainPosting): Promise<PageData> {
   const own = byIndex(SAMPLE_PICK.own);
   const noKey = byIndex(SAMPLE_PICK.ownNoKey);
@@ -206,6 +206,7 @@ async function businessData(byIndex: (i: number) => ChainPosting): Promise<PageD
     ["sample-lee-m", "Sample: weekends only until June, then full time.", sampleDisclosure(jon, [0, 1], true)],
     ["sample-ana", "Sample: a second application under the same name.", sampleDisclosure(ana, [7])],
     ["sample-kim-r", "Sample: no resume attached.", null],
+    ["sample-bo-t", "Sample: facts from a resume another name also sent.", sampleDisclosure(jon, [1])],
   ];
   let n = 10;
   for (const [name, note, disclosure] of people) {

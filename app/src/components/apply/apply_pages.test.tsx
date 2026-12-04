@@ -283,6 +283,9 @@ describe("attaching resume facts", () => {
     const t = readable(html.formLong!);
     const m = /Too long by ([0-9,]+) bytes, so nothing can be sent\. With this note at most (\d+) facts fit, the shortest first, and you picked 24\./.exec(t);
     expect(m).not.toBeNull();
+    // Said once, in the room box; the warning under the preview gives the short refusal.
+    expect(t.split("Too long by").length - 1).toBe(1);
+    expect(t).toContain(A.panel.refusal.too_long);
     expect(Number(m![2])).toBeGreaterThan(5);
     expect(Number(m![2])).toBeLessThan(24);
     expect(html.formLong).toMatch(new RegExp(`<button[^>]*aria-disabled="true"[^>]*>${A.panel.send}</button>`));
@@ -341,10 +344,10 @@ describe("applications received", () => {
   it("shows each application under the name it claims, its note and chosen resume, and its conversation", () => {
     const t = readable(html.received!);
     expect(t).toContain(A.received.heading);
-    for (const name of ["sample-ana", "sample-jon-b", "sample-lee-m", "sample-kim-r"]) expect(t, name).toContain(`${A.received.claimed} ${name}`);
+    for (const name of ["sample-ana", "sample-jon-b", "sample-lee-m", "sample-kim-r", "sample-bo-t"]) expect(t, name).toContain(`${A.received.claimed} ${name}`);
     // Never "Reply to <name>": nothing confirms the name's holder wrote it.
     expect(t).not.toMatch(/Reply to sample/);
-    expect(t.split(A.received.open).length - 1).toBe(5);
+    expect(t.split(A.received.open).length - 1).toBe(6);
     // The second application under a name is listed and marked, once.
     expect(t.split(A.received.second).length - 1).toBe(1);
     expect(t).toContain("Sample: a second application under the same name.");
@@ -355,15 +358,15 @@ describe("applications received", () => {
     expect(t).toContain(A.received.unread(1));
     expect(t).toContain(A.received.found(2));
     expect(t).toContain(A.received.dropped(2));
-    expect((html.received!.match(/href="\/messages\/thread\/?\?id=/g) ?? []).length).toBe(5);
+    expect((html.received!.match(/href="\/messages\/thread\/?\?id=/g) ?? []).length).toBe(6);
     // The business sees its applications, never an Apply button on its own posting.
     expect(html.received).not.toContain(`>${A.panel.open}</button>`);
   });
 
   it("checks each application's facts with the reader's check: proven facts and the full root, or failed, or none", () => {
     const t = readable(html.received!);
-    // Three disclosures check out (two from one resume), one fails, one application has none.
-    expect(t.split(RESUME.reader.okTitle).length - 1).toBe(3);
+    // Four disclosures check out (two pairs from one resume each), one fails, one application has none.
+    expect(t.split(RESUME.reader.okTitle).length - 1).toBe(4);
     expect(t.split(RESUME.reader.refusedTitle).length - 1).toBe(1);
     expect(t).toContain(RESUME.reader.refused.not_in_root);
     expect(t).toContain(F.received.failed);
@@ -372,11 +375,38 @@ describe("applications received", () => {
     expect(t).toContain("Sample: weekends only until June, then full time.");
     // The full root, all 64 characters, and the two from one resume say so.
     expect(t).toMatch(/([0-9a-f]{4} ){15}[0-9a-f]{4}/);
-    expect(t.split(F.received.sameRoot(["sample-ana"])).length - 1).toBe(2);
-    // Never that a fact is true.
+    // Never that a fact is true: said next to every set of facts that checked out, and in the list below.
+    expect(t.split(F.received.notTrue(F.received.limitsHeading)).length - 1).toBe(4);
     expect(t).toContain(F.received.limitsHeading);
     expect(t).toContain(RESUME.reader.limits[0]);
     expect(t).not.toMatch(/(?<!any )\bfacts? (?:is|are) true\b/i);
+  });
+
+  it("marks applications under one root next to each: a plain note under one name, a warning under two names", () => {
+    const h = html.received!;
+    // Each application, from its name to the next one's.
+    const items = readable(h).split(`${A.received.claimed} `).slice(1);
+    const of = (name: string) => items.filter((t) => t.startsWith(`${name} `));
+    expect(of("sample-ana")).toHaveLength(2);
+    for (const t of of("sample-ana")) {
+      expect(t).toContain(F.received.sameName);
+      expect(t).not.toContain("sample-ana sent facts");
+      expect(t).not.toContain("this same root");
+    }
+    const [jon] = of("sample-jon-b");
+    const [bo] = of("sample-bo-t");
+    expect(jon).toContain(F.received.otherNames(["sample-bo-t"]));
+    expect(bo).toContain(F.received.otherNames(["sample-jon-b"]));
+    expect(jon).not.toContain(F.received.sameName);
+    // The warning is drawn as one, with the warning border.
+    expect((h.match(/border-warning[^>]*>(?:(?!<\/p>).)*sent facts under this same root/g) ?? []).length).toBe(2);
+    // The failed one and the one with none get neither.
+    for (const name of ["sample-lee-m", "sample-kim-r"]) for (const t of of(name)) expect(t).not.toMatch(/same root/);
+  });
+
+  it("names the applicant in each set of facts' heading", () => {
+    const heads = [...html.received!.matchAll(/<h3[^>]*>(.*?)<\/h3>/g)].map((m) => readable(m[1]!).trim());
+    for (const name of ["sample-ana", "sample-jon-b", "sample-lee-m", "sample-kim-r", "sample-bo-t"]) expect(heads, name).toContain(`${F.received.heading} ${name}`);
   });
 
   it("says plainly when the posting's key is not in this account", () => {
@@ -457,7 +487,7 @@ describe("the sample never ships", () => {
     expect(exported.length).toBeGreaterThan(10);
     for (const path of exported) {
       const text = readFileSync(path, "utf8");
-      for (const mark of ["SAMPLE-FIXTURE-APPLY", "sample-ana", "sample-jon-b", "sample-kim-r", "Sample: I can start next Monday", "Sample Pine Builders", "Sample Company 24", "Sample: stair building"]) expect(text.includes(mark), `${path}: ${mark}`).toBe(false);
+      for (const mark of ["SAMPLE-FIXTURE-APPLY", "sample-ana", "sample-jon-b", "sample-kim-r", "sample-bo-t", "Sample: I can start next Monday", "Sample Pine Builders", "Sample Company 24", "Sample: stair building"]) expect(text.includes(mark), `${path}: ${mark}`).toBe(false);
     }
   });
 });

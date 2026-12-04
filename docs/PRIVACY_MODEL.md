@@ -122,11 +122,13 @@ Built in round 7, in `app/src/apply/` and `components/apply`, over the same disc
   facts fit in one signed record. An application that does not fit is refused before sealing.
 - **Linkable by root.** Every application with facts carries the same root until the worker
   changes the resume or makes a new root. Businesses who compare roots can tell they were shown
-  parts of one resume, and one business sees it across two applications (its page marks them). The
-  Apply panel says so and offers "Make a new root".
+  parts of one resume, and one business sees it across two applications (its page marks them on
+  one posting). The Apply panel says so and offers "Make a new root". A fact sent under both the
+  old and the new root still reads the same, so its words can link the two.
 - **Whose facts.** The facts carry no name. The application is signed by the account that holds
   the name, but another app could attach facts shown from someone else's resume; the business's
-  page says so.
+  page says so, and warns next to applications on one posting under different names that share a
+  root.
 
 ## Rules for the build
 

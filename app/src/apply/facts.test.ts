@@ -22,6 +22,12 @@ const NAMES = namesTable({
   "cedar-roofing": { address: ADDRESS_B, kind: "business" },
   "oak-builders": { address: ADDRESS_C, kind: "business" },
 });
+// For the tests where two names send facts under one root: another person holds the third address.
+const NAMES_WITH_BOB = namesTable({
+  "ana-k": { address: ADDRESS_A, kind: "person" },
+  "cedar-roofing": { address: ADDRESS_B, kind: "business" },
+  "bob-m": { address: ADDRESS_C, kind: "person" },
+});
 
 const FACTS: readonly ResumeFact[] = [
   { kind: "headline", fields: { text: "Roofer with eight years on steep roofs." } },
@@ -53,10 +59,10 @@ async function keepResume(who: Party, facts: readonly unknown[]): Promise<Kept> 
   return prepared.kept;
 }
 
-async function setup() {
+async function setup(names = NAMES) {
   const chain = fakeChain();
-  const ana = await party(chain, ADDRESS_A, "ana-k", "person", NAMES);
-  const cedar = await party(chain, ADDRESS_B, "cedar-roofing", "business", NAMES);
+  const ana = await party(chain, ADDRESS_A, "ana-k", "person", names);
+  const cedar = await party(chain, ADDRESS_B, "cedar-roofing", "business", names);
   const posting = await keepPosting(cedar, "Roofer, full time");
   return { chain, ana, cedar, posting };
 }
@@ -139,7 +145,36 @@ describe("resume facts in an application", () => {
     await receiveApplications(cedar.deps);
     const rows = await receivedBy(cedar);
     expect(rows).toHaveLength(2);
-    for (const r of rows) expect(r.sameRoot).toEqual(["ana-k"]);
+    // The same name twice: a plain note, never the name's own name as "another".
+    for (const r of rows) expect([r.sameName, r.otherNames]).toEqual([true, []]);
+  });
+
+  it("names the other applicants when another name sends facts under the same root", async () => {
+    const { chain, ana, cedar, posting } = await setup(NAMES_WITH_BOB);
+    const kept = await keepResume(ana, FACTS);
+    await apply(ana.deps, posting, { note: "Mine", facts: [kept.facts[0]!] });
+    // Bob's account sends facts shown from Ana's resume. Each checks out: facts carry no name.
+    const shown = showKept(kept, [1, 2]);
+    if (!shown.ok) throw new Error();
+    await plantApplication(chain, posting, "Also mine", JSON.parse(shown.value.text), { name: "bob-m", from: ADDRESS_C });
+    expect((await receiveApplications(cedar.deps)).ok).toBe(true);
+    const rows = await receivedBy(cedar);
+    expect(rows.map((r) => [r.name, r.attached?.ok, r.sameName, r.otherNames]).sort()).toEqual([
+      ["ana-k", true, false, ["bob-m"]],
+      ["bob-m", true, false, ["ana-k"]],
+    ]);
+
+    // Ana again, from another app, with the same root: her two rows say so, and Bob's names her once.
+    const again = showKept(kept, [5]);
+    if (!again.ok) throw new Error();
+    await plantApplication(chain, posting, "Again", JSON.parse(again.value.text));
+    await receiveApplications(cedar.deps);
+    const three = await receivedBy(cedar);
+    expect(three).toHaveLength(3);
+    for (const r of three) {
+      if (r.name === "ana-k") expect([r.sameName, r.otherNames]).toEqual([true, ["bob-m"]]);
+      else expect([r.sameName, r.otherNames]).toEqual([false, ["ana-k"]]);
+    }
   });
 
   it("refuses facts no longer in the resume before anything is sealed", async () => {
@@ -153,17 +188,23 @@ describe("resume facts in an application", () => {
   });
 });
 
-/** An application sealed by hand to the posting's key and signed by Ana's account, carrying `disclosure` as it is. */
-async function plantApplication(chain: ReturnType<typeof fakeChain>, posting: Awaited<ReturnType<typeof setup>>["posting"], note: string, disclosure: Record<string, unknown> | null) {
+/** An application sealed by hand to the posting's key and signed by Ana's account (or `by`), carrying `disclosure` as it is. */
+async function plantApplication(
+  chain: ReturnType<typeof fakeChain>,
+  posting: Awaited<ReturnType<typeof setup>>["posting"],
+  note: string,
+  disclosure: Record<string, unknown> | null,
+  by: { name: string; from: string } = { name: "ana-k", from: ADDRESS_A },
+) {
   const id = messageIdFrom(randomBytes(16));
   if (!id.ok) throw new Error();
-  const message = makeMessage(id.value, "application", { postingId: posting.postingId, name: "ana-k" as never, note, disclosure });
+  const message = makeMessage(id.value, "application", { postingId: posting.postingId, name: by.name as never, note, disclosure });
   if (!message.ok) throw new Error(message.reason);
   const sealed = await sealApplication({ postingId: postingIdBytes(posting.postingId), hiringKey: posting.hiringOffer, application: message.value as never });
   if (!sealed.ok) throw new Error();
   const call = helloInputs(ADDRESS_B, sealed.value.lookupId, sealed.value.parcel);
   if (!call.ok) throw new Error();
-  chain.plant(ADDRESS_B, recordText(call.value.inputs, ADDRESS_B, ADDRESS_A));
+  chain.plant(ADDRESS_B, recordText(call.value.inputs, ADDRESS_B, by.from));
 }
 
 describe("a disclosure that fails the reader's check", () => {
@@ -181,7 +222,7 @@ describe("a disclosure that fails the reader's check", () => {
     const [row] = await receivedBy(cedar);
     expect(row?.note).toBe("I can start Monday.");
     expect(row?.attached).toEqual({ ok: false, reason: "not_in_root" });
-    expect(row?.sameRoot).toEqual([]);
+    expect([row?.sameName, row?.otherNames]).toEqual([false, []]);
   });
 
   it.each<[string, Record<string, unknown>, string]>([

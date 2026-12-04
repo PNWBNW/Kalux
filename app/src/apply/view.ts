@@ -91,10 +91,16 @@ export type Received = {
   readonly note: string;
   readonly attached: AttachedFacts;
   /**
-   * The other applications on this posting whose facts checked out under the same full root: parts
-   * of one resume. Their names, in the list's order.
+   * Whether another application on this posting under this same name carries facts that checked
+   * out under the same full root: parts of one resume, sent twice under one name.
    */
-  readonly sameRoot: readonly string[];
+  readonly sameName: boolean;
+  /**
+   * The other names on this posting whose applications carry facts that checked out under the same
+   * full root, each once, in the list's order. Facts carry no name, so either one applicant attached
+   * facts from another person's resume, or one person holds both names.
+   */
+  readonly otherNames: readonly string[];
   readonly state: ApplicationState | null;
   /** A second (or later) application under a name already on the list: kept beside the first, marked. */
   readonly second: boolean;
@@ -105,7 +111,7 @@ export type Received = {
 
 /** The applications a business received on one posting, the newest first. */
 export function receivedOn(book: Book, list: ApplicantList): Received[] {
-  const rows: (Omit<Received, "sameRoot"> & { root: string | null })[] = [];
+  const rows: (Omit<Received, "sameName" | "otherNames"> & { root: string | null })[] = [];
   const names = new Set<string>();
   for (const a of list.applicants) {
     const second = names.has(a.name);
@@ -127,10 +133,15 @@ export function receivedOn(book: Book, list: ApplicantList): Received[] {
       unread: book.index.entries.find((e) => e.id === a.conversationId)?.unread ?? 0,
     });
   }
-  const out: Received[] = rows.map(({ root, ...row }) => ({
-    ...row,
-    sameRoot: root === null ? [] : rows.filter((o) => o.conversationId !== row.conversationId && o.root === root).map((o) => o.name),
-  }));
+  const out: Received[] = rows.map(({ root, ...row }) => {
+    // Only roots that passed the check, compared on all 64 hex characters.
+    const others = root === null ? [] : rows.filter((o) => o.conversationId !== row.conversationId && o.root === root);
+    return {
+      ...row,
+      sameName: others.some((o) => o.name === row.name),
+      otherNames: [...new Set(others.filter((o) => o.name !== row.name).map((o) => o.name))],
+    };
+  });
   return out.sort((a, b) => b.at - a.at);
 }
 

@@ -70,8 +70,11 @@ The business opens each application and runs `checkResumeDisclosure` on its disc
 proof against the root, a place or a fact shown twice refused, the full root shown. Facts that pass
 are shown as proven to belong to the resume behind that root, never as true; the rest of the resume
 stays hidden. A disclosure that fails is shown as failed, and the name and note still read.
-Applications on one posting whose disclosures carry the same root are marked as parts of one
-resume.
+Applications on one posting whose disclosures carry the same full root are marked next to each
+application: under one name, as parts of one resume; under two or more names, with a warning that
+names the others, because one applicant may carry facts from another person's resume, or one
+person holds both names. Each set of facts that passes carries a line saying it is not proof that
+any fact is true. Applications to two different postings are not compared.
 
 ## What is not stopped (rule K-04)
 
@@ -87,9 +90,11 @@ resume.
   can be too long for it; the page says how many more fit and refuses before anything is sealed.
 - **Linked applications.** Every application with facts carries the resume's root until the
   applicant changes the resume or makes a new root. Businesses who compare roots can tell they were
-  shown parts of one resume. The Apply panel says so and offers "Make a new root".
+  shown parts of one resume. The Apply panel says so and offers "Make a new root". A fact sent
+  under both the old and the new root still reads the same, so its words can link the two.
 - **Whose facts.** The facts carry no name. This app attaches only the applicant's own resume, but
-  another app could attach facts shown from someone else's resume. The business's page says so.
+  another app could attach facts shown from someone else's resume. The business's page says so,
+  and warns next to applications under different names that share a root.
 - **Closed postings.** This app sends nothing to a posting that is closed, ended or removed (read
   again just before sealing). The letters program delivers to any address, so a letter from
   another app, or sent before the posting closed, still arrives and is listed. Once the posting

@@ -49,9 +49,11 @@ export const APPLY_FACTS = {
     linked:
       "Every business you send facts to sees this same root, until you change your resume or make a new root. Two businesses who compare roots can tell they were shown parts of the same resume, and so can one business given two applications.",
     newRoot: "Make a new root",
-    newRootHint: "Facts you send after this carry a new root, which cannot be matched to the old one. Facts already sent keep the old one.",
+    newRootHint: "Facts you send after this carry a new root, which cannot be matched to the old one. Facts already sent keep the old one. A fact shown under both roots still reads the same, so its words can link them.",
     renewed: "A new root is made. Facts you attach from now on carry it.",
     renewFailed: "A new root could not be made. Nothing was changed.",
+    changedElsewhere: "Your resume changed in another tab, so no new root was made. This page read it again.",
+    picksCleared: "Your resume changed in another tab. This page read it again and your picks were cleared. Pick the facts again.",
   },
 
   refusal: {
@@ -62,10 +64,12 @@ export const APPLY_FACTS = {
 
   // ---- The business ----
   received: {
-    heading: "Resume facts",
+    heading: "Resume facts from",
     none: "None attached",
-    sameRoot: (names: readonly string[]) =>
-      names.length === 1 ? `The same root as the application from ${names[0]} on this posting: parts of one resume.` : `The same root as the applications from ${names.join(", ")} on this posting: parts of one resume.`,
+    sameName: "The same root as the other application under this name on this posting: parts of one resume.",
+    otherNames: (names: readonly string[]) =>
+      `${names.join(", ")} sent facts under this same root. Facts carry no name, so one of these applications may carry facts from another person's resume, or one person holds both names.`,
+    notTrue: (limits: string) => `Not proof that any fact is true, or that this resume is the applicant's. See "${limits}", below.`,
     failed: "The rest of this application, its name and note, read as usual. Only the attached facts failed the check.",
     limitsHeading: "What attached facts do not prove",
     limits: [

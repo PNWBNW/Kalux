@@ -167,12 +167,15 @@ export function ApplyForm({ posting, model, initialNote = "", initialChosen = []
   const kept = model.data?.resume ?? EMPTY_KEPT;
   const target = toApply(posting);
 
-  // A choice is of places in one list: when the list changes (another tab edited it), start again.
+  // A choice is of places in one list: when the list changes (another tab edited it), start again,
+  // and say so when there were picks to clear.
+  const [cleared, setCleared] = useState(false);
   const listKey = kept.facts.map((f) => JSON.stringify(f)).join("\n");
   const lastList = useRef(listKey);
   useEffect(() => {
     if (lastList.current === listKey) return;
     lastList.current = listKey;
+    setCleared(chosen.size > 0);
     setChosen(new Set());
   }, [listKey]);
 
@@ -200,8 +203,6 @@ export function ApplyForm({ posting, model, initialNote = "", initialChosen = []
       setBusy(false);
     }
   }
-
-  const tooLong = draft && !draft.ok && draft.reason === "too_long" && room && room.left < 0;
 
   return (
     <div>
@@ -255,7 +256,19 @@ export function ApplyForm({ posting, model, initialNote = "", initialChosen = []
       </div>
 
       <div className="mt-6">
-        <AttachFacts id={id} model={model} kept={kept} chosen={chosen} picked={picked} room={room} onChange={setChosen} />
+        <AttachFacts
+          id={id}
+          model={model}
+          kept={kept}
+          chosen={chosen}
+          picked={picked}
+          room={room}
+          cleared={cleared}
+          onChange={(next) => {
+            setCleared(false);
+            setChosen(next);
+          }}
+        />
       </div>
 
       <section aria-labelledby={`${id}-preview`} className="mt-6 rounded-md border border-line bg-bg p-4">
@@ -330,7 +343,7 @@ export function ApplyForm({ posting, model, initialNote = "", initialChosen = []
       {draft && !draft.ok ? (
         <div className="mt-4">
           <Banner kind="warning">
-            <p>{tooLong && room ? APPLY_FACTS.room.over(-room.left, room.mostFit, picked.length) : APPLY.panel.refusal[draft.reason]}</p>
+            <p>{APPLY.panel.refusal[draft.reason]}</p>
           </Banner>
         </div>
       ) : null}
@@ -377,6 +390,7 @@ function AttachFacts({
   chosen,
   picked,
   room,
+  cleared = false,
   onChange,
 }: {
   id: string;
@@ -385,6 +399,8 @@ function AttachFacts({
   chosen: ReadonlySet<number>;
   picked: readonly number[];
   room: Room | null;
+  /** Whether the picks were just cleared because the resume changed in another tab. */
+  cleared?: boolean;
   onChange: (next: ReadonlySet<number>) => void;
 }) {
   const [preparing, setPreparing] = useState(false);
@@ -410,7 +426,8 @@ function AttachFacts({
     setPrepareFailed(false);
     try {
       const out = await model.prepareResume();
-      setPrepareFailed(!out.ok);
+      // Changed in another tab: the page reads it again and clears the picks, and says so.
+      setPrepareFailed(!out.ok && out.reason !== "changed_elsewhere");
     } catch {
       setPrepareFailed(true);
     } finally {
@@ -423,7 +440,7 @@ function AttachFacts({
     setRootSaid(null);
     try {
       const out = await model.newRoot();
-      setRootSaid(out.ok ? APPLY_FACTS.root.renewed : APPLY_FACTS.root.renewFailed);
+      setRootSaid(out.ok ? APPLY_FACTS.root.renewed : out.reason === "changed_elsewhere" ? APPLY_FACTS.root.changedElsewhere : APPLY_FACTS.root.renewFailed);
     } catch {
       setRootSaid(APPLY_FACTS.root.renewFailed);
     } finally {
@@ -492,7 +509,7 @@ function AttachFacts({
           </div>
         ) : null}
         <p role="status" aria-live="polite" className="mt-2 min-h-6 text-step--1 font-medium">
-          {rootSaid ?? ""}
+          {[rootSaid, cleared ? APPLY_FACTS.root.picksCleared : null].filter((t) => t !== null).join(" ")}
         </p>
       </section>
     </div>
@@ -708,8 +725,8 @@ function ReceivedFacts({ row }: { row: Received }) {
   const id = useId();
   return (
     <section aria-labelledby={`${id}-facts`} className="mt-4">
-      <h3 id={`${id}-facts`} className="text-step-1 font-bold">
-        {APPLY_FACTS.received.heading}
+      <h3 id={`${id}-facts`} className="text-step-1 font-bold [overflow-wrap:anywhere]">
+        {APPLY_FACTS.received.heading} <bdi>{row.name}</bdi>
       </h3>
       {row.attached === null ? (
         <p className="mt-2 text-muted">{APPLY_FACTS.received.none}</p>
@@ -719,13 +736,35 @@ function ReceivedFacts({ row }: { row: Received }) {
             result={row.attached}
             headingLevel={4}
             limits={false}
-            rootExtra={row.sameRoot.length > 0 ? <p className="mt-1 max-w-text text-step--1 font-medium text-text">{APPLY_FACTS.received.sameRoot(row.sameRoot)}</p> : null}
+            rootExtra={<SameRoot row={row} />}
           />
-          {!row.attached.ok ? <p className="mt-2 max-w-text text-step--1 text-muted">{APPLY_FACTS.received.failed}</p> : null}
+          {row.attached.ok ? (
+            <p className="mt-3 max-w-text text-step--1 text-muted">{APPLY_FACTS.received.notTrue(APPLY_FACTS.received.limitsHeading)}</p>
+          ) : (
+            <p className="mt-2 max-w-text text-step--1 text-muted">{APPLY_FACTS.received.failed}</p>
+          )}
         </div>
       )}
     </section>
   );
+}
+
+/**
+ * Other applications on this posting under the same root. Under other names it is a warning, next
+ * to the application: one applicant may carry another person's facts, or one person holds both
+ * names. Under this same name it is a plain note.
+ */
+function SameRoot({ row }: { row: Received }) {
+  if (row.otherNames.length > 0) {
+    return (
+      <p className="mt-2 flex max-w-text items-start gap-2 rounded-sm border border-warning px-3 py-2 text-step--1 font-medium text-text [overflow-wrap:anywhere]">
+        <TriangleAlert aria-hidden="true" size={16} strokeWidth={1.75} className="mt-0.5 shrink-0 text-warning" />
+        <span>{APPLY_FACTS.received.otherNames(row.otherNames)}</span>
+      </p>
+    );
+  }
+  if (row.sameName) return <p className="mt-1 max-w-text text-step--1 font-medium text-text">{APPLY_FACTS.received.sameName}</p>;
+  return null;
 }
 
 /** "Your applications": every application of this account, with where each stands. */
