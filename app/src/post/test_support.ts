@@ -14,6 +14,7 @@ import {
   type ChainContext,
   type Explorer,
   type FetchLike,
+  JOBS_FUNCTIONS,
   JOBS_PROGRAM,
   type JobsCall,
   NAMES_PROGRAM,
@@ -32,6 +33,16 @@ import { type AccountKind, type Name, parseName } from "@kalux/core";
 import { type FakeShield, createFakeShield } from "@kalux/wallet";
 import type { NameLookup } from "../messages/incoming";
 import type { JobsPort, SendOutcome, SendStage } from "./jobs_port";
+
+/** The jobs functions a business calls, found in chain's table by what they take, so no function name is written out here (K-09). */
+function jobsFunction(test: (inputs: readonly string[]) => boolean): string {
+  const found = Object.entries(JOBS_FUNCTIONS).find(([, spec]) => !spec.admin && test(spec.inputs.map(([n]) => n)));
+  if (!found) throw new Error("the jobs function table changed");
+  return found[0];
+}
+const POST_FN = jobsFunction((i) => i.includes("business"));
+const UPDATE_FN = jobsFunction((i) => i.includes("hiring_key") && !i.includes("business"));
+const CLOSE_FN = jobsFunction((i) => i.length === 1 && i[0] === "posting_id");
 
 /** A table in which the names and jobs programs are present. Made up: nothing here is ever signed. */
 export const TEST_TABLE: ProgramTable = buildProgramTable("testnet", {
@@ -202,7 +213,7 @@ export function fakeJobs(names: Record<string, { address: string; kind: AccountK
   function run(caller: string, call: JobsCall): string | null {
     const inputs = call.inputs;
     const height = fake.height;
-    if (call.function === "post") {
+    if (call.function === POST_FN) {
       const [id, business, facts, hiringKey, kem, days, body] = inputs as string[];
       if ((fake.postingFee ?? 0n) !== 0n) return "fee";
       const n = nameByInput(business!);
@@ -231,7 +242,7 @@ export function fakeJobs(names: Record<string, { address: string; kind: AccountK
       open.set(caller, count + 1);
       return null;
     }
-    if (call.function === "update") {
+    if (call.function === UPDATE_FN) {
       const [id, facts, hiringKey, kem, days, body] = inputs as string[];
       const p = find(caller, id!);
       if (!p) return "missing";
@@ -248,7 +259,7 @@ export function fakeJobs(names: Record<string, { address: string; kind: AccountK
       p.expiresAt = height + small(days!) * BLOCKS_PER_DAY;
       return null;
     }
-    if (call.function === "close") {
+    if (call.function === CLOSE_FN) {
       const p = find(caller, inputs[0]!);
       if (!p) return "missing";
       if (p.status !== 1) return "status";

@@ -4,7 +4,9 @@
 // the jobs pages' sample board, changes on their way in each state the pages show, and no vault,
 // no Shield behind it. No route of the app imports this file (a test checks it), so the real build
 // leaves it out; a screenshot run adds pages of its own that do, builds, and removes them. Every
-// page it fills carries the Sample label, and none of its buttons sends anything.
+// page it fills carries the Sample label, and none of its buttons sends anything. The sample board
+// is handed in by whoever uses the fixture (a test, or a screenshot run's page): no file the app
+// ships imports the board (jobs.test.tsx holds that).
 
 import { type ChainContext, type ChainPosting, readPosting } from "@kalux/chain";
 import { type MyPosting, type Name, type PostingId, emptyKeys, parseLocalId, parseName, validateJobPosting } from "@kalux/core";
@@ -15,7 +17,6 @@ import type { SendEntry } from "../../post/sending";
 import { AppShell } from "../app/AppShell";
 import { type AccountContext, AccountContextProvider } from "../app/session";
 import { JobsPage, JobsTabs } from "../jobs/parts";
-import { SAMPLE_ACCOUNTS, SAMPLE_HEIGHT, SAMPLE_POSTINGS, sampleChain, sampleId } from "../jobs/sample_board";
 import { JOBS } from "../jobs/copy";
 import { OwnList } from "../jobs/YourPostingsPage";
 import { usePostingList } from "../jobs/reads";
@@ -24,7 +25,20 @@ import { CardActions, PostButton, PostTools, SampleMark } from "./PostParts";
 import { POST } from "./copy";
 import { type PostModel, PostModelProvider } from "./model";
 
-const CEDAR = SAMPLE_ACCOUNTS[0];
+/** What the fixture needs of the jobs pages' sample board, passed in by whoever uses it. */
+export type SampleBoard = {
+  /** The sample accounts; the first is the sample business. */
+  readonly accounts: readonly string[];
+  /** The board's postings, oldest first. */
+  readonly postings: readonly { readonly id: PostingId; readonly poster: string; readonly title: string }[];
+  /** The board's block height. */
+  readonly height: number;
+  /** A posting id from a small number. */
+  readonly id: (n: number) => PostingId;
+  /** The board's chain. */
+  readonly chain: () => Promise<ChainContext>;
+};
+
 const T0 = Date.UTC(2026, 11, 1, 15, 0, 0);
 
 function nm(n: string): Name {
@@ -39,14 +53,16 @@ const lid = (n: number) => {
   return id.value;
 };
 
+const businessOf = (board: SampleBoard): string => board.accounts[0]!;
+
 /** The sample business's own postings on the sample board, newest first. */
-const OWN = SAMPLE_POSTINGS.filter((p) => p.poster === CEDAR).reverse();
+const ownOf = (board: SampleBoard) => board.postings.filter((p) => p.poster === businessOf(board)).reverse();
 
 /** Which sample posting each page opens: an open one to edit and close, an expired one to close. */
-export const SAMPLE_POST_PICK = { open: OWN[0]!.id, other: OWN[1]!.id, expired: OWN[OWN.length - 1]!.id } as const;
-
-const FAILED_ID = sampleId(200);
-const ASKING_ID = OWN[2]!.id;
+export function samplePick(board: SampleBoard): { readonly open: PostingId; readonly other: PostingId; readonly expired: PostingId } {
+  const own = ownOf(board);
+  return { open: own[0]!.id, other: own[1]!.id, expired: own[own.length - 1]!.id };
+}
 
 function samplePosting(title: string) {
   const checked = validateJobPosting({
@@ -65,7 +81,10 @@ function samplePosting(title: string) {
 }
 
 /** What the sample account keeps: a key for each of its postings, a post that failed, and a change being sent. */
-function sampleStore(stage: UseWriteStage): Store {
+function sampleStore(board: SampleBoard, stage: UseWriteStage): Store {
+  const OWN = ownOf(board);
+  const FAILED_ID = board.id(200);
+  const ASKING_ID = OWN[2]!.id;
   const keys = emptyKeys();
   const hiring: Record<string, { publicKey: string; scalar: string }> = {};
   const kemHiring: Record<string, string> = {};
@@ -122,15 +141,15 @@ function readQuery(): PostSampleQuery {
 }
 
 /** The sample model, for a query (also used by the pages' tests). */
-export function postSample(query: PostSampleQuery, chain: ChainContext): PostModel {
-  const data = sampleStore(query.stage);
+export function postSample(board: SampleBoard, query: PostSampleQuery, chain: ChainContext): PostModel {
+  const data = sampleStore(board, query.stage);
   const store = query.pending ? data : { ...data, sends: { v: 1 as const, entries: [] } };
-  const open = OWN.length;
+  const open = ownOf(board).length;
   const standing: Standing = { openCap: query.standing === "full" ? open : 25, openOnChain: open, onTheirWay: query.pending ? 1 : 0, postingFee: 0n, name: "held" };
   const no = async () => ({ ok: false as const, reason: "sample" });
   return {
     sample: true,
-    me: { address: CEDAR, name: nm("sample-cedar-roofing"), kind: "business" },
+    me: { address: businessOf(board), name: nm("sample-cedar-roofing"), kind: "business" },
     data: store,
     problem: null,
     jobsOpen: !query.absent,
@@ -140,7 +159,7 @@ export function postSample(query: PostSampleQuery, chain: ChainContext): PostMod
     standing: query.standing === "failed" ? { phase: "failed", standing: null, reason: "chain_unreadable" } : { phase: "ready", standing, reason: null },
     checkStanding: async () => {},
     readOwn: async (id: PostingId) => {
-      const r = await readPosting(chain, CEDAR, id);
+      const r = await readPosting(chain, businessOf(board), id);
       return r.ok ? { ok: true, posting: r.value } : { ok: false, reason: "chain_unreadable" };
     },
     measure: (posting) => measureBody(posting),
@@ -175,8 +194,8 @@ function sampleAccount(): AccountContext {
 }
 
 /** "Your postings" for the sample business, read from the sample board through chain's readers. */
-function SampleYours({ chain }: { chain: ChainContext }) {
-  const { state, more, retry, refresh } = usePostingList(chain, { kind: "business", account: CEDAR });
+function SampleYours({ chain, business }: { chain: ChainContext; business: string }) {
+  const { state, more, retry, refresh } = usePostingList(chain, { kind: "business", account: business });
   return (
     <>
       <h1 className="text-step-4 font-extrabold">{JOBS.yours.heading}</h1>
@@ -191,27 +210,28 @@ function SampleYours({ chain }: { chain: ChainContext }) {
 }
 
 /** The sample's pages, as a screenshot run's own pages use them. */
-export function SamplePostRoute({ view }: { view: "new" | "edit" | "close" | "close-expired" | "yours" }) {
+export function SamplePostRoute({ view, board }: { view: "new" | "edit" | "close" | "close-expired" | "yours"; board: SampleBoard }) {
   const [state, setState] = useState<{ model: PostModel; chain: ChainContext } | null>(null);
   useEffect(() => {
     const query = readQuery();
-    void sampleChain().then((chain) => setState({ model: postSample(query, chain), chain }));
-  }, []);
+    void board.chain().then((chain) => setState({ model: postSample(board, query, chain), chain }));
+  }, [board]);
   let body: ReactNode = null;
   if (state) {
+    const pick = samplePick(board);
     const inner =
       view === "new" ? (
-        <PostJobBody height={SAMPLE_HEIGHT} />
+        <PostJobBody height={board.height} />
       ) : view === "edit" ? (
-        <EditBody id={SAMPLE_POST_PICK.open} />
+        <EditBody id={pick.open} />
       ) : view === "close" ? (
-        <CloseBody id={SAMPLE_POST_PICK.open} />
+        <CloseBody id={pick.open} />
       ) : view === "close-expired" ? (
-        <CloseBody id={SAMPLE_POST_PICK.expired} />
+        <CloseBody id={pick.expired} />
       ) : (
         <>
           <SampleMark model={state.model} />
-          <SampleYours chain={state.chain} />
+          <SampleYours chain={state.chain} business={businessOf(board)} />
         </>
       );
     body = (

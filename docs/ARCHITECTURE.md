@@ -169,3 +169,28 @@ The root stays the same until the worker changes the resume or asks for a new on
 linkability cost, said on the pages: readers who compare roots can tell they saw parts of one
 resume. A disclosure proves a fact belongs to the committed resume, never that it is true. Nothing
 of it goes on chain; attaching it to an application is described in `app/src/resume/README.md`.
+
+## Job postings
+
+A business posts, edits and closes a job from the pages under `/jobs/new/`, `/jobs/edit/` and
+`/jobs/close/` (`app/src/post/`, `app/src/components/post/`). Each is one call to
+`kalux_jobs_v1` through the wallet's one write path, with a public fee: the posting already names
+its poster, so a public fee says nothing more.
+
+Before a post is sent the app reads what the program would refuse after the fee is paid: the
+business name is held by this account and is a business's, the posting fee setting is 0, and the
+account is below the cap of open postings (its posts still on their way count). Then it makes a
+fresh posting id and a fresh hybrid hiring key (a P-256 pair and a 64-byte ML-KEM-768 seed) and
+writes both private halves, the posting's line in `postings` and a send entry in
+`posting_sends`, in one vault transaction, before Shield is asked. An application sealed to the
+key can therefore always be opened on this device.
+
+A failed send leaves the entry, its id and its key: Try again sends the same posting under the
+same id and key, after reading the chain again. Give up deletes the seeds, the line and the entry,
+unless the send may have landed; then the seeds and the line are kept. An edit sends the same
+hiring key again, so one set of seeds opens every application to the posting; a device without
+the key cannot edit, but can close. Closing is permanent on chain; the key and the line stay in
+the vault, so applications received before or after the close still open. The details are in
+`app/src/post/README.md`.
+
+Until `kalux_jobs_v1` is deployed, the pages show what would be sent and send nothing.

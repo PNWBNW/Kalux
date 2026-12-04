@@ -108,6 +108,24 @@ worker copies the facts or saves them as a file, and the reader pastes or opens 
 - **Not yet.** Chosen facts are not attached to job applications: that is being built, and the
   pages say so. Facts a business vouches for are later work.
 
+## Job postings
+
+Built in Kalux (slice 8), in `app/src/post/` and the pages Post a job, Edit the posting and Close
+the posting. Nothing is sent until `kalux_jobs_v1` is deployed.
+
+- **What is public.** Everything on the posting: title, place, description, pay if given, kind of
+  work, the business name, how long it runs, whether it is open or closed, and the posting's
+  hiring key (the two public halves). The page shows this before anything is sent. The fee is
+  paid in public credits; the posting already names the account that posted it.
+- **What is private.** The private halves of the hiring key. They are made on the device and
+  written to the vault before Shield is asked, and they never leave it. Applications are sealed
+  to the key, so only this business can open them.
+- **An edit keeps the key.** Applications sealed before and after an edit open with the same
+  seeds. An edit is public: the new words replace the old on chain, and the old ones stay in the
+  chain's history.
+- **A close is public and permanent.** The keys stay in the vault, so applications that arrived
+  before the close can still be read.
+
 ## Rules for the build
 
 1. Anything tied to an individual is private unless that person publishes it.

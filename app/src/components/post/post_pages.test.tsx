@@ -8,13 +8,13 @@ import { type ChainContext, type ChainPosting, readPosting } from "@kalux/chain"
 import { scriptedExplorer } from "../../account/test_support";
 import { EMPTY_FORM, centsOf, checkForm, dollarsOf, formOf } from "../../post/form";
 import { EM_DASH, FISHING, readable, spoken, strings } from "../copy_rules";
-import { SAMPLE_ACCOUNTS, sampleChain } from "../jobs/sample_board";
+import { SAMPLE_ACCOUNTS, SAMPLE_HEIGHT, SAMPLE_POSTINGS, sampleChain, sampleId } from "../jobs/sample_board";
 import * as copy from "./copy";
 import { type PostModel, PostModelProvider, fromDone, jobsOpen } from "./model";
 import { CloseBody, EditBody, PostJobBody } from "./PostPages";
 import { CloseConfirm, Done, PendingList, PostForm, PostingActions, PostTools, daysLeft, entryWords, previewPosting } from "./PostParts";
 import { POST_PATHS, closeHref, editHref, postingIdIn } from "./paths";
-import { DEFAULT_QUERY, SAMPLE_POST_PICK, postSample } from "./sample";
+import { DEFAULT_QUERY, type PostSampleQuery, type SampleBoard, postSample as postSampleOn, samplePick } from "./sample";
 
 // The posting pages without a browser: every word in copy.ts, and each state of "Post a job",
 // "Edit the posting", "Close the posting" and what "Your postings" adds, filled from the sample
@@ -25,6 +25,9 @@ const { explorer } = scriptedExplorer();
 const realChain: ChainContext = { explorer };
 const P = copy.POST;
 const CEDAR = SAMPLE_ACCOUNTS[0];
+const BOARD: SampleBoard = { accounts: SAMPLE_ACCOUNTS, postings: SAMPLE_POSTINGS, height: SAMPLE_HEIGHT, id: sampleId, chain: () => sampleChain() };
+const SAMPLE_POST_PICK = samplePick(BOARD);
+const postSample = (query: PostSampleQuery, on: ChainContext) => postSampleOn(BOARD, query, on);
 
 const render = (node: ReactNode, model: PostModel | null) => renderToStaticMarkup(<PostModelProvider value={model}>{node}</PostModelProvider>);
 

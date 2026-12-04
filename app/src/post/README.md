@@ -1,0 +1,68 @@
+# Posting a job
+
+A business posts, edits and closes a job on the board (`kalux_jobs_v1`). The pages are in
+`components/post`, their words in `components/post/copy.ts`; the routes are `app/(app)/jobs/new`,
+`jobs/edit` and `jobs/close`. "Your postings" (`components/jobs/YourPostingsPage.tsx`) carries
+the actions on each of the business's own postings.
+
+| File | What |
+|---|---|
+| `service.ts` | `postJob`, `editJob`, `closeJob`; sending again (`deliver`), giving up (`discard`), finishing sends left open (`settle`); what the account may do now (`readStanding`, `postBlocked`, `nameStanding`); the body's size (`measureBody`) |
+| `sending.ts` | The vault's `posting_sends` collection: one entry per change on its way, its stage and why it failed |
+| `jobs_port.ts` | The one door to the chain: a jobs call made into the wallet's write request, with a public fee |
+| `form.ts` | The form's fields as typed, checked into a posting core accepts, and a posting turned back into the form for an edit |
+| `test_support.ts` | A scripted chain and a fake Shield that runs the program's checks, for the tests |
+| `post.test.ts` | Post, edit and close over a real vault in memory: the key before the send, refusals that send nothing, failed and uncertain sends, lock and reopen |
+
+## The hiring key
+
+Made on the device for each new posting: a P-256 pair and a 64-byte ML-KEM-768 seed (algorithm 1,
+through crypto's hybrid code). The public halves go on chain, in `hiring_key` and `hiring_kem`, and
+in the body. The private halves are kept in the vault's `keys` collection (`hiring` and
+`kemHiring`, by posting id).
+
+They are written in one vault transaction with the posting's line in `postings` and its send entry
+in `posting_sends`, before Shield is asked. So an application sealed to the key can be opened even
+if the page goes away while Shield is asking, and a send that lands is never left without its key.
+
+## When a send fails
+
+Nothing is on chain and nothing shows on the board. The entry stays, with its id, its key and why
+it failed, and the pages list it with Try again and Give up.
+
+- **Try again** sends the same posting under the same id and key, after reading the chain again
+  (the fee setting, the name, the cap). Only one send per posting runs at a time (a lock by
+  posting id), so two tabs do not send it twice.
+- **Give up** deletes the seeds, the posting's line and the entry, in one transaction. When the
+  send may have landed (Shield did not say, or the page went away while it asked), the chain is
+  read first: a send that landed is finished, and one that cannot be shown not to have landed
+  loses its entry but keeps its seeds and line, since it may still land and receive applications.
+  Giving up an edit or a close leaves the posting as the chain has it.
+- On opening, the pages finish any entry whose change is now on chain (`settle`).
+
+## Editing and closing
+
+An edit sends the same hiring key again, rebuilt from the kept public key and seed. The program
+would take a new key, but this app never sends one, so every application to the posting opens
+with the same seeds. The program refuses an edit to a posting that is closed or past its end, or
+when the poster no longer holds the business name; the app reads those first and sends nothing. A
+device without the key cannot edit.
+
+A close is public and permanent. It works on an open posting, past its end or not, and needs no
+key. The key and the posting's line stay in the vault, so applications that arrived before the
+close, and any sent after it, can still be opened.
+
+## Until the programs are deployed
+
+The wallet's write path refuses any program not in its pinned table, so on the real build the
+pages show what would be sent and send nothing. The tests reach the program's checks through
+`test_support.ts`, never through Shield.
+
+## The sample
+
+`components/post/sample.tsx` is a fixture for screenshots, marked `SAMPLE-FIXTURE-POST`: a sample
+business, its postings from the jobs pages' sample board, and changes on their way. It takes the
+board as an input (`SampleBoard`), so no file the app ships imports the board. No route imports
+the fixture, and a test checks that the built site holds none of it. A screenshot run adds pages
+of its own that hand it the board, builds, takes the pictures, and deletes those pages. Every page it fills
+carries the Sample label, and none of its buttons sends anything.
