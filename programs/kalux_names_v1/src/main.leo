@@ -51,9 +51,9 @@ const NAME_KEY_TAG: [u8; 19] = [
 ];
 
 // How many keys `reserve_many` takes. Chosen here: 16. Each slot is one write to `reserved`, and
-// Leo allows 32 writes in one block, so 32 would fit; measured on a local devnode (2026-12-04), 32
-// slots cost the same per key (0.0012 credits) but add 7.9 credits to the deployment, and every
-// call pays for all its slots, empty or not.
+// Leo allows 32 writes in one block, so 32 would fit; but 32 slots make the compiled program
+// 80.01 KB instead of 67.13 KB (Leo 4.4.6, 2026-12-04), and a deployment pays mostly for its size,
+// and every call carries all its slots, empty or not.
 const RESERVE_BATCH: u32 = 16u32;
 
 // The zero address. Nobody holds its key.

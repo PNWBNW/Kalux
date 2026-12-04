@@ -85,8 +85,9 @@ export async function availability(context: ChainContext, name: Name, me: string
 }
 
 /**
- * The register request for the wallet's one write path. The fee is public: `register` already
- * puts the caller's address beside the name in public, so a public fee shows nothing more.
+ * The register request for the wallet's one write path. The name goes as a private input; the
+ * fee is public: `register` already puts the caller's address beside the name's key in public, so
+ * a public fee shows nothing more.
  */
 export function registerRequest(name: Name, role: Role, fieldOfWork: FieldOfWork): { ok: true; request: WriteRequest } | { ok: false; reason: string } {
   const call = registerInputs(name, kindOfRole(role), role === "business" ? fieldOfWork : "none");

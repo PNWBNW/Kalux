@@ -437,7 +437,7 @@ type changed in the Leo fails the test instead of turning every value into a `wr
 | File | What it holds |
 |---|---|
 | `binding.ts` | What the bindings share: `Call`, `MappingSpec`, `ChainContext`, the readers' answer |
-| `name_key.ts` | The one place a name becomes a program's value or a mapping key, and is read back |
+| `name_key.ts` | The one place a name becomes a program's value or its key (a hash; never read back) |
 | `names.ts` | The names program |
 | `letters.ts` | The letters program, its records, and joining pages |
 | `posting_body.ts` | A posting's body packed into the jobs program's `Body`, and read back |
@@ -468,48 +468,67 @@ explorer's network's) and answers, never throwing:
 Every decoder is strict: a struct must have exactly the program's members in the program's
 order, each literal exactly its type, and nothing the program's rules exclude.
 
-### Names: the open decision
+### Names: keys, not a directory
 
-Today `kalux_names_v1` takes a name in the clear (one field, A name above) as a public input and
-as the key of its mappings. Whether only a hash of it should be public is open (`PLAN.md`,
-decision 12). `name_key.ts` holds one function per use: `nameInput` (the value a function
-takes), `nameMappingKey` (the key of `owner_of`, `info`, `reserved`, `released`) and
-`nameFromValue` (a name read out of `name_of` or a posting's `business`). Every builder and reader
-goes through them. What a switch to a hash would change:
+`kalux_names_v1` keeps no name in public (`PLAN.md`, decision 12, settled 2026-12-04).
+`register` and `claim_reserved` take the name as a private input (one field, A name above), check
+it and compute its key in the circuit, and every mapping is keyed by the key:
 
-- A hash of the name alone: `nameInput` and `nameMappingKey`, in that file, and nothing that calls
-  them.
-- A hash that depends on the kind (persons' names only, as decision 12 proposes): those two take
-  the kind. `register`, `claim_reserved`, `assert_business`, `assert_person` and `post` (always a
-  business) know it; `reserveInputs`, `unreserveInputs`, `readOwnerOf`, `readNameInfo`,
-  `readReserved` and `readRelease` do not, and would take it as a new argument.
-- Either way, a hash cannot be read back into a name, so `nameFromValue` goes, and with it the
-  name in `readNameOf`'s answer and in a posting (`decodePostingValue`, `ChainPosting.business`,
-  and the `owner_of` check that reads `businessName`). Those would need the name from elsewhere.
+```
+key = the first 31 bytes of SHA3-256( utf8("KALUX::NAME_KEY::v1") || the name's 31 bytes ),
+      read as a little-endian unsigned integer
+```
+
+where the name's 31 bytes are its characters followed by zero bytes. `name_key.ts` computes the
+same key in the browser with `@kalux/crypto`'s `sha3_256` (from `@noble/hashes`, already a
+dependency; no new one), and holds one function per use: `nameInput` (the literal a function
+takes for the name itself: `register`, `claim_reserved`, and `post`'s business), `nameKey` (the
+key as a number), `nameMappingKey` (the key as a literal: the key of `owner_of`, `info`,
+`reserved`, `reserved_for`, `released`, and what `reserve`, `reserve_for`, `unreserve` and the
+assert functions take) and `keyLiteral` (a key the caller already holds, refusing 0 and anything
+not below 2^248). Every builder and reader goes through them, so the readers and builders keep
+taking name strings; the key is computed here.
+
+A key cannot be read back into a name, so nothing here reads a name out of the names program:
+`readNameOf` answers the key, and there is no `nameFromValue`. Whoever shows a name keeps it: the
+account its own (the app's vault), a conversation the name its hello carried, the board the name
+a posting publishes (`decodePostingValue` reads it from the posting and checks it against the
+posting's `business_key`). The vectors in `name_key.test.ts` (3, 5, 11, 17 and 31 characters,
+digits and hyphens) are asserted by `kalux_names_v1`'s Leo tests too, and the test checks that
+both programs carry the tag byte for byte.
+
+What a key does not hide: anyone can hash a guessed name and compare keys, and the explorer's
+operator sees the key being asked about. A short or common name, a business name a posting
+publishes, and every name on the app's reserved list are as good as public.
 
 ### kalux_names_v1
 
 | Builder | Inputs | Refuses |
 |---|---|---|
-| `registerInputs(name, kind, fieldOfWork)` | `name: field`, `kind: u8`, `field_of_work: u8` | A bad name (`too_short`, `too_long`, `bad_character`, `bad_hyphen`), `bad_kind`, `bad_field_of_work`, `kind_and_field_do_not_fit` (a business with `none`, a person with anything else) |
+| `registerInputs(name, kind, fieldOfWork)` | `name: field` (private), `kind: u8`, `field_of_work: u8` | A bad name (`too_short`, `too_long`, `bad_character`, `bad_hyphen`), `bad_kind`, `bad_field_of_work`, `kind_and_field_do_not_fit` (a business with `none`, a person with anything else) |
 | `releaseInputs()` | none | nothing |
-| `reserveInputs(name)`, `unreserveInputs(name)` | `name: field` | A bad name |
+| `reserveInputs(name)`, `unreserveInputs(name)` | `key: field` | A bad name |
+| `reserveManyInputs(names)` | `keys: [field; 16]`, the unused slots `0field` | `no_names`, `too_many_names` (over 16, `RESERVE_BATCH`), a bad name |
+| `reserveForInputs(name, account)` | `key: field`, `account: address` | A bad name, `bad_address` (including the zero address) |
 | `claimReservedInputs(name, kind, fieldOfWork)` | as `register` | As `register` |
-| `assertBusinessInputs(name, account)`, `assertPersonInputs(name, account)` | `name: field`, `account: address` | A bad name, `bad_address` |
+| `assertBusinessInputs(name, account)`, `assertPersonInputs(name, account)` | `key: field`, `account: address` | A bad name, `bad_address` |
 
 `kind` and `fieldOfWork` are `@kalux/core`'s keys (`ACCOUNT_KINDS`, `FIELDS_OF_WORK`); their codes
-are what the program stores.
+are what the program stores. The admin's builders take names, since the app's reserved list is
+names; `keyLiteral` serves a list published as keys.
 
 | Reader | Mapping | Answer |
 |---|---|---|
 | `readOwnerOf(ctx, name)` | `owner_of` | The owner's address, or null |
-| `readNameOf(ctx, account)` | `name_of` | The name, or null; a field that is not a valid name is `bad_value` |
+| `readNameOf(ctx, account)` | `name_of` | The key of the account's name (a bigint), or null; a field that is 0 or not below 2^248 is `bad_value`. Compare it with `nameKey(name)` to ask whether the account holds a name you know |
 | `readNameInfo(ctx, name)` | `info` | `{ kind, fieldOfWorkCode, fieldOfWork, registeredAt }`; `fieldOfWork` is null for a code from 1 to 255 this app's list does not have; a kind and field that do not fit are `bad_value` |
 | `readAccountKind(ctx, account)` | `account_kind` | `"business"`, `"person"` or null |
 | `readReserved(ctx, name)` | `reserved` | true, or false when unset; a stored `false` (the program removes the key instead) is `bad_value` |
+| `readReservedFor(ctx, name)` | `reserved_for` | The one account that may register the name, or null |
 | `readRelease(ctx, name)` | `released` | `{ by, height, holdEndsAt }` (`height + 10,512,000`), or null. The key stays after the name is taken again, so read `owner_of` too. `holdIsOver(release, height)` is the program's own comparison |
 
-Example, decoded: `info[6513249field]` (the name `abc`) answered as
+Example, decoded: `info[347245478966234107304975183624799480131000846743421429385827536751456574004field]`
+(the key of the name `abc`) answered as
 `"{\n  kind: 1u8,\n  field_of_work: 4u8,\n  registered_at: 20614010u32\n}"` reads as
 `{ kind: "business", fieldOfWorkCode: 4, fieldOfWork: "plumbing", registeredAt: 20614010 }`.
 
@@ -612,13 +631,15 @@ key and facts); `stored` is the program's status (`open`, `closed`, `removed`); 
 from `expiresAt` on, else open. `postingStatusAt(stored, expiresAt, height, hidden)` works it out
 again, for the app's own hide list.
 
-`businessName` is `held` while `owner_of[business]` is the poster, `not_held` once it is not (the
+`businessName` is `held` while `owner_of` at the business name's key (computed here from the name
+the posting publishes) is the poster, `not_held` once it is not (the
 name was released, and perhaps registered again by another account after the hold: the old
 postings still carry it), and `unchecked` when the names program could not be read. The app shows
 a posting only while it is `held`.
 
 A posting is `bad_value` (a `bad_item` gap on a page) when: its members differ from the program's;
-the business is not a valid name; the poster is not the key's; the hiring key is not a point on
+the business is not a valid name; its `business_key` is not that name's key
+(`business_key_does_not_match`, which the program never writes); the poster is not the key's; the hiring key is not a point on
 the curve or differs from the one in the body; the status is not 1 to 3; the heights are out of
 order (`updated_at` before `posted_at`, `expires_at` less than a day after `posted_at`, or an open
 posting whose `expires_at - updated_at` is not 1 to 30 whole days); the body is missing or does
@@ -651,7 +672,7 @@ description `Fix pipes.`; the hiring key P-256's base point G,
 `postings[{poster: aleo1rhgd...p9px,id: 258field}]` answered as a string with a member a line
 (the shape the explorer gives a struct), with `posted_at: 1000u32`, `updated_at: 1000u32`,
 `expires_at: 865000u32` (1,000 + 30 x 28,800) and `status: 1u8`, together with the body above
-and `owner_of[6513249field]` naming the poster, reads at height 2,000 as `stored: "open"`,
+and `owner_of` at the key of `abc` naming the poster, reads at height 2,000 as `stored: "open"`,
 `status: "open"`, `businessName: "held"` and the posting's text and facts. At height 865,000 the
 same value reads `status: "expired"`; with `owner_of` naming another account, `businessName:
 "not_held"`. The tests hold each of these.
