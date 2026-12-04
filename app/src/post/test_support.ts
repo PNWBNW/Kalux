@@ -24,6 +24,7 @@ import {
   businessSlotText,
   createExplorer,
   formatValue,
+  isTransactionId,
   nameInput,
   nameMappingKey,
   parseValue,
@@ -110,7 +111,14 @@ export type FakeJobs = {
    * The next sends by `address` end this way instead of landing (one per send). A "maybe" can still
    * land: pass `{ lands: true }` with it.
    */
-  failNext(address: string, ...outcomes: (SendOutcome | { outcome: SendOutcome; lands: true })[]): void;
+  failNext(address: string, ...outcomes: (SendOutcome | { outcome: SendOutcome; lands: true } | { outcome: SendOutcome; pending: string })[]): void;
+  /**
+   * Puts the transaction held as `pending: id` in a block: it lands when the program takes it
+   * (accepted), and is rejected when it refuses. The explorer then answers for that id.
+   */
+  mine(transactionId: string): "accepted" | "rejected";
+  /** Transactions in a block, by id, as the explorer answers for them. */
+  readonly transactions: Map<string, "accepted" | "rejected">;
   /** The admin's remove. */
   remove(poster: string, id: string): void;
   /** How many of an account's postings are open, as `open_count` holds it. */
@@ -125,7 +133,9 @@ export function fakeJobs(names: Record<string, { address: string; kind: AccountK
   const postings: Stored[] = [];
   const open = new Map<string, number>();
   const nameMap = new Map(Object.entries(names));
-  const failures = new Map<string, { outcome: SendOutcome; lands: boolean }[]>();
+  const failures = new Map<string, { outcome: SendOutcome; lands: boolean; pending: string | null }[]>();
+  const pendingCalls = new Map<string, { caller: string; call: JobsCall }>();
+  const transactions = new Map<string, "accepted" | "rejected">();
   const asked: string[] = [];
   const failing = new Set<string>();
   const landedCalls: { caller: string; call: JobsCall }[] = [];
@@ -144,6 +154,10 @@ export function fakeJobs(names: Record<string, { address: string; kind: AccountK
 
   function answer(path: string): unknown {
     if (path === "block/height/latest") return fake.height;
+    if (path.startsWith("transaction/confirmed/")) {
+      const status = transactions.get(path.slice("transaction/confirmed/".length));
+      return status ? { status, type: "execute" } : null;
+    }
     if (path.startsWith(jobs)) {
       const [mapping, ...rest] = path.slice(jobs.length).split("/");
       const key = rest.join("/");
@@ -297,7 +311,8 @@ export function fakeJobs(names: Record<string, { address: string; kind: AccountK
           await shield.executeTransaction({ program: idOf(JOBS_PROGRAM), function: call.function, inputs: [...call.inputs], privateFee: false });
           const failure = failures.get(address)?.shift();
           if (failure) {
-            if (failure.lands && run(address, call) === null) landedCalls.push({ caller: address, call });
+            if (failure.pending !== null) pendingCalls.set(failure.pending, { caller: address, call });
+            else if (failure.lands && run(address, call) === null) landedCalls.push({ caller: address, call });
             return failure.outcome;
           }
           const refused = run(address, call);
@@ -311,9 +326,23 @@ export function fakeJobs(names: Record<string, { address: string; kind: AccountK
     },
     failNext(address, ...outcomes) {
       const list = failures.get(address) ?? [];
-      for (const o of outcomes) list.push("lands" in o ? { outcome: o.outcome, lands: true } : { outcome: o, lands: false });
+      for (const o of outcomes) {
+        if ("pending" in o) list.push({ outcome: o.outcome, lands: false, pending: o.pending });
+        else if ("lands" in o) list.push({ outcome: o.outcome, lands: true, pending: null });
+        else list.push({ outcome: o, lands: false, pending: null });
+      }
       failures.set(address, list);
     },
+    mine(transactionId) {
+      const held = pendingCalls.get(transactionId);
+      if (!held) throw new Error("no such pending transaction");
+      pendingCalls.delete(transactionId);
+      const status = run(held.caller, held.call) === null ? "accepted" : "rejected";
+      if (status === "accepted") landedCalls.push(held);
+      transactions.set(transactionId, status);
+      return status;
+    },
+    transactions,
     remove(poster, id) {
       const p = find(poster, id);
       if (!p || p.status === 3) throw new Error("not removable");
@@ -324,6 +353,37 @@ export function fakeJobs(names: Record<string, { address: string; kind: AccountK
     stored: (poster, id) => find(poster, id),
   };
   return fake;
+}
+
+const BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+
+/** A well-formed transaction id (`at1...`) made from one seed byte. Not a real transaction. */
+export function txId(seed: number): string {
+  const data: number[] = [];
+  let acc = 0;
+  let bits = 0;
+  for (const b of [seed & 0xff, ...new Array<number>(31).fill(0)]) {
+    acc = (acc << 8) | b;
+    bits += 8;
+    while (bits >= 5) {
+      bits -= 5;
+      data.push((acc >>> bits) & 31);
+    }
+    acc &= (1 << bits) - 1;
+  }
+  if (bits > 0) data.push((acc << (5 - bits)) & 31);
+  const G = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+  let chk = 1;
+  for (const v of [3, 3, 0, 1, 20, ...data, 0, 0, 0, 0, 0, 0]) {
+    const top = chk >>> 25;
+    chk = (((chk & 0x1ffffff) << 5) ^ v) >>> 0;
+    for (let i = 0; i < 5; i++) if ((top >>> i) & 1) chk = (chk ^ G[i]!) >>> 0;
+  }
+  const mod = chk ^ 0x2bc830a3;
+  const checksum = [0, 1, 2, 3, 4, 5].map((i) => (mod >>> (5 * (5 - i))) & 31);
+  const id = `at1${[...data, ...checksum].map((v) => BECH32[v]).join("")}`;
+  if (!isTransactionId(id)) throw new Error("test transaction id is not well formed");
+  return id;
 }
 
 export const name = (n: string): Name => {

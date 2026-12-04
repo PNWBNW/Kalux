@@ -12,7 +12,7 @@ import { SAMPLE_ACCOUNTS, SAMPLE_HEIGHT, SAMPLE_POSTINGS, sampleChain, sampleId 
 import * as copy from "./copy";
 import { type PostModel, PostModelProvider, fromDone, jobsOpen } from "./model";
 import { CloseBody, EditBody, PostJobBody } from "./PostPages";
-import { CloseConfirm, Done, PendingList, PostForm, PostingActions, PostTools, daysLeft, entryWords, previewPosting } from "./PostParts";
+import { CloseConfirm, Done, PendingList, PostForm, PostingActions, PostTools, actWords, daysLeft, entryWords, previewPosting } from "./PostParts";
 import { POST_PATHS, closeHref, editHref, postingIdIn } from "./paths";
 import { DEFAULT_QUERY, type PostSampleQuery, type SampleBoard, postSample as postSampleOn, samplePick } from "./sample";
 
@@ -218,6 +218,29 @@ describe("with the jobs program present", () => {
     expect(entryWords({ ...entry, status: "waiting", problem: null }, "following")).toBe(P.stage.following);
     expect(entryWords({ ...entry, status: "waiting", problem: null }, "wallet_still_open")).toBe(P.stage.stillOpen);
     expect(entryWords({ ...entry, status: "asking", problem: null }, "idle")).toBe(P.stage.unfinished);
+  });
+
+  it("changes on their way: one live region speaks for the list, and says how a Try again or a Give up ended", () => {
+    for (const page of ["pending", "asking"]) {
+      const live = html[page]!.match(/aria-live=|role="status"|role="alert"/g) ?? [];
+      // One polite region and one alert region for the whole list, not one per entry.
+      expect(html[page]!.match(/role="status"/g), page).toHaveLength(1);
+      expect(html[page]!.match(/role="alert"/g), page).toHaveLength(1);
+      expect(live.length, page).toBe(3);
+    }
+    const id = model.data!.sends.entries[0]!.postingId;
+    expect(actWords("retry", "Roofer", { ok: true, postingId: id })).toEqual({ words: P.stage.retried("Roofer"), alert: false });
+    expect(actWords("discard", "Roofer", { ok: true, postingId: id, kept: true })).toEqual({ words: P.stage.discardedKept("Roofer"), alert: false });
+    expect(actWords("discard", "Roofer", { ok: true, postingId: id, kept: false })).toEqual({ words: P.stage.discarded("Roofer"), alert: false });
+    expect(actWords("retry", "Roofer", { ok: false, reason: "still_pending" })).toEqual({ words: P.refusal.still_pending, alert: true });
+    // A send's own end is shown on its entry, so the list says nothing more.
+    expect(actWords("retry", "Roofer", { ok: false, reason: "uncertain", shown: true })).toBeNull();
+  });
+
+  it("words that claim no more than the code does: Try again may send a second time, and an error may follow Shield", () => {
+    expect(P.stage.problem.uncertain).not.toMatch(/never sends it twice/);
+    expect(P.stage.problem.uncertain).toMatch(/second fee/);
+    expect(P.refusal.unexpected).not.toMatch(/Nothing more was sent/);
   });
 
   it("Edit: the form filled from the chain; without the key here, no save", () => {

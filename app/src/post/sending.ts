@@ -7,6 +7,7 @@
 // halves (the P-256 pair and the ML-KEM-768 seed) go in core's `keys` collection under the
 // posting id, and the posting itself in core's `postings` collection, before anything is sent.
 
+import { isTransactionId } from "@kalux/chain";
 import { type JobPosting, type Name, type PostingId, isName, isPostingId, validateJobPosting } from "@kalux/core";
 import type { OutboxProblem } from "../messages/outbox";
 
@@ -18,6 +19,13 @@ export type SendAction = "post" | "update" | "close";
 
 /** Where an entry is. "waiting": kept, not yet handed to Shield, or handed and the page was closed. */
 export type SendStatus = "waiting" | "asking" | "failed";
+
+/**
+ * The last try that may still reach the chain: when Shield was asked (or when its answer came back
+ * unknown), and the transaction id when Shield gave one. Null when no try is outstanding: none was
+ * made yet, or the last one surely did not land.
+ */
+export type LastTry = { readonly at: number; readonly transactionId: string | null };
 
 export type SendEntry = {
   readonly postingId: PostingId;
@@ -38,6 +46,14 @@ export type SendEntry = {
    * anything is sent again, and discarding a post keeps its hiring key.
    */
   readonly mayHaveLanded: boolean;
+  /** The last try that may still be on its way to a block; Try again does not sign while it may. */
+  readonly lastTry: LastTry | null;
+  /**
+   * For an edit: the posting's `updated_at` height as the chain showed it when the edit was kept.
+   * The edit is on chain only once that height has moved (a renewal with the same words changes
+   * nothing else that can be told apart). Null for a post or a close.
+   */
+  readonly baseUpdatedAt: number | null;
   /** When it was kept, by this device's clock. */
   readonly at: number;
 };
@@ -78,8 +94,15 @@ export const postingOut = (p: JobPosting): JobPosting => ({
   pay: { type: p.pay.type, minCents: p.pay.minCents, maxCents: p.pay.maxCents },
 });
 
+function parseLastTry(raw: unknown): LastTry | null | undefined {
+  if (raw === null) return null;
+  if (!isRecordOf(raw) || !keysAre(raw, "at,transactionId") || !isWhole(raw.at)) return undefined;
+  if (!(raw.transactionId === null || isTransactionId(raw.transactionId))) return undefined;
+  return { at: raw.at, transactionId: raw.transactionId };
+}
+
 function parseEntry(raw: unknown): SendEntry | null {
-  if (!isRecordOf(raw) || !keysAre(raw, "action,at,business,days,detail,mayHaveLanded,posting,postingId,problem,status")) return null;
+  if (!isRecordOf(raw) || !keysAre(raw, "action,at,baseUpdatedAt,business,days,detail,lastTry,mayHaveLanded,posting,postingId,problem,status")) return null;
   if (!isPostingId(raw.postingId) || !ACTIONS.includes(raw.action as SendAction) || !isName(raw.business)) return null;
   const action = raw.action as SendAction;
   let posting: JobPosting | null = null;
@@ -92,6 +115,10 @@ function parseEntry(raw: unknown): SendEntry | null {
   if (!STATUSES.includes(raw.status as SendStatus) || !(raw.problem === null || PROBLEMS.includes(raw.problem as OutboxProblem))) return null;
   if (!(raw.detail === null || (typeof raw.detail === "string" && DETAIL.test(raw.detail)))) return null;
   if (typeof raw.mayHaveLanded !== "boolean" || !isWhole(raw.at)) return null;
+  // An edit carries the height it was kept against; a post or a close carries none.
+  if (action === "update" ? !isWhole(raw.baseUpdatedAt) : raw.baseUpdatedAt !== null) return null;
+  const lastTry = parseLastTry(raw.lastTry);
+  if (lastTry === undefined) return null;
   return {
     postingId: raw.postingId,
     action,
@@ -102,6 +129,8 @@ function parseEntry(raw: unknown): SendEntry | null {
     problem: raw.problem as OutboxProblem | null,
     detail: raw.detail as string | null,
     mayHaveLanded: raw.mayHaveLanded,
+    lastTry,
+    baseUpdatedAt: action === "update" ? (raw.baseUpdatedAt as number) : null,
     at: raw.at,
   };
 }

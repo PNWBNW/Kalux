@@ -112,16 +112,28 @@ export function entryWords(entry: SendEntry, stage: PostModel["stage"]): string 
 const titleOf = (model: PostModel, entry: SendEntry): string =>
   entry.posting?.title ?? model.data?.postings.entries.find((p) => p.postingId === entry.postingId)?.title ?? entry.postingId.slice(0, 12);
 
-/** The changes this account keeps that the chain does not have yet, each with Try again and Give up once it has stopped. */
+/** What the list says once a Try again or a Give up ends: the entry it was about, by title. */
+export function actWords(act: "retry" | "discard", title: string, r: PostResult): { readonly words: string; readonly alert: boolean } | null {
+  if (!r.ok) return r.shown ? null : { words: postRefusalText(r.reason), alert: true };
+  if (act === "retry") return { words: POST.stage.retried(title), alert: false };
+  return { words: r.kept ? POST.stage.discardedKept(title) : POST.stage.discarded(title), alert: false };
+}
+
+/**
+ * The changes this account keeps that the chain does not have yet, each with Try again and Give up
+ * once it has stopped. One polite live region speaks for the list: it says how the last Try again or
+ * Give up ended, so a re-read does not announce every entry again.
+ */
 export function PendingList({ model, only }: { model: PostModel; only?: PostingId }) {
-  const [said, setSaid] = useState<string | null>(null);
+  const [said, setSaid] = useState<{ readonly words: string; readonly alert: boolean } | null>(null);
   const entries = (model.data?.sends.entries ?? []).filter((e) => only === undefined || e.postingId === only);
-  if (entries.length === 0) return null;
+  if (entries.length === 0 && said === null) return null;
   const running = model.stage !== "idle";
-  async function act(run: () => Promise<PostResult>) {
+  async function act(kind: "retry" | "discard", entry: SendEntry) {
     setSaid(null);
-    const r = await run();
-    if (!r.ok && !r.shown) setSaid(postRefusalText(r.reason));
+    const title = titleOf(model, entry);
+    const r = await (kind === "retry" ? model.retry(entry.postingId) : model.discard(entry.postingId));
+    setSaid(actWords(kind, title, r));
   }
   return (
     <section aria-labelledby="pending-title" className="rounded-md border border-line bg-surface p-4 sm:p-5">
@@ -129,6 +141,7 @@ export function PendingList({ model, only }: { model: PostModel; only?: PostingI
         {POST.yours.pendingHeading}
       </h2>
       <p className="mt-1 max-w-text text-step--1 text-muted">{POST.yours.pendingText}</p>
+      {entries.length === 0 ? <p className="mt-3 text-step--1">{POST.yours.pendingNone}</p> : null}
       <ul className="mt-3 grid gap-3">
         {entries.map((e) => {
           const stopped = e.status === "failed" || !running;
@@ -138,17 +151,15 @@ export function PendingList({ model, only }: { model: PostModel; only?: PostingI
                 <span className="mr-2 inline-flex min-h-6 items-center rounded-sm border border-line px-2 text-step--1 font-medium">{POST.stage.action[e.action]}</span>
                 <bdi dir="auto">{titleOf(model, e)}</bdi>
               </p>
-              <p className="mt-1 text-step--1" role="status" aria-live="polite">
-                {entryWords(e, model.stage)}
-              </p>
+              <p className="mt-1 text-step--1">{entryWords(e, model.stage)}</p>
               {stopped ? (
                 <div className="mt-2 flex flex-wrap gap-2">
                   {model.jobsOpen && model.connected ? (
-                    <Button variant="secondary" disabled={running} onClick={() => void act(() => model.retry(e.postingId))}>
+                    <Button variant="secondary" disabled={running} onClick={() => void act("retry", e)}>
                       {POST.stage.retry}
                     </Button>
                   ) : null}
-                  <Button variant="quiet" disabled={running} onClick={() => void act(() => model.discard(e.postingId))}>
+                  <Button variant="quiet" disabled={running} onClick={() => void act("discard", e)}>
                     {POST.stage.discard}
                   </Button>
                 </div>
@@ -158,7 +169,10 @@ export function PendingList({ model, only }: { model: PostModel; only?: PostingI
           );
         })}
       </ul>
-      <div role="alert">{said ? <p className="mt-2 text-step--1 font-medium text-danger">{said}</p> : null}</div>
+      <div role="status" aria-live="polite">
+        {said && !said.alert ? <p className="mt-2 text-step--1 font-medium">{said.words}</p> : null}
+      </div>
+      <div role="alert">{said?.alert ? <p className="mt-2 text-step--1 font-medium text-danger">{said.words}</p> : null}</div>
     </section>
   );
 }

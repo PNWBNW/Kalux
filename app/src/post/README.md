@@ -33,6 +33,19 @@ it failed, and the pages list it with Try again and Give up.
 - **Try again** sends the same posting under the same id and key, after reading the chain again
   (the fee setting, the name, the cap). Only one send per posting runs at a time (a lock by
   posting id), so two tabs do not send it twice.
+- **When Shield did not say** how a try ended (it timed out, the page stopped waiting, or the page
+  went away while Shield asked), the entry keeps that try, with when Shield was asked and the
+  transaction id when Shield gave one. Try again first looks for the change on chain: a post's
+  posting; an edit only once the posting's `updated_at` has moved past the height the edit was
+  kept against, and its words, facts, pay and days read as the edit (a renewal keeps the words, so
+  words alone cannot tell); a close's posting no longer open. If it is there, the entry is
+  finished and nothing is sent. If not, and the transaction id is known, the explorer is asked:
+  accepted finishes it, rejected lets Try again send at once. Otherwise Try again signs nothing
+  (`still_pending`) until 15 minutes after Shield was asked (`RESEND_WAIT_MS`, this app's choice).
+  After that it can send again; if the first copy still lands, a post's second copy is rejected
+  (the id is used) and an edit's lands too, and either way a second fee is paid.
+- **If the vault cannot record** how a try ended (it was locked by Log out while Shield asked),
+  the outcome is still shown, and the entry stays "asking" until a page reads the chain for it.
 - **Give up** deletes the seeds, the posting's line and the entry, in one transaction. When the
   send may have landed (Shield did not say, or the page went away while it asked), the chain is
   read first: a send that landed is finished, and one that cannot be shown not to have landed

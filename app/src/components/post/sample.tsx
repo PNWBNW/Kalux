@@ -104,6 +104,8 @@ function sampleStore(board: SampleBoard, stage: UseWriteStage): Store {
       problem: "declined",
       detail: null,
       mayHaveLanded: false,
+      lastTry: null,
+      baseUpdatedAt: null,
       at: T0,
     },
     {
@@ -116,6 +118,8 @@ function sampleStore(board: SampleBoard, stage: UseWriteStage): Store {
       problem: stage === "idle" ? "uncertain" : null,
       detail: null,
       mayHaveLanded: stage === "idle",
+      lastTry: { at: T0, transactionId: null },
+      baseUpdatedAt: 0,
       at: T0,
     },
   ];

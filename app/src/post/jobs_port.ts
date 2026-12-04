@@ -9,11 +9,25 @@
 // posted; a private fee would need a private credits record in Shield, and Shield's private fee has
 // failed on some phones (packages/wallet/README.md, Limits). Shield may still pay a fee itself.
 
-import type { JobsCall } from "@kalux/chain";
+import { type JobsCall, isTransactionId } from "@kalux/chain";
 import type { WriteRequest, WriteResult } from "@kalux/wallet";
-import { type SendOutcome, type SendStage, outcomeOf } from "../messages/letters";
+import { type SendOutcome as LetterOutcome, type SendStage, outcomeOf } from "../messages/letters";
 
-export type { SendOutcome, SendStage };
+export type { SendStage };
+
+/**
+ * How a jobs call ended: messages' outcome, with the transaction id kept on a "maybe" when Shield
+ * gave one, so a later Try again can look that transaction up before anything is signed again.
+ */
+export type SendOutcome = Exclude<LetterOutcome, { kind: "maybe" }> | { readonly kind: "maybe"; readonly detail: string; readonly transactionId?: string | null };
+
+/** The write path's result as a jobs outcome: a "maybe" keeps the id of the transaction Shield sent, when it gave one. */
+export function jobsOutcomeOf(result: WriteResult): SendOutcome {
+  const outcome = outcomeOf(result);
+  if (outcome.kind !== "maybe") return outcome;
+  const id = result.outcome === "unknown" && isTransactionId(result.transactionId) ? result.transactionId : null;
+  return { ...outcome, transactionId: id };
+}
 
 export interface JobsPort {
   /** Sends one call and follows it to an end. Never rejects. */
@@ -35,9 +49,9 @@ export function jobsPort(write: (request: WriteRequest) => Promise<WriteResult>)
         // a display callback cannot stop a send
       }
       try {
-        return outcomeOf(await write(jobsRequest(call)));
+        return jobsOutcomeOf(await write(jobsRequest(call)));
       } catch {
-        return { kind: "maybe", detail: "unexpected" };
+        return { kind: "maybe", detail: "unexpected", transactionId: null };
       }
     },
   };

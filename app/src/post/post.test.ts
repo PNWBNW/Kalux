@@ -16,10 +16,10 @@ import { ADDRESS_A, ADDRESS_B, PASSPHRASE, memoryVault, scriptedExplorer } from 
 import { ADDRESS_C, fakeChain } from "../messages/test_support";
 import { apply, receiveApplications, toApply } from "../apply/service";
 import { party } from "../apply/test_support";
-import { jobsPort } from "./jobs_port";
-import { type PostDeps, closeJob, deliver, discard, editJob, landed, loadPostData, measureBody, postJob, readStanding, settle } from "./service";
+import { jobsOutcomeOf, jobsPort } from "./jobs_port";
+import { type PostDeps, RESEND_WAIT_MS, closeJob, deliver, discard, editJob, landed, loadPostData, measureBody, postJob, readStanding, settle } from "./service";
 import { SENDS_COLLECTION, parseSends, postingBack } from "./sending";
-import { type FakeJobs, fakeJobs } from "./test_support";
+import { type FakeJobs, fakeJobs, txId } from "./test_support";
 
 const NAMES = {
   "ana-k": { address: ADDRESS_A, kind: "person" },
@@ -510,5 +510,196 @@ describe("what is kept about a send", () => {
     await s.cedar.session.transaction(async (tx) => tx.write(SENDS_COLLECTION, { v: 1, entries: "nope" }));
     expect(await postJob(s.deps, posting(), 30)).toEqual({ ok: false, reason: "damaged" });
     expect(s.port.shield.calls.execute).toEqual([]);
+  });
+});
+
+/** A clock the test moves by hand, for the wait before a try that may still land is sent again. */
+function handClock(start = 1_700_000_000_000) {
+  const clock = { t: start, now: () => clock.t };
+  return clock;
+}
+
+describe("a try that may still be on its way", () => {
+  it("a post Shield sent and the chain does not have yet is not signed again; once in a block, it is finished", async () => {
+    const s = await setup();
+    const clock = handClock();
+    const deps: PostDeps = { ...s.deps, now: clock.now };
+    const id = txId(1);
+    s.jobs.failNext(ADDRESS_B, { outcome: { kind: "maybe", detail: "time_limit", transactionId: id }, pending: id });
+    const out = await postJob(deps, posting(), 30);
+    expect(out.ok && out.outcome.kind).toBe("maybe");
+    if (!out.ok) return;
+    expect((await kept(s.cedar.session)).sends.entries).toMatchObject([{ lastTry: { transactionId: id }, mayHaveLanded: true }]);
+    // Not in a block yet: nothing is signed, even after the wait, since the explorer knows the id.
+    expect(await deliver(deps, out.postingId)).toEqual({ ok: false, reason: "still_pending" });
+    expect(s.port.shield.calls.execute).toHaveLength(1);
+    expect(s.jobs.mine(id)).toBe("accepted");
+    expect(await deliver(deps, out.postingId)).toEqual({ ok: true, postingId: out.postingId, outcome: { kind: "on_chain" }, entry: null });
+    expect(s.port.shield.calls.execute).toHaveLength(1);
+    expect(s.jobs.postings).toHaveLength(1);
+    expect((await kept(s.cedar.session)).sends.entries).toEqual([]);
+  });
+
+  it("a try the chain rejected is sent again at once, under the same id and key", async () => {
+    const s = await setup();
+    const clock = handClock();
+    const deps: PostDeps = { ...s.deps, now: clock.now };
+    const id = txId(2);
+    s.jobs.failNext(ADDRESS_B, { outcome: { kind: "maybe", detail: "time_limit", transactionId: id }, pending: id });
+    const out = await postJob(deps, posting(), 30);
+    if (!out.ok) throw new Error(out.reason);
+    // The chain refuses it when it is mined (the fee setting moved meanwhile), then the setting is 0 again.
+    s.jobs.postingFee = 5n;
+    expect(s.jobs.mine(id)).toBe("rejected");
+    s.jobs.postingFee = null;
+    const again = await deliver(deps, out.postingId);
+    expect(again.ok && again.outcome).toEqual({ kind: "on_chain" });
+    expect(s.port.shield.calls.execute).toHaveLength(2);
+    expect(s.port.shield.calls.execute[1]!.inputs).toEqual(s.port.shield.calls.execute[0]!.inputs);
+  });
+
+  it("without a transaction id, waits the set time after Shield was asked before it can send again", async () => {
+    const s = await setup();
+    const clock = handClock();
+    const deps: PostDeps = { ...s.deps, now: clock.now };
+    s.jobs.failNext(ADDRESS_B, { kind: "maybe", detail: "wallet_error" });
+    const out = await postJob(deps, posting(), 30);
+    if (!out.ok) throw new Error(out.reason);
+    clock.t += RESEND_WAIT_MS - 1;
+    expect(await deliver(deps, out.postingId)).toEqual({ ok: false, reason: "still_pending" });
+    expect(s.port.shield.calls.execute).toHaveLength(1);
+    clock.t += 1;
+    const again = await deliver(deps, out.postingId);
+    expect(again.ok && again.outcome).toEqual({ kind: "on_chain" });
+    expect(s.port.shield.calls.execute).toHaveLength(2);
+  });
+
+  it("left asking when the page went away: waits from when Shield was asked", async () => {
+    const s = await setup();
+    const clock = handClock();
+    const deps: PostDeps = { ...s.deps, now: clock.now };
+    const gone = { send: () => new Promise<never>(() => {}) };
+    void postJob({ ...deps, jobs: gone }, posting(), 30);
+    await new Promise((r) => setTimeout(r, 200));
+    const entry = (await kept(s.cedar.session)).sends.entries[0]!;
+    expect(entry).toMatchObject({ status: "asking", lastTry: { at: clock.t, transactionId: null } });
+    expect(await deliver(deps, entry.postingId)).toEqual({ ok: false, reason: "still_pending" });
+    clock.t += RESEND_WAIT_MS;
+    const again = await deliver(deps, entry.postingId);
+    expect(again.ok && again.outcome).toEqual({ kind: "on_chain" });
+  });
+});
+
+describe("a renewal: the same words, more days", () => {
+  async function renewal() {
+    const s = await setup();
+    const clock = handClock();
+    const deps: PostDeps = { ...s.deps, now: clock.now };
+    const out = await postJob(deps, posting(), 5);
+    if (!out.ok) throw new Error(out.reason);
+    const before = await onChain(s.jobs, out.postingId);
+    s.jobs.height += 1000;
+    return { ...s, clock, deps, postingId: out.postingId, before: before! };
+  }
+
+  it("that came back unknown and did not land is not called on chain, and Try again sends it", async () => {
+    const r = await renewal();
+    r.jobs.failNext(ADDRESS_B, { kind: "maybe", detail: "time_limit" });
+    const ed = await editJob(r.deps, r.postingId, posting(), 30);
+    expect(ed.ok && ed.outcome.kind).toBe("maybe");
+    const entry = (await kept(r.cedar.session)).sends.entries[0]!;
+    expect(entry).toMatchObject({ action: "update", baseUpdatedAt: r.before.updatedAt });
+    expect(await landed(r.deps, entry)).toBe(false);
+    expect(await settle(r.deps)).toEqual({ finished: 0 });
+    expect(await deliver(r.deps, r.postingId)).toEqual({ ok: false, reason: "still_pending" });
+    r.clock.t += RESEND_WAIT_MS;
+    const again = await deliver(r.deps, r.postingId);
+    expect(again.ok && again.outcome).toEqual({ kind: "on_chain" });
+    expect(r.port.shield.calls.execute).toHaveLength(3);
+    const after = await onChain(r.jobs, r.postingId);
+    expect(after!.expiresAt).toBe(r.jobs.height + 30 * BLOCKS_PER_DAY);
+    expect(after!.expiresAt).toBeGreaterThan(r.before.expiresAt);
+  });
+
+  it("that came back unknown and landed is finished without sending", async () => {
+    const r = await renewal();
+    r.jobs.failNext(ADDRESS_B, { outcome: { kind: "maybe", detail: "time_limit" }, lands: true });
+    const ed = await editJob(r.deps, r.postingId, posting(), 30);
+    expect(ed.ok && ed.outcome.kind).toBe("maybe");
+    const again = await deliver(r.deps, r.postingId);
+    expect(again.ok && again.outcome).toEqual({ kind: "on_chain" });
+    expect(r.port.shield.calls.execute).toHaveLength(2);
+    expect((await kept(r.cedar.session)).sends.entries).toEqual([]);
+  });
+
+  it("is not finished by a second tab while Shield is still asking", async () => {
+    const r = await renewal();
+    let settled: unknown;
+    const watching = {
+      send: async (call: Parameters<typeof r.port.send>[0], stage?: Parameters<typeof r.port.send>[1]) => {
+        settled = await settle(r.deps);
+        return r.port.send(call, stage);
+      },
+    };
+    const ed = await editJob({ ...r.deps, jobs: watching }, r.postingId, posting(), 30);
+    expect(settled).toEqual({ finished: 0 });
+    expect(ed.ok && ed.outcome.kind).toBe("on_chain");
+    expect((await onChain(r.jobs, r.postingId))!.expiresAt).toBe(r.jobs.height + 30 * BLOCKS_PER_DAY);
+  });
+});
+
+describe("the vault refusing the record after Shield was asked", () => {
+  it("does not throw: the outcome is returned, and the entry stays asking to be looked for later", async () => {
+    const s = await setup();
+    let sent = false;
+    const watching = {
+      send: async (call: Parameters<typeof s.port.send>[0], stage?: Parameters<typeof s.port.send>[1]) => {
+        const o = await s.port.send(call, stage);
+        sent = true;
+        return o;
+      },
+    };
+    const session: PostDeps["session"] = {
+      transaction: ((work: never) => {
+        if (sent) throw new Error("LOCKED");
+        return s.cedar.session.transaction(work);
+      }) as PostDeps["session"]["transaction"],
+    };
+    const out = await postJob({ ...s.deps, session, jobs: watching }, posting(), 30);
+    expect(out.ok && out.outcome).toEqual({ kind: "on_chain" });
+    expect(out.ok && out.entry).toBeNull();
+    expect(s.jobs.postings).toHaveLength(1);
+    expect((await kept(s.cedar.session)).sends.entries).toMatchObject([{ status: "asking" }]);
+    expect(await settle(s.deps)).toEqual({ finished: 1 });
+  });
+});
+
+describe("the jobs outcome", () => {
+  it("keeps the transaction id of an unknown answer, and none for a wallet error", () => {
+    const id = txId(3);
+    expect(jobsOutcomeOf({ outcome: "unknown", handle: "h", transactionId: id, why: "time_limit", checked: [] } as never)).toEqual({ kind: "maybe", detail: "time_limit", transactionId: id });
+    expect(jobsOutcomeOf({ outcome: "unknown", handle: "h", transactionId: "at1nope", why: "time_limit", checked: [] } as never)).toEqual({ kind: "maybe", detail: "time_limit", transactionId: null });
+    expect(jobsOutcomeOf({ outcome: "wallet_error", message: "x", checked: [] } as never)).toEqual({ kind: "maybe", detail: "wallet_error", transactionId: null });
+    expect(jobsOutcomeOf({ outcome: "accepted", handle: "h", transactionId: id, checked: [] } as never)).toEqual({ kind: "on_chain" });
+  });
+
+  it("an entry is read back with its last try and, for an edit only, the height it was kept against", async () => {
+    const s = await setup();
+    const clock = handClock();
+    const id = txId(4);
+    s.jobs.failNext(ADDRESS_B, { outcome: { kind: "maybe", detail: "time_limit", transactionId: id }, pending: id });
+    const out = await postJob({ ...s.deps, now: clock.now }, posting(), 30);
+    if (!out.ok) throw new Error(out.reason);
+    const raw = await s.cedar.session.transaction((tx) => tx.read(SENDS_COLLECTION));
+    const good = JSON.parse(JSON.stringify(raw)) as { v: 1; entries: Record<string, unknown>[] };
+    expect(parseSends(good)?.entries[0]).toMatchObject({ lastTry: { at: clock.t, transactionId: id }, baseUpdatedAt: null });
+    const variant = (over: Record<string, unknown>) => ({ v: 1, entries: [{ ...good.entries[0], ...over }] });
+    expect(parseSends(variant({ lastTry: { at: 1, transactionId: "at1nope" } }))).toBeNull();
+    expect(parseSends(variant({ lastTry: { at: 1 } }))).toBeNull();
+    expect(parseSends(variant({ baseUpdatedAt: 5 }))).toBeNull();
+    expect(parseSends(variant({ action: "update", baseUpdatedAt: null }))).toBeNull();
+    expect(parseSends(variant({ action: "update", baseUpdatedAt: 5 }))?.entries[0]).toMatchObject({ baseUpdatedAt: 5 });
+    const { baseUpdatedAt: _gone, ...without } = good.entries[0]!;
+    expect(parseSends({ v: 1, entries: [without] })).toBeNull();
   });
 });

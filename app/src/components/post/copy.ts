@@ -6,10 +6,11 @@
 import { BODY_BYTES } from "@kalux/chain";
 import { POSTING_TEXT_LIMITS, PRODUCT_NAME } from "@kalux/core";
 import type { OutboxProblem } from "../../messages/outbox";
-import type { PostRefusal } from "../../post/service";
+import { type PostRefusal, RESEND_WAIT_MS } from "../../post/service";
 import type { SendAction, SendStatus } from "../../post/sending";
 
 const n = (x: number) => x.toLocaleString("en-US");
+const WAIT_MINUTES = Math.round(RESEND_WAIT_MS / 60_000);
 
 export const POST = {
   title: (page: string) => `${page} | ${PRODUCT_NAME}`,
@@ -132,11 +133,14 @@ export const POST = {
       refused: "This app stopped it before Shield was asked.",
       rejected: "The chain rejected it.",
       wallet_failed: "Shield could not send it.",
-      uncertain: "Shield did not say whether it was sent. It may still reach the chain. Try again looks for it first and never sends it twice.",
+      uncertain: `Shield did not say whether it was sent. It may still reach the chain. Try again looks for it on chain first, and sends nothing while it may still be on its way. After ${WAIT_MINUTES} minutes Try again can send it again, and if the first one still reaches the chain, that pays a second fee.`,
     } satisfies Record<OutboxProblem, string>,
     status: { waiting: "Waiting to send", asking: "Sending", failed: "Not sent" } satisfies Record<SendStatus, string>,
     action: { post: "New posting", update: "Change", close: "Close" } satisfies Record<SendAction, string>,
     discardPost: "Giving it up deletes its hiring key from this account. If Shield may have sent it, the key is kept, since the posting may still reach the chain and receive applications.",
+    retried: (title: string) => `${title}: on chain.`,
+    discarded: (title: string) => `${title}: given up.`,
+    discardedKept: (title: string) => `${title}: given up. Its hiring key and its line stay in this account, since it may be on chain.`,
   },
 
   done: {
@@ -172,9 +176,10 @@ export const POST = {
     no_key: "This device does not hold this posting's hiring key. Edit it from the device that posted it.",
     damaged: "What this account keeps for postings did not read. Nothing was changed.",
     no_entry: "There is nothing waiting to send for this posting.",
+    still_pending: `Shield may still be sending the last try, and the chain does not have it yet. Nothing was sent again. Try again looks for it first; after ${WAIT_MINUTES} minutes it can send it again.`,
     not_ready: "This page is still opening. Try again in a moment.",
     closed: "Nothing is sent while the jobs program is not live or Shield is not connected to this business.",
-    unexpected: "Something went wrong on this page. Nothing more was sent.",
+    unexpected: "Something went wrong on this page. If Shield was already asked, the change may still reach the chain: it shows under On their way in Your postings once the page reads it again.",
     sample: "This is a sample. Nothing was sent.",
   } satisfies Record<PostRefusal | "not_ready" | "closed" | "unexpected" | "sample", string>,
 

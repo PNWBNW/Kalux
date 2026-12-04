@@ -186,7 +186,12 @@ writes both private halves, the posting's line in `postings` and a send entry in
 key can therefore always be opened on this device.
 
 A failed send leaves the entry, its id and its key: Try again sends the same posting under the
-same id and key, after reading the chain again. Give up deletes the seeds, the line and the entry,
+same id and key, after reading the chain again. When Shield did not say how a try ended, Try
+again first looks for it: the change on chain (an edit counts only once the posting's
+`updated_at` has moved), then the transaction by its id when Shield gave one. While that try may
+still reach a block it signs nothing, for 15 minutes after Shield was asked unless the explorer
+says how it ended; after that it can send again, and a second copy that lands pays a second fee.
+Give up deletes the seeds, the line and the entry,
 unless the send may have landed; then the seeds and the line are kept. An edit sends the same
 hiring key again, so one set of seeds opens every application to the posting; a device without
 the key cannot edit, but can close. Closing is permanent on chain; the key and the line stay in

@@ -18,7 +18,7 @@ import { useAccount } from "../app/session";
 import { walletFor } from "../messages/model";
 
 /** How an action ended. `shown`: the outcome is already on the page, as the posting's own entry. */
-export type PostResult = { readonly ok: true; readonly postingId: PostingId } | { readonly ok: false; readonly reason: string; readonly shown?: boolean };
+export type PostResult = { readonly ok: true; readonly postingId: PostingId; readonly kept?: boolean } | { readonly ok: false; readonly reason: string; readonly shown?: boolean };
 
 export type StandingState = { readonly phase: "idle" | "reading" | "ready" | "failed"; readonly standing: Standing | null; readonly reason: string | null };
 
@@ -208,7 +208,7 @@ export function LivePost({ children }: { children: ReactNode }) {
     discard: (id) =>
       guarded(async (d) => {
         const r = await discard(d, id);
-        return r.ok ? { ok: true, postingId: id } : r;
+        return r.ok ? { ok: true, postingId: id, kept: r.kept } : r;
       }),
   };
 
