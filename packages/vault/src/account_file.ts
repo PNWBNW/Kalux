@@ -27,7 +27,7 @@ import { ACCOUNT_FILE_FORMAT, ACCOUNT_FILE_VERSION, HEAD_ROW, dataAad, lockName 
 import { nonceOf } from "./head";
 import { makePassphraseSlot, openMaterialSlot, openPassphraseSlot } from "./key_slots";
 import { headOfAccount, startSession } from "./open";
-import { type AccountRecord, type BlobRow, type FileRow, type KeySlots, fromNewerVersion, nextRev, parseAccountRecord, parseBlobRow, rowFromFile, rowToFile, storableRecord } from "./record";
+import { type AccountRecord, type BlobRow, type FileRow, type KeySlots, fromNewerVersion, nextRev, parseAccountRecord, parseBlobRow, rowFromFile, rowFromNewerVersion, rowToFile, storableRecord } from "./record";
 import { parseRecoveryCode } from "./recovery_code";
 import { decoyDerivation, open } from "./sealed";
 import { type VaultSession, sessionKey } from "./session";
@@ -179,7 +179,7 @@ export async function importAccount(
 
   return ctx.serialise(lockName(id), async (): Promise<ImportResult> => {
     const existing = await ctx.store.snapshot(id);
-    if (existing && fromNewerVersion(existing.account)) return { ok: false, reason: "NEWER_ON_DEVICE" };
+    if (existing && (fromNewerVersion(existing.account) || existing.rows.some(rowFromNewerVersion))) return { ok: false, reason: "NEWER_ON_DEVICE" };
     if (existing && !options.replace) return { ok: false, reason: "EXISTS" };
     // The revision is this device's own counter. The file's is never used: no key covers it.
     let rev = 0;

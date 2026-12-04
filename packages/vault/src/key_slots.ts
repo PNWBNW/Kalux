@@ -24,7 +24,8 @@ export async function openPassphraseSlot(record: AccountRecord, secret: string, 
 
 /**
  * True when the unlock secret opens the passphrase slot of a record a newer format version wrote.
- * One key derivation, at the slot's own rounds, as for a slot of this version; then the wrapped
+ * One key derivation, at the slot's own rounds (the caller tries only a slot at this version's
+ * rounds, so the wait is the decoy's), as for a slot of this version; then the wrapped
  * key is tried under that version's associated data and under this version's (a newer version
  * may have kept the slot as it was). AES-GCM checks the tag, so true means the secret is right.
  * The key that comes out is dropped: this version cannot read what it seals.

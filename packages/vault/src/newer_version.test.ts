@@ -27,18 +27,18 @@ const WRONG_PASSPHRASE = "velvet anchor museum thirty";
  * Puts a record on the device as a version 2 of this app might write it: version 2, the
  * passphrase slot made under version 2's associated data, and a field this version does not know.
  */
-async function newerRecord(device: Device, who = ALICE, version = FORMAT_VERSION + 1): Promise<Record<string, unknown>> {
+async function newerRecord(device: Device, who = ALICE, version = FORMAT_VERSION + 1, iterations = TEST_ITERATIONS): Promise<Record<string, unknown>> {
   const id = await vaultIdFor(who.role, who.username);
   await device.store.getAccount(id); // the store makes its database on first use
   const salt = randomBytes(SALT_BYTES);
-  const wrapping = await passphraseKey(unlockSecret(who.username, who.passphrase), salt, TEST_ITERATIONS);
+  const wrapping = await passphraseKey(unlockSecret(who.username, who.passphrase), salt, iterations);
   const wrapped = await wrapDataKey(wrapping, await newDataKey(), passphraseSlotAadAt(version, id));
   const record = {
     format: "kalux-vault",
     version,
     id,
     rev: 0,
-    slots: { passphrase: { kdf: { name: "PBKDF2-SHA256", iterations: TEST_ITERATIONS, salt: toBase64(salt) }, wrapped: { nonce: toBase64(wrapped.nonce), data: toBase64(wrapped.data) } } },
+    slots: { passphrase: { kdf: { name: "PBKDF2-SHA256", iterations, salt: toBase64(salt) }, wrapped: { nonce: toBase64(wrapped.nonce), data: toBase64(wrapped.data) } } },
     somethingNew: { kept: true },
   };
   await rawPut(device.factory, "accounts", record);
@@ -149,6 +149,26 @@ describe("an account saved by a newer version, at login", () => {
     }
   });
 
+  it("is answered as no account, with the decoy, when its slot has other rounds than this version's", async () => {
+    // A newer version that changed the rounds: its slot would take another time than the decoy,
+    // so a wrong passphrase on it would show that an account is there. It is not tried at all.
+    for (const iterations of [TEST_ITERATIONS * 2, TEST_ITERATIONS / 2]) {
+      const device = makeDevice();
+      await newerRecord(device, ALICE, FORMAT_VERSION + 1, iterations);
+      for (const passphrase of [ALICE.passphrase, WRONG_PASSPHRASE]) {
+        const one = await derivations(() => unlockAccount(device.ctx, { ...ALICE, passphrase }));
+        expect(one.answer, `${iterations} ${passphrase}`).toEqual(NO_MATCH);
+        expect(one.rounds, `${iterations} ${passphrase}`).toEqual([TEST_ITERATIONS]);
+        const all = await derivations(() => unlockAll(device.ctx, { username: "alice", passphrase }));
+        expect(all.answer).toEqual(NO_MATCH);
+        expect(all.rounds).toEqual([TEST_ITERATIONS, TEST_ITERATIONS, TEST_ITERATIONS]);
+      }
+      // The same work as a username with no account at all.
+      const absent = await derivations(() => unlockAll(device.ctx, { username: "alicia", passphrase: WRONG_PASSPHRASE }));
+      expect(absent.rounds).toEqual([TEST_ITERATIONS, TEST_ITERATIONS, TEST_ITERATIONS]);
+    }
+  });
+
   it("is answered as no account when the record names another id than the one it is stored under", async () => {
     const device = makeDevice();
     const record = await newerRecord(device);
@@ -184,6 +204,68 @@ describe("an account saved by a newer version, at login", () => {
       await newerRecord(device, { ...ALICE, role });
       expect(await unlockAccount(device.ctx, { ...ALICE, role }), role).toEqual(NEWER);
       for (const other of ROLES.filter((r): r is Role => r !== role)) expect(await unlockAccount(device.ctx, { ...ALICE, role: other }), `${role} ${other}`).toEqual(NO_MATCH);
+    }
+  });
+});
+
+/** Sets the stored `v` of one of alice's rows (the head, or the first other row), as a newer version writing its own rows might. */
+async function markRowNewer(device: Device, which: "head" | "data", v: unknown = FORMAT_VERSION + 1): Promise<void> {
+  const blobs = await rawStore(device.factory, "blobs");
+  const row = blobs.find((b) => (which === "head" ? b.value.row === "head" : b.value.row !== "head"));
+  if (!row) throw new Error("no such row");
+  await rawPut(device.factory, "blobs", { ...row.value, v });
+}
+
+describe("an account whose record this version reads but whose rows a newer version wrote", () => {
+  it("says NEWER_VERSION, not DAMAGED, when the passphrase opens it and the head row is newer", async () => {
+    const device = makeDevice();
+    await (await mustCreate(device.ctx)).write("profile", "written here");
+    await markRowNewer(device, "head");
+    const before = await rawRows(device.factory);
+    expect(await unlockAccount(device.ctx, ALICE)).toEqual(NEWER);
+    expect(await unlockAll(device.ctx, { username: "alice", passphrase: ALICE.passphrase })).toEqual(NEWER);
+    expect(await rawRows(device.factory)).toEqual(before);
+    // Still only to the passphrase, after the one derivation a wrong one costs.
+    const wrong = await derivations(() => unlockAccount(device.ctx, { ...ALICE, passphrase: WRONG_PASSPHRASE }));
+    expect(wrong.answer).toEqual(NO_MATCH);
+    expect(wrong.rounds).toEqual([TEST_ITERATIONS]);
+  });
+
+  it("names it in `newer` beside an account that opened", async () => {
+    const device = makeDevice();
+    await mustCreate(device.ctx, ALICE);
+    await mustCreate(device.ctx, { ...ALICE, role: "customer" });
+    const customerId = await vaultIdFor("customer", "alice");
+    const head = (await rawStore(device.factory, "blobs")).find((b) => b.value.row === "head" && b.value.vaultId === customerId);
+    if (head) await rawPut(device.factory, "blobs", { ...head.value, v: FORMAT_VERSION + 1 });
+    else throw new Error("the customer's head row was not found");
+    const opened = await unlockAll(device.ctx, { username: "alice", passphrase: ALICE.passphrase });
+    expect(opened.ok && opened.sessions.map((s) => s.role)).toEqual(["worker"]);
+    expect(opened.ok && opened.newer).toEqual(["customer"]);
+    expect(opened.ok && opened.damaged).toEqual([]);
+  });
+
+  it("is still DAMAGED when the head row's version is not a whole number above this one's", async () => {
+    for (const v of [FORMAT_VERSION + 0.5, String(FORMAT_VERSION + 1), 0, null]) {
+      const device = makeDevice();
+      await mustCreate(device.ctx);
+      await markRowNewer(device, "head", v);
+      expect(await unlockAccount(device.ctx, ALICE), String(v)).toEqual({ ok: false, reason: "DAMAGED" });
+    }
+  });
+
+  it("refuses a saved file over it, with replace or without, whichever row is newer", async () => {
+    const source = makeDevice();
+    const file = await exportAccount(source.ctx, await mustCreate(source.ctx));
+    for (const which of ["head", "data"] as const) {
+      const device = makeDevice();
+      await (await mustCreate(device.ctx)).write("profile", "written here");
+      await markRowNewer(device, which);
+      const before = await rawRows(device.factory);
+      for (const options of [{}, { replace: true }, { replace: true, acceptOlder: true }]) {
+        expect(await importAccount(device.ctx, { file, ...ALICE }, options), which).toEqual({ ok: false, reason: "NEWER_ON_DEVICE" });
+      }
+      expect(await rawRows(device.factory)).toEqual(before);
     }
   });
 });

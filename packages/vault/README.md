@@ -229,8 +229,8 @@ stores the whole account in one transaction.
 - **`replace`.** An account already on the device is refused (`EXISTS`) unless `replace` is set.
   `replace` discards what the device holds for that account. This includes an account the
   file's key does not open: one under another data key, or one that is damaged. It does not
-  include a record a newer version of this app wrote: that is refused (`NEWER_ON_DEVICE`) whatever
-  the options, after the file's own checks.
+  include an account a newer version of this app wrote, its record or any of its rows: that is
+  refused (`NEWER_ON_DEVICE`) whatever the options, after the file's own checks.
 - **`acceptOlder`.** When the account on the device opens under the file's key, is in another
   state, and has been written as many times as the file's or more (`seq`), the file is refused
   (`OLDER_THAN_DEVICE`) unless `acceptOlder` is set too. The same state is stored again without
@@ -298,21 +298,35 @@ a newer version of this app wrote it. This version cannot read it and never remo
 it. At login it is told apart from no account **only for someone who knows the passphrase**:
 
 1. If the record names the id it is stored under and its passphrase slot still has the shape this
-   version reads (`PBKDF2-SHA256`, a 16-byte salt, rounds up to the cap, a wrapped key), the unlock
-   secret is derived at the slot's own rounds, exactly as for a slot of this version.
+   version reads (`PBKDF2-SHA256`, a 16-byte salt, a wrapped key) at this version's rounds
+   (600,000), the unlock secret is derived at those rounds, exactly as for a slot of this version.
+   A slot at any other rounds is not tried: its wait would differ from the decoy's, so a wrong
+   passphrase on it would show that an account is there. A newer version that changes the rounds
+   gets `NO_MATCH` here, like any other slot this version cannot check (step 4).
 2. The wrapped key is tried under the slot's associated data with the record's version number in
    the version line, then with this version's (a newer version may have kept the slot as it was).
    AES-GCM checks the tag, so an unwrap that succeeds proves the secret. The key is dropped.
 3. If it opened, `unlockAccount` answers `NEWER_VERSION` and `unlockAll` does too, or, when other
    accounts of the username opened, lists the role in `newer`. If it did not, the answer is
    `NO_MATCH`, after the same one derivation a wrong passphrase costs on an account of this version.
-4. A newer record with no slot of that shape is answered as no account: `NO_MATCH`, with the decoy.
+4. A newer record with no slot of that shape and those rounds is answered as no account:
+   `NO_MATCH`, with the decoy.
+
+A newer version may also leave the account record at this version and write its rows in its own
+format. A stored row whose `v` is a whole number above this version's marks the account as a newer
+version's too:
+
+- At login, when the passphrase opens a record of this version but the account's head does not
+  open, the head row is looked at. If a newer version wrote it, the answer is `NEWER_VERSION`, not
+  `DAMAGED`. This comes after the slot opened, so it tells a stranger nothing.
+- `importAccount` refuses to put a saved file over an account any of whose rows a newer version
+  wrote (`NEWER_ON_DEVICE`), with `replace` or without, as for a newer record.
 
 The record's version alone, which anyone can read from storage, is never used to answer the login
 calls. Answering from it would tell whoever types a username that this device holds an account
 under it, which is what the one `NO_MATCH` answer is there to keep from the login form. A later
 version that wants this one to say "newer version" at login keeps its passphrase slot in the shape
-above, bound to its own version number or to 1.
+above, at 600,000 rounds, bound to its own version number or to 1.
 
 ## What is protected
 

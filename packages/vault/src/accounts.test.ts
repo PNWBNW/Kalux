@@ -223,7 +223,9 @@ describe("a failed unlock", () => {
       { ...head, data: flipBit(head.data, head.data.length * 4) },
       { ...head, nonce: flipBit(head.nonce, 0) },
       { ...head, nonce: flipBit(head.nonce, 95) },
-      { ...head, v: 2 },
+      // A whole number above this version's says a newer version wrote it: NEWER_VERSION (newer_version.test.ts).
+      { ...head, v: 0 },
+      { ...head, v: 1.5 },
       { ...head, data: head.data.slice(0, 8) },
     ]) {
       await rawPut(factory, "blobs", change);

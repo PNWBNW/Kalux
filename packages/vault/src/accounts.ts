@@ -14,7 +14,9 @@
 // wrong username or role finds nothing and gets the decoy. The version number alone, which
 // anyone can read from storage, is never used to answer the login form: that would tell whoever
 // types a username that this device holds an account under it. A newer record whose slot this
-// version cannot check is answered as no account, with the decoy.
+// version cannot check, or whose slot has other rounds than this version's (its wait would differ
+// from the decoy's), is answered as no account, with the decoy. A record of this version whose
+// slot opens but whose head row a newer version wrote is NEWER_VERSION too, not DAMAGED.
 //
 // That is a property of the login form's answer and its timing, and of nothing else. Whether a
 // username has an account on this device is not hidden from someone at the device: creating an
@@ -25,12 +27,12 @@
 import { type Role, ROLES, type RoleConflict, normalizeUsername, roleConflict, unlockSecret, vaultIdFor } from "./account_id";
 import { type VaultContext, kdfRounds } from "./context";
 import { VaultError } from "./errors";
-import { FORMAT_VERSION, VAULT_FORMAT, lockName } from "./format";
+import { FORMAT_VERSION, HEAD_ROW, VAULT_FORMAT, lockName } from "./format";
 import { sealHead } from "./head";
 import { makePassphraseSlot, openPassphraseSlot, opensNewerPassphraseSlot } from "./key_slots";
 import { startSession, storedHead } from "./open";
 import { checkNewPassphrase } from "./passphrase";
-import { type AccountRecord, type KeySlots, fromNewerVersion, newerPassphraseSlot, nextRev, parseAccountRecord, storableRecord } from "./record";
+import { type AccountRecord, type KeySlots, fromNewerVersion, newerPassphraseSlot, nextRev, parseAccountRecord, rowFromNewerVersion, storableRecord } from "./record";
 import { decoyDerivation, newDataKey } from "./sealed";
 import type { VaultSession } from "./session";
 
@@ -157,13 +159,18 @@ async function attempt(ctx: VaultContext, username: string, role: Role, passphra
   const record = parseAccountRecord(stored);
   if (!record) {
     const newer = newerPassphraseSlot(stored, id);
-    if (!newer) return { status: "absent" };
+    // Only a slot at this version's rounds is tried. One at other rounds would take another time
+    // than the decoy, so a wrong passphrase on it would show that an account is there.
+    if (!newer || newer.slot.kdf.iterations !== kdfRounds(ctx)) return { status: "absent" };
     return (await opensNewerPassphraseSlot(id, newer.version, newer.slot, unlockSecret(username, passphrase))) ? { status: "newer" } : { status: "no-match" };
   }
   const key = await openPassphraseSlot(record, unlockSecret(username, passphrase), false);
   if (!key) return { status: "no-match" };
   const session = await startSession(ctx, id, key, ctx.now());
-  return session ? { status: "open", session } : { status: "damaged" };
+  if (session) return { status: "open", session };
+  // The slot opened, so this is said to the passphrase only: a head a newer version wrote is not damage.
+  const [head] = await ctx.store.getRows(id, [HEAD_ROW]);
+  return rowFromNewerVersion(head) ? { status: "newer" } : { status: "damaged" };
 }
 
 /** Opens one account with its username, role and passphrase. */

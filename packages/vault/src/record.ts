@@ -131,6 +131,16 @@ export function fromNewerVersion(value: unknown): boolean {
 }
 
 /**
+ * True when the value is a stored row that says a later format than this version reads wrote it:
+ * its `v` is a whole number above this one's. A newer version may write its rows in its own format
+ * and leave the account record as it was, so a row of that kind marks the account as a newer
+ * version's as surely as the record's own version does.
+ */
+export function rowFromNewerVersion(value: unknown): boolean {
+  return isObject(value) && typeof value.v === "number" && Number.isInteger(value.v) && value.v > FORMAT_VERSION;
+}
+
+/**
  * What this version can check a passphrase against in a record a newer version wrote, or null.
  * Only a record that says it is a later version of this app's format, stored under `vaultId` and
  * naming that id, whose passphrase slot still has the shape this version reads (PBKDF2-SHA256, a
