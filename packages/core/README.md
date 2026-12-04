@@ -93,7 +93,7 @@ fails if one moves. `closedList` refuses a repeated code or one above 255.
 | Kinds of account | business 1, person 2 |
 | Kinds of job | full-time 1, part-time 2, seasonal 3, contract 4, temporary 5, apprenticeship 6 |
 | Places | on-site 1, remote 2, hybrid 3 |
-| Pay types | not-stated 0, hourly 1, salary 2 |
+| Pay types | not-shown 0, hourly 1, daily 2, weekly 3, monthly 4, yearly 5, whole-job 6 (the codes `kalux_jobs_v1` checks) |
 | Fields of work | none 0, general-construction 1, carpentry 2, electrical 3, plumbing 4, heating-cooling 5, roofing 6, painting 7, masonry 8, flooring 9, landscaping 10, cleaning 11, pest-control 12, home-repair 13, moving 14, auto-repair 15, trucking 16, warehousing 17, manufacturing 18, welding 19, farming 20, tree-care 21, food-service 22, catering 23, lodging 24, retail 25, health-care 26, home-care 27, childcare 28, teaching 29, beauty 30, fitness 31, pet-care 32, office 33, bookkeeping 34, legal 35, computers 36, design 37, marketing 38, photography 39, events 40, security-services 41, tailoring 42 |
 
 `none` is for a profile that has not picked a field; a posting, listing or request must pick one.
@@ -108,8 +108,7 @@ posting statuses.
 | Posting title, location | 120 bytes each | One line on a card |
 | Posting description | 2,000 bytes | Room for duties, hours and how to start; whether the packed body fits the program is the chain package's check |
 | Posting body | 2,280 bytes at most | 1 + 33 (key) + 6 (lengths) + 2,240 of text |
-| Hourly pay | 1 to 1,000,000 cents | Stops a slip of the keyboard before it goes public |
-| Salary | 1 to 1,000,000,000 cents | The same |
+| Pay | Not shown: no amounts. Otherwise lowest 0 or more, highest at least the lowest and at least 1, in cents, at most 2^53 - 1 | The jobs program's own rule, so what the form accepts the program accepts and what the program stored reads back. The upper bound is the largest whole number JavaScript holds exactly; a u64 on chain may go higher, and such a posting reads as `bad_pay` |
 | Listing headline, area | 120 bytes; description 1,500 | A card and a short page |
 | Request title, area | 120 bytes; description 1,500 | The same |
 | Resume | 60 facts, 12,000 bytes of text | An application carries it and must fit one envelope |

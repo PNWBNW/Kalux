@@ -14,7 +14,6 @@ import {
   JOBS_MAPPINGS,
   MAX_DAYS,
   MAX_OPEN_CAP,
-  PAY_CODES,
   POSTING_KEY_STRUCT,
   POSTING_STRUCT,
   SETTING_OPEN_CAP,
@@ -80,18 +79,12 @@ describe("the tables match the programs' source", () => {
     // Kinds and places: the same codes, and the program's words are core's labels.
     expect(commentCodes(jobs, "Facts", "work_kind")).toEqual(JOB_KINDS.entries.map((e) => [e.code, e.label.toLowerCase()]));
     expect(commentCodes(jobs, "Facts", "place")).toEqual(PLACE_TYPES.entries.map((e) => [e.code, e.label.toLowerCase()]));
-    // Pay: the program numbers seven types and core has three; PAY_CODES says which is which.
-    expect(commentCodes(jobs, "Facts", "pay_type")).toEqual(PAY_CODES.map((p) => [p.code, p.meaning]));
-    const mapped = PAY_CODES.filter((p) => p.core !== null).map((p) => p.core);
-    expect([...mapped].sort()).toEqual([...PAY_TYPES.keys].sort());
-    // What core's pay types mean, written out, so a change of meaning on core's side fails here too.
-    expect(PAY_TYPES.entries.map((e) => [e.key, e.label])).toEqual([
-      ["not-stated", "Pay not stated"],
-      ["hourly", "Hourly"],
-      ["salary", "Salary, a year"],
-    ]);
-    expect(PAY_CODES.find((p) => p.core === "salary")?.meaning).toBe("a year");
-    expect(PAY_CODES.find((p) => p.core === "hourly")?.meaning).toBe("an hour");
+    // Pay: core's list is the program's, code for code and word for word, and nothing more.
+    expect(commentCodes(jobs, "Facts", "pay_type")).toEqual(PAY_TYPES.entries.map((e) => [e.code, e.label.toLowerCase()]));
+    expect(commentCodes(jobs, "Facts", "pay_type")).toHaveLength(7);
+    // The program's rule for amounts, which core's payProblems follows: type 0 has none, any other
+    // type needs max >= min and max >= 1, and the type is at most 6.
+    expect(jobs).toMatch(/f\.pay_type == 0u8\s*\?\s*\(f\.pay_min == 0u64 && f\.pay_max == 0u64\)\s*:\s*\(f\.pay_type <= 6u8 && f\.pay_max >= f\.pay_min && f\.pay_max >= 1u64\)/);
     // Fields of work: the program takes 1 to 255; every code of core's list but "none" (0) is in it.
     expect(/field_of_work: u8,\s*\/\/ 1 to 255\b/.test(jobs)).toBe(true);
     expect(FIELDS_OF_WORK.entries.every((e) => e.key === "none" ? e.code === 0 : e.code >= 1 && e.code <= 255)).toBe(true);

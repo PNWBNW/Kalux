@@ -8,8 +8,6 @@ import {
   closeInputs,
   decodePostingValue,
   fieldToPostingId,
-  payCodeOf,
-  payTypeOfCode,
   postInputs,
   postingIdToField,
   postingKeyText,
@@ -173,7 +171,7 @@ describe("the builders", () => {
     if (r.ok) expectConforms(JOBS_FUNCTIONS.post, r.value.inputs, STRUCTS);
   });
 
-  it("pay goes on chain as the program's code for core's type: an hour 1, a year 5, not shown 0", async () => {
+  it("pay goes on chain as core's code, which is the program's: an hour 1, a day 2, a year 5, the whole job 6, not shown 0", async () => {
     const body = await chainBody();
     const factsOf = (pay: PostingFacts["pay"]) => {
       const r = updateInputs(ID, { ...FACTS, pay }, body, 5);
@@ -182,10 +180,10 @@ describe("the builders", () => {
       return r.value.inputs[1];
     };
     expect(factsOf({ type: "hourly", minCents: 2500, maxCents: 3500 })).toBe(FACTS_TEXT);
-    expect(factsOf({ type: "salary", minCents: 5_000_000, maxCents: 6_000_000 })).toBe("{ work_kind: 1u8, place: 1u8, pay_type: 5u8, pay_min: 5000000u64, pay_max: 6000000u64, field_of_work: 4u8 }");
-    expect(factsOf({ type: "not-stated", minCents: 0, maxCents: 0 })).toBe("{ work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 4u8 }");
-    for (const type of ["not-stated", "hourly", "salary"] as const) expect(payTypeOfCode(payCodeOf(type)!)).toBe(type);
-    for (const code of [2, 3, 4, 6, 7]) expect(payTypeOfCode(code)).toBeNull();
+    expect(factsOf({ type: "yearly", minCents: 5_000_000, maxCents: 6_000_000 })).toBe("{ work_kind: 1u8, place: 1u8, pay_type: 5u8, pay_min: 5000000u64, pay_max: 6000000u64, field_of_work: 4u8 }");
+    expect(factsOf({ type: "daily", minCents: 20_000, maxCents: 20_000 })).toBe("{ work_kind: 1u8, place: 1u8, pay_type: 2u8, pay_min: 20000u64, pay_max: 20000u64, field_of_work: 4u8 }");
+    expect(factsOf({ type: "whole-job", minCents: 0, maxCents: 90_000 })).toBe("{ work_kind: 1u8, place: 1u8, pay_type: 6u8, pay_min: 0u64, pay_max: 90000u64, field_of_work: 4u8 }");
+    expect(factsOf({ type: "not-shown", minCents: 0, maxCents: 0 })).toBe("{ work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 4u8 }");
   });
 
   it("update, close and the admin's three", async () => {
@@ -213,8 +211,9 @@ describe("the builders", () => {
     expect(updateInputs(ID, FACTS, body, 31)).toEqual({ ok: false, reason: "bad_days" });
     const badFacts: unknown[] = [
       { ...FACTS, pay: { type: "hourly", minCents: 3500, maxCents: 2500 } },
-      { ...FACTS, pay: { type: "not-stated", minCents: 1, maxCents: 1 } },
+      { ...FACTS, pay: { type: "not-shown", minCents: 1, maxCents: 1 } },
       { ...FACTS, pay: { type: "hourly", minCents: 0, maxCents: 0 } },
+      { ...FACTS, pay: { type: "salary", minCents: 1, maxCents: 2 } },
       { ...FACTS, fieldOfWork: "none" },
       { ...FACTS, jobKind: "gig" },
       { ...FACTS, placeType: "moon" },
@@ -332,15 +331,15 @@ describe("reading one posting", () => {
     expect(postingStatusAt("open", EXPIRES, 0, true)).toBe("removed");
   });
 
-  it("reads the program's pay codes as core's types: 5 a year is a salary, 0 not shown", async () => {
-    expect(await onePosting({ ...(await stored({ pay_type: "5u8", pay_min: "5000000u64", pay_max: "6000000u64" })), ...held })).toMatchObject({
-      ok: true,
-      value: { posting: { pay: { type: "salary", minCents: 5_000_000, maxCents: 6_000_000 } } },
-    });
-    expect(await onePosting({ ...(await stored({ pay_type: "0u8", pay_min: "0u64", pay_max: "0u64" })), ...held })).toMatchObject({
-      ok: true,
-      value: { posting: { pay: { type: "not-stated", minCents: 0, maxCents: 0 } } },
-    });
+  it("reads every pay code the program allows as core's type of the same code", async () => {
+    const types = ["not-shown", "hourly", "daily", "weekly", "monthly", "yearly", "whole-job"] as const;
+    for (const [code, type] of types.entries()) {
+      const range = code === 0 ? { pay_min: "0u64", pay_max: "0u64" } : { pay_min: "0u64", pay_max: "6000000u64" };
+      expect(await onePosting({ ...(await stored({ pay_type: `${code}u8`, ...range })), ...held })).toMatchObject({
+        ok: true,
+        value: { posting: { pay: { type, minCents: 0, maxCents: code === 0 ? 0 : 6_000_000 } } },
+      });
+    }
   });
 
   it("closed and removed, from the stored status", async () => {
@@ -378,14 +377,10 @@ describe("reading one posting", () => {
       [{ expires_at: `${POSTED + 28_801}u32` }, "bad_heights"],
       [{ hiring_key: `[${k0}, 65536field]` }, "bad_hiring_key"],
       [{ hiring_key: `[1field, 2field]` }, "bad_hiring_key"],
-      // Codes the program allows that core has no pay type for: a day, a week, a month, the whole job.
-      [{ pay_type: "2u8" }, "bad_pay"],
-      [{ pay_type: "3u8" }, "bad_pay"],
-      [{ pay_type: "4u8" }, "bad_pay"],
-      [{ pay_type: "6u8" }, "bad_pay"],
+      // A code the program refuses, and amounts that break its rule for their type.
       [{ pay_type: "7u8" }, "bad_pay"],
       [{ pay_type: "0u8" }, "bad_pay"],
-      [{ pay_min: "0u64" }, "bad_pay"],
+      [{ pay_min: "0u64", pay_max: "0u64" }, "bad_pay"],
       [{ field_of_work: "43u8" }, "bad_field_of_work"],
       [{ pay_min: "4000u64" }, "bad_pay"],
       [{ work_kind: "7u8" }, "bad_job_kind"],

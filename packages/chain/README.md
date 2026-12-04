@@ -543,13 +543,11 @@ unique: a body stored as it is when deflating would have been shorter still read
 it would mean deflating on every read and trusting every platform's deflate to give the same
 length.
 
-**Pay codes.** Core has three pay types; the program's `Facts` comment numbers seven: 0 not shown,
-1 an hour, 2 a day, 3 a week, 4 a month, 5 a year, 6 for the whole job. `PAY_CODES` says which is
-which: core's `not-stated` is 0, `hourly` is 1, `salary` (core's "Salary, a year") is 5. The
-builders send the program's code (`payCodeOf`) and the readers turn it back (`payTypeOfCode`).
-Codes 2, 3, 4 and 6 are valid on chain but this app has no type for them, so a posting carrying
-one reads as `bad_pay`. Whether core gains those types or the program narrows its list is open
-(the pull request that added this table says so); either way only `PAY_CODES` changes here.
+**Pay codes.** Core's `PAY_TYPES` are the program's codes: 0 not shown, 1 an hour, 2 a day, 3 a
+week, 4 a month, 5 a year, 6 for the whole job (the comment on `Facts.pay_type`). The builders send
+core's code as it is and the readers hand the stored code to core. `contract.test.ts` compares
+core's list with the program's comment, code for code and word for word, and checks the program's
+rule for amounts, which core's `payProblems` follows.
 
 | Builder | Refuses |
 |---|---|
@@ -610,7 +608,7 @@ description `Fix pipes.`; the hiring key P-256's base point G,
 |---|---|---|
 | `posting_id` | `258field` | Bytes `02 01 00 ...` little-endian: 2 + 1 x 256 |
 | `business` | `6513249field` | `abc` (A name) |
-| `facts` | `{ work_kind: 1u8, place: 1u8, pay_type: 1u8, pay_min: 2500u64, pay_max: 3500u64, field_of_work: 4u8 }` | core's codes, the pay type as the program numbers it (`PAY_CODES`: hourly is 1); pay in cents |
+| `facts` | `{ work_kind: 1u8, place: 1u8, pay_type: 1u8, pay_min: 2500u64, pay_max: 3500u64, field_of_work: 4u8 }` | core's codes, which are the program's (hourly is 1); pay in cents |
 | `hiring_key` | `[270053397362966495300949915226743512402512341894075368621953994829241740035field, 38594field]` | Bytes 0 to 30 of the key, then `0xc2 + 0x96 x 256` |
 | `days` | `30u8` | |
 | `body` | `{ length: 66u16, words: [122310213324991771625904378220412862814619631123398102531899419714266530048field, 186292812791646289871191300523236817486504639584434965760763486260747737304field, 779314544field, 0field, ... 45 more 0field] }` | The 65-byte body, too short for deflate to pay, stored: `0x00` then the body, 66 bytes in 3 fields; the last field is `pes.` (`0x2e736570`) |
