@@ -81,7 +81,7 @@ export function PostingDetail({ posting, signedIn, applyOpen = false }: { postin
           {JOBS.posting.public}
         </span>
       </div>
-      <h1 id="posting-title" className="mt-4 text-step-4 font-extrabold break-words">
+      <h1 id="posting-title" className="mt-4 text-step-4 font-extrabold [overflow-wrap:anywhere]">
         {p.title}
       </h1>
       <p className="mt-2 text-step-1 text-muted">{posting.business}</p>
@@ -106,13 +106,13 @@ export function PostingDetail({ posting, signedIn, applyOpen = false }: { postin
       </div>
 
       <div className="mt-10 grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
-        <section aria-labelledby="about-title">
+        <section aria-labelledby="about-title" className="min-w-0">
           <h2 id="about-title" className="text-step-3 font-bold">
             {JOBS.posting.about}
           </h2>
-          <p className="mt-4 max-w-text whitespace-pre-line break-words">{p.description}</p>
+          <p className="mt-4 max-w-text whitespace-pre-line [overflow-wrap:anywhere]">{p.description}</p>
         </section>
-        <section aria-labelledby="facts-title">
+        <section aria-labelledby="facts-title" className="min-w-0">
           <h2 id="facts-title" className="text-step-3 font-bold">
             {JOBS.posting.facts}
           </h2>
@@ -128,10 +128,10 @@ export function PostingDetail({ posting, signedIn, applyOpen = false }: { postin
             {posting.updatedAt !== posting.postedAt ? <Fact term={JOBS.posting.updated}>{ago(posting.updatedAt, posting.height)}</Fact> : null}
             {posting.status === "open" ? <Fact term={JOBS.posting.closes}>{endsIn(posting.expiresAt, posting.height)}</Fact> : null}
             <Fact term={JOBS.posting.poster}>
-              <span className="font-mono text-step--1">{posting.key.poster}</span>
+              <span className="font-mono text-step--1 break-all">{posting.key.poster}</span>
             </Fact>
             <Fact term={JOBS.posting.id}>
-              <span className="font-mono text-step--1">{posting.key.id}</span>
+              <span className="font-mono text-step--1 break-all">{posting.key.id}</span>
             </Fact>
           </dl>
           <p className="mt-3 text-step--1 text-muted">{JOBS.timeNote}</p>

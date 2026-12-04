@@ -36,12 +36,14 @@ function VisitorFrame({ children }: { children: ReactNode }) {
           </div>
           <div className="flex items-center gap-1 sm:gap-2">
             <ThemeSwitch toDarkLabel={APP.toDark} toLightLabel={APP.toLight} />
-            <Link href={PATHS.login} className={buttonClass("quiet", "medium", "px-2 sm:px-3")}>
+            <Link href={PATHS.login} className={buttonClass("quiet", "medium", "whitespace-nowrap px-2 sm:px-3")}>
               {JOBS.visitor.logIn}
             </Link>
-            <Link href={PATHS.setup} className={buttonClass("secondary", "medium", "hidden px-3 sm:inline-flex")}>
-              {JOBS.visitor.create}
-            </Link>
+            <span className="hidden sm:block">
+              <Link href={PATHS.setup} className={buttonClass("secondary", "medium", "whitespace-nowrap px-3")}>
+                {JOBS.visitor.create}
+              </Link>
+            </span>
           </div>
         </div>
       </header>

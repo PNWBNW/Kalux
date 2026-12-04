@@ -34,9 +34,9 @@ export function PostingCard({ posting, name, showStatus = false }: { posting: Ch
   const p = posting.posting;
   const pay = payText(p.pay);
   return (
-    <article className="relative flex h-full min-h-60 flex-col rounded-md border border-line bg-surface p-5 text-text transition-colors focus-within:border-primary hover:border-primary">
+    <article className="relative flex h-full min-h-60 flex-col rounded-md border border-line bg-surface p-5 text-text transition-colors hover:border-primary has-[a:focus-visible]:border-primary has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-2 has-[a:focus-visible]:outline-ring has-[a:focus-visible]:outline-solid">
       <h3 className="line-clamp-2 text-step-2 font-bold">
-        <Link href={postingHref(posting.key)} className="rounded-sm outline-none after:absolute after:inset-0 after:rounded-md focus-visible:underline">
+        <Link href={postingHref(posting.key)} className="rounded-sm after:absolute after:inset-0 after:rounded-md focus-visible:underline focus-visible:outline-none">
           {p.title}
         </Link>
       </h3>

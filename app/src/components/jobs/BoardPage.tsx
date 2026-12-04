@@ -37,7 +37,7 @@ export function BoardBody({ state, filters, onFilters, showByName, onShowByName,
   if (list.total === 0) return <EmptyState title={JOBS.board.empty.title} line={JOBS.board.empty.line} />;
 
   const view = boardView(list, filters, showByName);
-  const nothingFits = view.rows.length === 0;
+  const nothingFits = view.shown === 0;
   return (
     <div>
       <FilterBar value={filters} onChange={onFilters} />

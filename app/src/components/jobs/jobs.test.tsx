@@ -411,6 +411,8 @@ describe("the source", () => {
       const text = readFileSync(path, "utf8");
       expect(text.includes("sample-cedar-roofing"), path).toBe(false);
       expect(text.includes(String(SAMPLE_HEIGHT)), path).toBe(false);
+      expect(text.includes("sample-old-mill"), path).toBe(false);
+      expect(text.includes("5a".repeat(30)), path).toBe(false);
     }
   });
 });
