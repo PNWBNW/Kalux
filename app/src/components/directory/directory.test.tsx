@@ -452,7 +452,8 @@ describe("the source", () => {
       expect(text.includes("sample-cedar-roofing"), path).toBe(false);
       expect(text.includes("sample-north-clinic"), path).toBe(false);
       expect(text.includes(String(SAMPLE_HEIGHT)), path).toBe(false);
-      expect(text.includes("Sample directory"), path).toBe(false);
+      expect(text.includes("sample-old-mill"), path).toBe(false);
+      expect(text.includes("Sample: cedar shake"), path).toBe(false);
     }
   });
 });
