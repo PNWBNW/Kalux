@@ -66,6 +66,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 PROGRAMS = ["kalux_names_v1", "kalux_letters_v1", "kalux_jobs_v1"]
 PROGRAMS += ["kalux_listings_v1", "kalux_requests_v1", "kalux_cards_v1"]
+PROGRAMS += ["kalux_reviews_v1"]
 PLACEHOLDER = "OTHER_SIGNER_PRIVATE_KEY"
 # The public address of the development account `leo test` uses by default. Public: it is printed
 # in Leo's own documentation, so it must never administer a deployed program.
@@ -84,6 +85,7 @@ ADMIN_CHECK = "assert_eq(admin_caller, std::ctx::program_owner());"
 # How many admin functions each program has; each holds ADMIN_LINE and ADMIN_CHECK once.
 ADMIN_FUNCTIONS = {"kalux_names_v1": 6, "kalux_letters_v1": 0, "kalux_jobs_v1": 3}
 ADMIN_FUNCTIONS |= {"kalux_listings_v1": 3, "kalux_requests_v1": 2, "kalux_cards_v1": 0}
+ADMIN_FUNCTIONS |= {"kalux_reviews_v1": 3}
 # kalux_letters_v1's `hello` takes only a direct call from the signer; in pass 3 the copy also
 # lets the test programs of hello_tests/ call (each `{program}` below is one of them).
 HELLO_PROGRAM = "kalux_letters_v1"
@@ -94,6 +96,22 @@ TEST_PROGRAM = re.compile(r"^program (test_[a-z0-9_]+)\.aleo \{", re.M)
 HELLO_RUN_TO = "aleo1ncruukxn5w0rk5hk657y8pheajyhzz2e757p08sc9cn2ygts0yzqjzs37e"
 # The instruction the caller check compiles to; pass 4 requires the refusal to name it.
 HELLO_REFUSED = "assert.eq self.caller self.signer"
+# Programs whose functions a person signs take only a direct call from the signer: each such
+# function holds DIRECT_LINE once, DIRECT_FUNCTIONS[program] in all. In the direct-call passes the
+# copy lets the test programs of the folder being run, and the second accounts DIRECT_ACCOUNTS
+# names, call as well (DIRECT_STAND_IN); any other program in the middle is still refused.
+DIRECT_LINE = "assert_eq(std::ctx::caller(), std::ctx::signer());"
+DIRECT_STAND_IN = "assert(std::ctx::caller() == std::ctx::signer(){programs});"
+DIRECT_FUNCTIONS = {"kalux_reviews_v1": 6}
+DIRECT_ACCOUNTS = {"kalux_reviews_v1": ["kalux_party_reviews"]}
+# The direct `leo run` of each such program: a function, its arguments, the program in the middle
+# that must be refused with the same arguments, and the lines the direct run must print.
+DIRECT_RUN = {
+    "kalux_reviews_v1": (
+        "offer", [HELLO_RUN_TO, "1field", "403200u32", "[5field, 6field]"], "testing/kalux_relay_reviews",
+        [f"owner: {HELLO_RUN_TO}.private,", f"business: {DEV_ADDRESS}.private,", f"owner: {DEV_ADDRESS}.private,"],
+    ),
+}
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 KEYLIKE = re.compile(r"APrivateKey1[1-9A-HJ-NP-Za-km-z]+")
 SUMMARY = re.compile(r"(\d+) tests? run: (\d+) passed, (\d+) failed")
@@ -295,7 +313,86 @@ def run_direct(leo: str, name: str) -> bool:
         return ok
 
 
+def direct_lines_once(name: str, text: str) -> bool:
+    """True when the program holds DIRECT_LINE exactly DIRECT_FUNCTIONS[name] times (and no stand-in)."""
+    want, found = DIRECT_FUNCTIONS[name], text.count(DIRECT_LINE)
+    if found != want or "assert(std::ctx::caller() == std::ctx::signer()" in text:
+        print(f"{name}: FAIL - expected the direct-call check in {want} functions, found it {found} times")
+        return False
+    return True
+
+
+def run_stand_in(leo: str, name: str, folder: str, admin: bool) -> bool:
+    """`leo test` on `folder` (direct_tests/ or admin_tests/) against a copy in which DIRECT_LINE
+    also lets that folder's test programs and DIRECT_ACCOUNTS[name] call, and, with `admin`, the
+    admin check reads the signer (as in run_admin). A file with OTHER_SIGNER_PRIVATE_KEY gets a
+    throwaway key."""
+    with tempfile.TemporaryDirectory(prefix="kalux-leo-") as tmp:
+        tmp_path = Path(tmp)
+        program = copy_programs(tmp_path) / name
+        main = program / "src" / "main.leo"
+        text = main.read_text()
+        if not check_admin_lines(name, text) or not direct_lines_once(name, text):
+            return False
+        source = program / folder
+        names = sorted({m for p in source.glob("*.leo") for m in TEST_PROGRAM.findall(p.read_text())})
+        if not names:
+            print(f"{name}: FAIL - {folder}/ names no test program")
+            return False
+        allowed = "".join(f" || std::ctx::caller() == {n}.aleo" for n in names + DIRECT_ACCOUNTS[name])
+        text = text.replace(DIRECT_LINE, DIRECT_STAND_IN.format(programs=allowed))
+        if admin:
+            text = text.replace(ADMIN_LINE, ADMIN_LINE_TEST)
+        main.write_text(text)
+        tests = program / "tests"
+        for old in tests.glob("*.leo"):
+            old.unlink()
+        fill_signer(leo, source, tests, tmp_path)
+        what = "admin functions, called directly" if admin else "called directly"
+        return leo_test(leo, f"{name} ({what})", program)
+
+
+def run_direct_leo(leo: str, name: str) -> bool:
+    """The committed program, unchanged, run with `leo run`: DIRECT_RUN's function called directly
+    by the development account works, and the same call through a program in the middle is
+    refused by the direct-call check."""
+    function, args, middle, expect = DIRECT_RUN[name]
+    with tempfile.TemporaryDirectory(prefix="kalux-leo-") as tmp:
+        copy = copy_programs(Path(tmp))
+        if not direct_lines_once(name, (copy / name / "src" / "main.leo").read_text()):
+            return False
+        print(f"===== {name}: leo run =====")
+        code, out = leo_run(leo, copy / name, [function, *args])
+        direct = code == 0 and all(line in out for line in expect)
+        print(f"{function} called directly by the signer: {'works' if direct else 'FAIL'} (exit code {code})")
+        if not direct:
+            print("\n".join(out.splitlines()[-12:]))
+        code, out = leo_run(leo, copy / middle, [function, *args])
+        refused = code != 0 and HELLO_REFUSED in out
+        print(f"{function} through a program in the middle: {'refused by the caller check' if refused else 'FAIL'}"
+              f" (exit code {code})")
+        if not refused:
+            print("\n".join(out.splitlines()[-6:]))
+        ok = direct and refused
+        print(f"{name} (run directly): {'PASS' if ok else 'FAIL'}")
+        return ok
+
+
+def run_direct_program(leo: str, name: str) -> bool:
+    """Every pass of a program in DIRECT_FUNCTIONS: as deployed (tests/ and signer_tests/, where
+    every call the tests make through a program is refused), called directly (direct_tests/),
+    the admin's functions called directly (admin_tests/, when it has admin functions), and `leo run`."""
+    ok = direct_lines_once(name, (ROOT / name / "src" / "main.leo").read_text())
+    ok = run_deployed(leo, name) and ok
+    ok = run_stand_in(leo, name, "direct_tests", admin=False) and ok
+    if ADMIN_FUNCTIONS[name]:
+        ok = run_stand_in(leo, name, "admin_tests", admin=True) and ok
+    return run_direct_leo(leo, name) and ok
+
+
 def run_one(leo: str, name: str) -> bool:
+    if name in DIRECT_FUNCTIONS:
+        return run_direct_program(leo, name)
     ok = run_deployed(leo, name)
     if (ROOT / name / "hello_tests").is_dir():
         ok = run_hello(leo, name) and ok
