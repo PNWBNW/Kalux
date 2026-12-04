@@ -3,12 +3,12 @@
 
 import { describe, expect, it } from "vitest";
 import { type AccountKind, type LocalId, MAX_TEXT_BYTES, type MessageId, makeMessage, messageIdFrom } from "@kalux/core";
-import { messageCalls, sendInputs } from "@kalux/chain";
-import { pack, seal, toBase64Url, utf8 } from "@kalux/crypto";
+import { HELLO_BYTES, decodeLetterRecord, helloInputs, messageCalls, sendInputs } from "@kalux/chain";
+import { HYBRID_ANSWER_BYTES, HYBRID_OFFER_BYTES, generateKeyPair, hybridOffer, pack, seal, toBase64Url, utf8 } from "@kalux/crypto";
 import { type VaultContext, type VaultSession, createAccount, exportAccount, importAccount, unlockAccount, vaultContext, MemoryStore } from "@kalux/vault";
 import { ADDRESS_A, ADDRESS_B, PASSPHRASE, memoryVault } from "../account/test_support";
 import { pairKeyOf } from "./keys";
-import { encodeHelloLetter } from "./hello_letter";
+import { decodeHelloLetter, encodeHelloLetter } from "./hello_letter";
 import { type Deps, deliver, giveUp, loadBook, moveHello, refresh, sayHello, sendText, startConversation, markRead } from "./service";
 import { type Book } from "./book";
 import { countText, largestSealedSize } from "./composer";
@@ -84,6 +84,21 @@ const send = async (p: Party, id: LocalId, text: string) => {
 /** The records owned by `address`, as the chain keeps them, in order. */
 const owned = (chain: FakeChain, address: string) => chain.log.filter((r) => r.owner === address);
 
+/**
+ * A hello record as the letters program makes it: signed by `signer` (the program writes it as
+ * `from`), owned by `owner`, saying it is from `claimed`. `bytes` replaces the letter's bytes.
+ */
+async function signedHello(signer: string, owner: string, to: string, claimed: string, kind: AccountKind, bytes?: Uint8Array): Promise<string> {
+  const pair = await generateKeyPair("session");
+  const h = makeMessage(mid(), "hello", { name: name(claimed), accountKind: kind, publicKey: toBase64Url(pair.publicKey), line: "it is me" });
+  if (!h.ok) throw new Error(h.reason);
+  const letter = encodeHelloLetter(name(to), h.value, { kind: "offer", bytes: hybridOffer(pair.publicKey, randomBytes(64)) });
+  if (!letter.ok) throw new Error(letter.reason);
+  const call = helloInputs(owner, randomBytes(32), bytes ?? letter.bytes);
+  if (!call.ok) throw new Error(call.reason);
+  return recordText(call.value.inputs, owner, signer);
+}
+
 describe("the hello", () => {
   it("connects two accounts, each with a key of its own for this conversation, and both agree the pair key", async () => {
     const { ana, ben, anaId, benId } = await connected();
@@ -93,6 +108,61 @@ describe("the hello", () => {
     // Ben's list shows Ana, with her hello as the last message and one unread.
     const rows = listRows(await book(ben));
     expect(rows.map((r) => [r.name, r.hello])).toEqual([["ana-k", "connected"]]);
+  });
+
+  it("is hybrid and signed: Ana's offer and Ben's answer each name their signer, and carry P-256 with ML-KEM-768", async () => {
+    const { chain, ana, ben, anaId, benId } = await connected();
+    const hellos = chain.log.flatMap((r) => {
+      const d = decodeLetterRecord(r.text);
+      return d.ok && d.value.kind === "signed_hello" ? [{ owner: r.owner, from: d.value.from, letter: decodeHelloLetter(d.value.bytes) }] : [];
+    });
+    // Each hello gives the recipient a record and the signer a copy; both name the signer.
+    expect(hellos.map((h) => [h.owner, h.from, h.letter?.half.kind, h.letter?.half.bytes.length])).toEqual([
+      [ADDRESS_B, ADDRESS_A, "offer", HYBRID_OFFER_BYTES],
+      [ADDRESS_A, ADDRESS_A, "offer", HYBRID_OFFER_BYTES],
+      [ADDRESS_A, ADDRESS_B, "answer", HYBRID_ANSWER_BYTES],
+      [ADDRESS_B, ADDRESS_B, "answer", HYBRID_ANSWER_BYTES],
+    ]);
+    // Each hello went through the signed hello function, in one call that fits one hello record.
+    for (const t of chain.log.map((r) => decodeLetterRecord(r.text))) expect(t.ok && t.value.bytes.length).toBeLessThanOrEqual(HELLO_BYTES);
+    // Once connected, neither side keeps an ML-KEM seed or a half.
+    for (const [p, id] of [[ana, anaId], [ben, benId]] as const) {
+      const b = await book(p);
+      expect([Object.keys(b.keys.kemHello), Object.keys(b.seen.offers), Object.keys(b.seen.answers)]).toEqual([[], [], []]);
+      expect(b.conversations.get(id)?.keys).not.toBeNull();
+    }
+    // Both write at once: the side that answered does not wait for a first message.
+    await send(ben, benId, "first from Ben");
+    await send(ana, anaId, "first from Ana");
+    await refresh(ana.deps);
+    await refresh(ben.deps);
+    expect(await texts(ana, anaId)).toEqual([">first from Ana", "<first from Ben"]);
+    expect(await texts(ben, benId)).toEqual([">first from Ben", "<first from Ana"]);
+  });
+
+  it("refuses a downgraded hello: a version 1 hello, or an offer with no ML-KEM part, even from the name's owner", async () => {
+    const chain = fakeChain();
+    const ana = await party(chain, ADDRESS_A, "ana-k", "person", NAMES);
+    const ben = await party(chain, ADDRESS_B, "ben-works", "business", NAMES);
+    const pair = await generateKeyPair("session");
+    const h = makeMessage(mid(), "hello", { name: name("ana-k"), accountKind: "person", publicKey: toBase64Url(pair.publicKey), line: "" });
+    if (!h.ok) throw new Error();
+    const v1 = utf8(JSON.stringify({ v: 1, to: "ben-works", hello: h.value }));
+    const p256Only = utf8(JSON.stringify({ v: 2, to: "ben-works", hello: h.value, offer: toBase64Url(Uint8Array.of(1, ...pair.publicKey)) }));
+    for (const bytes of [v1, p256Only]) chain.plant(ADDRESS_B, await signedHello(ADDRESS_A, ADDRESS_B, "ben-works", "ana-k", "person", bytes));
+    // The same version 1 hello as an ordinary letter, which names no sender.
+    const plain = sendInputs(ADDRESS_B, randomBytes(32), v1);
+    if (!plain.ok) throw new Error();
+    chain.plant(ADDRESS_B, recordText(plain.value.inputs, ADDRESS_B));
+    const r = await refresh(ben.deps);
+    expect(r.ok && [r.report.hellos, r.report.ignored]).toEqual([0, 3]);
+    expect((await book(ben)).index.entries).toEqual([]);
+    // Ana's own hybrid hello still gets through.
+    const s = await startConversation(ana.deps, "ben-works");
+    if (!s.ok) throw new Error();
+    await sayHello(ana.deps, s.id, "");
+    const again = await refresh(ben.deps);
+    expect(again.ok && again.report.hellos).toBe(1);
   });
 
   it("refuses names that cannot be written to", async () => {
@@ -135,7 +205,7 @@ describe("the hello", () => {
     expect(refused.ok).toBe(false);
     await moveHello(ben.deps, benId, "unblock");
     expect((await book(ben)).conversations.get(benId)?.hello.status).toBe("connected");
-    // Ben answered Ana's hello, so he writes once she has: her message, held while he blocked her, comes now.
+    // Her message, held while he blocked her, comes now.
     await refresh(ben.deps);
     expect(await texts(ben, benId)).toEqual(["<are you there?"]);
     await send(ben, benId, "back now");
@@ -160,32 +230,28 @@ describe("the hello", () => {
     expect((await book(ben)).conversations.get(id)?.hello.status).toBe("blocked");
   });
 
-  it("a hello under someone else's name gives the sender nothing: the answer goes to the name's owner", async () => {
+  it("a hello claiming a name its signer does not hold is refused, and the name's owner still gets through", async () => {
     const chain = fakeChain();
+    const ana = await party(chain, ADDRESS_A, "ana-k", "person", NAMES);
     const ben = await party(chain, ADDRESS_B, "ben-works", "business", NAMES);
-    // Someone at ADDRESS_C writes a hello saying it is from ana-k, with a key of its own.
-    const realKey = await (async () => {
-      const x = await party(fakeChain(), ADDRESS_C, "cal-x", "person", namesTable({ "ben-works": { address: ADDRESS_B, kind: "business" } }));
-      const st = await startConversation(x.deps, "ben-works");
-      if (!st.ok) throw new Error();
-      await sayHello(x.deps, st.id, "");
-      return (await book(x)).keys.hello[st.id]!.publicKey;
-    })();
-    const forged = makeMessage(mid(), "hello", { name: name("ana-k"), accountKind: "person", publicKey: realKey, line: "it is me" });
-    if (!forged.ok) throw new Error(forged.reason);
-    const letter = encodeHelloLetter(name("ben-works"), forged.value);
-    if (!letter.ok) throw new Error();
-    const call = sendInputs(ADDRESS_B, randomBytes(32), letter.bytes);
-    if (!call.ok) throw new Error();
-    chain.plant(ADDRESS_B, recordText(call.value.inputs, ADDRESS_B));
-    await refresh(ben.deps);
+    // The account at ADDRESS_C signs a hybrid hello saying it is from ana-k.
+    chain.plant(ADDRESS_B, await signedHello(ADDRESS_C, ADDRESS_B, "ben-works", "ana-k", "person"));
+    const r = await refresh(ben.deps);
+    expect(r.ok && [r.report.hellos, r.report.ignored, r.report.wrongSender]).toEqual([0, 1, 1]);
+    expect((await book(ben)).index.entries).toEqual([]);
+    // Not looked up again, and the name is not refused: Ana's own hello is taken.
+    const s = await startConversation(ana.deps, "ben-works");
+    if (!s.ok) throw new Error();
+    await sayHello(ana.deps, s.id, "the real one");
+    const again = await refresh(ben.deps);
+    expect(again.ok && again.report.hellos).toBe(1);
     const id = await only(ben);
-    // Ben's side files it under the name's real owner, not the sender.
     expect((await book(ben)).conversations.get(id)?.them).toEqual({ name: "ana-k", address: ADDRESS_A });
-    await sayHello(ben.deps, id, "Hi");
-    // Ben's answer is a record owned by Ana's account; nothing reaches ADDRESS_C.
-    expect(owned(chain, ADDRESS_C)).toEqual([]);
-    expect(owned(chain, ADDRESS_A).length).toBe(1);
+    // Once a conversation with the name exists, a hello signed by another account under it is refused too.
+    chain.plant(ADDRESS_B, await signedHello(ADDRESS_C, ADDRESS_B, "ben-works", "ana-k", "person"));
+    const third = await refresh(ben.deps);
+    expect(third.ok && [third.report.hellos, third.report.wrongSender]).toEqual([0, 1]);
+    expect(threadOf(await book(ben), id)?.messages.map((m) => m.message.kind === "hello" && m.message.body.line)).toEqual(["the real one"]);
   });
 
   it("a hello from a name nobody holds, or of the wrong kind, is ignored and not looked up again", async () => {
@@ -281,14 +347,8 @@ describe("messages", () => {
     chain.plant(ADDRESS_B, recordText(junk.value.inputs, ADDRESS_B));
     chain.plant(ADDRESS_B, "{ not: a record }");
     chain.plant(ADDRESS_B, recordText(junk.value.inputs, ADDRESS_A)); // owned by someone else
-    // A record that looks like a hello but says it is to someone else.
-    const other = makeMessage(mid(), "hello", { name: name("ana-k"), accountKind: "person", publicKey: (await book(ana)).keys.hello[anaId]!.publicKey, line: "" });
-    if (!other.ok) throw new Error();
-    const misaddressed = encodeHelloLetter(name("someone-else"), other.value);
-    if (!misaddressed.ok) throw new Error();
-    const m = sendInputs(ADDRESS_B, randomBytes(32), misaddressed.bytes);
-    if (!m.ok) throw new Error();
-    chain.plant(ADDRESS_B, recordText(m.value.inputs, ADDRESS_B));
+    // A hello signed by Ana that says it is to someone else.
+    chain.plant(ADDRESS_B, await signedHello(ADDRESS_A, ADDRESS_B, "someone-else", "ana-k", "person"));
     const r = await refresh(ben.deps);
     expect(r.ok && [r.report.added, r.report.hellos, r.report.dropped]).toEqual([0, 0, 0]);
     expect(r.ok && r.report.ignored).toBeGreaterThanOrEqual(3);

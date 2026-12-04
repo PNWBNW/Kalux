@@ -35,7 +35,7 @@
 // Secrets are kept as unpadded base64url text, inside the sealed collection.
 // ---------------------------------------------------------------------------
 
-import { PUBLIC_KEY_BYTES, fromBase64Url, isPublicKey } from "@kalux/crypto";
+import { KEM_SEED_BYTES, PUBLIC_KEY_BYTES, fromBase64Url, isPublicKey } from "@kalux/crypto";
 import { type ApplicantList, parseApplicantList } from "./applicants";
 import { type Conversation, PAGE_MESSAGES, type Party, type StoredMessage, isAddress, parseConversation, parseStoredMessage } from "./conversation";
 import { type HelloStatus } from "./hello";
@@ -136,23 +136,39 @@ export type Keys = {
   readonly pairs: Readonly<Record<string, string>>;
   /** Seeds of fact commitments (`commitFacts`), by a local reference. */
   readonly factSeeds: Readonly<Record<string, string>>;
+  /**
+   * ML-KEM seeds (64 bytes each, `newKemSeed`): the post-quantum half of a hybrid key. `hiring`
+   * by posting id, beside the posting's P-256 hiring pair; `hello` by conversation id, beside the
+   * hello's P-256 pair, kept until the answer to that hello is in. A keys collection written
+   * before these existed has neither, and reads as having none.
+   */
+  readonly kemHiring: Readonly<Record<string, string>>;
+  readonly kemHello: Readonly<Record<string, string>>;
 };
 
 const pair = (v: unknown): StoredKeyPair | null =>
   isRecord(v) && hasOnlyKeys(v, ["publicKey", "scalar"]) && isKeyText(v.publicKey) && isB64(v.scalar, SECRET_BYTES) ? { publicKey: v.publicKey, scalar: v.scalar } : null;
 const secret = (v: unknown): string | null => (isB64(v, SECRET_BYTES) ? v : null);
+const kemSeed = (v: unknown): string | null => (isB64(v, KEM_SEED_BYTES) ? v : null);
 
-export const emptyKeys = (): Keys => ({ v: 1, markerSecret: null, hiring: {}, hello: {}, pairs: {}, factSeeds: {} });
+export const emptyKeys = (): Keys => ({ v: 1, markerSecret: null, hiring: {}, hello: {}, pairs: {}, factSeeds: {}, kemHiring: {}, kemHello: {} });
+
+const KEYS_MEMBERS = ["v", "markerSecret", "hiring", "hello", "pairs", "factSeeds"];
 
 export function parseKeys(raw: unknown): Result<Keys, "damaged"> {
-  if (!isRecord(raw) || !hasOnlyKeys(raw, ["v", "markerSecret", "hiring", "hello", "pairs", "factSeeds"]) || raw.v !== 1) return fail("damaged");
+  if (!isRecord(raw) || raw.v !== 1) return fail("damaged");
+  // Either the six members of a collection written before the ML-KEM seeds, or all eight.
+  const withKem = Object.hasOwn(raw, "kemHiring") || Object.hasOwn(raw, "kemHello");
+  if (!hasOnlyKeys(raw, withKem ? [...KEYS_MEMBERS, "kemHiring", "kemHello"] : KEYS_MEMBERS)) return fail("damaged");
   if (!(raw.markerSecret === null || isB64(raw.markerSecret, SECRET_BYTES))) return fail("damaged");
   const hiring = mapOf(raw.hiring, MAX_MY_POSTINGS, isPostingId, pair);
   const hello = mapOf(raw.hello, MAX_CONVERSATIONS, isLocalId, pair);
   const pairs = mapOf(raw.pairs, MAX_CONVERSATIONS, isLocalId, secret);
   const factSeeds = mapOf(raw.factSeeds, 64, isLocalId, secret);
-  if (!hiring || !hello || !pairs || !factSeeds) return fail("damaged");
-  return ok({ v: 1, markerSecret: raw.markerSecret, hiring, hello, pairs, factSeeds });
+  const kemHiring = withKem ? mapOf(raw.kemHiring, MAX_MY_POSTINGS, isPostingId, kemSeed) : {};
+  const kemHello = withKem ? mapOf(raw.kemHello, MAX_CONVERSATIONS, isLocalId, kemSeed) : {};
+  if (!hiring || !hello || !pairs || !factSeeds || !kemHiring || !kemHello) return fail("damaged");
+  return ok({ v: 1, markerSecret: raw.markerSecret, hiring, hello, pairs, factSeeds, kemHiring, kemHello });
 }
 
 // ---- conversations (the index) -------------------------------------------------------

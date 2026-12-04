@@ -29,13 +29,13 @@ import {
   theirHello,
 } from "@kalux/core";
 import { fromBase64Url, seal, toBase64Url } from "@kalux/crypto";
-import { messageCalls } from "@kalux/chain";
+import { type LettersCall, type LettersInputFailure, helloInputs, messageCalls } from "@kalux/chain";
 import type { VaultSession, VaultTransaction } from "@kalux/vault";
 import { type Book, type BookRead, hasRoom, markRead as markBookRead, putConversation, readBook, writeBook } from "./book";
-import { MAX_ANSWERED, answerTag, encodeHelloLetter } from "./hello_letter";
+import { type Half, encodeHelloLetter } from "./hello_letter";
 import { type Applied, type Me, type NameLookup, type Remembered, type ScanReport, applyRecords, gather, namesToLookUp } from "./incoming";
-import { connectKeys, myHelloKey, newHelloKey, ownMessageId, pairKeyOf } from "./keys";
-import { isConfirmed, seenOf, withHandled, withSeen } from "./seen";
+import { connectKeys, helloContext, makeAnswer, myHelloKey, myOffer, newHelloKey, ownMessageId, pairKeyOf } from "./keys";
+import { answerOf, offerOf, withAnswer, withoutHalves } from "./seen";
 import type { LettersPort, SendOutcome, SendStage } from "./letters";
 import { MAX_OUTBOX, type OutboxEntry, type OutboxProblem, nextCounter, tidy, withEntry, withoutEntry } from "./outbox";
 
@@ -130,6 +130,13 @@ export type Delivery =
   | { readonly ok: true; readonly outcome: SendOutcome; readonly entry: OutboxEntry | null }
   | { readonly ok: false; readonly reason: string };
 
+/** A hello goes as one call of the signed hello function; a message as one letter or its pages. */
+function callsOf(entry: OutboxEntry, lookupId: Uint8Array, sealed: Uint8Array): { ok: true; value: LettersCall[] } | { ok: false; reason: LettersInputFailure } {
+  if (entry.kind !== "hello") return messageCalls(entry.to, lookupId, sealed);
+  const one = helloInputs(entry.to, lookupId, sealed);
+  return one.ok ? { ok: true, value: [one.value] } : one;
+}
+
 /**
  * Hands an outbox entry's calls to the letters port, from the first that has not landed, one at a
  * time, and records the end: on chain, the message goes into its conversation and the entry
@@ -147,7 +154,7 @@ export async function deliver(deps: Deps, entryId: string, onStage?: (stage: Sen
   const lookupId = fromBase64Url(entry.lookupId);
   const sealed = fromBase64Url(entry.sealed);
   if (!lookupId || !sealed) return { ok: false, reason: "damaged" };
-  const calls = messageCalls(entry.to, lookupId, sealed);
+  const calls = callsOf(entry, lookupId, sealed);
   if (!calls.ok) return { ok: false, reason: calls.reason };
 
   let done = entry.done;
@@ -195,7 +202,7 @@ async function recordLanded(book: Book, c: Conversation, entry: OutboxEntry, now
     if (!sent.ok) return book;
     let next = putConversation(book, sent.value, 0, now);
     const made = await connectKeys(next.keys, sent.value);
-    if (made.ok && made.conversation !== sent.value) next = putConversation({ ...next, keys: made.keys }, made.conversation, 0, now);
+    if (made.ok && made.conversation !== sent.value) next = putConversation({ ...next, keys: made.keys, seen: withoutHalves(next.seen, c.id) }, made.conversation, 0, now);
     return next;
   }
   const sent = recordSent(c, entry.message, entry.counter as number, now);
@@ -204,17 +211,17 @@ async function recordLanded(book: Book, c: Conversation, entry: OutboxEntry, now
   return { ...next, outbox: tidy(next.outbox, c.id, sent.value.nextOut) };
 }
 
-// ---- The hello --------------------------------------------------------------------------------
+// ---- The hello ----------------------------------------------------------------------------------
 
-export type HelloRefusal = "no_conversation" | "not_now" | "line_too_long" | "full" | "too_long";
+export type HelloRefusal = "no_conversation" | "not_now" | "line_too_long" | "full" | "too_long" | "bad_offer";
 
 /**
  * Seals nothing (there is no key yet): puts this side's hello for a conversation in the outbox,
- * making the conversation's key pair if it has none, and hands it to Shield. Allowed while the two
- * are strangers (starting) and while their hello waits (answering, which connects them). Also
- * allowed, to answer again, while other hellos under their name wait beside the first: when this
- * side said hello first, or answered and has not heard back. An answer carries the answer tag of
- * every hello under the name it answers (hello_letter.ts), and goes to the name's owner.
+ * making the conversation's P-256 key pair if it has none, and hands it to Shield, which signs the
+ * letters program's hello function. Allowed while the two are strangers (the hello is an offer,
+ * and this side's ML-KEM seed is made and kept with it) and while their offer waits (the hello is
+ * the answer: the pair key is made and kept now, before the answer is sent, and an answer sent
+ * again is the same answer). It goes to the name's owner, as the names program gave it.
  */
 export async function sayHello(deps: Deps, id: LocalId, typedLine = "", onStage?: (stage: SendStage) => void): Promise<Delivery> {
   const line = cleanLine(typedLine);
@@ -223,30 +230,41 @@ export async function sayHello(deps: Deps, id: LocalId, typedLine = "", onStage?
     if (!c || c.them.name === null || c.them.address === null) return { refused: "no_conversation" };
     const waiting = book.outbox.entries.find((e) => e.conversationId === id && e.kind === "hello");
     if (waiting) return { book, value: waiting.id };
-    const others = seenOf(book.seen, id).others;
     const status = c.hello;
-    const opening = status.status === "stranger" || (status.status === "requested" && status.by === "them");
-    const again = others.some((o) => !o.answered) && ((status.status === "requested" && status.by === "me") || (status.status === "connected" && !isConfirmed(c, book.seen)));
-    if (!opening && !again) return { refused: "not_now" };
+    const offering = status.status === "stranger";
+    const answering = status.status === "requested" && status.by === "them";
+    if (!offering && !answering) return { refused: "not_now" };
     if (book.outbox.entries.length >= MAX_OUTBOX) return { refused: "full" };
     let keys = book.keys;
+    let seen = book.seen;
     let publicKey = myHelloKey(keys, id);
     if (publicKey === null) {
       const made = await newHelloKey(keys, id);
       keys = made.keys;
       publicKey = made.publicKey;
     }
-    const held = status.status === "stranger" || (status.status === "requested" && status.by === "me") ? null : theirHello(c);
-    const answered = [...(held ? [held] : []), ...others.map((o) => o.hello)].slice(-MAX_ANSWERED);
-    const re: string[] = [];
-    for (const h of answered) {
-      const tag = await answerTag(h.body.publicKey);
-      if (tag && !re.includes(tag)) re.push(tag);
+    let half: Half;
+    if (offering) {
+      const made = myOffer(keys, id, deps.random);
+      if (!made) return { refused: "bad_offer" };
+      keys = made.keys;
+      half = { kind: "offer", bytes: made.offer };
+    } else {
+      const kept = answerOf(seen, id);
+      if (kept && keys.pairs[id] !== undefined) half = { kind: "answer", bytes: kept };
+      else {
+        const offer = offerOf(seen, id);
+        const made = offer ? await makeAnswer(keys, id, offer, helloContext(c.them.name, deps.me.name)) : null;
+        if (!made) return { refused: "bad_offer" };
+        keys = made.keys;
+        seen = withAnswer(seen, id, toBase64Url(made.answer));
+        half = { kind: "answer", bytes: made.answer };
+      }
     }
     const message = makeMessage(newMessageId(deps), "hello", { name: deps.me.name, accountKind: deps.me.kind, publicKey, line });
     if (!message.ok) return { refused: line.length > 0 ? "line_too_long" : "not_now" };
-    const letter = encodeHelloLetter(c.them.name, message.value, re);
-    if (!letter.ok) return { refused: "too_long" };
+    const letter = encodeHelloLetter(c.them.name, message.value, half);
+    if (!letter.ok) return { refused: letter.reason === "too_long" ? "too_long" : "bad_offer" };
     const entry: OutboxEntry = {
       id: message.value.id,
       conversationId: id,
@@ -261,8 +279,6 @@ export async function sayHello(deps: Deps, id: LocalId, typedLine = "", onStage?
       problem: null,
       at: deps.now(),
     };
-    const s = seenOf(book.seen, id);
-    const seen = s.others.length > 0 ? withSeen(book.seen, id, { confirmed: s.confirmed, others: s.others.map((o) => ({ ...o, answered: true })) }) : book.seen;
     return { book: { ...book, keys, seen, outbox: withEntry(book.outbox, entry) }, value: entry.id };
   });
   if (!queued.ok) return queued;
@@ -276,8 +292,7 @@ export { MAX_HELLO_LINE_BYTES };
 /**
  * Seals a text message at the conversation's next free counter, under the pair key, puts it in
  * the outbox and hands it to Shield. Refused with core's reason when the conversation may not take
- * it (not connected, blocked, too long, empty), and while the other side is not confirmed
- * (seen.ts). The message's id is the one only this side can make for that counter (keys.ts).
+ * it (not connected, blocked, too long, empty). The message's id is the one only this side can make for that counter (keys.ts).
  */
 export async function sendText(deps: Deps, id: LocalId, typed: string, onStage?: (stage: SendStage) => void): Promise<Delivery> {
   const text = cleanBlock(typed);
@@ -289,7 +304,6 @@ export async function sendText(deps: Deps, id: LocalId, typed: string, onStage?:
     if (!draft.ok) return { refused: draft.reason };
     const allowed = canSend(c, draft.value);
     if (!allowed.ok) return { refused: allowed.reason };
-    if (!isConfirmed(c, book.seen)) return { refused: "not_confirmed" };
     const pairKey = pairKeyOf(book.keys, c);
     if (!pairKey || !c.keys) return { refused: "no_keys" };
     try {
@@ -324,8 +338,8 @@ export async function sendText(deps: Deps, id: LocalId, typed: string, onStage?:
 /**
  * Gives up an entry that did not land. One that may have landed (Shield's answer is unknown, or
  * some of its pages are on chain) is kept as given up, so its counter is never used again; one
- * that surely did not is dropped. A hello is always dropped: its key stays, so a hello sent later
- * carries the same one.
+ * that surely did not is dropped. A hello is always dropped: its keys stay, so a hello sent later
+ * carries the same offer, or the same answer.
  */
 export async function giveUp(deps: Deps, entryId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
   const done = await change(deps.session, async (book) => {
@@ -347,11 +361,8 @@ export async function moveHello(deps: Deps, id: LocalId, event: "decline" | "blo
     const moved = changeHello(c, event);
     if (!moved.ok) return { refused: moved.reason };
     let next = putConversation(book, moved.value, 0, deps.now());
-    if (event === "decline") {
-      // The other hellos under the name go with the one declined, and do not come back on a re-read.
-      const s = seenOf(next.seen, id);
-      next = { ...next, seen: withHandled(withSeen(next.seen, id, { confirmed: s.confirmed, others: [] }), s.others.map((o) => o.lid)) };
-    }
+    // Their offer goes with the hello declined; the hello itself stays dealt with, so a re-read does not bring it back.
+    if (event === "decline") next = { ...next, seen: withoutHalves(next.seen, id) };
     return { book: next, value: null };
   });
   return done.ok ? { ok: true } : done;

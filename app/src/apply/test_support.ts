@@ -1,9 +1,9 @@
 // For the tests only: a business account with a posting kept the way the posting slice will keep
-// it (the hiring key pair in `keys`, the posting in `postings`), and a worker and a business over
+// it (the hiring key pair and its ML-KEM seed in `keys`, the posting in `postings`), and a worker and a business over
 // the messages' fake chain. Nothing shipped imports this file.
 
 import { type AccountKind, type Keys, type MyPostings, type PostingId, emptyKeys, postingIdFrom, readCollection } from "@kalux/core";
-import { exportKeyPair, generateKeyPair, toBase64Url } from "@kalux/crypto";
+import { exportKeyPair, generateKeyPair, hybridOffer, newKemSeed, toBase64Url } from "@kalux/crypto";
 import { type VaultContext, type VaultSession, createAccount } from "@kalux/vault";
 import { PASSPHRASE, memoryVault } from "../account/test_support";
 import { type FakeChain, localId, me, randomBytes } from "../messages/test_support";
@@ -32,6 +32,8 @@ export const newPostingId = (): PostingId => {
 export async function keepPosting(business: Party, title: string, postingId = newPostingId()): Promise<PostingToApply> {
   const pair = await generateKeyPair("storable");
   const saved = await exportKeyPair(pair);
+  const seed = newKemSeed();
+  const hiringOffer = hybridOffer(pair.publicKey, seed);
   await business.session.transaction(async (tx) => {
     const rawKeys = await tx.read("keys");
     let keys: Keys = emptyKeys();
@@ -40,7 +42,11 @@ export async function keepPosting(business: Party, title: string, postingId = ne
       if (!r.ok || r.value.kind !== "keys") throw new Error("keys");
       keys = r.value.value;
     }
-    keys = { ...keys, hiring: { ...keys.hiring, [postingId]: { publicKey: toBase64Url(saved.publicKey), scalar: toBase64Url(saved.scalar) } } };
+    keys = {
+      ...keys,
+      hiring: { ...keys.hiring, [postingId]: { publicKey: toBase64Url(saved.publicKey), scalar: toBase64Url(saved.scalar) } },
+      kemHiring: { ...keys.kemHiring, [postingId]: toBase64Url(seed) },
+    };
     tx.write("keys", keys);
     const rawPostings = await tx.read("postings");
     let postings: MyPostings = { v: 1, entries: [] };
@@ -52,5 +58,6 @@ export async function keepPosting(business: Party, title: string, postingId = ne
     tx.write("postings", { v: 1, entries: [...postings.entries, { ref: localId(), postingId, title, createdAt: now() }] });
   });
   saved.scalar.fill(0);
-  return { poster: business.deps.me.address, postingId, business: business.deps.me.name, title, hiringKey: pair.publicKey, status: "open", businessName: "held" };
+  seed.fill(0);
+  return { poster: business.deps.me.address, postingId, business: business.deps.me.name, title, hiringOffer, status: "open", businessName: "held" };
 }
