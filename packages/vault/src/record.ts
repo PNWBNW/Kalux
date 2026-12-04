@@ -130,6 +130,32 @@ export function fromNewerVersion(value: unknown): boolean {
   return isObject(value) && value.format === VAULT_FORMAT && typeof value.version === "number" && Number.isInteger(value.version) && value.version > FORMAT_VERSION;
 }
 
+/**
+ * True when the value is a stored row that says a later format than this version reads wrote it:
+ * its `v` is a whole number above this one's. A newer version may write its rows in its own format
+ * and leave the account record as it was, so a row of that kind marks the account as a newer
+ * version's as surely as the record's own version does.
+ */
+export function rowFromNewerVersion(value: unknown): boolean {
+  return isObject(value) && typeof value.v === "number" && Number.isInteger(value.v) && value.v > FORMAT_VERSION;
+}
+
+/**
+ * What this version can check a passphrase against in a record a newer version wrote, or null.
+ * Only a record that says it is a later version of this app's format, stored under `vaultId` and
+ * naming that id, whose passphrase slot still has the shape this version reads (PBKDF2-SHA256, a
+ * salt, a round count up to the cap, a wrapped key). Everything else in the record is ignored: this
+ * version cannot read it and does not try. A newer record without such a slot gives null, and is
+ * then answered as no account.
+ */
+export function newerPassphraseSlot(value: unknown, vaultId: string): { version: number; slot: PassphraseSlot } | null {
+  if (!fromNewerVersion(value) || !isObject(value) || value.id !== vaultId || !isVaultId(value.id)) return null;
+  const version = value.version as number;
+  if (!Number.isSafeInteger(version) || !isObject(value.slots) || !isPassphraseSlot(value.slots.passphrase)) return null;
+  const p = value.slots.passphrase;
+  return { version, slot: { kdf: { name: "PBKDF2-SHA256", iterations: p.kdf.iterations, salt: p.kdf.salt }, wrapped: { nonce: p.wrapped.nonce, data: p.wrapped.data } } };
+}
+
 const copySlot = (s: MaterialSlot): MaterialSlot => ({
   kdf: { name: "HKDF-SHA256", salt: s.kdf.salt },
   wrapped: { nonce: s.wrapped.nonce, data: s.wrapped.data },

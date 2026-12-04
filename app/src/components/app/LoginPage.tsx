@@ -13,7 +13,10 @@ import {
   unlockAll,
 } from "@kalux/vault";
 import { DOOR_ORDER } from "../../account/doors";
+import { loginOutcome } from "../../account/login";
+import { type LoginProblem, loginProblemScreen } from "../../account/problem";
 import { keepLoggedIn } from "../../account/store";
+import { ProblemView } from "./AccountProblem";
 import { Button } from "../ui/Button";
 import { AppShell } from "./AppShell";
 import { PassphraseNote } from "./AccountStep";
@@ -25,6 +28,10 @@ import { StepHeading } from "./StepFrame";
 
 // Logging in, three ways: the username and passphrase; the recovery key, with a new passphrase;
 // or a saved-account file. Each opens the account on this device and nowhere else.
+//
+// An account a newer version of this app saved gets the newer-version screen in place of the
+// forms, once the passphrase has opened its key slot (account/login.ts). Nothing here offers to
+// remove or replace it.
 
 type Tab = "passphrase" | "recovery" | "file";
 const TABS: readonly Tab[] = ["passphrase", "recovery", "file"];
@@ -40,7 +47,10 @@ function useFinish() {
   };
 }
 
-function PassphraseForm() {
+/** The kinds of account, as words: "customer", "worker and customer". */
+const kindsOf = (roles: readonly Role[]): string => roles.map((role) => DOORS[role].short).join(" and ");
+
+function PassphraseForm({ onProblem }: { onProblem: (problem: LoginProblem) => void }) {
   const account = useAccount();
   const finish = useFinish();
   const [username, setUsername] = useState("");
@@ -48,7 +58,8 @@ function PassphraseForm() {
   const [stay, setStay] = useState(false);
   const [error, setError] = useState<{ username?: string; passphrase?: string; form?: string }>({});
   const [busy, setBusy] = useState(false);
-  const [choices, setChoices] = useState<VaultSession[] | null>(null);
+  const [choices, setChoices] = useState<readonly VaultSession[] | null>(null);
+  const [newer, setNewer] = useState<readonly Role[]>([]);
   const [pick, setPick] = useState<Role | null>(null);
 
   async function submit(event: FormEvent) {
@@ -66,10 +77,13 @@ function PassphraseForm() {
     if (Object.keys(e).length) return;
     setBusy(true);
     try {
-      const all = await unlockAll(account.vault, { username, passphrase });
-      if (!all.ok) return setError({ form: all.reason === "DAMAGED" ? LOGIN.damaged : LOGIN.noMatch });
-      if (all.sessions.length === 1 && all.sessions[0]) return await finish(all.sessions[0], stay, passphrase);
-      setChoices(all.sessions);
+      const outcome = loginOutcome(await unlockAll(account.vault, { username, passphrase }));
+      if (outcome.kind === "open") return await finish(outcome.session, stay, passphrase);
+      if (outcome.kind === "newer_version") return onProblem("newer_version");
+      if (outcome.kind === "error") return setError({ form: LOGIN[outcome.error] });
+      setChoices(outcome.sessions);
+      setNewer(outcome.newer);
+      if (outcome.sessions.length === 1) setPick(outcome.sessions[0]?.role ?? null);
     } catch {
       setError({ form: LOGIN.unexpected });
     } finally {
@@ -81,6 +95,7 @@ function PassphraseForm() {
     <form onSubmit={submit} noValidate className="grid gap-6">
       <TextField id="login-username" label={LOGIN.username} error={error.username} autoComplete="username" autoCapitalize="none" spellCheck={false} value={username} onChange={(e) => setUsername(e.target.value)} disabled={choices !== null} />
       <TextField id="login-passphrase" label={LOGIN.passphrase} error={error.passphrase} type="password" autoComplete="current-password" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} disabled={choices !== null} />
+      {newer.length > 0 ? <Banner kind="warning">{ACCOUNT_PROBLEM.newerBeside(kindsOf(newer))}</Banner> : null}
       {choices ? (
         <RadioGroup
           name="login-which"
@@ -222,6 +237,7 @@ function FileForm() {
         setConfirm(false);
         return;
       }
+      if (opened.reason === "NEWER_ON_DEVICE") return setError({ form: ACCOUNT_PROBLEM.newerOnDevice });
       setError({ form: opened.reason === "NEWER_VERSION" ? ACCOUNT_PROBLEM.fileNewer : LOGIN.file.errors[opened.reason] });
     } catch {
       setError({ form: LOGIN.unexpected });
@@ -294,8 +310,10 @@ function FileForm() {
   );
 }
 
-export function LoginForms({ initial = "passphrase" }: { initial?: Tab }) {
+/** `problem` starts the page on a problem screen, for the tests and the screenshots. */
+export function LoginForms({ initial = "passphrase", problem: initialProblem = null }: { initial?: Tab; problem?: LoginProblem | null }) {
   const [tab, setTab] = useState<Tab>(initial);
+  const [problem, setProblem] = useState<LoginProblem | null>(initialProblem);
   const stillRemembered = useAccount().problem === "still_remembered";
   function onKey(e: KeyboardEvent<HTMLButtonElement>) {
     const at = TABS.indexOf(tab);
@@ -309,6 +327,9 @@ export function LoginForms({ initial = "passphrase" }: { initial?: Tab }) {
       setTab(next);
       document.getElementById(`login-tab-${next}`)?.focus();
     }
+  }
+  if (problem) {
+    return <ProblemView screen={loginProblemScreen(problem)} busy={false} onReload={() => window.location.reload()} onBack={() => setProblem(null)} />;
   }
   return (
     <div className="page py-8 lg:py-12">
@@ -339,7 +360,7 @@ export function LoginForms({ initial = "passphrase" }: { initial?: Tab }) {
           ))}
         </div>
         <div id={`login-panel-${tab}`} role="tabpanel" aria-labelledby={`login-tab-${tab}`} className="pt-6">
-          {tab === "passphrase" ? <PassphraseForm /> : tab === "recovery" ? <RecoveryForm /> : <FileForm />}
+          {tab === "passphrase" ? <PassphraseForm onProblem={setProblem} /> : tab === "recovery" ? <RecoveryForm /> : <FileForm />}
         </div>
         <p className="mt-10 text-muted">
           {LOGIN.newHere}{" "}
