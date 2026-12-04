@@ -6,6 +6,8 @@ import { useAccount } from "../app/session";
 import { Button } from "../ui/Button";
 import { type Filters, NO_FILTERS, PAGE_SIZE, type Row, boardView, isFiltered, noneOpen, readSoFar } from "./board";
 import { JOBS } from "./copy";
+import { Ago, BlockTimesProvider } from "../when/When";
+import { WHEN } from "../when/copy";
 import { FilterBar } from "./Filters";
 import { JobsFrame } from "./JobsFrame";
 import { ListFoot, PostingGrid, RefreshButton, useMoreFocus } from "./ListParts";
@@ -61,7 +63,7 @@ export function BoardBody({ state, filters, onFilters, showByName, onShowByName,
           </Button>
         </div>
       ) : null}
-      <p className="mt-1 max-w-text text-step--1 text-muted">{JOBS.timeNote}</p>
+      <p className="mt-1 max-w-text text-step--1 text-muted">{WHEN.note}</p>
       <div className="mt-1 text-step--1">
         <RefreshButton phase={phase} label={JOBS.board.refresh} busyLabel={JOBS.board.refreshing} onRefresh={onRefresh} />
       </div>
@@ -104,7 +106,9 @@ function Board() {
         {source.chain === null ? (
           <Reading label={JOBS.board.loading} count={PAGE_SIZE} />
         ) : (
-          <BoardBody state={state} filters={filters} onFilters={setFilters} showByName={showByName} onShowByName={setShowByName} onMore={more} onRetry={retry} onRefresh={refresh} onOpen={leaving} />
+          <BlockTimesProvider chain={source.chain}>
+            <BoardBody state={state} filters={filters} onFilters={setFilters} showByName={showByName} onShowByName={setShowByName} onMore={more} onRetry={retry} onRefresh={refresh} onOpen={leaving} />
+          </BlockTimesProvider>
         )}
       </div>
     </JobsPage>

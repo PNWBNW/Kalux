@@ -16,6 +16,8 @@ import { TEXTAREA } from "../resume/parts";
 import { Button, buttonClass } from "../ui/Button";
 import { SampleTag } from "../ui/Tag";
 import { DIRECTORY } from "./copy";
+import { BlockTimesProvider } from "../when/When";
+import { WHEN } from "../when/copy";
 import { DIRECTORY_PATHS } from "./paths";
 import { type DirectoryModel, useDirectoryModel } from "./model";
 import { DirectoryPageFrame, DirectoryTabs, FailureBanner, ListFoot, ListingGrid, NotLive, OutcomeBanner, RefreshButton, SampleNotice, useMoreFocus } from "./parts";
@@ -151,7 +153,7 @@ export function OwnList({ state, onMore, onRetry, onRefresh, onEdit, onWithdraw 
       <p className="text-step--1 font-semibold" role="status" aria-live="polite">
         {DIRECTORY.yours.where(readSoFar(list), list.total)}
       </p>
-      <p className="mt-1 max-w-text text-step--1 text-muted">{DIRECTORY.timeNote}</p>
+      <p className="mt-1 max-w-text text-step--1 text-muted">{WHEN.note}</p>
       <div className="mt-1 text-step--1">
         <RefreshButton phase={phase} label={DIRECTORY.yours.refresh} busyLabel={DIRECTORY.yours.refreshing} onRefresh={onRefresh} />
       </div>
@@ -368,7 +370,9 @@ function Yours() {
           {DIRECTORY.yours.sampleAccount}
         </p>
       ) : null}
-      <div className="mt-8">{body}</div>
+      <div className="mt-8">
+        <BlockTimesProvider chain={source.chain}>{body}</BlockTimesProvider>
+      </div>
     </DirectoryPageFrame>
   );
 }

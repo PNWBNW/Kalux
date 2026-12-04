@@ -24,6 +24,7 @@ import { BadLink, PostingBody, PostingDetail } from "./PostingPage";
 import type { ListState } from "./reads";
 import { SAMPLE_ACCOUNTS, SAMPLE_HEIGHT, SAMPLE_POSTINGS, sampleChain, sampleId } from "./sample_board";
 import { OwnList } from "./YourPostingsPage";
+import { WHEN } from "../when/copy";
 
 // The jobs pages' words and markup, checked without a browser: every string in copy.ts, and each
 // state of the board, a posting and a business's own list, filled from the sample board through
@@ -184,7 +185,10 @@ describe("the jobs pages' words", () => {
   it("says every rough time is rough, and how it was worked out", () => {
     expect(copy.JOBS.timeNote).toContain("3 seconds a block");
     expect(copy.JOBS.timeNote).toContain("28,800");
-    for (const page of ["boardFirst", "postingOpen", "ownList"]) expect(readable(html[page] ?? ""), page).toContain(copy.JOBS.timeNote);
+    expect(WHEN.note).toContain("3 seconds a block");
+    // The board and a posting read block times; a business's own postings still count from heights.
+    for (const page of ["boardFirst", "postingOpen"]) expect(readable(html[page] ?? ""), page).toContain(WHEN.note);
+    expect(readable(html.ownList ?? "")).toContain(copy.JOBS.timeNote);
   });
 });
 

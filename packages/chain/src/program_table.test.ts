@@ -73,7 +73,7 @@ describe("networks", () => {
   });
 
   it("carry the explorer base and the network ids", () => {
-    expect(NETWORKS.testnet).toEqual({ name: "testnet", explorerBase: "https://api.explorer.provable.com/v2/testnet", walletNetwork: "testnet", networkId: 1 });
-    expect(NETWORKS.mainnet).toEqual({ name: "mainnet", explorerBase: "https://api.explorer.provable.com/v2/mainnet", walletNetwork: "mainnet", networkId: 0 });
+    expect(NETWORKS.testnet).toEqual({ name: "testnet", explorerBase: "https://api.explorer.provable.com/v2/testnet", walletNetwork: "testnet", networkId: 1, genesisTimestamp: 1_715_776_496 });
+    expect(NETWORKS.mainnet).toEqual({ name: "mainnet", explorerBase: "https://api.explorer.provable.com/v2/mainnet", walletNetwork: "mainnet", networkId: 0, genesisTimestamp: 1_725_462_000 });
   });
 });

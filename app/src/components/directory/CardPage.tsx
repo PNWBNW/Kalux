@@ -10,6 +10,7 @@ import { JobsFrame } from "../jobs/JobsFrame";
 import { Button } from "../ui/Button";
 import { SampleTag } from "../ui/Tag";
 import { DIRECTORY } from "./copy";
+import { BlockTimesProvider } from "../when/When";
 import { useDirectoryModel } from "./model";
 import { CardFaceView, DirectoryPageFrame, DirectoryTabs, FailureBanner, NotLive, OutcomeBanner, SampleNotice } from "./parts";
 import { profileHref } from "./paths";
@@ -137,15 +138,17 @@ function Card() {
         </div>
       ) : null}
       <div className="mt-8">
-        <CardBody
-          state={source.chain === null ? { phase: "loading" } : state}
-          onRetry={retry}
-          blocked={walletBlock(model)}
-          busy={busy}
-          name={name}
-          onIssue={(shown) => void run(() => (deps ? issueCard(deps, me, shown) : Promise.resolve({ state: "not_live" })), DIRECTORY.outcome.issued)}
-          onSwitch={(shown) => void run(() => (deps ? setCardShown(deps, me, shown) : Promise.resolve({ state: "not_live" })), shown ? DIRECTORY.outcome.shown : DIRECTORY.outcome.hidden)}
-        />
+        <BlockTimesProvider chain={source.chain}>
+          <CardBody
+            state={source.chain === null ? { phase: "loading" } : state}
+            onRetry={retry}
+            blocked={walletBlock(model)}
+            busy={busy}
+            name={name}
+            onIssue={(shown) => void run(() => (deps ? issueCard(deps, me, shown) : Promise.resolve({ state: "not_live" })), DIRECTORY.outcome.issued)}
+            onSwitch={(shown) => void run(() => (deps ? setCardShown(deps, me, shown) : Promise.resolve({ state: "not_live" })), shown ? DIRECTORY.outcome.shown : DIRECTORY.outcome.hidden)}
+          />
+        </BlockTimesProvider>
       </div>
     </DirectoryPageFrame>
   );
