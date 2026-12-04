@@ -108,6 +108,13 @@ describe("dependencies", () => {
     }
   });
 
+  it("declares only what it imports: no wallet package it does not use", () => {
+    const manifest = JSON.parse(read(join(PACKAGE, "package.json"))) as { dependencies?: Record<string, string> };
+    expect(Object.keys(manifest.dependencies ?? {}).sort()).toEqual(["@kalux/chain", "@provablehq/aleo-types", "@provablehq/aleo-wallet-adapter-shield", "@provablehq/aleo-wallet-standard", "react"]);
+    const used = new Set(shipped.flatMap((name) => imports(read(join(SRC, name)))));
+    for (const dependency of Object.keys(manifest.dependencies ?? {})) expect(used.has(dependency), dependency).toBe(true);
+  });
+
   it("the tests import only the runner, Node, this package and chain", () => {
     for (const name of tests) {
       for (const target of imports(read(join(SRC, name)))) {
