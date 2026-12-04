@@ -1,11 +1,16 @@
 "use client";
 
 import Link from "next/link";
+import type { ReactNode } from "react";
+import type { ChainPosting } from "@kalux/chain";
 import { PATHS } from "../app/AppShell";
 import { EmptyState } from "../app/EmptyState";
 import { useAccount } from "../app/session";
 import { buttonClass } from "../ui/Button";
 import { SampleTag } from "../ui/Tag";
+import { LivePost } from "../post/model";
+import { CardActions, PostButton, PostTools } from "../post/PostParts";
+import { POST } from "../post/copy";
 import { type ListKind, type Row, ownView, readSoFar } from "./board";
 import { JOBS } from "./copy";
 import { JobsFrame } from "./JobsFrame";
@@ -20,7 +25,25 @@ import { SAMPLE_BUILD, useJobsSource } from "./source";
 // account linked to it, since postings are listed by the account that made them.
 
 /** The list as it stands. No reads of its own. */
-export function OwnList({ state, onMore, onRetry, onRefresh = noop, onOpen }: { state: ListState; onMore: () => void; onRetry: () => void; onRefresh?: () => void; onOpen?: () => void }) {
+export function OwnList({
+  state,
+  onMore,
+  onRetry,
+  onRefresh = noop,
+  onOpen,
+  actions,
+  empty,
+}: {
+  state: ListState;
+  onMore: () => void;
+  onRetry: () => void;
+  onRefresh?: () => void;
+  onOpen?: () => void;
+  /** Links under each card (posting's applications, edit, close). */
+  actions?: (posting: ChainPosting) => ReactNode;
+  /** What shows when the business has posted nothing, in place of the board's link. */
+  empty?: ReactNode;
+}) {
   const { list, phase, failure } = state;
   const rows = list === null ? NO_ROWS : ownView(list);
   const focus = useMoreFocus(list, rows, phase);
@@ -30,6 +53,7 @@ export function OwnList({ state, onMore, onRetry, onRefresh = noop, onOpen }: { 
     return <Reading label={JOBS.yours.loading} count={3} />;
   }
   if (list.total === 0) {
+    if (empty) return <>{empty}</>;
     return (
       <EmptyState title={JOBS.yours.empty.title} line={JOBS.yours.empty.line} tag={JOBS.beingBuilt}>
         <Link href={JOBS_PATHS.board} className={buttonClass("secondary", "medium", "mt-4")}>
@@ -47,7 +71,7 @@ export function OwnList({ state, onMore, onRetry, onRefresh = noop, onOpen }: { 
       <div className="mt-1 text-step--1">
         <RefreshButton phase={phase} label={JOBS.yours.refresh} busyLabel={JOBS.yours.refreshing} onRefresh={onRefresh} />
       </div>
-      <PostingGrid rows={rows} total={list.total} showStatus gridRef={focus.gridRef} {...(onOpen ? { onOpen } : {})} />
+      <PostingGrid rows={rows} total={list.total} showStatus gridRef={focus.gridRef} {...(onOpen ? { onOpen } : {})} {...(actions ? { actions } : {})} />
       <ListFoot list={list} phase={phase} failure={failure} end={JOBS.yours.end} footRef={focus.footRef} onMore={onMore} onRetry={onRetry} beforeMore={focus.beforeMore} />
     </div>
   );
@@ -86,7 +110,23 @@ function Yours() {
         </EmptyState>
       );
   } else {
-    body = <OwnList state={source.chain === null ? { list: null, phase: "first", failure: null } : state} onMore={more} onRetry={retry} onRefresh={refresh} onOpen={leaving} />;
+    body = (
+      <OwnList
+        state={source.chain === null ? { list: null, phase: "first", failure: null } : state}
+        onMore={more}
+        onRetry={retry}
+        onRefresh={refresh}
+        onOpen={leaving}
+        actions={(p) => <CardActions posting={p} />}
+        empty={
+          <EmptyState title={POST.yours.empty.title} line={POST.yours.empty.line}>
+            <div className="mt-4">
+              <PostButton />
+            </div>
+          </EmptyState>
+        }
+      />
+    );
   }
 
   return (
@@ -105,6 +145,11 @@ function Yours() {
           {JOBS.yours.sampleAccount}
         </p>
       ) : null}
+      {role === "business" ? (
+        <div className="mt-6">
+          <PostTools />
+        </div>
+      ) : null}
       <div className="mt-8">{body}</div>
     </JobsPage>
   );
@@ -113,7 +158,9 @@ function Yours() {
 export function YourPostingsPage() {
   return (
     <JobsFrame needsAccount>
-      <Yours />
+      <LivePost>
+        <Yours />
+      </LivePost>
     </JobsFrame>
   );
 }

@@ -9,6 +9,8 @@ import { saveMove } from "../../account/store";
 import Link from "next/link";
 import { JOBS } from "../jobs/copy";
 import { JOBS_PATHS } from "../jobs/paths";
+import { POST } from "../post/copy";
+import { POST_PATHS } from "../post/paths";
 import { RESUME } from "../resume/copy";
 import { RESUME_PATHS } from "../resume/paths";
 import { Button, buttonClass } from "../ui/Button";
@@ -68,6 +70,14 @@ export function BusinessSide({ field }: { field: FieldOfWork }) {
       <p className="mt-4">
         <Link href={RESUME_PATHS.check} className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
           {RESUME.side.business}
+        </Link>
+      </p>
+      <p className="mt-2 flex flex-wrap gap-x-4">
+        <Link href={POST_PATHS.new} className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
+          {POST.side.post}
+        </Link>
+        <Link href={JOBS_PATHS.yours} className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
+          {POST.side.yours}
         </Link>
       </p>
       <div className="mt-8 grid gap-8 lg:grid-cols-3 lg:gap-6">
