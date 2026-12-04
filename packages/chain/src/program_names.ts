@@ -1,0 +1,24 @@
+// This app's programs, by name. With deployments.ts and program_table.ts, the only place a program
+// is named (rule K-09). Planned programs are listed too; whether one is deployed is the table's
+// business, not this list's.
+
+export const PROGRAM_NAMES = [
+  "kalux_names_v1",
+  "kalux_letters_v1",
+  "kalux_jobs_v1",
+  "kalux_listings_v1",
+  "kalux_requests_v1",
+  "kalux_cards_v1",
+] as const;
+
+export type ProgramName = (typeof PROGRAM_NAMES)[number];
+
+/** A deployed program's pins: both are required. */
+export type Deployment = {
+  /** The edition this version of the app was made for. */
+  readonly edition: number;
+  /** The SHA-256 of the program's text on chain, as 64 lowercase hex characters. */
+  readonly sha256: string;
+};
+
+export const isProgramName = (name: unknown): name is ProgramName => (PROGRAM_NAMES as readonly unknown[]).includes(name);
