@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_SETTINGS,
   FIXED_COLLECTIONS,
+  MAX_FACT_SEEDS,
   MAX_CONVERSATIONS,
   MAX_MY_POSTINGS,
   MAX_PAGES,
@@ -49,6 +50,8 @@ async function samples(): Promise<Record<string, unknown>> {
       hello: { [localId()]: { publicKey: toBase64Url(pair.publicKey), scalar: b64(32, 2) } },
       pairs: { [localId()]: b64(32, 3) },
       factSeeds: { [localId()]: b64(32, 4) },
+      kemHiring: { [postingId(1)]: b64(64, 5) },
+      kemHello: { [localId()]: b64(64, 6) },
     },
     conversations: {
       v: 1,
@@ -62,13 +65,13 @@ async function samples(): Promise<Record<string, unknown>> {
     drafts: { v: 1, entries: [{ id: localId(), kind: "posting", updatedAt: 4, fields: { title: "Roo", payMin: 2000, remote: false, location: null } }] },
     settings: { ...DEFAULT_SETTINGS, defaultArea: "Yakima" },
     hidden: { v: 1, names: ["spam-co"] },
-    resume: { v: 1, facts: [{ kind: "skill", fields: { name: "Roofing" } }] },
+    resume: { v: 2, facts: [{ kind: "skill", fields: { name: "Roofing" } }], commitment: { seed: localId(), places: [37] } },
     setup: { v: 1, recovery: "made", wallet: WALLET, walletLater: false, nameLater: true },
   };
 }
 
 describe("every collection", () => {
-  it("round-trips: what is read is what was kept, at version 1, not migrated", async () => {
+  it("round-trips: what is read is what was kept, at its current version, not migrated", async () => {
     const all = await samples();
     const kinds = new Set<string>();
     for (const [name, value] of Object.entries(all)) {
@@ -93,10 +96,15 @@ describe("every collection", () => {
     }
   });
 
+  it("keys written before the ML-KEM seeds read as having none", () => {
+    const { kemHiring: _h, kemHello: _k, ...older } = emptyKeys();
+    expect(readCollection("keys", { ...older, pairs: { [localId()]: b64(32) } })).toMatchObject({ ok: true, value: { kind: "keys", value: { kemHiring: {}, kemHello: {} } } });
+  });
+
   it("says a version it never wrote, or a newer one, plainly", async () => {
     const all = await samples();
     for (const [name, value] of Object.entries(all)) {
-      expect(readCollection(name, { ...(value as object), v: 2 })).toEqual({ ok: false, reason: "newer_version" });
+      expect(readCollection(name, { ...(value as object), v: ((value as { v: number }).v ?? 1) + 1 })).toEqual({ ok: false, reason: "newer_version" });
       for (const v of [0, -1, 1.5, "1", null, undefined]) expect(readCollection(name, { ...(value as object), v })).toEqual({ ok: false, reason: "unknown_version" });
     }
   });
@@ -106,6 +114,8 @@ describe("every collection", () => {
     ["profile with a control character", { v: 1, accountKind: "person", name: null, fieldOfWork: "none", area: "a\u0007", about: "" }],
     ["keys with a short secret", { ...emptyKeys(), markerSecret: b64(31) }],
     ["keys under a bad id", { ...emptyKeys(), pairs: { nope: b64(32) } }],
+    ["keys with a short ML-KEM seed", { ...emptyKeys(), kemHello: { [localId()]: b64(32) } }],
+    ["keys with one of the two ML-KEM maps", (({ kemHello: _, ...rest }) => rest)(emptyKeys())],
     ["keys with a prototype entry", JSON.parse(`{"v":1,"markerSecret":null,"hiring":{},"hello":{},"pairs":{"__proto__":"${b64(32)}"},"factSeeds":{}}`)],
     ["applications with a marker twice", { v: 1, entries: [], markers: [b64(32), b64(32)] }],
     ["drafts with a nested object", { v: 1, entries: [{ id: localId(), kind: "posting", updatedAt: 1, fields: { a: { b: 1 } } }] }],
@@ -126,6 +136,28 @@ describe("every collection", () => {
     expect(hasApplied({ v: 1, entries: [], markers: [b64(32)] }, b64(32))).toBe(true);
     expect(hasApplied({ v: 1, entries: [], markers: [] }, b64(32))).toBe(false);
     expect(isHidden({ v: 1, names: ["spam-co" as Name] }, "spam-co" as Name)).toBe(true);
+  });
+});
+
+describe("the resume's versions", () => {
+  const skill = { kind: "skill", fields: { name: "Roofing" } };
+  it("reads version 1 as version 2 with no commitment yet, and says it was migrated", () => {
+    const read = readCollection("resume", { v: 1, facts: [skill] });
+    expect(read).toEqual({ ok: true, value: { kind: "resume", value: { v: 2, facts: [skill], commitment: null } }, migrated: true });
+    expect(readCollection("resume", { v: 1, facts: [] })).toMatchObject({ ok: true, value: { value: { v: 2, facts: [], commitment: null } } });
+  });
+
+  it.each<[string, unknown]>([
+    ["a commitment on an empty resume", { v: 2, facts: [], commitment: { seed: localId(), places: [] } }],
+    ["fewer places than facts", { v: 2, facts: [skill, { kind: "skill", fields: { name: "Tile" } }], commitment: { seed: localId(), places: [3] } }],
+    ["a place twice", { v: 2, facts: [skill, { kind: "skill", fields: { name: "Tile" } }], commitment: { seed: localId(), places: [3, 3] } }],
+    ["a place past the last", { v: 2, facts: [skill], commitment: { seed: localId(), places: [64] } }],
+    ["a place that is not whole", { v: 2, facts: [skill], commitment: { seed: localId(), places: [1.5] } }],
+    ["a seed reference that is not an id", { v: 2, facts: [skill], commitment: { seed: "seed", places: [1] } }],
+    ["an extra part in the commitment", { v: 2, facts: [skill], commitment: { seed: localId(), places: [1], root: "x" } }],
+    ["no commitment field", { v: 2, facts: [skill] }],
+  ])("refuses %s", (_, raw) => {
+    expect(readCollection("resume", raw)).toEqual({ ok: false, reason: "damaged" });
   });
 });
 
@@ -233,11 +265,27 @@ describe("migrations", () => {
     expect(readWith(dropped, { v: 1, title: "x" })).toEqual({ ok: false, reason: "unknown_version" });
   });
 
-  it("every collection is at its first version, with no steps yet", () => {
-    for (const s of Object.values(SCHEMAS)) {
-      expect(s.version).toBe(1);
-      expect(s.migrations).toEqual({});
+  it("every collection is at its first version, with no steps yet, but the resume (version 2, one step)", () => {
+    for (const [name, s] of Object.entries(SCHEMAS)) {
+      if (name === "resume") continue;
+      expect(s.version, name).toBe(1);
+      expect(s.migrations, name).toEqual({});
     }
+    expect(SCHEMAS.resume.version).toBe(2);
+    expect(Object.keys(SCHEMAS.resume.migrations)).toEqual(["1"]);
     expect(firstVersion(parseV3).version).toBe(1);
+  });
+});
+
+describe("fact seeds in the keys", () => {
+  const seeds = (count: number) => Object.fromEntries(Array.from({ length: count }, () => [localId(), b64(32, 5)]));
+
+  it("holds MAX_FACT_SEEDS seeds, the number the resume service stops at", () => {
+    expect(MAX_FACT_SEEDS).toBe(64);
+    expect(readCollection("keys", { ...emptyKeys(), factSeeds: seeds(MAX_FACT_SEEDS) }).ok).toBe(true);
+  });
+
+  it("calls one more damage", () => {
+    expect(readCollection("keys", { ...emptyKeys(), factSeeds: seeds(MAX_FACT_SEEDS + 1) })).toEqual({ ok: false, reason: "damaged" });
   });
 });

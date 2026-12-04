@@ -9,9 +9,9 @@ nothing is sent.
 |---|---|
 | `service.ts` | What a person does, each as one function: start a conversation by name, say or answer a hello, send, try again, give up, decline, block, unblock, mark read, read what arrived |
 | `incoming.ts` | Reading the account's letter records into its conversations |
-| `hello_letter.ts` | The hello letter: how a conversation starts before there is a shared key |
-| `keys.ts` | Each conversation's key pair and pair key, in the vault's keys collection, and the ids only this side can give its own messages |
-| `seen.ts` | What this app keeps about hellos: whether a conversation is confirmed, other hellos under the same name, hello letters already dealt with |
+| `hello_letter.ts` | The hello letter: how a conversation starts before there is a shared key, with one half of a hybrid key |
+| `keys.ts` | Each conversation's key pair, ML-KEM seed and pair key, in the vault's keys collection, and the ids only this side can give its own messages |
+| `seen.ts` | What this app keeps about hellos: their offer until it is answered, this side's answer until the two are connected, hello letters already dealt with |
 | `book.ts` | Reading and writing the conversations in the vault, in one transaction |
 | `outbox.ts` | Sends not yet on chain, with their sealed bytes |
 | `letters.ts` | The small port to the chain: send one call, read the records; what a wallet result means |
@@ -22,55 +22,101 @@ nothing is sent.
 
 ## The hello
 
-A conversation needs a pair key that only the two accounts hold, and that key needs each side's
-public key. The hello carries it.
+A conversation needs a pair key that only the two accounts hold. The hello makes it: the side that
+says hello first sends an offer, the other side answers, and both then hold the same pair key.
 
-**What it is.** A short letter (the program's one-letter function, which gives the sender a copy) to the address the names
-program gives for the name. Its bytes are not sealed (there is no key yet); they are the UTF-8 of
+**What it is.** One record of the letters program's `hello` function (chain's `helloInputs`), which
+the sender signs in Shield and which gives the sender a copy. The program writes the signing
+account into the record as its sender (`from`); no caller chooses it, and the program refuses any
+caller but the signer, so no other program can make a hello in the name of whoever signs one of its
+transactions. The record goes to the address the names program gives for the name. Its bytes are
+not sealed (there is no key yet); they are the UTF-8 of
 
 ```
-{"v":1,"to":"<recipient's name>","hello":<core's hello message>}
+{"v":2,"to":"<recipient's name>","hello":<core's hello message>,"offer":"<base64url>"}
+{"v":2,"to":"<recipient's name>","hello":<core's hello message>,"answer":"<base64url>","re":"<base64url>"}
 ```
-
-and an answer adds `"re":[<answer tag>, ...]`, one tag for each hello under the name it answers
-(at most four): the first 16 bytes of SHA-256 of `KALUX::HELLO_ANSWER::v1`, a zero byte and that
-hello's public key.
 
 Core's hello message holds the sender's name, kind of account, a P-256 public key and an optional
-line of up to 300 bytes. The letter's lookup id is 32 random bytes. A sealed envelope starts with
-the byte 0x01 and this starts with `{`, so the two cannot be mistaken for each other.
+line of up to 300 bytes. The offer and the answer are crypto's hybrid halves (`hybrid.ts`):
+
+| Half | Bytes | Holds |
+|---|---|---|
+| offer | 1,218 (1,624 in base64url) | algorithm 1, the P-256 key, an ML-KEM-768 encapsulation key |
+| answer | 1,122 (1,496 in base64url) | algorithm 1, the P-256 key, an ML-KEM-768 ciphertext |
+
+The P-256 key in the half must be the one in core's hello message. An answer names the offer it
+answers: `re` is crypto's `offerTag` of that offer, the first 16 bytes of its SHA-256 (22 base64url
+characters). A hello letter is refused when it
+is version 1 (the P-256-only hello this app used before), carries neither half or both, has a half
+of the wrong length or of algorithm 2 (P-256 with ML-KEM-1024, reserved), a P-256 key that is not
+the hello's, or is an answer without a well-formed `re`. There is no form without ML-KEM, so a conversation never starts on P-256 alone. The
+record's lookup id is 32 random bytes. A sealed envelope starts with the byte 0x01 and this starts
+with `{`, so the two cannot be mistaken for each other. The largest hello letter (an offer, two
+names of 31 characters and a 300-byte line that JSON escapes in full) is more than one letter's 992
+bytes and fits one hello record (7,936 bytes); a test checks both.
+
+**The pair key** is HKDF over both shared secrets (P-256 ECDH and ML-KEM-768), bound to both P-256
+keys, the encapsulation key, the ciphertext and the two names, the side that offered first
+(`keys.ts`, crypto's `hybrid.ts`). Reading a conversation takes breaking both P-256 and ML-KEM-768.
 
 **A fresh key pair for every conversation**, kept in the vault's keys collection under the
-conversation's id. Never one key for the account: anyone who had ever talked to the account would
-then know it.
+conversation's id, with the ML-KEM seed beside it on the side that offered. Never one key for the
+account: anyone who had ever talked to the account would then know it. The side that is offered to
+makes its key pair when it takes their offer, not when it answers, so a saved-account file saved
+from then on holds the key pair and their offer.
 
-**Receiving.** Hello letters are read once each, newest first, at most 256 not yet dealt with in
-one read; each is then remembered as dealt with (by its lookup id, in `seen.ts`). One from a name
-this account has no conversation with is checked against the names program before anything is
-kept: the name must be registered, to an account of the kind the hello says, and not to this
-account. At most eight new names are looked up in one read. A name nobody holds is not looked up
-again while the page is open; a hello of the wrong kind is refused without refusing its name, so
-it cannot stop the name's owner.
+**Who sent it.** A hello is taken as from a name only when the record's `from` is the account the
+names program gives for that name, that account is of the kind the hello says, and it is not this
+account. Anything else is refused and remembered as dealt with. The letters program sets `from` to
+the account that signed, and refuses a call that comes through another program, so nobody can
+write a hello whose `from` is another account: a hello
+under a name that is not the writer's is dropped, and it leaves the name's real owner free to say
+hello. This is also what keeps the answer honest: an answer counts only when it comes from the
+account that holds the name this side's offer went to. Until the two are connected, the name is
+looked up again for every hello under it, and its owner must still be the account the conversation
+is with: a name released and registered again by another account does not carry the conversation
+over. Once connected, the stored address is used without asking again.
 
-**No hello owns a name.** Records do not name their sender, and anyone can send any record to any
-account (`programs/README.md`), so a hello can claim any registered name. Core keeps the first
-hello a conversation is given; this app keeps up to three more under the same name beside it
-(`seen.ts`), and the person's answer names all of them with their answer tags. The answer goes to
-the name's registered owner, and this side's key for the conversation travels only in it. So:
+**Receiving.** Hello records are read once each, newest first, at most 256 not yet dealt with in
+one read; each is then remembered as dealt with (by its lookup id, in `seen.ts`). At most eight new
+names are looked up in one read, and a name nobody holds is not looked up again while the page is
+open.
 
-- When this side said hello first, a hello under that name is taken as the answer only when it
-  carries the answer tag of this side's key. Only someone who read this side's hello, which went to
-  the name's owner, can write it. Any other hello is kept beside it, and if the person answers it
-  (two hellos that crossed), the conversation connects once the other side's first message opens.
-- When this side answered, the conversation is "waiting for their first message" until a message
-  opens under the pair key of one of the hellos it answered. That message needs that hello's private
-  key and this side's public key, which only the name's owner received. If it opens under another
-  hello's key than the one core holds, the conversation is rebuilt on that hello. Until then this
-  side cannot write, and the pages never say the name wrote the hello: they say "a hello that says
-  it is from" the name, and how it gets confirmed.
+- An offer from a name this account has no conversation with starts one ("Hello received"). Their
+  offer is kept (`seen.ts`) until this side answers or declines.
+- Answering makes the answer and the pair key at once, and keeps both before anything is sent.
+  The ML-KEM encapsulation's randomness is derived (crypto's `answerOfferDerived`: HKDF of this
+  side's P-256 scalar for the conversation over the offer), so the same key pair and offer always
+  make the same answer and pair key. Trying again, or sending after a give-up, sends the same
+  answer. The conversation is connected as soon as the answer is on chain.
+- An answer to this side's offer completes the pair key from the ML-KEM seed kept with it; the seed
+  is then dropped. An answer is taken only when its `re` is the tag of the offer this device made
+  again from its seed: an answer to an offer this side never made, or to one another device of
+  this account made, is refused, and this device keeps waiting.
+- Two offers that cross (each side says hello first): the offer whose P-256 key is the lower
+  stands. The side whose offer is set aside drops its seed, rebuilds the conversation on the other
+  side's offer and answers it. Both sides see the same two keys, so both choose the same offer.
+- The same rule when this side's offer is not on chain yet (it failed and waits in the outbox, or
+  Shield is still proving it) as their offer arrives. If this side's key is the lower, their offer
+  is left for a later read, not dealt with, until this side's lands (then it is the crossing above)
+  or is given up. Otherwise their offer is taken, this side's seed is dropped, its unsent offer is
+  removed from the outbox, and an offer of this side's that lands or is read back afterwards is not
+  recorded as its hello. A hello in the outbox that no longer fits (an offer, once their offer
+  waits) is not sent again: trying it again removes it, and answering makes the answer.
+
+Once connected, both sides can write at once. Their offer and this side's answer are dropped then.
 
 The `to` field is there so a second device can recover the hellos this account sent (its own copy
 says whom it went to), and so a hello copied to another account is refused there.
+
+**What changed from version 1, and why it is safe.** A version 1 hello said nothing about who sent
+it, so this app kept up to three other hellos under the same name, put answer tags in the answer,
+and held a conversation as "waiting for their first message" until one opened under a pair key only
+the name's owner could have. All of that is gone: the record's `from` now says who signed it, and
+the program sets it. An answer's `re` does another job: it tells the offering side which of its
+account's offers is answered. A version 1 `seen` collection is read for its dealt-with ids only.
+
 ## Messages
 
 A text message is core's message, sealed with crypto's envelope under the pair key at this side's
@@ -102,10 +148,15 @@ Anything else at this side's slot is left alone, and never removes an outbox ent
 
 **Junk.** A record at no expected id that is not a hello is dropped, with no approval, no fee and no
 explorer read. Strangers cannot put one at an expected id, since those are hashes of a pair key only
-the two parties hold. It still costs time: each record is decoded once per page load (later reads
-know it by the SHA-256 of its text), and the reading gives the page a turn every 200 records. Measured
-in the tests' fake chain, 10,000 junk hellos made the first read about 11 seconds and later reads
-about 1 second, with the page never held for more than about 30 milliseconds at a time.
+the two parties hold. It still costs time: each letter record is decoded once per page load (later
+reads know it by the SHA-256 of its text), and the reading gives the page a turn every 200 records.
+A hello record is decoded again on each read until its lookup id is dealt with (at most 256 a read),
+and never after that while the page is open, even once its id is forgotten from the 5,000 kept.
+Measured in the tests' fake chain (`hostile.test.ts`, "timed over a flood of junk hellos", on the
+machine that built this), 1,200 junk hello records of a real hello's size took reads of about 3.5,
+2.8, 2.0, 1.2 and 0.7 seconds, dealing with 256, 256, 256, 256 and 176 of them; the read after that,
+with all of them dealt with, took about 0.1 seconds. The test asserts that last read is under a
+quarter of the first and under 1.5 seconds. Before, every read decoded every hello record again.
 
 ## What is kept, and where
 
@@ -119,7 +170,11 @@ transactions, never inside one.
 
 **On a second device**, the saved-account file brings the keys and the conversations as they were
 when it was saved; reading the chain then brings what arrived since, and this account's own short
-letters sent since (from their copies).
+letters sent since (from their copies). A hello this side offered is recovered from its copy and
+the seed in the file, and completed when the answer is read. One this side answered is recovered
+from its own copy of the answer: with the pair key, when the file holds it, or else made again from
+the key pair and their offer in the file (the same answer comes out, and the pair key is kept only
+when it does). A file saved after their hello arrived holds both.
 
 ## Limits
 
@@ -131,7 +186,7 @@ Stated plainly on the pages that describe messages:
   Shield's.
 - Shield's proving service sees a transaction's private inputs while it proves: the signing account,
   the recipient's address, the sealed bytes, and a hello in plain (both names, the key and the
-  line); never the pair key. It could therefore write an answer that carries a hello's answer tag.
+  line, and the public halves of the hybrid key); never the pair key or the ML-KEM seed.
 - The explorer's operator sees, from the browser's address, every name the page looks up: the name
   typed to start a conversation and the name on each stranger's hello.
 - A long message goes as pages, and the program gives no copy of a page to its sender. The other
@@ -140,13 +195,20 @@ Stated plainly on the pages that describe messages:
   Each page is its own approval and fee. The composer says all of this when a message may go as
   pages.
 - A conversation started after the saved-account file was saved cannot be opened from that file:
-  its key pair is not in it.
-- Anyone can write hellos under any registered names, cheaply. Each shows in the list as a hello
-  that says it is from that name, with a line the writer chose, until it is declined or blocked;
-  nothing marks it as confirmed. A flood of them can fill the list up to the 1,500 conversations an
-  account keeps, after which new hellos wait. When the first hello under a name is someone
-  else's, three more sent after the real owner's push the owner's out of those kept. A signature by the name's account over the hello
-  (Shield can sign a message) would settle who wrote it; that is a decision for later.
+  its key pair is not in it. The same goes for a hello that arrived after the file was saved and
+  was answered on another device: that device made the key pair, so this one cannot make the
+  answer again, and the conversation waits for an answer here that is already on chain.
+- Two devices of one account that each say hello to the same name: the other side answers one
+  offer, and the device whose offer was not answered keeps waiting.
+- A hello and its answer are signed, and the record names the signing account as its sender. That
+  is how the other side knows who wrote it. The cost: the recipient keeps a record proving which
+  account sent the hello, so it cannot be denied later. Messages after the hello do not name their
+  sender.
+- Anyone can still send records to any account. A hello whose sender does not hold the name it
+  carries is dropped, but each one costs a lookup in the names program the first time its name is
+  seen. A flood can fill a read and push a real hello to a later one.
+- Any account that holds a registered name can say hello, and each shows in the list until it is
+  declined or blocked, up to the 1,500 conversations an account keeps, after which new hellos wait.
 - A conversation that started from a hello cannot be started over yet.
 - Each conversation keeps up to 50 pages of older messages, and the account up to the total core
   allows (`MAX_TOTAL_PAGES`); past that, a page of older messages is given up when a conversation

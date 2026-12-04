@@ -59,6 +59,7 @@ const POST: WriteRequest<"kalux_jobs_v1"> = {
     "1234field",
     "{ work_kind: 1u8, place: 2u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 3u8 }",
     "[2field, 3field]",
+    `{ alg: 1u8, length: 1184u16, words: ${fields(51)} }`,
     "10u8",
     `{ length: 12u16, words: ${fields(48)} }`,
   ],
@@ -136,8 +137,8 @@ describe("refusals before the wallet is asked", () => {
     swapped[2] = "{ place: 2u8, work_kind: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 3u8 }";
     expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, { ...POST, inputs: swapped }), vc)).toMatchObject({ outcome: "refused", reason: "bad_input", index: 2, name: "facts", problem: "wrong_shape" });
     const short = [...POST.inputs];
-    short[5] = `{ length: 12u16, words: ${fields(47)} }`;
-    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, { ...POST, inputs: short }), vc)).toMatchObject({ outcome: "refused", reason: "bad_input", index: 5, problem: "wrong_shape" });
+    short[6] = `{ length: 12u16, words: ${fields(47)} }`;
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, { ...POST, inputs: short }), vc)).toMatchObject({ outcome: "refused", reason: "bad_input", index: 6, problem: "wrong_shape" });
     expect(fake.calls.execute).toEqual([]);
   });
 

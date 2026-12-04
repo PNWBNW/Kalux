@@ -156,8 +156,9 @@ describe("with the sample's data", () => {
     expect(t).toContain("One more thing: is there parking on the street?");
     expect(t).toContain("Not sent");
     expect(t).toMatch(/river-bakery\s*Waiting for their answer/);
-    expect(t).toMatch(/maya-r\s*Hello received, not confirmed/);
-    expect(t).toContain("Hello, not confirmed: Hi, I am looking for weekend work.");
+    expect(t).toMatch(/maya-r\s*Hello received/);
+    expect(t).toContain("Hello: Hi, I am looking for weekend work.");
+    expect(t).not.toContain("not confirmed");
   });
 
   it("shows each sending state in words, with the reason for a failure", () => {
@@ -187,16 +188,16 @@ describe("with the sample's data", () => {
   });
 });
 
-describe("a hello nobody has confirmed", () => {
-  it("never says the name wrote it, and says how it is confirmed", () => {
+describe("a hello received", () => {
+  it("says the name's account signed it, and that answering is signed too", () => {
     const t = readable(html.helloSample!);
-    expect(t).toContain("A hello that says it is from maya-r");
-    expect(t).toContain(copy.MESSAGES.hello.unconfirmedText("maya-r"));
-    expect(t).toContain(`maya-r · ${copy.MESSAGES.thread.helloUnconfirmed}`);
-    expect(t).not.toContain("maya-r said hello");
+    expect(t).toContain(copy.MESSAGES.hello.theirsHeading("maya-r"));
+    expect(t).toContain(copy.MESSAGES.hello.theirsText("maya-r"));
+    expect(t).toContain(`maya-r · ${copy.MESSAGES.thread.helloMessage}`);
+    expect(t).not.toContain("not confirmed");
   });
 
-  it("once answered, waits for their first message, and this side cannot write yet", () => {
+  it("once answered, this side can write at once", () => {
     let c = startWithHello(TEST_ID, { name: "ana-k" as Name, address: ADDRESS_A });
     if (!c.ok) throw new Error();
     const theirs = makeMessage("1".repeat(32) as MessageId, "hello", { name: "ana-k" as Name, accountKind: "person", publicKey: KEY, line: "hi" });
@@ -211,16 +212,14 @@ describe("a hello nobody has confirmed", () => {
     const b = putConversation(EMPTY_BOOK, conv, 0, 3);
     const m = model({ book: b, lettersOpen: true, namesOpen: true, connected: true });
     const h = render(<ThreadView id={TEST_ID} />, m);
-    const t = readable(h);
-    expect(t).toContain(copy.MESSAGES.hello.firstHeading);
-    expect(t).toContain(copy.MESSAGES.composer.notConfirmed);
-    expect(h).toMatch(/<textarea[^>]*disabled/);
-    expect(readable(renderToStaticMarkup(<ConversationList rows={listRows(b)} />))).toMatch(/ana-k\s*Waiting for their first message/);
+    expect(h).not.toMatch(/<textarea[^>]*\sdisabled=""/);
+    expect(h).toMatch(/<textarea/);
+    expect(readable(renderToStaticMarkup(<ConversationList rows={listRows(b)} />))).toMatch(/ana-k\s*Connected/);
   });
 });
 
 describe("the business's side of an application", () => {
-  it("never shows the name as the writer, says why, and offers no reply yet", () => {
+  it("shows the name as the writer, since its account signed it, and offers a reply", () => {
     const posting = "1".repeat(62) as PostingId;
     const application = makeMessage("3".repeat(32) as MessageId, "application", { postingId: posting, name: "ana-k" as Name, note: "Hi", facts: [] });
     if (!application.ok) throw new Error();
@@ -229,14 +228,10 @@ describe("the business's side of an application", () => {
     const b = putConversation(EMPTY_BOOK, started.value, 1, 2);
     const m = model({ book: b, lettersOpen: true, namesOpen: true, connected: true });
     const h = render(<ThreadView id={TEST_ID} />, m);
-    const t = readable(h);
-    expect(t).toContain(copy.MESSAGES.application.heading("ana-k"));
-    expect(t).toContain(copy.MESSAGES.application.text("ana-k"));
-    expect(t).toContain(copy.MESSAGES.thread.saysFrom("ana-k"));
-    expect(t).toContain(copy.MESSAGES.composer.notConfirmedApplication);
-    expect(t).not.toContain(copy.MESSAGES.hello.firstHeading);
-    expect(h).toMatch(/<textarea[^>]*disabled/);
-    expect(readable(renderToStaticMarkup(<ConversationList rows={listRows(b)} />))).toContain(copy.MESSAGES.hello.status.application_unconfirmed);
+    expect(readable(h)).not.toContain("not confirmed");
+    expect(h).not.toMatch(/<textarea[^>]*\sdisabled=""/);
+    expect(h).toMatch(/<textarea/);
+    expect(readable(renderToStaticMarkup(<ConversationList rows={listRows(b)} />))).toMatch(/ana-k\s*Connected/);
   });
 });
 

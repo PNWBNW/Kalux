@@ -15,10 +15,11 @@ program kalux_party_jobs.aleo {
         public business: field,
         public facts: kalux_jobs_v1.aleo::Facts,
         public hiring_key: [field; 2],
+        public hiring_kem: kalux_jobs_v1.aleo::HiringKem,
         public days: u8,
         public body: kalux_jobs_v1.aleo::Body,
     ) -> Final {
-        let f: Final = kalux_jobs_v1.aleo::post(posting_id, business, facts, hiring_key, days, body);
+        let f: Final = kalux_jobs_v1.aleo::post(posting_id, business, facts, hiring_key, hiring_kem, days, body);
         return final { f.run(); };
     }
 

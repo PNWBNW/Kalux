@@ -1,50 +1,106 @@
-// The small parts: the hello letter's shape, the outbox's reading, what a wallet result means for
+// The small parts: the hello letter's shape (and its refusal of a hello without ML-KEM), the outbox's reading, what a wallet result means for
 // a letter, and the real wallet path while the letters program is not deployed.
 
 import { describe, expect, it } from "vitest";
-import { LETTER_BYTES, nameMappingKey } from "@kalux/chain";
+import { HELLO_BYTES, LETTER_BYTES, nameMappingKey } from "@kalux/chain";
 import { makeMessage, messageIdFrom } from "@kalux/core";
-import { toBase64Url, utf8 } from "@kalux/crypto";
+import { answerOffer, fromHex, generateKeyPair, hybridOffer, offerTag, toBase64Url, utf8 } from "@kalux/crypto";
 import { createFakeShield, readRecords, sendWrite } from "@kalux/wallet";
 import { ADDRESS_A, ADDRESS_B, NAMES_LIVE, namesPath, scriptedExplorer } from "../account/test_support";
 import { chainLookup } from "./names_lookup";
-import { MAX_ANSWERED, answerTag, decodeHelloLetter, encodeHelloLetter } from "./hello_letter";
+import { decodeHelloLetter, encodeHelloLetter } from "./hello_letter";
 import { LETTERS, outcomeOf } from "./letters";
 import { EMPTY_OUTBOX, nextCounter, parseOutbox, tidy, withEntry } from "./outbox";
 import { lettersPort } from "./wallet_port";
 import { name, randomBytes } from "./test_support";
 import type { LocalId } from "@kalux/core";
 
-const KEY = "A2vGy0xMYDkTBdwmZQ0P-Z2GZW27GR6pJFybHcd1ufx_";
+const P256 = fromHex("036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296") as Uint8Array;
+const KEY = toBase64Url(P256);
+const OFFER = hybridOffer(P256, new Uint8Array(64).fill(7));
 
-function hello(line = "") {
+function hello(line = "", key = KEY) {
   const id = messageIdFrom(randomBytes(16));
   if (!id.ok) throw new Error();
-  const m = makeMessage(id.value, "hello", { name: name("ana-k"), accountKind: "person", publicKey: KEY, line });
+  const m = makeMessage(id.value, "hello", { name: name("ana-k"), accountKind: "person", publicKey: key, line });
   if (!m.ok) throw new Error(m.reason);
   return m.value;
 }
 
+/** An answer to OFFER from a fresh P-256 pair, and that pair's public key as a hello carries it. */
+async function anAnswer() {
+  const mine = await generateKeyPair("session");
+  const made = await answerOffer({ mine, offer: OFFER, purpose: "conversation" });
+  if (!made.ok) throw new Error(made.reason);
+  return { answer: made.value.answer, key: toBase64Url(mine.publicKey) };
+}
+
 describe("the hello letter", () => {
-  it("round trips, and starts with a brace so it is never taken for an envelope", () => {
+  it("round trips an offer and an answer, starts with a brace, and its largest fits one hello record", async () => {
     const h = hello("Hi there");
-    const e = encodeHelloLetter(name("ben-works"), h);
+    const e = encodeHelloLetter(name("ben-works"), h, { kind: "offer", bytes: OFFER });
     expect(e.ok).toBe(true);
     if (!e.ok) return;
     expect(e.bytes[0]).toBe("{".charCodeAt(0));
-    expect(e.bytes.length).toBeLessThanOrEqual(LETTER_BYTES);
-    expect(decodeHelloLetter(e.bytes)).toEqual({ to: "ben-works", hello: h, re: [] });
+    expect(decodeHelloLetter(e.bytes)).toEqual({ to: "ben-works", hello: h, half: { kind: "offer", bytes: OFFER } });
+    const { answer, key } = await anAnswer();
+    const a = hello("", key);
+    const re = offerTag(OFFER);
+    const ae = encodeHelloLetter(name("ben-works"), a, { kind: "answer", bytes: answer, re });
+    expect(ae.ok && decodeHelloLetter(ae.bytes)).toEqual({ to: "ben-works", hello: a, half: { kind: "answer", bytes: answer, re } });
+    // The answer names the offer it answers: "re", 22 base64url characters for 16 bytes, required.
+    const raw = ae.ok ? (JSON.parse(new TextDecoder().decode(ae.bytes)) as Record<string, unknown>) : {};
+    expect(raw.re).toBe(toBase64Url(re));
+    const without = { ...raw };
+    delete without.re;
+    expect(decodeHelloLetter(utf8(JSON.stringify(without)))).toBeNull();
+    for (const bad of ["", toBase64Url(re.subarray(0, 15)), toBase64Url(randomBytes(17)), `${toBase64Url(re).slice(0, 21)}B`, 7, null]) {
+      expect(decodeHelloLetter(utf8(JSON.stringify({ ...raw, re: bad })))).toBeNull();
+    }
+    expect(decodeHelloLetter(utf8(JSON.stringify({ ...raw, offer: raw.answer })))).toBeNull();
+    expect(encodeHelloLetter(name("ben-works"), a, { kind: "answer", bytes: answer, re: re.subarray(0, 15) }).ok).toBe(false);
+    // The largest: the longest names and a line of characters JSON escapes.
+    const id = messageIdFrom(randomBytes(16));
+    if (!id.ok) throw new Error();
+    const worst = makeMessage(id.value, "hello", { name: name("b".repeat(31)), accountKind: "business", publicKey: KEY, line: '"'.repeat(300) });
+    if (!worst.ok) throw new Error(worst.reason);
+    const w = encodeHelloLetter(name("a".repeat(31)), worst.value, { kind: "offer", bytes: OFFER });
+    expect(w.ok && w.bytes.length).toBeLessThanOrEqual(HELLO_BYTES);
+    expect(w.ok && w.bytes.length).toBeGreaterThan(LETTER_BYTES);
   });
 
-  it("refuses anything else", () => {
+  it("refuses a hello without its ML-KEM part: version 1, a P-256 key alone, or no half at all", () => {
     const h = hello();
-    const good = JSON.stringify({ v: 1, to: "ben-works", hello: h });
+    expect(encodeHelloLetter(name("ben-works"), h, { kind: "offer", bytes: OFFER.subarray(0, 34) }).ok).toBe(false);
+    expect(encodeHelloLetter(name("ben-works"), h, { kind: "offer", bytes: P256 }).ok).toBe(false);
+    for (const value of [
+      { v: 1, to: "ben-works", hello: h },
+      { v: 2, to: "ben-works", hello: h },
+      { v: 2, to: "ben-works", hello: h, offer: toBase64Url(OFFER.subarray(0, 34)) },
+      { v: 2, to: "ben-works", hello: h, offer: toBase64Url(P256) },
+      { v: 1, to: "ben-works", hello: h, offer: toBase64Url(OFFER) },
+    ]) {
+      expect(decodeHelloLetter(utf8(JSON.stringify(value)))).toBeNull();
+    }
+  });
+
+  it("refuses anything else", async () => {
+    const h = hello();
+    const offer = toBase64Url(OFFER);
+    const good = JSON.stringify({ v: 2, to: "ben-works", hello: h, offer });
+    const other = await anAnswer();
+    const reserved = Uint8Array.from(OFFER);
+    reserved[0] = 2;
     for (const text of [
-      JSON.stringify({ v: 2, to: "ben-works", hello: h }),
-      JSON.stringify({ v: 1, to: "Ben Works", hello: h }),
-      JSON.stringify({ v: 1, to: "ben-works", hello: h, extra: 1 }),
-      JSON.stringify({ v: 1, to: "ben-works", hello: { ...h, kind: "text" } }),
-      JSON.stringify({ v: 1, to: "ben-works", hello: { ...h, body: { ...h.body, publicKey: "AAAA" } } }),
+      JSON.stringify({ v: 3, to: "ben-works", hello: h, offer }),
+      JSON.stringify({ v: 2, to: "Ben Works", hello: h, offer }),
+      JSON.stringify({ v: 2, to: "ben-works", hello: h, offer, extra: 1 }),
+      JSON.stringify({ v: 2, to: "ben-works", hello: h, offer, answer: toBase64Url(other.answer) }),
+      JSON.stringify({ v: 2, to: "ben-works", hello: { ...h, kind: "text" }, offer }),
+      JSON.stringify({ v: 2, to: "ben-works", hello: { ...h, body: { ...h.body, publicKey: other.key } }, offer }),
+      JSON.stringify({ v: 2, to: "ben-works", hello: h, answer: toBase64Url(other.answer) }),
+      JSON.stringify({ v: 2, to: "ben-works", hello: h, offer: toBase64Url(reserved) }),
+      JSON.stringify({ v: 2, to: "ben-works", hello: h, offer: offer + "AA" }),
       ` ${good}`,
       "[]",
       "",
@@ -54,36 +110,6 @@ describe("the hello letter", () => {
     expect(decodeHelloLetter(Uint8Array.of(0x01, 0x7b))).toBeNull();
     expect(decodeHelloLetter(Uint8Array.of(0x7b, 0xff, 0x7d))).toBeNull();
     expect(decodeHelloLetter(utf8(good))).not.toBeNull();
-  });
-});
-
-describe("an answer's tags", () => {
-  it("round trip, and the largest hello with four tags still fits one letter", async () => {
-    const tags = await Promise.all([KEY, "A".repeat(44), "B".repeat(44), "C".repeat(44)].map((k) => answerTag(k)));
-    expect(tags.every((t) => t !== null && t.length === 22)).toBe(true);
-    expect(await answerTag(KEY)).toBe(tags[0]);
-    const id = messageIdFrom(randomBytes(16));
-    if (!id.ok) throw new Error();
-    const worst = makeMessage(id.value, "hello", { name: name("b".repeat(31)), accountKind: "business", publicKey: KEY, line: '"'.repeat(300) });
-    if (!worst.ok) throw new Error(worst.reason);
-    const e = encodeHelloLetter(name("a".repeat(31)), worst.value, tags as string[]);
-    expect(e.ok).toBe(true);
-    if (!e.ok) return;
-    expect(e.bytes.length).toBeLessThanOrEqual(LETTER_BYTES);
-    expect(decodeHelloLetter(e.bytes)?.re).toEqual(tags);
-  });
-
-  it("refuses an answer that names more than four, repeats one, or names something that is not a tag", async () => {
-    const tag = (await answerTag(KEY))!;
-    const h = hello();
-    expect(encodeHelloLetter(name("ben-works"), h, [tag, tag]).ok).toBe(false);
-    expect(encodeHelloLetter(name("ben-works"), h, ["AAAA"]).ok).toBe(false);
-    const five = await Promise.all(["A", "B", "C", "D", "E"].map((c) => answerTag(c.repeat(44))));
-    expect(five.length).toBeGreaterThan(MAX_ANSWERED);
-    expect(encodeHelloLetter(name("ben-works"), h, five as string[]).ok).toBe(false);
-    for (const re of [[], [tag, tag], ["AAAA"], five, "x", [1]]) {
-      expect(decodeHelloLetter(utf8(JSON.stringify({ v: 1, to: "ben-works", hello: h, re })))).toBeNull();
-    }
   });
 });
 

@@ -308,7 +308,7 @@ export function ApplyForm({ posting, model }: { posting: ChainPosting; model: Ap
             <FactsList facts={facts} empty={APPLY.panel.previewNoFacts} />
           </Row>
         </dl>
-        {draft?.ok ? <p className="mt-3 max-w-text text-step--1 text-muted">{draft.draft.calls === 1 ? APPLY.panel.oneLetter : APPLY.panel.pages(draft.draft.calls)}</p> : null}
+        {draft?.ok ? <p className="mt-3 max-w-text text-step--1 text-muted">{APPLY.panel.oneLetter}</p> : null}
         <p className="mt-2 max-w-text text-step--1 text-muted">{APPLY.panel.whoReads}</p>
         <p className="mt-2 max-w-text text-step--1 text-muted">{APPLY.panel.prover}</p>
       </section>
@@ -467,7 +467,7 @@ export function ReceivedOn({ posting, model }: { posting: ChainPosting; model: A
   const list = data?.lists[posting.key.id] ?? null;
   const rows = data && list ? receivedOn(data.book, list) : [];
   const report = model.received.report;
-  const dropped = report ? report.duplicates + report.ignored + report.refusedNames : 0;
+  const dropped = report ? report.duplicates + report.ignored + report.refusedNames + report.forged : 0;
   return (
     <section aria-labelledby="received-title">
       <h2 id="received-title" className="text-step-3 font-bold">

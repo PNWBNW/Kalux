@@ -129,6 +129,18 @@ parties hold (the conversation's lock): AES-256-GCM, key from HKDF-SHA256 over a
 by P-256 key exchange. Where the next message will be is a hash of the pair key and a counter, so
 only the two can find it. A third, post-quantum layer (ML-KEM-1024) is planned.
 
+Built since (2026-12-04): the post-quantum layer, with ML-KEM-768. Every pair key is hybrid, P-256
+key exchange and ML-KEM-768 together (`packages/crypto/src/hybrid.ts`), so reading a conversation
+takes breaking both; there is no form without ML-KEM. ML-KEM-1024 is held as a second algorithm id,
+refused today. The first message (the hello, carrying the offer) and the answer go through the
+letters program's `hello` function: the sender signs them in Shield and the program writes the
+signer into the record as its sender, and a hello is taken as from a name only when that sender
+holds the name. `hello` refuses any caller but the signer: a program in the middle is refused. The
+answer names the offer it answers (`re`, a 16-byte tag of the offer) and its ML-KEM randomness is
+derived from the responder's key, so a second device can make the same answer again. The cost: the recipient holds a record proving which account sent the first
+message, so it is not deniable. Applications go the same way, answering the posting's hybrid
+hiring key (`kalux_jobs_v1`'s `hiring_kems`). The details are in `app/src/messages/README.md`.
+
 Known limits, stated on any page that describes this: the conversation key does not rotate yet,
 and nothing on chain is ever deleted.
 
@@ -141,3 +153,19 @@ proves one program call at a time, so nothing Kalux does needs two programs in o
 ## Choices still open
 
 They are listed once, in `PLAN.md` under "Waiting on Joshua" and "Open decisions".
+
+## Selective disclosure: the resume
+
+A worker's resume is kept in the vault (`resume`, version 2) with a commitment: a 32-byte seed in
+the vault's `keys` collection and the place each fact sits among 64. Crypto's disclosure code
+gives each place a salt and a leaf from the seed, and one Merkle root over the 64; places with no
+fact hold a blank, so a reader cannot tell how many facts there are. A disclosure is plain JSON
+(`format` `kalux-resume-facts`, `v` 1): the root, and for each shown fact its place, salt, the
+fact's canonical bytes and the six hashes to the root (`packages/core/src/resume_disclosure.ts`).
+The reader's check refuses the whole set if one fact fails, a place or fact repeats, nothing is
+shown, or the root is not the expected one.
+
+The root stays the same until the worker changes the resume or asks for a new one. That is a
+linkability cost, said on the pages: readers who compare roots can tell they saw parts of one
+resume. A disclosure proves a fact belongs to the committed resume, never that it is true. Nothing
+of it goes on chain; attaching it to an application is described in `app/src/resume/README.md`.

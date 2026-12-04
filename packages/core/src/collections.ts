@@ -35,7 +35,7 @@
 // Secrets are kept as unpadded base64url text, inside the sealed collection.
 // ---------------------------------------------------------------------------
 
-import { PUBLIC_KEY_BYTES, fromBase64Url, isPublicKey } from "@kalux/crypto";
+import { KEM_SEED_BYTES, PUBLIC_KEY_BYTES, fromBase64Url, isPublicKey } from "@kalux/crypto";
 import { type ApplicantList, parseApplicantList } from "./applicants";
 import { type Conversation, PAGE_MESSAGES, type Party, type StoredMessage, isAddress, parseConversation, parseStoredMessage } from "./conversation";
 import { type HelloStatus } from "./hello";
@@ -43,6 +43,7 @@ import { type LocalId, type PostingId, isLocalId, isPostingId } from "./ids";
 import { type Name, isName } from "./names";
 import { type Result, fail, hasOnlyKeys, isRecord, ok } from "./result";
 import { MAX_RESUME_FACTS, MAX_RESUME_TEXT_BYTES, type Resume, factTextBytes, parseResumeFact } from "./resume";
+import { isPlaces } from "./resume_disclosure";
 import { type Read, type Schema, firstVersion, readWith } from "./schema";
 import { type TextRule, isClean, textProblems } from "./text";
 import { ACCOUNT_KINDS, type AccountKind, FIELDS_OF_WORK, type FieldOfWork } from "./vocabulary";
@@ -52,6 +53,8 @@ export const MAX_MY_POSTINGS = 200;
 export const MAX_APPLICATIONS = 1_000;
 export const MAX_DRAFTS = 100;
 export const MAX_HIDDEN_NAMES = 1_000;
+/** The most fact-commitment seeds `keys.factSeeds` holds. */
+export const MAX_FACT_SEEDS = 64;
 /** The most pages of older messages kept for one conversation. */
 export const MAX_PAGES = 50;
 /** The most bytes of one value in a draft. */
@@ -136,23 +139,39 @@ export type Keys = {
   readonly pairs: Readonly<Record<string, string>>;
   /** Seeds of fact commitments (`commitFacts`), by a local reference. */
   readonly factSeeds: Readonly<Record<string, string>>;
+  /**
+   * ML-KEM seeds (64 bytes each, `newKemSeed`): the post-quantum half of a hybrid key. `hiring`
+   * by posting id, beside the posting's P-256 hiring pair; `hello` by conversation id, beside the
+   * hello's P-256 pair, kept until the answer to that hello is in. A keys collection written
+   * before these existed has neither, and reads as having none.
+   */
+  readonly kemHiring: Readonly<Record<string, string>>;
+  readonly kemHello: Readonly<Record<string, string>>;
 };
 
 const pair = (v: unknown): StoredKeyPair | null =>
   isRecord(v) && hasOnlyKeys(v, ["publicKey", "scalar"]) && isKeyText(v.publicKey) && isB64(v.scalar, SECRET_BYTES) ? { publicKey: v.publicKey, scalar: v.scalar } : null;
 const secret = (v: unknown): string | null => (isB64(v, SECRET_BYTES) ? v : null);
+const kemSeed = (v: unknown): string | null => (isB64(v, KEM_SEED_BYTES) ? v : null);
 
-export const emptyKeys = (): Keys => ({ v: 1, markerSecret: null, hiring: {}, hello: {}, pairs: {}, factSeeds: {} });
+export const emptyKeys = (): Keys => ({ v: 1, markerSecret: null, hiring: {}, hello: {}, pairs: {}, factSeeds: {}, kemHiring: {}, kemHello: {} });
+
+const KEYS_MEMBERS = ["v", "markerSecret", "hiring", "hello", "pairs", "factSeeds"];
 
 export function parseKeys(raw: unknown): Result<Keys, "damaged"> {
-  if (!isRecord(raw) || !hasOnlyKeys(raw, ["v", "markerSecret", "hiring", "hello", "pairs", "factSeeds"]) || raw.v !== 1) return fail("damaged");
+  if (!isRecord(raw) || raw.v !== 1) return fail("damaged");
+  // Either the six members of a collection written before the ML-KEM seeds, or all eight.
+  const withKem = Object.hasOwn(raw, "kemHiring") || Object.hasOwn(raw, "kemHello");
+  if (!hasOnlyKeys(raw, withKem ? [...KEYS_MEMBERS, "kemHiring", "kemHello"] : KEYS_MEMBERS)) return fail("damaged");
   if (!(raw.markerSecret === null || isB64(raw.markerSecret, SECRET_BYTES))) return fail("damaged");
   const hiring = mapOf(raw.hiring, MAX_MY_POSTINGS, isPostingId, pair);
   const hello = mapOf(raw.hello, MAX_CONVERSATIONS, isLocalId, pair);
   const pairs = mapOf(raw.pairs, MAX_CONVERSATIONS, isLocalId, secret);
-  const factSeeds = mapOf(raw.factSeeds, 64, isLocalId, secret);
-  if (!hiring || !hello || !pairs || !factSeeds) return fail("damaged");
-  return ok({ v: 1, markerSecret: raw.markerSecret, hiring, hello, pairs, factSeeds });
+  const factSeeds = mapOf(raw.factSeeds, MAX_FACT_SEEDS, isLocalId, secret);
+  const kemHiring = withKem ? mapOf(raw.kemHiring, MAX_MY_POSTINGS, isPostingId, kemSeed) : {};
+  const kemHello = withKem ? mapOf(raw.kemHello, MAX_CONVERSATIONS, isLocalId, kemSeed) : {};
+  if (!hiring || !hello || !pairs || !factSeeds || !kemHiring || !kemHello) return fail("damaged");
+  return ok({ v: 1, markerSecret: raw.markerSecret, hiring, hello, pairs, factSeeds, kemHiring, kemHello });
 }
 
 // ---- conversations (the index) -------------------------------------------------------
@@ -321,17 +340,33 @@ export const isHidden = (hidden: Hidden, name: Name): boolean => hidden.names.in
 
 // ---- the resume -------------------------------------------------------------------------
 
-export type StoredResume = Resume & { readonly v: 1 };
+/**
+ * The resume's commitment (resume_disclosure.ts) as kept: the reference of its
+ * seed in `keys.factSeeds`, and the place of each fact. Null until the person
+ * first shows facts, and made again whenever the facts change.
+ */
+export type StoredResumeCommitment = { readonly seed: LocalId; readonly places: readonly number[] };
+
+/** Version 2 adds the commitment. Version 1 was the facts alone. */
+export type StoredResume = Resume & { readonly v: 2; readonly commitment: StoredResumeCommitment | null };
 
 export function parseStoredResume(raw: unknown): Result<StoredResume, "damaged"> {
-  if (!isRecord(raw) || !hasOnlyKeys(raw, ["v", "facts"]) || raw.v !== 1) return fail("damaged");
+  if (!isRecord(raw) || !hasOnlyKeys(raw, ["v", "facts", "commitment"]) || raw.v !== 2) return fail("damaged");
   const facts = listOf(raw.facts, MAX_RESUME_FACTS, (f) => {
     const r = parseResumeFact(f);
     return r.ok ? r.value : null;
   });
   // The same total an application checks, so a resume kept here can always be sent.
-  return facts && factTextBytes(facts) <= MAX_RESUME_TEXT_BYTES ? ok({ v: 1, facts }) : fail("damaged");
+  if (!facts || factTextBytes(facts) > MAX_RESUME_TEXT_BYTES) return fail("damaged");
+  const c = raw.commitment;
+  if (c === null) return ok({ v: 2, facts, commitment: null });
+  // An empty resume has no commitment: there is nothing to show.
+  if (facts.length === 0 || !isRecord(c) || !hasOnlyKeys(c, ["seed", "places"]) || !isLocalId(c.seed) || !isPlaces(c.places, facts.length)) return fail("damaged");
+  return ok({ v: 2, facts, commitment: { seed: c.seed, places: [...c.places] } });
 }
+
+/** Version 1 to 2: the same facts, no commitment yet (one is made when the person first shows facts). */
+const resumeToV2 = (old: Record<string, unknown>) => ({ v: 2, facts: old.facts, commitment: null });
 
 // ---- setup -----------------------------------------------------------------------------
 
@@ -397,7 +432,7 @@ export const SCHEMAS = {
   drafts: firstVersion(parseDrafts),
   settings: firstVersion(parseSettings),
   hidden: firstVersion(parseHidden),
-  resume: firstVersion(parseStoredResume),
+  resume: { version: 2, parse: parseStoredResume, migrations: { 1: resumeToV2 } } as Schema<StoredResume>,
   setup: firstVersion(parseSetupRecord),
 } as const satisfies Record<CollectionValue["kind"], Schema<unknown>>;
 

@@ -15,7 +15,7 @@ import {
   postingIdBytes,
   postingStatus,
 } from "@kalux/core";
-import { toHex } from "@kalux/crypto";
+import { HYBRID_ALG, MAX_HYBRID_BYTES, concatBytes, parseOffer, toHex } from "@kalux/crypto";
 import { isAddress } from "../address";
 import type { Explorer, ReadFailure, ReadOptions } from "../explorer";
 import { structKey } from "../explorer_paths";
@@ -23,6 +23,7 @@ import { CHUNK_LIMIT, FIELD_MODULUS, bigintToBytesLE, bytesToBigintLE } from "..
 import { type ListSource, type Page, type PageFailure, readPage } from "../paged_list";
 import { FUNCTIONS } from "../function_table";
 import { JOBS_PROGRAM, NAMES_PROGRAM } from "../program_names";
+import { packBytes, unpackBytes } from "../packing";
 import { fieldsToPublicKey, publicKeyToFields } from "../public_key";
 import { type Fail, type Ok, type Result, fail, ok } from "../result";
 import type { AleoValue } from "../value";
@@ -79,6 +80,7 @@ export const JOBS_MAPPINGS = {
   business_at: { key: "BusinessSlot", value: "field" },
   open_count: { key: "address", value: "u32" },
   settings: { key: "u8", value: "u64" },
+  hiring_kems: { key: "PostingKey", value: "HiringKem" },
 } as const satisfies Record<string, MappingSpec>;
 
 /**
@@ -104,12 +106,18 @@ export const POSTING_STRUCT = {
   status: "u8",
 } as const;
 export const BODY_STRUCT = { length: "u16", words: `[field; ${BODY_FIELDS}]` } as const;
+/** The ML-KEM half of a hiring key: 51 fields hold 1,581 bytes, room for ML-KEM-1024's 1,568. */
+export const HIRING_KEM_FIELDS = 51;
+export const HIRING_KEM_STRUCT = { alg: "u8", length: "u16", words: `[field; ${HIRING_KEM_FIELDS}]` } as const;
+/** The encapsulation key's length for each algorithm id the program accepts. Only ML-KEM-768 today. */
+export const HIRING_KEM_BYTES: Readonly<Record<number, number>> = { [HYBRID_ALG.P256_ML_KEM_768]: 1184 };
 export const POSTING_KEY_STRUCT = { poster: "address", id: "field" } as const;
 export const BUSINESS_SLOT_STRUCT = { poster: "address", index: "u32" } as const;
 
 const membersOf = <T extends object>(struct: T) => Object.keys(struct) as (keyof T & string)[];
 const POSTING_MEMBERS = membersOf(POSTING_STRUCT);
 const BODY_MEMBERS = membersOf(BODY_STRUCT);
+const HIRING_KEM_MEMBERS = membersOf(HIRING_KEM_STRUCT);
 const POSTING_KEY_MEMBERS = membersOf(POSTING_KEY_STRUCT);
 
 // Posting ids
@@ -156,6 +164,7 @@ export type JobsInputFailure =
   | "location_required"
   | "bad_body"
   | "body_too_long"
+  | "bad_hiring_key"
   | "bad_days"
   | "bad_address"
   | "bad_cap"
@@ -215,49 +224,80 @@ function bodyInputs(body: ChainBody): Result<[string, string], JobsInputFailure>
   return ok([fieldArray(key.value), words]);
 }
 
+/**
+ * The ML-KEM half of a posting's hiring key, from the whole hybrid offer (crypto's `hybridOffer`:
+ * alg ‖ P-256 key ‖ encapsulation key). The offer must be one crypto accepts, and its P-256 key the
+ * one the body carries, so the two halves on chain are one key.
+ */
+function hiringKemInput(offer: unknown, body: ChainBody): Result<string, JobsInputFailure> {
+  const parsed = parseOffer(offer);
+  if (!parsed.ok) return fail("bad_hiring_key");
+  const p256 = preparedHiringKey(body);
+  if (p256 === null) return fail("bad_body");
+  if (!sameBytes(parsed.value.p256, p256)) return fail("bad_hiring_key");
+  const ek = parsed.value.ek;
+  if (HIRING_KEM_BYTES[parsed.value.alg] !== ek.length) return fail("bad_hiring_key");
+  const packed = packBytes(ek, HIRING_KEM_FIELDS);
+  if (!packed.ok) return fail("bad_hiring_key");
+  return ok(
+    structInput([
+      ["alg", { type: HIRING_KEM_STRUCT.alg, value: BigInt(parsed.value.alg) }],
+      ["length", { type: HIRING_KEM_STRUCT.length, value: BigInt(packed.value.length) }],
+      ["words", packed.value.fields],
+    ]),
+  );
+}
+
 const daysInput = (days: number): Result<string, JobsInputFailure> => (isWhole(days, 1, MAX_DAYS) ? ok(lit("u8", days)) : fail("bad_days"));
 
 /**
- * `post(posting_id, business, facts, hiring_key, days, body)`. The hiring key is the one the body
- * carries (`preparePostingBody`). Refuses everything the program refuses before its on-chain code:
- * a bad id, a fact out of range, a key of the wrong shape, days outside 1 to 30, a body of 0 or
- * over 1,488 bytes; and a business name that breaks the rule. The business name goes in the
+ * `post(posting_id, business, facts, hiring_key, hiring_kem, days, body)`. The hiring key is
+ * hybrid: `hiringOffer` is the whole offer (crypto's `hybridOffer`), whose P-256 part must be the
+ * key the body carries (`preparePostingBody`) and goes in `hiring_key`; its algorithm id and
+ * ML-KEM encapsulation key go in `hiring_kem`. Refuses everything the program refuses before its
+ * on-chain code: a bad id, a fact out of range, a key of the wrong shape, an offer that is not an
+ * accepted hybrid offer (ML-KEM-768 today), days outside 1 to 30, a body of 0 or over 1,488 bytes;
+ * and a business name that breaks the rule. The business name goes in the
  * clear (a posting publishes it); the program computes its key in its circuit, as the names
  * program does, and checks ownership by that key. On chain only: a posting fee setting
  * other than 0, a signer that does not own the business name or whose name is not a business's,
  * an id the signer already used, a signer already at the cap of open postings.
  */
-export function postInputs(postingId: PostingId, business: string, facts: PostingFacts, body: ChainBody, days: number): Result<JobsCall, JobsInputFailure> {
+export function postInputs(postingId: PostingId, business: string, facts: PostingFacts, body: ChainBody, hiringOffer: Uint8Array, days: number): Result<JobsCall, JobsInputFailure> {
   const id = idInput(postingId);
   if (!id.ok) return id;
   const name = nameInput(business);
   if (!name.ok) return fail("bad_name");
   const b = bodyInputs(body);
   if (!b.ok) return b;
+  const k = hiringKemInput(hiringOffer, body);
+  if (!k.ok) return k;
   const f = factsInput(facts, body);
   if (!f.ok) return f;
   const d = daysInput(days);
   if (!d.ok) return d;
-  return ok(call("post", [id.value, name.value, f.value, b.value[0], d.value, b.value[1]]));
+  return ok(call("post", [id.value, name.value, f.value, b.value[0], k.value, d.value, b.value[1]]));
 }
 
 /**
- * `update(posting_id, facts, hiring_key, days, body)`: new facts, key and body, expiring `days`
- * from the update. The program's input checks are `post`'s except the id (it does not check
+ * `update(posting_id, facts, hiring_key, hiring_kem, days, body)`: new facts, hybrid key (as
+ * `postInputs` takes it) and body, expiring `days` from the update. The program's input checks are `post`'s except the id (it does not check
  * the id for 0 here; no posting can have id 0, so such a call fails on chain). On chain only: the
  * signer has no posting with that id, it is not open, it has expired, the signer no longer owns
  * the business name.
  */
-export function updateInputs(postingId: PostingId, facts: PostingFacts, body: ChainBody, days: number): Result<JobsCall, JobsInputFailure> {
+export function updateInputs(postingId: PostingId, facts: PostingFacts, body: ChainBody, hiringOffer: Uint8Array, days: number): Result<JobsCall, JobsInputFailure> {
   const id = idInput(postingId);
   if (!id.ok) return id;
   const b = bodyInputs(body);
   if (!b.ok) return b;
+  const k = hiringKemInput(hiringOffer, body);
+  if (!k.ok) return k;
   const f = factsInput(facts, body);
   if (!f.ok) return f;
   const d = daysInput(days);
   if (!d.ok) return d;
-  return ok(call("update", [id.value, f.value, b.value[0], d.value, b.value[1]]));
+  return ok(call("update", [id.value, f.value, b.value[0], k.value, d.value, b.value[1]]));
 }
 
 /** `close(posting_id)`. On chain only: the signer has no posting with that id, or it is not open (an expired open posting can be closed). */
@@ -307,8 +347,14 @@ export type ChainPosting = {
   readonly key: PostingKey;
   /** The business name the posting carries. */
   readonly business: string;
-  /** The body's text and hiring key, and the facts, as core reads them. */
+  /** The body's text and hiring key (its P-256 part), and the facts, as core reads them. */
   readonly posting: ReadPosting;
+  /**
+   * The whole hybrid hiring key, as crypto's `parseOffer` accepts it: alg ‖ the P-256 key the body
+   * and the posting carry ‖ the ML-KEM encapsulation key from `hiring_kems`. An application is
+   * sealed to this.
+   */
+  readonly hiringOffer: Uint8Array;
   readonly postedAt: number;
   readonly updatedAt: number;
   /** Expired from this height on. */
@@ -406,6 +452,33 @@ export function decodeBodyValue(value: AleoValue): Result<{ length: number; word
   return ok({ length, words });
 }
 
+/**
+ * A `HiringKem` value, strictly: an algorithm id the program accepts, the length that algorithm's
+ * key has, exactly 51 fields, nothing past the length. Returns the encapsulation key's bytes; the
+ * whole offer (and FIPS 203's modulus check) is checked when it is put together with the P-256 key.
+ */
+export function decodeHiringKemValue(value: AleoValue): Result<{ alg: number; ek: Uint8Array }, string> {
+  const s = exactStruct(value, HIRING_KEM_MEMBERS);
+  if (!s.ok) return s;
+  const alg = smallIn(s.value.alg, HIRING_KEM_STRUCT.alg);
+  const length = smallIn(s.value.length, HIRING_KEM_STRUCT.length);
+  const words = fieldsIn(s.value.words, HIRING_KEM_FIELDS);
+  if (alg === null || length === null || words === null) return fail("wrong_type");
+  if (HIRING_KEM_BYTES[alg] === undefined) return fail("bad_hiring_kem_algorithm");
+  if (length !== HIRING_KEM_BYTES[alg]) return fail("bad_hiring_kem_length");
+  const ek = unpackBytes(words, length);
+  if (!ek.ok) return fail("bad_hiring_kem");
+  return ok({ alg, ek: ek.value });
+}
+
+/** The whole hybrid offer from a posting's two halves, checked by crypto. */
+export function hiringOfferOf(p256: Uint8Array, kem: { alg: number; ek: Uint8Array }): Result<Uint8Array, string> {
+  if (!Number.isInteger(kem.alg) || kem.alg < 0 || kem.alg > 255 || kem.ek.length > MAX_HYBRID_BYTES) return fail("bad_hiring_kem");
+  const offer = concatBytes(Uint8Array.of(kem.alg), p256, kem.ek);
+  const parsed = parseOffer(offer);
+  return parsed.ok ? ok(offer) : fail(`bad_hiring_offer_${parsed.reason}`);
+}
+
 /** A `PostingKey` value: the poster's account and an id this app could have made. */
 export function decodePostingKey(value: AleoValue): Result<PostingKey, string> {
   const s = exactStruct(value, POSTING_KEY_MEMBERS);
@@ -426,11 +499,16 @@ async function loadPosting(context: ChainContext, jobsId: string, key: PostingKe
   const keyText = postingKeyText(key.poster, postingIdToField(key.id));
   if (keyText === null) return badValue("bad_key");
   const explorer = context.explorer;
-  const [p, b] = await Promise.all([explorer.mapping(jobsId, "postings", keyText, options), explorer.mapping(jobsId, "bodies", keyText, options)]);
+  const [p, b, k] = await Promise.all([
+    explorer.mapping(jobsId, "postings", keyText, options),
+    explorer.mapping(jobsId, "bodies", keyText, options),
+    explorer.mapping(jobsId, "hiring_kems", keyText, options),
+  ]);
   if (!p.ok) return p;
   if (!p.value.present) return ok(null);
   if (!b.ok) return b;
   if (!b.value.present) return badValue("body_missing");
+  if (!k.ok) return k;
   const parts = decodePostingValue(p.value.value);
   if (!parts.ok) return badValue(parts.reason);
   if (parts.value.poster !== key.poster) return badValue("poster_does_not_match_key");
@@ -442,12 +520,18 @@ async function loadPosting(context: ChainContext, jobsId: string, key: PostingKe
   const facts = parsePostingFacts(parts.value.facts);
   if (!facts.ok) return badValue(facts.reason);
   if (!locationFits(facts.value.placeType, body.value.location)) return badValue("location_required");
+  if (!k.value.present) return badValue("hiring_kem_missing");
+  const kem = decodeHiringKemValue(k.value.value);
+  if (!kem.ok) return badValue(kem.reason);
+  const hiringOffer = hiringOfferOf(parts.value.hiringKey, kem.value);
+  if (!hiringOffer.ok) return badValue(hiringOffer.reason);
   const businessName = await checkName(context, parts.value.business, key.poster, options);
   const { business, postedAt, updatedAt, expiresAt, stored } = parts.value;
   return ok({
     key,
     business,
     posting: { ...body.value, ...facts.value },
+    hiringOffer: hiringOffer.value,
     postedAt,
     updatedAt,
     expiresAt,

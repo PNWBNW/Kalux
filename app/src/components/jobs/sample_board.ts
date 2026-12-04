@@ -22,13 +22,14 @@ import {
   createExplorer,
   nameInput,
   nameMappingKey,
+  packBytes,
   postingIdToField,
   postingKeyText,
   preparePostingBody,
   publicKeyToFields,
 } from "@kalux/chain";
 import { type PostingFacts, type PostingId, encodePostingBody, parsePostingId, postingFactCodes } from "@kalux/core";
-import { fromHex } from "@kalux/crypto";
+import { fromHex, hybridOffer } from "@kalux/crypto";
 
 /** A table in which the names and jobs programs are present. The editions and hashes are made up: nothing here is ever signed. */
 export const SAMPLE_TABLE: ProgramTable = buildProgramTable("testnet", {
@@ -52,6 +53,8 @@ export const SAMPLE_ACCOUNTS = [
 
 /** P-256's base point, compressed: a valid hiring key that opens nothing anyone holds. */
 const SAMPLE_KEY = fromHex("036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296") as Uint8Array;
+/** The ML-KEM-768 half of the sample hiring key, from a seed written here: a sample, never a key anyone uses. */
+const SAMPLE_EK = hybridOffer(SAMPLE_KEY, new Uint8Array(64).fill(0x5a)).subarray(34);
 
 export type SamplePosting = {
   readonly poster: string;
@@ -90,6 +93,8 @@ export async function sampleAnswers(postings: readonly SamplePosting[], height: 
   out.set("block/height/latest", height);
   const key = publicKeyToFields(SAMPLE_KEY);
   if (!key.ok) throw new Error("bad key");
+  const ek = packBytes(SAMPLE_EK, 51);
+  if (!ek.ok) throw new Error("bad ML-KEM key");
   const perPoster = new Map<string, number>();
   for (const [index, p] of postings.entries()) {
     const keyText = postingKeyText(p.poster, postingIdToField(p.id));
@@ -126,6 +131,7 @@ export async function sampleAnswers(postings: readonly SamplePosting[], height: 
       `${jobs}bodies/${keyText}`,
       p.brokenBody ? struct({ length: "5u16", words: fieldsText(Array.from({ length: 48 }, (_, i) => (i === 0 ? 0x0504030201n : 0n)), "  ") }) : struct({ length: `${body.value.length}u16`, words: fieldsText(body.value.fields, "  ") }),
     );
+    out.set(`${jobs}hiring_kems/${keyText}`, struct({ alg: "1u8", length: `${ek.value.length}u16`, words: fieldsText(ek.value.fields, "  ") }));
     out.set(`${jobs}board_at/${index}u32`, struct({ poster: p.poster, id: `${postingIdToField(p.id)}field` }));
     const slot = perPoster.get(p.poster) ?? 0;
     perPoster.set(p.poster, slot + 1);

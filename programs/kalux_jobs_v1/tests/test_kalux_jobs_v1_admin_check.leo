@@ -17,6 +17,11 @@ const ACME: field = 146820244811142296272462689field;
 const KEY: [field; 2] = [2field, 0field];
 const DEV: address = aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px;
 
+// An ML-KEM-768 encapsulation key's shape: algorithm 1, 1,184 bytes. The words are opaque to the program.
+fn kem() -> kalux_jobs_v1.aleo::HiringKem {
+    return kalux_jobs_v1.aleo::HiringKem { alg: 1u8, length: 1184u16, words: [5field; 51] };
+}
+
 program test_kalux_jobs_v1_admin_check.aleo {
     // The control: the signer of these tests is the development account, the address the
     // constructor's @admin annotation names, so the program's owner, and the posting that
@@ -25,7 +30,7 @@ program test_kalux_jobs_v1_admin_check.aleo {
     fn test_signer_is_the_owner() -> Final {
         assert_eq(std::ctx::signer(), DEV);
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
-        let f2: Final = kalux_jobs_v1.aleo::post(1field, ACME, kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 }, KEY, 5u8, kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] });
+        let f2: Final = kalux_jobs_v1.aleo::post(1field, ACME, kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 }, KEY, kem(), 5u8, kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] });
         return final { f1.run(); f2.run(); };
     }
 
@@ -33,7 +38,7 @@ program test_kalux_jobs_v1_admin_check.aleo {
     @should_fail
     fn test_remove_by_program_fails() -> Final {
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
-        let f2: Final = kalux_jobs_v1.aleo::post(1field, ACME, kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 }, KEY, 5u8, kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] });
+        let f2: Final = kalux_jobs_v1.aleo::post(1field, ACME, kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 }, KEY, kem(), 5u8, kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] });
         let f3: Final = kalux_jobs_v1.aleo::remove(std::ctx::addr(), 1field);
         return final { f1.run(); f2.run(); f3.run(); };
     }

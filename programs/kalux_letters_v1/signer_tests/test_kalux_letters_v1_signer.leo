@@ -3,6 +3,7 @@
 // place of OTHER_SIGNER_PRIVATE_KEY in a temporary copy of this file; no key is kept in the
 // repository. Run `leo test` in the program folder directly and this file is not part of it.
 import kalux_letters_v1.aleo;
+import kalux_party_letters.aleo;
 
 const ANA: address = aleo1ncruukxn5w0rk5hk657y8pheajyhzz2e757p08sc9cn2ygts0yzqjzs37e;
 const DEV: address = aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px;
@@ -15,6 +16,14 @@ program test_kalux_letters_v1_signer.aleo {
         assert_eq(letter.owner, ANA);
         assert_eq(copy.owner, std::ctx::signer());
         assert_neq(copy.owner, DEV);
+    }
+
+    // A hello through a program in the middle is refused whoever signs (as deployed, a hello from
+    // this test program is refused too; hello_tests/ has the direct call as another signer).
+    @test(private_key = "OTHER_SIGNER_PRIVATE_KEY")
+    @should_fail
+    fn test_hello_relayed_fails() {
+        let (relayed, relayed_copy) = kalux_party_letters.aleo::hello(ANA, [1field, 0field], 10u16, [1field; 256]);
     }
 
     @noupgrade

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { expectConforms, leoSource, leoStructs, seeded, seededBytes } from "../test_support";
 import {
+  HELLO_BYTES,
   LETTERS_FUNCTIONS,
   LETTER_BYTES,
   type LetterPiece,
@@ -8,6 +9,7 @@ import {
   PAGE_BYTES,
   ZERO_ADDRESS,
   decodeLetterRecord,
+  helloInputs,
   joinPages,
   messageCalls,
   sendInputs,
@@ -57,6 +59,19 @@ describe("the builders", () => {
     expect(sendPageInputs(ZERO_ADDRESS, LOOKUP, 0, 1, one)).toEqual({ ok: false, reason: "zero_address" });
   });
 
+  it("hello: the recipient, the lookup id, the length, 256 packed fields; refuses what the program refuses", () => {
+    const r = helloInputs(BEN, LOOKUP, Uint8Array.of(0xff));
+    expect(r).toEqual({ ok: true, value: { program: "kalux_letters_v1", function: "hello", inputs: [BEN, LOOKUP_FIELDS, "1u16", `[${["255field", ...zeros(255)].join(", ")}]`] } });
+    if (r.ok) expectConforms(LETTERS_FUNCTIONS.hello, r.value.inputs, STRUCTS);
+    expect(HELLO_BYTES).toBe(7936);
+    expect(helloInputs(BEN, LOOKUP, new Uint8Array(HELLO_BYTES)).ok).toBe(true);
+    expect(helloInputs(BEN, LOOKUP, new Uint8Array(HELLO_BYTES + 1))).toEqual({ ok: false, reason: "too_long" });
+    expect(helloInputs(BEN, LOOKUP, new Uint8Array(0))).toEqual({ ok: false, reason: "empty" });
+    expect(helloInputs(ZERO_ADDRESS, LOOKUP, Uint8Array.of(1))).toEqual({ ok: false, reason: "zero_address" });
+    expect(helloInputs("aleo1xyz", LOOKUP, Uint8Array.of(1))).toEqual({ ok: false, reason: "bad_address" });
+    expect(helloInputs(BEN, new Uint8Array(32), Uint8Array.of(1))).toEqual({ ok: false, reason: "zero_lookup_id" });
+  });
+
   it("send_many: eight places, the unused ones the signer's", () => {
     const r = sendManyInputs([BEN], ANA, LOOKUP, Uint8Array.of(9));
     expect(r.ok && r.value.inputs[0]).toBe(`[${[BEN, ...Array(7).fill(ANA)].join(", ")}]`);
@@ -92,9 +107,9 @@ describe("the builders", () => {
 });
 
 /** A record as the wallet returns it, built from a call's inputs. `edit` changes the text to make it lie. */
-function recordFrom(inputs: readonly string[], kind: "Letter" | "Page", edit: (members: [string, string][]) => [string, string][] = (m) => m) {
+function recordFrom(inputs: readonly string[], kind: "Letter" | "Page" | "Hello", edit: (members: [string, string][]) => [string, string][] = (m) => m) {
   const priv = (v: string) => (v.startsWith("[") ? `[\n${v.slice(1, -1).split(", ").map((x) => `    ${x}.private`).join(",\n")}\n  ]` : `${v}.private`);
-  const names = kind === "Letter" ? ["owner", "lookup", "length", "body"] : ["owner", "lookup", "page", "pages", "length", "body"];
+  const names = kind === "Letter" ? ["owner", "lookup", "length", "body"] : kind === "Hello" ? ["owner", "from", "lookup", "length", "body"] : ["owner", "lookup", "page", "pages", "length", "body"];
   const members = edit(names.map((n, i) => [n, priv(inputs[i]!)] as [string, string]));
   return `{\n${[...members, ["_nonce", "72037856912846704071group.public"], ["_version", "1u8.public"]].map(([n, v]) => `  ${n}: ${v}`).join(",\n")}\n}`;
 }
@@ -109,6 +124,14 @@ const pageRecord = (page: number, pages: number, bytes: Uint8Array, lookup = LOO
   const r = sendPageInputs(ANA, lookup, page, pages, bytes);
   if (!r.ok) throw new Error(r.reason);
   return recordFrom(r.value.inputs, "Page", edit);
+};
+
+/** A Hello record to `owner` from `from`: the hello's inputs with `from` put after the owner, as the program does. */
+const helloRecord = (bytes: Uint8Array, from = BEN, owner = ANA, edit?: (m: [string, string][]) => [string, string][]) => {
+  const r = helloInputs(owner, LOOKUP, bytes);
+  if (!r.ok) throw new Error(r.reason);
+  const [to, ...rest] = r.value.inputs;
+  return recordFrom([to!, from, ...rest], "Hello", edit);
 };
 
 const set = (name: string, value: string) => (m: [string, string][]) => m.map(([n, v]) => [n, n === name ? value : v] as [string, string]);
@@ -127,6 +150,33 @@ describe("reading a record", () => {
     const text = pageRecord(2, 5, new Uint8Array(PAGE_BYTES).fill(4));
     const r = decodeLetterRecord({ recordName: "Page", recordPlaintext: text });
     expect(r.ok && r.value.kind === "page" && [r.value.page, r.value.pages, r.value.bytes.length]).toEqual([2, 5, PAGE_BYTES]);
+  });
+
+  it("a hello names the account that signed it", () => {
+    const text = helloRecord(new Uint8Array(1300).fill(7));
+    const want = { ok: true, value: { kind: "signed_hello", owner: ANA, from: BEN, lookupId: LOOKUP, bytes: new Uint8Array(1300).fill(7) } };
+    expect(decodeLetterRecord(text)).toEqual(want);
+    expect(decodeLetterRecord({ recordName: "Hello", recordPlaintext: text })).toEqual(want);
+    // A wallet naming another record than its members show is refused, each way round.
+    expect(decodeLetterRecord({ recordName: "Letter", recordPlaintext: text })).toEqual({ ok: false, reason: "unknown_record" });
+    expect(decodeLetterRecord({ recordName: "Page", recordPlaintext: text })).toEqual({ ok: false, reason: "unknown_record" });
+    expect(decodeLetterRecord({ recordName: "Hello", recordPlaintext: letterRecord(Uint8Array.of(1)) })).toEqual({ ok: false, reason: "unknown_record" });
+  });
+
+  it("refuses a hello whose fields lie", () => {
+    const cases: [string, string][] = [
+      [helloRecord(Uint8Array.of(1), "aleo1xyz"), "not_a_record"],
+      [helloRecord(Uint8Array.of(1), "5u8"), "wrong_type"],
+      [helloRecord(Uint8Array.of(1), BEN, ANA, set("from", `${BEN}.public`)), "wrong_type"],
+      [helloRecord(Uint8Array.of(1), BEN, ANA, set("length", "7937u16.private")), "bad_length"],
+      [helloRecord(Uint8Array.of(1), BEN, ANA, set("length", "0u16.private")), "bad_length"],
+      // Without `from` it reads as a Letter, whose body is 32 fields, not 256.
+      [helloRecord(Uint8Array.of(1), BEN, ANA, (m) => m.filter(([n]) => n !== "from")), "wrong_type"],
+      [helloRecord(Uint8Array.of(1), BEN, ANA, (m) => [m[1]!, m[0]!, ...m.slice(2)]), "wrong_members"],
+      [helloRecord(Uint8Array.of(1), BEN, ANA, (m) => [m[0]!, m[1]!, m[2]!, ["page", "0u8.private"], ["pages", "1u8.private"], ...m.slice(3)]), "wrong_members"],
+      [helloRecord(Uint8Array.of(1), BEN, ANA, set("lookup", "[0field.private, 0field.private]")), "zero_lookup_id"],
+    ];
+    for (const [text, reason] of cases) expect(decodeLetterRecord(text), reason).toEqual({ ok: false, reason });
   });
 
   it("refuses a record whose fields lie", () => {
