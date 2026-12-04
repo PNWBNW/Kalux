@@ -47,7 +47,7 @@ export function WorkerSide() {
 
 export function BusinessSide({ field }: { field: FieldOfWork }) {
   const parts = [
-    { id: "post", heading: SIDE.business.post.heading, empty: SIDE.business.post.empty, next: SIDE.business.post.next },
+    { id: "postings", heading: SIDE.business.post.heading, empty: SIDE.business.post.empty, next: SIDE.business.post.next },
     { id: "requests", heading: SIDE.business.requests.heading, empty: SIDE.business.requests.empty(label(field)), next: SIDE.business.requests.next },
     { id: "applicants", heading: SIDE.business.applicants.heading, empty: SIDE.business.applicants.empty, next: SIDE.business.applicants.next },
   ];

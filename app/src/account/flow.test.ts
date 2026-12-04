@@ -1,4 +1,4 @@
-import { NAMES_PROGRAM, NETWORKS, nameMappingKey } from "@kalux/chain";
+import { NAMES_FUNCTIONS, NAMES_PROGRAM, NETWORKS, nameMappingKey, registerInputs } from "@kalux/chain";
 import type { Name } from "@kalux/core";
 import { addRecoveryKey, exportAccount, importAccount, logOut, resetWithRecoveryKey, resumeSession, unlockAll, vaultContext, MemoryStore } from "@kalux/vault";
 import { type WriteResult, createConnection, createFakeShield, sendWrite } from "@kalux/wallet";
@@ -199,7 +199,11 @@ describe("registering a name", () => {
 
   it("builds the register request from core's codes", () => {
     const built = registerRequest(NAME, "business", "plumbing");
-    expect(built.ok && built.request).toMatchObject({ program: NAMES_PROGRAM, function: "register", fee: "public", touches: [] });
+    // The function's name comes from chain's builder, as the app's does: never written out here (K-09).
+    const fromChain = registerInputs(NAME, "business", "plumbing");
+    if (!fromChain.ok) throw new Error(fromChain.reason);
+    expect(Object.keys(NAMES_FUNCTIONS)).toContain(fromChain.value.function);
+    expect(built.ok && built.request).toMatchObject({ program: NAMES_PROGRAM, function: fromChain.value.function, fee: "public", touches: [] });
     expect(built.ok && built.request.inputs.slice(1)).toEqual(["1u8", "4u8"]);
     const person = registerRequest(NAME, "customer", "plumbing");
     expect(person.ok && person.request.inputs.slice(1)).toEqual(["2u8", "0u8"]);
