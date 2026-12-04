@@ -4,7 +4,7 @@ The one place Kalux reads the Aleo network from, the program table for each netw
 encodings between the app's bytes and Aleo's values.
 
 Layer: above `crypto`, `vault` and `core`, below `wallet` (rule K-08). It imports `@kalux/crypto`
-only. It has no storage of its own: no localStorage, no sessionStorage, no IndexedDB. Its only way
+and `@kalux/core` only. It has no storage of its own: no localStorage, no sessionStorage, no IndexedDB. Its only way
 to the network is the `fetch` the app gives the explorer client, and it reads public data only.
 Everything public is exported from `src/index.ts`.
 
@@ -30,8 +30,10 @@ nothing in this package has read a Kalux program from the chain.
 | `address.ts`, `bech32m.ts`, `field.ts`, `curve.ts` | Addresses and transaction ids; the field's numbers; the curve an address lies on |
 | `name.ts`, `packing.ts`, `public_key.ts`, `lookup_id.ts` | The shared encodings |
 | `result.ts` | `Result` (the same shape as `@kalux/crypto`'s) and `ChainError` |
+| `programs/` | The program bindings: each program's function table, input builders and readers (The program bindings, below) |
 
-`test_support.ts` holds the tests' virtual clock, scripted fetch and seeded random source. Nothing
+`test_support.ts` holds the tests' virtual clock, scripted fetch and seeded random source, and
+reads the programs' Leo source for the binding tests. Nothing
 shipped imports it and `index.ts` does not export it.
 
 ## Failure
@@ -81,8 +83,9 @@ with one missing, and the table is checked again when the module loads (a whole-
 0 to 65535, exactly 64 lowercase hex characters, a known program name); a bad line throws at once.
 
 Program ids appear in shipped code only in `program_names.ts`, `deployments.ts` and
-`program_table.ts` (rule K-09; a test holds it). Function names per program are added by a later
-slice, with the program-specific bindings.
+`program_table.ts` (rule K-09; a test holds it). The bindings name their program through
+`NAMES_PROGRAM`, `LETTERS_PROGRAM` and `JOBS_PROGRAM` in `program_names.ts`, and each program's
+functions through its table (`NAMES_FUNCTIONS`, `LETTERS_FUNCTIONS`, `JOBS_FUNCTIONS`).
 
 ## The explorer client
 
@@ -108,10 +111,13 @@ What happens to every request, in order:
 
 1. **The address.** It is built only from a program id (`^[a-z][a-z0-9_]{0,30}\.aleo$`), an
    identifier (`^[A-Za-z][A-Za-z0-9_]{0,30}$`), a canonical literal (the same strict parser as
-   below) or a checksummed transaction id. Anything else is refused before any request, as
-   `bad_request` with the piece that was wrong. None of these can carry a slash, a percent sign, a
-   question mark or a space, so nothing a caller passes can add a path segment or a query. Only a
-   public mapping's key ever goes into an address.
+   below), a struct key or a checksummed transaction id. Anything else is refused before any
+   request, as `bad_request` with the piece that was wrong. None of the first three can carry a
+   slash, a percent sign, a question mark or a space, so nothing a caller passes can add a path
+   segment or a query. A struct key (a posting's key, `{poster: aleo1...,id: 1field}`) is accepted
+   only in exactly the form `structKey` writes (members of literals, `name: literal`, joined by a
+   comma alone), and only then percent-encoded here. Only a public mapping's key ever goes into an
+   address.
 2. **The cache.** An answer still within its lifetime is returned at once, without a request.
    Absent answers are cached too; failures never are. Lifetimes by kind:
 
@@ -384,6 +390,201 @@ Example: the id whose bytes are `00 01 02 ... 1f` is, as fields,
 and as u128 values
 `[20011376718272490338853433276725592320u128, 41362427191743139026751447860679676176u128]`.
 
+## The program bindings
+
+`src/programs/`: everything the app needs to build the inputs of every function of the three
+written programs and to read their public state and records, written from `programs/README.md`
+and checked against each program's Leo source (`contract.test.ts` reads `main.leo` and compares
+every function's inputs, every mapping's types, every struct's and record's members, and the
+constants).
+
+| File | What it holds |
+|---|---|
+| `binding.ts` | What the bindings share: `Call`, `FunctionSpec`, `MappingSpec`, `ChainContext`, the readers' answer |
+| `name_key.ts` | The one place a name becomes a program's value or a mapping key, and is read back |
+| `names.ts` | The names program |
+| `letters.ts` | The letters program, its records, and joining pages |
+| `posting_body.ts` | A posting's body packed into the jobs program's `Body`, and read back |
+| `jobs.ts` | The jobs program |
+
+### Builders and readers, in general
+
+A **builder** takes app values and answers `{ ok: true, value: call }` with
+`call = { program, function, inputs }`: the program by name (the wallet turns it into an id
+through the program table and runs the edition check), the function, and the inputs as Aleo
+literals in order, structs and arrays in `formatValue`'s one-line form. It refuses, as
+`{ ok: false, reason }`, everything the program refuses before its on-chain code runs. What the
+program refuses only on chain (a name taken, a cap full) a builder cannot know; each builder's
+comment lists those.
+
+A **reader** takes a `ChainContext` (`{ explorer, table? }`; the table defaults to the
+explorer's network's) and answers, never throwing:
+
+| Answer | When |
+|---|---|
+| `{ ok: true, value }` | The value, decoded into typed data |
+| `{ ok: true, value: null }` | The network does not hold the key (for a count or a flag, its default) |
+| `{ ok: false, reason: "bad_input", problem }` | The key could not be built (a bad name or address); nothing is sent |
+| `{ ok: false, reason: "not_deployed", program }` | The table lists the program as absent on this network (every program today) |
+| `{ ok: false, reason: "bad_value", problem }` | The network holds something the program could not have written |
+| a read failure | The explorer client's own (The explorer client) |
+
+Every decoder is strict: a struct must have exactly the program's members in the program's
+order, each literal exactly its type, and nothing the program's rules exclude.
+
+### Names: the open decision
+
+Today `kalux_names_v1` takes a name in the clear (one field, A name above) as a public input and
+as the key of its mappings. Whether only a hash of it should be public is open (`PLAN.md`,
+decision 12). `name_key.ts` holds one function per use: `nameInput` (the value a function
+takes), `nameMappingKey` (the key of `owner_of`, `info`, `reserved`, `released`) and
+`nameFromValue` (a name read out of `name_of` or a posting's `business`). Every builder and reader
+goes through them, so a switch to a hash changes that file and its tests. A hash could not be
+read back into a name, so `nameFromValue`'s callers (`readNameOf`, the posting readers) would then
+need the name from elsewhere.
+
+### kalux_names_v1
+
+| Builder | Inputs | Refuses |
+|---|---|---|
+| `registerInputs(name, kind, fieldOfWork)` | `name: field`, `kind: u8`, `field_of_work: u8` | A bad name (`too_short`, `too_long`, `bad_character`, `bad_hyphen`), `bad_kind`, `bad_field_of_work`, `kind_and_field_do_not_fit` (a business with `none`, a person with anything else) |
+| `releaseInputs()` | none | nothing |
+| `reserveInputs(name)`, `unreserveInputs(name)` | `name: field` | A bad name |
+| `claimReservedInputs(name, kind, fieldOfWork)` | as `register` | As `register` |
+| `assertBusinessInputs(name, account)`, `assertPersonInputs(name, account)` | `name: field`, `account: address` | A bad name, `bad_address` |
+
+`kind` and `fieldOfWork` are `@kalux/core`'s keys (`ACCOUNT_KINDS`, `FIELDS_OF_WORK`); their codes
+are what the program stores.
+
+| Reader | Mapping | Answer |
+|---|---|---|
+| `readOwnerOf(ctx, name)` | `owner_of` | The owner's address, or null |
+| `readNameOf(ctx, account)` | `name_of` | The name, or null; a field that is not a valid name is `bad_value` |
+| `readNameInfo(ctx, name)` | `info` | `{ kind, fieldOfWorkCode, fieldOfWork, registeredAt }`; `fieldOfWork` is null for a code from 1 to 255 this app's list does not have; a kind and field that do not fit are `bad_value` |
+| `readAccountKind(ctx, account)` | `account_kind` | `"business"`, `"person"` or null |
+| `readReserved(ctx, name)` | `reserved` | true, or false when unset; a stored `false` (the program removes the key instead) is `bad_value` |
+| `readRelease(ctx, name)` | `released` | `{ by, height, holdEndsAt }` (`height + 10,512,000`), or null. The key stays after the name is taken again, so read `owner_of` too. `holdIsOver(release, height)` is the program's own comparison |
+
+Example, decoded: `info[6513249field]` (the name `abc`) answered as
+`"{\n  kind: 1u8,\n  field_of_work: 4u8,\n  registered_at: 20614010u32\n}"` reads as
+`{ kind: "business", fieldOfWorkCode: 4, fieldOfWork: "plumbing", registeredAt: 20614010 }`.
+
+### kalux_letters_v1
+
+No public state: nothing to read from the explorer. All inputs are private.
+
+| Builder | Inputs | Refuses |
+|---|---|---|
+| `sendInputs(to, lookupId, sealed)` | `to: address`, `lookup: [field; 2]`, `length: u16`, `body: [field; 32]` | `bad_address`, `zero_address`, `bad_lookup_id` (not 32 bytes), `zero_lookup_id`, `empty`, `too_long` (over 992) |
+| `sendPageInputs(to, lookupId, page, pages, bytes)` | `..., page: u8, pages: u8, length: u16, body: [field; 256]` | As `send`, and `bad_pages` (not 1 to 16), `page_out_of_range` (not 0 to pages - 1), `too_long` (over 7,936) |
+| `sendManyInputs(recipients, signer, lookupId, sealed)` | `to: [address; 8]`, then as `send` | `no_recipients`, `too_many_recipients` (over 8), and as `send` for each recipient and the signer. The unused places are the signer's own address |
+
+The program has no on-chain code, so these refusals are all of its refusals. `splitPages(sealed)`
+cuts a message into pages of 7,936 bytes (refusing an empty one and one over 16 pages);
+`messageCalls(to, lookupId, sealed)` gives one `send` when it fits 992 bytes, otherwise one
+`send_page` per page.
+
+`decodeLetterRecord(raw)` reads a record as the wallet returns it: its plaintext, or an object
+with `recordName` (`Letter` or `Page`) and `recordPlaintext`. It answers
+`{ kind: "letter", owner, lookupId, bytes }` or `{ kind: "page", owner, lookupId, page, pages, bytes }`,
+and refuses a record whose fields lie: `wrong_members` (a member missing, extra or out of order),
+`wrong_type` (a wrong type, or a data member marked public), `not_a_record` (no public `_nonce`),
+`bad_length` (0 or over the capacity), `bytes_past_length`, `nonzero_padding`,
+`field_out_of_range`, `bad_lookup_id`, `zero_lookup_id`, `bad_pages`, `page_out_of_range`.
+
+`joinPages(pieces)` joins the pages of one message in any order. It refuses `no_pages`,
+`not_a_page`, `different_lookup_ids`, `different_counts`, `missing_page`, `conflicting_page` (the
+same page twice with different bytes) and `short_page` (a page before the last that is not full,
+which `splitPages` never makes). The same page twice with the same bytes counts once: a page sent
+again after a timeout can land twice.
+
+### kalux_jobs_v1
+
+A posting id is `@kalux/core`'s 31 bytes; on chain it is one field, those bytes read as a
+little-endian number (**chosen here**, by the packed-bytes rule): `postingIdToField`,
+`fieldToPostingId`. A posting's key is the struct key `{poster: aleo1...,id: 258field}`
+(`postingKeyText`), and a key of the business index `{poster: aleo1...,index: 0u32}`
+(`businessSlotText`).
+
+The body: `preparePostingBody(bytes)` (async) takes `@kalux/core`'s `encodePostingBody` bytes,
+packs them smaller and into 48 fields. The packed form, **chosen here**, is the one
+`@kalux/crypto` uses before sealing a message: `0x00 ‖ body` as it is, or
+`0x01 ‖ u32be(length) ‖ deflate-raw(body)` when that is shorter. It refuses `bad_body` (bytes core
+does not decode as a body) and `body_too_long` (over 1,488 bytes once packed). The builders take
+only a body it made, frozen, so the fields and the hiring key beside them always come from one
+body. `readPostingBody(words, length)` goes back: unpacked strictly, the stated length at most
+core's largest body (2,280 bytes) before anything is inflated, inflating stopped the moment it
+passes it, the output exactly that length, then core's strict decoder.
+
+| Builder | Refuses |
+|---|---|
+| `postInputs(postingId, business, facts, body, days)` | `bad_posting_id`, `bad_name`, `bad_facts` (core's checks and the program's ranges), `location_required` (on site or hybrid with no location), `bad_body`, `body_too_long`, `bad_days` (not 1 to 30) |
+| `updateInputs(postingId, facts, body, days)` | As `post`, without the name |
+| `closeInputs(postingId)` | `bad_posting_id` |
+| `removeInputs(poster, postingId)` (admin) | `bad_address`; an id that is neither a posting id nor a field from 1 up |
+| `setOpenCapInputs(cap)` (admin) | `bad_cap` (not 1 to 1,000) |
+| `setPostingFeeInputs(fee)` (admin) | `bad_fee` (not a u64) |
+
+On chain only, which no builder can know: a posting fee setting other than 0, a signer that does
+not own the business name or whose name is not a business's, an id the signer already used, the
+open-posting cap reached (`post`); no such posting, not open, expired, the name no longer the
+signer's (`update`); not open (`close`); a call not the admin's own, no such posting, already
+removed (`remove`).
+
+| Reader | Answer |
+|---|---|
+| `readPosting(ctx, poster, id, { height? })` | One `ChainPosting`, or null |
+| `readBoardPage(ctx, { size, before?, concurrency?, height? })` | A page of the board, newest first (`readPage`); a bad entry is a gap at its place |
+| `readBusinessPostings(ctx, account, { size, ... })` | A page of one account's own postings, through `business_count` and `business_at` |
+| `readBoardCount(ctx)`, `readOpenCount(ctx, account)` | A count, 0 when unset |
+| `readJobSettings(ctx)` | `{ openCap, postingFee, postingAllowed }`; unset means 25 and 0; a cap outside 1 to 1,000 is `bad_value` |
+
+A `ChainPosting` is `{ key, business, posting, postedAt, updatedAt, expiresAt, stored, status,
+height, businessName }`: `posting` is core's `ReadPosting` (title, location, description, hiring
+key and facts); `stored` is the program's status (`open`, `closed`, `removed`); `status` is core's
+`postingStatus` at `height` (read from the chain when not given): removed, closed, then expired
+from `expiresAt` on, else open. `postingStatusAt(stored, expiresAt, height, hidden)` works it out
+again, for the app's own hide list.
+
+`businessName` is `held` while `owner_of[business]` is the poster, `not_held` once it is not (the
+name was released, and perhaps registered again by another account after the hold: the old
+postings still carry it), and `unchecked` when the names program could not be read. The app shows
+a posting only while it is `held`.
+
+A posting is `bad_value` (a `bad_item` gap on a page) when: its members differ from the program's;
+the business is not a valid name; the poster is not the key's; the hiring key is not a point on
+the curve or differs from the one in the body; the status is not 1 to 3; the heights are out of
+order (`updated_at` before `posted_at`, `expires_at` less than a day after `posted_at`, or an open
+posting whose `expires_at - updated_at` is not 1 to 30 whole days); the body is missing or does
+not unpack and decode; the facts are not ones core reads; a location is missing for on-site or
+hybrid work. A key whose id this app could not have made (0, or 2^248 or more) is a `bad_id` gap.
+
+#### Worked example: one posting's inputs
+
+The posting id `0201` followed by 29 zero bytes, under the business name `abc`, for 30 days:
+full-time, on site, plumbing, $25 to $35 an hour; title `Plumber`, location `Portland`,
+description `Fix pipes.`; the hiring key P-256's base point G,
+`036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296`.
+
+| Input | Literal | Why |
+|---|---|---|
+| `posting_id` | `258field` | Bytes `02 01 00 ...` little-endian: 2 + 1 x 256 |
+| `business` | `6513249field` | `abc` (A name) |
+| `facts` | `{ work_kind: 1u8, place: 1u8, pay_type: 1u8, pay_min: 2500u64, pay_max: 3500u64, field_of_work: 4u8 }` | core's codes; pay in cents |
+| `hiring_key` | `[270053397362966495300949915226743512402512341894075368621953994829241740035field, 38594field]` | Bytes 0 to 30 of the key, then `0xc2 + 0x96 x 256` |
+| `days` | `30u8` | |
+| `body` | `{ length: 66u16, words: [122310213324991771625904378220412862814619631123398102531899419714266530048field, 186292812791646289871191300523236817486504639584434965760763486260747737304field, 779314544field, 0field, ... 45 more 0field] }` | The 65-byte body, too short for deflate to pay, stored: `0x00` then the body, 66 bytes in 3 fields; the last field is `pes.` (`0x2e736570`) |
+
+#### Worked example: one mapping value decoded
+
+`postings[{poster: aleo1rhgd...p9px,id: 258field}]` answered as a string with a member a line
+(the shape the explorer gives a struct), with `posted_at: 1000u32`, `updated_at: 1000u32`,
+`expires_at: 865000u32` (1,000 + 30 x 28,800) and `status: 1u8`, together with the body above
+and `owner_of[6513249field]` naming the poster, reads at height 2,000 as `stored: "open"`,
+`status: "open"`, `businessName: "held"` and the posting's text and facts. At height 865,000 the
+same value reads `status: "expired"`; with `owner_of` naming another account, `businessName:
+"not_held"`. The tests hold each of these.
+
 ## Limits
 
 - Reads public data only, through one explorer operator. That operator sees which addresses the app
@@ -392,8 +593,10 @@ and as u128 values
   upgrade refuses a write, a misreport can make the app refuse, and a dishonest explorer could
   report the pinned edition and text while the chain holds another, which the check would not see.
 - The explorer answers `200 null` for a mapping key of the wrong type (a `u8` key read from a
-  mapping keyed by `field`), so a key typed wrongly reads as absent. The bindings slice must build
-  each key with the mapping's declared key type.
+  mapping keyed by `field`), so a key typed wrongly reads as absent. The bindings build each key
+  with the mapping's declared key type, and a test compares those types with the programs' source.
+- A struct key over the node's REST interface was checked on a local devnode in the form this
+  package sends (programs/README.md, Known limits); not yet against the public explorer.
 - The retry, timeout, concurrency, hold and pause numbers are not tuned against the explorer's real
   limits, which are not documented.
 - The cache is per client, in memory: a reload starts empty, and two tabs do not share it.
@@ -411,6 +614,6 @@ inputs, and never the network: the client (success, absent, every retry class an
 Retry-After, no retry on 4xx, timeout, abort, shared requests, cache lifetimes and write order,
 the concurrency limit, the client-wide hold and pause, bodies of the wrong shape or size, refused
 addresses, refused settings and networks), the edition check, the values and addresses (with the network's own verdicts on the curve check),
-the encodings with the examples above and their boundaries, the paged reader, and a scan of the
-package's own source (no browser storage, no global fetch, program names only in the table, web
+the encodings with the examples above and their boundaries, the paged reader, the program
+bindings (below), and a scan of the package's own source (no browser storage, no global fetch, program names only in the table, web
 addresses only in `networks.ts`, and the writing rules).
