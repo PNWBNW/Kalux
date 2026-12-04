@@ -1,7 +1,7 @@
 // The letters program: private records carrying bytes the app has already sealed
-// (its section in programs/README.md). Its function table, an input builder per function,
-// cutting a long message into pages, reading a record's plaintext as the wallet returns it, and
-// joining pages back into one sealed byte string.
+// (its section in programs/README.md). Its functions (from the function table), an input builder
+// per function, cutting a long message into pages, reading a record's plaintext as the wallet
+// returns it, and joining pages back into one sealed byte string.
 //
 // The program has no public state, so there is nothing here to read from the explorer. Anyone can
 // send any record to any address under any lookup id with any bytes, so every decoder here is
@@ -16,7 +16,8 @@ import { packBytes, unpackBytes } from "../packing";
 import { LETTERS_PROGRAM } from "../program_names";
 import { type Result, fail, ok } from "../result";
 import { type AleoValue, parseValue } from "../value";
-import { type Call, type FunctionSpec, addressArray, addressIn, fieldArray, fieldsIn, isWhole, lit, smallIn } from "./binding";
+import { FUNCTIONS } from "../function_table";
+import { type Call, addressArray, addressIn, fieldArray, fieldsIn, isWhole, lit, smallIn } from "./binding";
 
 /** A whole short letter: 32 fields of 31 bytes. */
 export const LETTER_FIELDS = 32;
@@ -32,14 +33,8 @@ export const SEND_MANY_PLACES = 8;
 /** The zero address. Nobody holds its key; the program refuses it as a recipient. */
 export const ZERO_ADDRESS = "aleo1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq3ljyzc";
 
-const priv = (name: string, type: string) => ({ name, type, visibility: "private" }) as const;
-
-/** Every function of the letters program, with its inputs in order. All are private. */
-export const LETTERS_FUNCTIONS = {
-  send: { inputs: [priv("to", "address"), priv("lookup", "[field; 2]"), priv("length", "u16"), priv("body", "[field; 32]")] },
-  send_page: { inputs: [priv("to", "address"), priv("lookup", "[field; 2]"), priv("page", "u8"), priv("pages", "u8"), priv("length", "u16"), priv("body", "[field; 256]")] },
-  send_many: { inputs: [priv("to", "[address; 8]"), priv("lookup", "[field; 2]"), priv("length", "u16"), priv("body", "[field; 32]")] },
-} as const satisfies Record<string, FunctionSpec>;
+/** Every function of the letters program, from the function table. All take private inputs. */
+export const LETTERS_FUNCTIONS = FUNCTIONS[LETTERS_PROGRAM];
 
 export type LettersFunction = keyof typeof LETTERS_FUNCTIONS;
 export type LettersCall = Call<typeof LETTERS_PROGRAM, LettersFunction>;

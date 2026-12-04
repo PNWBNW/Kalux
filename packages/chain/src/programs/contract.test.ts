@@ -3,7 +3,7 @@
 // with the tables here, so a change on either side fails this file.
 import { describe, expect, it } from "vitest";
 import { leoFunctions, leoMappings, leoSource, leoStructs } from "../test_support";
-import type { FunctionSpec } from "./binding";
+import { type FunctionSpec, inputSpecs } from "../function_table";
 import { FIELDS_OF_WORK, JOB_KINDS, PAY_TYPES, PLACE_TYPES } from "@kalux/core";
 import {
   BODY_STRUCT,
@@ -46,13 +46,13 @@ function commentCodes(text: string, struct: string, member: string): [number, st
 
 describe("the tables match the programs' source", () => {
   it("names: every function and its inputs, every mapping", () => {
-    expect(leoFunctions(SOURCES.names)).toEqual(Object.fromEntries(Object.entries(NAMES_FUNCTIONS as Record<string, FunctionSpec>).map(([k, v]) => [k, v.inputs])));
+    expect(leoFunctions(SOURCES.names)).toEqual(Object.fromEntries(Object.entries(NAMES_FUNCTIONS as Record<string, FunctionSpec>).map(([k, v]) => [k, inputSpecs(v)])));
     expect(leoMappings(SOURCES.names)).toEqual(NAMES_MAPPINGS);
     expect(leoStructs(SOURCES.names)).toEqual({ NameInfo: pairs(NAME_INFO_STRUCT), Release: pairs(RELEASE_STRUCT) });
   });
 
   it("letters: every function and its inputs, the two records", () => {
-    expect(leoFunctions(SOURCES.letters)).toEqual(Object.fromEntries(Object.entries(LETTERS_FUNCTIONS as Record<string, FunctionSpec>).map(([k, v]) => [k, v.inputs])));
+    expect(leoFunctions(SOURCES.letters)).toEqual(Object.fromEntries(Object.entries(LETTERS_FUNCTIONS as Record<string, FunctionSpec>).map(([k, v]) => [k, inputSpecs(v)])));
     expect(leoMappings(SOURCES.letters)).toEqual({});
     const s = leoStructs(SOURCES.letters);
     expect(s.Letter).toEqual(pairs(LETTER_RECORD));
@@ -62,7 +62,7 @@ describe("the tables match the programs' source", () => {
   });
 
   it("jobs: every function and its inputs, every mapping, every struct's members and their types in order", () => {
-    expect(leoFunctions(SOURCES.jobs)).toEqual(Object.fromEntries(Object.entries(JOBS_FUNCTIONS as Record<string, FunctionSpec>).map(([k, v]) => [k, v.inputs])));
+    expect(leoFunctions(SOURCES.jobs)).toEqual(Object.fromEntries(Object.entries(JOBS_FUNCTIONS as Record<string, FunctionSpec>).map(([k, v]) => [k, inputSpecs(v)])));
     expect(leoMappings(SOURCES.jobs)).toEqual(JOBS_MAPPINGS);
     expect(leoStructs(SOURCES.jobs)).toEqual({
       Facts: pairs(FACTS_STRUCT),

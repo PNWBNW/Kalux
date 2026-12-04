@@ -3,7 +3,7 @@
 //   1. The request is copied once, at the start, into a frozen snapshot, and only the snapshot is
 //      checked and sent: a caller that changes its request object while the checks wait changes
 //      nothing here. The snapshot is checked on its own: a program this app knows, a function in
-//      the program's table (functions.ts) and not one only the program's admin may run (unless
+//      the function table of @kalux/chain and not one only the program's admin may run (unless
 //      the caller says it is the admin), every program the call touches present in this
 //      network's program table from @kalux/chain, each input a well-formed value of the right
 //      shape (inputs.ts), a fee choice.
@@ -30,9 +30,21 @@
 // waiting (its signal aborts) gets "unknown" back at once, but Shield's prompt may still be open,
 // so the wallet stays busy until Shield itself answers.
 
-import { type Clock, type EditionProblem, type Explorer, type Network, type NetworkName, type ProgramName, checkEditions, deployedProgramId, isProgramName, programTable } from "@kalux/chain";
+import {
+  type Clock,
+  type EditionProblem,
+  type Explorer,
+  type FunctionName,
+  type Network,
+  type NetworkName,
+  type ProgramName,
+  checkEditions,
+  deployedProgramId,
+  functionSpec,
+  isProgramName,
+  programTable,
+} from "@kalux/chain";
 import { type FeeChoice, isFeeChoice, privateFeeFor } from "./fee";
-import { type FunctionName, functionSpec } from "./functions";
 import { type InputProblem, checkInputs } from "./inputs";
 import { type ShieldPort, addressOf, onNetwork } from "./port";
 import { type FollowOptions, type FollowResult, followTransaction } from "./send_follow";

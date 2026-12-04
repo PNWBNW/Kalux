@@ -1,6 +1,6 @@
-// The jobs program: the public job board (its section in programs/README.md). Its function
-// table, an input builder per function, and readers of the board, a business's postings, one
-// posting and the settings.
+// The jobs program: the public job board (its section in programs/README.md). Its functions
+// (from the function table), an input builder per function, and readers of the board, a
+// business's postings, one posting and the settings.
 
 import {
   PAY_TYPES,
@@ -21,6 +21,7 @@ import type { Explorer, ReadFailure, ReadOptions } from "../explorer";
 import { structKey } from "../explorer_paths";
 import { CHUNK_LIMIT, FIELD_MODULUS, bigintToBytesLE, bytesToBigintLE } from "../field";
 import { type ListSource, type Page, type PageFailure, readPage } from "../paged_list";
+import { FUNCTIONS } from "../function_table";
 import { JOBS_PROGRAM, NAMES_PROGRAM } from "../program_names";
 import { fieldsToPublicKey, publicKeyToFields } from "../public_key";
 import { type Fail, type Ok, type Result, fail, ok } from "../result";
@@ -29,7 +30,6 @@ import {
   type BadValue,
   type Call,
   type ChainContext,
-  type FunctionSpec,
   type MappingSpec,
   type ReaderFailure,
   type ReaderResult,
@@ -62,17 +62,8 @@ export const SETTING_OPEN_CAP = 0;
 export const SETTING_POSTING_FEE = 1;
 const U64_MAX = (1n << 64n) - 1n;
 
-const pub = (name: string, type: string) => ({ name, type, visibility: "public" }) as const;
-
-/** Every function of the jobs program, with its inputs in order. All are public. */
-export const JOBS_FUNCTIONS = {
-  post: { inputs: [pub("posting_id", "field"), pub("business", "field"), pub("facts", "Facts"), pub("hiring_key", "[field; 2]"), pub("days", "u8"), pub("body", "Body")] },
-  update: { inputs: [pub("posting_id", "field"), pub("facts", "Facts"), pub("hiring_key", "[field; 2]"), pub("days", "u8"), pub("body", "Body")] },
-  close: { inputs: [pub("posting_id", "field")] },
-  remove: { inputs: [pub("poster", "address"), pub("posting_id", "field")] },
-  set_open_cap: { inputs: [pub("cap", "u64")] },
-  set_posting_fee: { inputs: [pub("fee", "u64")] },
-} as const satisfies Record<string, FunctionSpec>;
+/** Every function of the jobs program, from the function table. All take public inputs. */
+export const JOBS_FUNCTIONS = FUNCTIONS[JOBS_PROGRAM];
 
 export type JobsFunction = keyof typeof JOBS_FUNCTIONS;
 export type JobsCall = Call<typeof JOBS_PROGRAM, JobsFunction>;

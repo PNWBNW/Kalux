@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { FUNCTIONS } from "@kalux/chain";
 import * as api from "./index";
 
 const SRC = dirname(fileURLToPath(import.meta.url));
@@ -150,18 +151,27 @@ describe("storage, logging and the network", () => {
   });
 });
 
-describe("program names", () => {
-  it("appear in shipped code only in the function table, and ids come from chain's table", () => {
-    for (const name of shipped.filter((n) => n !== "functions.ts" && n !== "fake_wallet.ts")) {
-      expect(/kalux_[a-z]+_v\d+/.test(codeOf(read(join(SRC, name)))), name).toBe(false);
+describe("program and function names (rule K-09: they come from @kalux/chain's tables)", () => {
+  const functionNames = new Set(Object.values(FUNCTIONS).flatMap((table) => Object.keys(table)));
+
+  it("no program is named in shipped code", () => {
+    for (const name of shipped) expect(/kalux_[a-z]+_v\d+/.test(codeOf(read(join(SRC, name)))), name).toBe(false);
+  });
+
+  it("no .aleo id is written out, Aleo's own credits program included", () => {
+    for (const name of shipped) expect([...codeOf(read(join(SRC, name))).matchAll(/["'`]([^"'`\s]*\.aleo)["'`]/g)].map((m) => m[1]), name).toEqual([]);
+  });
+
+  it("no function name is written as text in shipped code", () => {
+    expect(functionNames.size).toBeGreaterThan(10);
+    for (const name of shipped) {
+      const found = [...codeOf(read(join(SRC, name))).matchAll(/["'`]([a-z_]+)["'`]/g)].map((m) => m[1]!).filter((s) => functionNames.has(s));
+      expect(found, name).toEqual([]);
     }
   });
 
-  it("the only .aleo id written out is Aleo's own credits program, for the connect grant", () => {
-    for (const name of shipped) {
-      const found = [...codeOf(read(join(SRC, name))).matchAll(/["'`]([^"'`\s]*\.aleo)["'`]/g)].map((m) => m[1]);
-      expect(found.filter((id) => id !== "credits.aleo"), name).toEqual([]);
-    }
+  it("the function table is not kept here", () => {
+    expect(all).not.toContain("functions.ts");
   });
 });
 

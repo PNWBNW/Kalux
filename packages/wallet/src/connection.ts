@@ -17,7 +17,7 @@
 // The address is public data and the only thing kept from the wallet, in memory only. Nothing is
 // stored: no localStorage, no IndexedDB, no cookie.
 
-import { type Clock, type Network, type NetworkName, isAddress, programTable, systemClock } from "@kalux/chain";
+import { CREDITS_PROGRAM_ID, type Clock, type Network, type NetworkName, isAddress, programTable, systemClock } from "@kalux/chain";
 import { WalletDecryptPermission } from "@provablehq/aleo-wallet-standard";
 import { type ShieldPort, addressOf, onNetwork, walletNetworkOf } from "./port";
 import { SHIELD_SITE_URL, type ShieldRoute, isPhone, shieldRoute } from "./shield";
@@ -72,9 +72,6 @@ export type Connection = {
 
 export const DEFAULT_LOOK_FOR_MS = 3_000;
 
-/** Aleo's own credits program, which pays every fee; asked for beside this app's programs. */
-const CREDITS_PROGRAM = "credits.aleo";
-
 /**
  * The programs Shield is asked to allow: credits and every one of this app's programs deployed on
  * the network by @kalux/chain's table, in the table's order (a program after the programs it
@@ -82,7 +79,7 @@ const CREDITS_PROGRAM = "credits.aleo";
  */
 export function grantedPrograms(network: Network | NetworkName): readonly string[] {
   const ids = Object.values(programTable(network)).flatMap((entry) => (entry.present ? [entry.id] : []));
-  return Object.freeze([CREDITS_PROGRAM, ...ids]);
+  return Object.freeze([CREDITS_PROGRAM_ID, ...ids]);
 }
 
 const PERMISSION: Readonly<Record<DecryptChoice, WalletDecryptPermission>> = {

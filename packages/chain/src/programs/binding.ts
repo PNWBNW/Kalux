@@ -1,6 +1,5 @@
-// What every program binding shares: the shape of a function's table and of a call the wallet
-// signs, the reader's answer, and small helpers for building literals and reading mapping values
-// strictly.
+// What every program binding shares: the shape of a call the wallet signs, the reader's answer,
+// and small helpers for building literals and reading mapping values strictly.
 //
 // A builder never reads the chain. It refuses, as a typed failure, anything the program would
 // refuse before its on-chain code runs (an input's type, length or range). What the program
@@ -18,12 +17,6 @@ import type { ProgramName } from "../program_names";
 import { type ProgramTable, programTable } from "../program_table";
 import { type Fail, type Ok, type Result, fail, ok } from "../result";
 import { type AleoValue, formatValue } from "../value";
-
-/** One input of a function: its name in the program, its Leo type, and whether it is public. */
-export type InputSpec = { readonly name: string; readonly type: string; readonly visibility: "public" | "private" };
-
-/** A function of a program: its inputs, in order. */
-export type FunctionSpec = { readonly inputs: readonly InputSpec[] };
 
 /** A mapping of a program: its key and value types, as written in the program. */
 export type MappingSpec = { readonly key: string; readonly value: string };

@@ -17,6 +17,13 @@ export type ProgramTable = Readonly<Record<ProgramName, ProgramEntry>>;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const MAX_EDITION = 0xffff;
 
+/**
+ * Aleo's own credits program, which pays every fee. It is not one of this app's programs and is
+ * not in the table: the wallet asks Shield to allow it at connect, beside the table's programs.
+ * The only id of a program outside this app's table that this app writes out.
+ */
+export const CREDITS_PROGRAM_ID = "credits.aleo";
+
 /** A program's id on chain: its name and `.aleo`. */
 export const programId = (name: ProgramName): string => `${name}.aleo`;
 

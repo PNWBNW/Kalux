@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { FUNCTIONS } from "./function_table";
 import * as api from "./index";
 
 const SRC = dirname(fileURLToPath(import.meta.url));
@@ -28,8 +29,10 @@ const commentsOf = (text: string) =>
     .join("\n");
 const README = join(PACKAGE, "README.md");
 
-/** The files that make up the program table: the only ones that may name a program. */
-const TABLE_FILES = ["deployments.ts", "program_names.ts", "program_table.ts"];
+/** The files that make up the program table and the function table: the only ones that may name a program. */
+const TABLE_FILES = ["deployments.ts", "program_names.ts", "program_table.ts", "function_table.ts"];
+/** The code of a file with its comments taken out. */
+const codeOf = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/[^\n]*/g, "$1");
 
 describe("the files", () => {
   it("are all in src or its one folder of bindings, with nothing hidden deeper", () => {
@@ -106,11 +109,41 @@ describe("program names", () => {
     }
   });
 
-  it("and a .aleo id is put together only in program_table.ts", () => {
+  it("and a .aleo id is put together only in program_table.ts, Aleo's own credits.aleo included", () => {
     for (const name of shipped.filter((n) => n !== "program_table.ts")) {
       const code = read(join(SRC, name)).split("\n").filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join("\n");
       expect(/["'`][^"'`]*\.aleo["'`]/.test(code), name).toBe(false);
     }
+  });
+});
+
+describe("function names", () => {
+  const names = new Set(Object.values(FUNCTIONS).flatMap((table) => Object.keys(table)));
+  /** A binding's call helper, whose function parameter TypeScript checks against the function table. */
+  const typedCall = /\bcall\(\s*"[a-z_]+"/g;
+
+  it("the table lists some", () => {
+    expect(names.size).toBeGreaterThan(10);
+    expect(names).toContain("register");
+  });
+
+  it("are written as text only in function_table.ts, or as the name a binding hands its typed call helper", () => {
+    for (const name of shipped.filter((n) => n !== "function_table.ts")) {
+      const code = codeOf(read(join(SRC, name))).replace(typedCall, "call(");
+      const found = [...code.matchAll(/["'`]([a-z_]+)["'`]/g)].map((m) => m[1]!).filter((s) => names.has(s));
+      expect(found, name).toEqual([]);
+    }
+  });
+
+  it("the typed call helper is used only in the bindings", () => {
+    for (const name of shipped.filter((n) => !n.startsWith("programs/"))) expect(new RegExp(typedCall.source).test(codeOf(read(join(SRC, name)))), name).toBe(false);
+  });
+});
+
+describe("Aleo's credits program", () => {
+  it("is named in program_table.ts only", () => {
+    const credits = new RegExp(word("credits", "\\.aleo"));
+    for (const name of shipped.filter((n) => n !== "program_table.ts")) expect(credits.test(read(join(SRC, name))), name).toBe(false);
   });
 });
 
