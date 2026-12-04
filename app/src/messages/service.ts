@@ -1,0 +1,369 @@
+// What a person does with messages, each as one function over the vault, the letters port and the
+// names program: start a conversation with a registered name, say hello or answer one, send a
+// message, try a failed one again or give it up, decline, block and unblock, and read what has
+// arrived. Every change to what the account keeps is one vault transaction: read, decide, write.
+// Waiting on Shield happens between transactions, never inside one (a transaction has 30 seconds).
+//
+// Nothing is shown as sent before the chain says so. A message enters its conversation when its
+// letter is in a block and accepted, or when this account's own copy of it is read back.
+
+import {
+  type AccountKind,
+  type Conversation,
+  type LocalId,
+  MAX_HELLO_LINE_BYTES,
+  type Message,
+  type Name,
+  canSend,
+  changeHello,
+  cleanBlock,
+  cleanLine,
+  localIdFrom,
+  makeMessage,
+  messageIdFrom,
+  normalizeName,
+  recordHelloSent,
+  recordSent,
+  reservedMatch,
+  startWithHello,
+} from "@kalux/core";
+import { fromBase64Url, seal, toBase64Url } from "@kalux/crypto";
+import { messageCalls } from "@kalux/chain";
+import type { VaultSession, VaultTransaction } from "@kalux/vault";
+import { type Book, type BookRead, hasRoom, markRead as markBookRead, putConversation, readBook, writeBook } from "./book";
+import { encodeHelloLetter } from "./hello_letter";
+import { type Applied, type Me, type NameLookup, type ScanReport, applyRecords } from "./incoming";
+import { connectKeys, myHelloKey, newHelloKey, pairKeyOf } from "./keys";
+import type { LettersPort, SendOutcome, SendStage } from "./letters";
+import { MAX_OUTBOX, type OutboxEntry, type OutboxProblem, nextCounter, tidy, withEntry, withoutEntry } from "./outbox";
+
+export type Deps = {
+  readonly session: Pick<VaultSession, "transaction">;
+  readonly me: Me;
+  readonly letters: LettersPort;
+  readonly lookup: NameLookup;
+  readonly now: () => number;
+  /** Random bytes from the platform's cryptographic source. */
+  readonly random: (length: number) => Uint8Array;
+  /** Names of strangers looked up and refused while this page is open. */
+  readonly refused?: Set<string>;
+};
+
+export type BookProblem = Exclude<BookRead, { ok: true }>["reason"];
+
+type Work<T> = { readonly book: Book; readonly value: T; readonly pages?: Applied["pages"] };
+
+/** Reads the book, runs `fn` over it and writes what changed, in one transaction. */
+async function change<T>(session: Deps["session"], fn: (book: Book, tx: VaultTransaction) => Promise<Work<T> | { refused: string }>): Promise<{ ok: true; value: T } | { ok: false; reason: string }> {
+  return session.transaction(async (tx) => {
+    const read = await readBook(tx);
+    if (!read.ok) return { ok: false as const, reason: read.reason };
+    const out = await fn(read.book, tx);
+    if ("refused" in out) return { ok: false as const, reason: out.refused };
+    writeBook(tx, read.book, out.book, out.pages ?? []);
+    return { ok: true as const, value: out.value };
+  });
+}
+
+/** Everything kept, read once. */
+export async function loadBook(session: Deps["session"]): Promise<BookRead> {
+  return session.transaction((tx) => readBook(tx));
+}
+
+const newLocalId = (deps: Deps): LocalId => {
+  for (;;) {
+    const id = localIdFrom(deps.random(16));
+    if (id.ok) return id.value;
+  }
+};
+
+const newMessageId = (deps: Deps) => {
+  for (;;) {
+    const id = messageIdFrom(deps.random(16));
+    if (id.ok) return id.value;
+  }
+};
+
+const nonZero = (deps: Deps, length: number): Uint8Array => {
+  for (;;) {
+    const b = deps.random(length);
+    if (b.some((x) => x !== 0)) return b;
+  }
+};
+
+// ---- Starting -------------------------------------------------------------------------------
+
+export type StartRefusal = "bad_name" | "own_name" | "reserved" | "not_found" | "full";
+
+/**
+ * A conversation with the account that holds `typed`, read from the names program, or the one
+ * this account already has with that name. Nothing is sent: `sayHello` does that.
+ */
+export async function startConversation(deps: Deps, typed: string): Promise<{ ok: true; id: LocalId; existing: boolean } | { ok: false; reason: StartRefusal | string }> {
+  const parsed = normalizeName(typed);
+  if (!parsed.ok) return { ok: false, reason: "bad_name" };
+  const name = parsed.value;
+  if (name === deps.me.name) return { ok: false, reason: "own_name" };
+  if (reservedMatch(name) !== null) return { ok: false, reason: "reserved" };
+  const owner = await deps.lookup(name);
+  if (!owner) return { ok: false, reason: "not_found" };
+  if (owner.address === deps.me.address) return { ok: false, reason: "own_name" };
+  const done = await change<{ id: LocalId; existing: boolean }>(deps.session, async (book) => {
+    const known = [...book.conversations.values()].find((c) => c.them.name === name);
+    if (known) return { book, value: { id: known.id, existing: true } };
+    if (!hasRoom(book)) return { refused: "full" };
+    const made = startWithHello(newLocalId(deps), { name, address: owner.address });
+    if (!made.ok) return { refused: "bad_name" };
+    return { book: putConversation(book, made.value, 0, deps.now()), value: { id: made.value.id, existing: false } };
+  });
+  return done.ok ? { ok: true, ...done.value } : done;
+}
+
+// ---- Sealing and handing to Shield ------------------------------------------------------------
+
+export type Delivery =
+  | { readonly ok: true; readonly outcome: SendOutcome; readonly entry: OutboxEntry | null }
+  | { readonly ok: false; readonly reason: string };
+
+/**
+ * Hands an outbox entry's calls to the letters port, from the first that has not landed, one at a
+ * time, and records the end: on chain, the message goes into its conversation and the entry
+ * goes; otherwise the entry stays with the reason, and may be tried again with the same bytes.
+ */
+export async function deliver(deps: Deps, entryId: string, onStage?: (stage: SendStage) => void): Promise<Delivery> {
+  const ready = await change<OutboxEntry>(deps.session, async (book) => {
+    const entry = book.outbox.entries.find((e) => e.id === entryId);
+    if (!entry || entry.status === "given_up") return { refused: "no_entry" };
+    const asking: OutboxEntry = { ...entry, status: "asking", problem: null };
+    return { book: { ...book, outbox: withEntry(book.outbox, asking) }, value: asking };
+  });
+  if (!ready.ok) return ready;
+  const entry = ready.value;
+  const lookupId = fromBase64Url(entry.lookupId);
+  const sealed = fromBase64Url(entry.sealed);
+  if (!lookupId || !sealed) return { ok: false, reason: "damaged" };
+  const calls = messageCalls(entry.to, lookupId, sealed);
+  if (!calls.ok) return { ok: false, reason: calls.reason };
+
+  let done = entry.done;
+  let outcome: SendOutcome = { kind: "on_chain" };
+  for (const call of calls.value.slice(done)) {
+    outcome = await deps.letters.send(call, (stage) => {
+      try {
+        onStage?.(stage);
+      } catch {
+        // a display callback cannot stop a send
+      }
+    });
+    if (outcome.kind !== "on_chain") break;
+    done++;
+    if (done < calls.value.length) {
+      const landed = done;
+      await change(deps.session, async (book) => {
+        const now = book.outbox.entries.find((e) => e.id === entryId);
+        return { book: now ? { ...book, outbox: withEntry(book.outbox, { ...now, done: landed }) } : book, value: null };
+      });
+    }
+  }
+  const all = done >= calls.value.length;
+  const finished = await change<OutboxEntry | null>(deps.session, async (book) => {
+    const now = book.outbox.entries.find((e) => e.id === entryId);
+    if (!all) {
+      if (!now) return { book, value: null };
+      const problem: OutboxProblem = outcome.kind === "not_sent" ? outcome.problem : "uncertain";
+      const failed: OutboxEntry = { ...now, done, status: "failed", problem };
+      return { book: { ...book, outbox: withEntry(book.outbox, failed) }, value: failed };
+    }
+    let next: Book = { ...book, outbox: withoutEntry(book.outbox, entryId) };
+    const c = book.conversations.get(entry.conversationId);
+    if (c && now) next = await recordLanded(next, c, entry, deps.now());
+    return { book: next, value: null };
+  });
+  if (!finished.ok) return finished;
+  return { ok: true, outcome, entry: finished.value };
+}
+
+/** A landed entry's message in its conversation. A copy the read already recorded is left as it is. */
+async function recordLanded(book: Book, c: Conversation, entry: OutboxEntry, now: number): Promise<Book> {
+  if (entry.kind === "hello") {
+    const sent = recordHelloSent(c, entry.message, now);
+    if (!sent.ok) return book;
+    let next = putConversation(book, sent.value, 0, now);
+    const made = await connectKeys(next.keys, sent.value);
+    if (made.ok && made.conversation !== sent.value) next = putConversation({ ...next, keys: made.keys }, made.conversation, 0, now);
+    return next;
+  }
+  const sent = recordSent(c, entry.message, entry.counter as number, now);
+  if (!sent.ok) return book;
+  const next = putConversation(book, sent.value, 0, now);
+  return { ...next, outbox: tidy(next.outbox, c.id, sent.value.nextOut) };
+}
+
+// ---- The hello --------------------------------------------------------------------------------
+
+export type HelloRefusal = "no_conversation" | "not_now" | "line_too_long" | "full" | "too_long";
+
+/**
+ * Seals nothing (there is no key yet): puts this side's hello for a conversation in the outbox,
+ * making the conversation's key pair if it has none, and hands it to Shield. Allowed while the two
+ * are strangers (starting) and while their hello waits (answering, which connects them).
+ */
+export async function sayHello(deps: Deps, id: LocalId, typedLine = "", onStage?: (stage: SendStage) => void): Promise<Delivery> {
+  const line = cleanLine(typedLine);
+  const queued = await change<string>(deps.session, async (book) => {
+    const c = book.conversations.get(id);
+    if (!c || c.them.name === null || c.them.address === null) return { refused: "no_conversation" };
+    const waiting = book.outbox.entries.find((e) => e.conversationId === id && e.kind === "hello");
+    if (waiting) return { book, value: waiting.id };
+    if (!(c.hello.status === "stranger" || (c.hello.status === "requested" && c.hello.by === "them"))) return { refused: "not_now" };
+    if (book.outbox.entries.length >= MAX_OUTBOX) return { refused: "full" };
+    let keys = book.keys;
+    let publicKey = myHelloKey(keys, id);
+    if (publicKey === null) {
+      const made = await newHelloKey(keys, id);
+      keys = made.keys;
+      publicKey = made.publicKey;
+    }
+    const message = makeMessage(newMessageId(deps), "hello", { name: deps.me.name, accountKind: deps.me.kind, publicKey, line });
+    if (!message.ok) return { refused: line.length > 0 ? "line_too_long" : "not_now" };
+    const letter = encodeHelloLetter(c.them.name, message.value);
+    if (!letter.ok) return { refused: "too_long" };
+    const entry: OutboxEntry = {
+      id: message.value.id,
+      conversationId: id,
+      kind: "hello",
+      counter: null,
+      message: message.value,
+      to: c.them.address,
+      lookupId: toBase64Url(nonZero(deps, 32)),
+      sealed: toBase64Url(letter.bytes),
+      done: 0,
+      status: "waiting",
+      problem: null,
+      at: deps.now(),
+    };
+    return { book: { ...book, keys, outbox: withEntry(book.outbox, entry) }, value: entry.id };
+  });
+  if (!queued.ok) return queued;
+  return deliver(deps, queued.value, onStage);
+}
+
+export { MAX_HELLO_LINE_BYTES };
+
+// ---- Messages ---------------------------------------------------------------------------------
+
+/**
+ * Seals a text message at the conversation's next free counter, under the pair key, puts it in
+ * the outbox and hands it to Shield. Refused with core's reason when the conversation may not take
+ * it (not connected, blocked, too long, empty).
+ */
+export async function sendText(deps: Deps, id: LocalId, typed: string, onStage?: (stage: SendStage) => void): Promise<Delivery> {
+  const text = cleanBlock(typed);
+  const queued = await change<string>(deps.session, async (book) => {
+    const c = book.conversations.get(id);
+    if (!c || c.them.address === null) return { refused: "no_conversation" };
+    if (book.outbox.entries.length >= MAX_OUTBOX) return { refused: "full" };
+    const message = makeMessage(newMessageId(deps), "text", { text });
+    if (!message.ok) return { refused: message.reason };
+    const allowed = canSend(c, message.value);
+    if (!allowed.ok) return { refused: allowed.reason };
+    const pairKey = pairKeyOf(book.keys, c);
+    if (!pairKey || !c.keys) return { refused: "no_keys" };
+    const counter = nextCounter(c.nextOut, book.outbox, id);
+    try {
+      const sealed = await seal(pairKey, { writer: c.keys.mySide, counter }, allowed.value as unknown as Record<string, unknown>);
+      const entry: OutboxEntry = {
+        id: message.value.id,
+        conversationId: id,
+        kind: "message",
+        counter,
+        message: message.value as Message,
+        to: c.them.address,
+        lookupId: toBase64Url(sealed.lookupId),
+        sealed: toBase64Url(sealed.envelope),
+        done: 0,
+        status: "waiting",
+        problem: null,
+        at: deps.now(),
+      };
+      return { book: { ...book, outbox: withEntry(book.outbox, entry) }, value: entry.id };
+    } finally {
+      pairKey.fill(0);
+    }
+  });
+  if (!queued.ok) return queued;
+  return deliver(deps, queued.value, onStage);
+}
+
+/**
+ * Gives up an entry that did not land. One that may have landed (Shield's answer is unknown, or
+ * some of its pages are on chain) is kept as given up, so its counter is never used again; one
+ * that surely did not is dropped. A hello is always dropped: its key stays, so a hello sent later
+ * carries the same one.
+ */
+export async function giveUp(deps: Deps, entryId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const done = await change(deps.session, async (book) => {
+    const entry = book.outbox.entries.find((e) => e.id === entryId);
+    if (!entry) return { book, value: null };
+    const maybe = entry.problem === "uncertain" || entry.status === "asking" || entry.status === "sent" || entry.done > 0;
+    const outbox = entry.kind === "message" && maybe ? withEntry(book.outbox, { ...entry, status: "given_up" }) : withoutEntry(book.outbox, entryId);
+    return { book: { ...book, outbox }, value: null };
+  });
+  return done.ok ? { ok: true } : done;
+}
+
+// ---- Decline, block, unblock, read ------------------------------------------------------------
+
+export async function moveHello(deps: Deps, id: LocalId, event: "decline" | "block" | "unblock"): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const done = await change(deps.session, async (book) => {
+    const c = book.conversations.get(id);
+    if (!c) return { refused: "no_conversation" };
+    const moved = changeHello(c, event);
+    if (!moved.ok) return { refused: moved.reason };
+    return { book: putConversation(book, moved.value, 0, deps.now()), value: null };
+  });
+  return done.ok ? { ok: true } : done;
+}
+
+export async function markRead(deps: Deps, id: LocalId): Promise<void> {
+  await change(deps.session, async (book) => ({ book: markBookRead(book, id), value: null }));
+}
+
+// ---- Reading what arrived ----------------------------------------------------------------------
+
+export type Refresh = { readonly ok: true; readonly report: ScanReport } | { readonly ok: false; readonly reason: string };
+
+/**
+ * Reads every letter record the account holds and applies them. The names of strangers are looked
+ * up once, before the transaction (a read of the explorer can take longer than a transaction may),
+ * and the answers are used again inside it.
+ */
+export async function refresh(deps: Deps): Promise<Refresh> {
+  const read = await deps.letters.records();
+  if (!read.ok) return { ok: false, reason: read.reason };
+  const answers = new Map<string, Awaited<ReturnType<NameLookup>>>();
+  const remember: NameLookup = async (name) => {
+    if (!answers.has(name)) answers.set(name, await deps.lookup(name));
+    return answers.get(name) ?? null;
+  };
+  const known: NameLookup = async (name) => answers.get(name) ?? null;
+  // The same new ids in both passes, so a conversation made from a hello gets the id it got before.
+  const ids: LocalId[] = [];
+  const idAt = (i: number): LocalId => {
+    while (ids.length <= i) ids.push(newLocalId(deps));
+    return ids[i] as LocalId;
+  };
+  // First pass, on what is stored now, to learn which names to look up.
+  const first = await loadBook(deps.session);
+  if (!first.ok) return { ok: false, reason: first.reason };
+  let n = 0;
+  await applyRecords(first.book, read.records, { me: deps.me, now: deps.now, newId: () => idAt(n++), lookup: remember, refused: new Set(deps.refused) });
+  const done = await change(deps.session, async (book) => {
+    let m = 0;
+    const applied = await applyRecords(book, read.records, { me: deps.me, now: deps.now, newId: () => idAt(m++), lookup: known, ...(deps.refused ? { refused: deps.refused } : {}) });
+    return { book: applied.book, value: applied.report, pages: applied.pages };
+  });
+  return done.ok ? { ok: true, report: done.value } : done;
+}
+
+export type { AccountKind, Name };

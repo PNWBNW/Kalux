@@ -1,0 +1,111 @@
+// For the tests only: a fake chain that holds letter records, and a letters port over it for one
+// account. Nothing shipped imports this file.
+//
+// The fake follows the letters program as chain's bindings describe it: a short letter gives the
+// recipient a record and gives the signer a copy; a page gives only the recipient a record. A
+// record's plaintext is written the way the wallet hands it over, so chain's decoder reads it.
+
+import { type LettersCall, decodeLetterRecord } from "@kalux/chain";
+import type { AccountKind, LocalId, Name } from "@kalux/core";
+import { localIdFrom, parseName } from "@kalux/core";
+import type { LettersPort, SendOutcome, SendStage } from "./letters";
+import type { Me, NameLookup } from "./incoming";
+
+/** The plaintext of one record, from the inputs of the call that made it, owned by `owner`. */
+export function recordText(inputs: readonly string[], owner: string): string {
+  const priv = (v: string) => (v.startsWith("[") ? `[\n${v.slice(1, -1).split(", ").map((x) => `    ${x}.private`).join(",\n")}\n  ]` : `${v}.private`);
+  const page = inputs.length === 6;
+  const names = page ? ["owner", "lookup", "page", "pages", "length", "body"] : ["owner", "lookup", "length", "body"];
+  const values = [owner, ...inputs.slice(1)];
+  const members: [string, string][] = names.map((n, i) => [n, priv(values[i] as string)]);
+  return `{\n${[...members, ["_nonce", "72037856912846704071group.public"], ["_version", "1u8.public"]].map(([n, v]) => `  ${n}: ${v}`).join(",\n")}\n}`;
+}
+
+export type ChainRecord = { readonly owner: string; readonly text: string; shown: boolean; readonly from: string; readonly page: boolean };
+
+export type FakeChain = {
+  readonly log: ChainRecord[];
+  /** The port for the account at `address`. */
+  port(address: string): LettersPort & { readonly sent: LettersCall[] };
+  /** The next sends by `address` end this way instead of landing (one per send). */
+  failNext(address: string, ...outcomes: SendOutcome[]): void;
+  /** Adds a record as anyone could, owned by `owner`. */
+  plant(owner: string, text: string): void;
+  /** Records made from now on are held back until shown. */
+  holding: boolean;
+  showAll(): void;
+};
+
+export function fakeChain(): FakeChain {
+  const log: ChainRecord[] = [];
+  const failures = new Map<string, SendOutcome[]>();
+  const chain: FakeChain = {
+    log,
+    holding: false,
+    port(address) {
+      const sent: LettersCall[] = [];
+      return {
+        sent,
+        async send(call: LettersCall, onStage?: (stage: SendStage) => void): Promise<SendOutcome> {
+          onStage?.("checking");
+          onStage?.("asking");
+          const queued = failures.get(address);
+          const failure = queued?.shift();
+          if (failure) return failure;
+          sent.push(call);
+          onStage?.("sent");
+          const to = call.inputs[0] as string;
+          const page = call.inputs.length === 6;
+          log.push({ owner: to, text: recordText(call.inputs, to), shown: !chain.holding, from: address, page });
+          if (!page) log.push({ owner: address, text: recordText(call.inputs, address), shown: !chain.holding, from: address, page });
+          return { kind: "on_chain" };
+        },
+        async records() {
+          return { ok: true as const, records: log.filter((r) => r.owner === address && r.shown).map((r) => r.text) };
+        },
+      };
+    },
+    failNext(address, ...outcomes) {
+      failures.set(address, [...(failures.get(address) ?? []), ...outcomes]);
+    },
+    plant(owner, text) {
+      log.push({ owner, text, shown: true, from: "someone", page: false });
+    },
+    showAll() {
+      for (const r of log) r.shown = true;
+    },
+  };
+  return chain;
+}
+
+/** The names program as a table: name to owner and kind. */
+export function namesTable(entries: Record<string, { address: string; kind: AccountKind }>): NameLookup & { asked: string[] } {
+  const asked: string[] = [];
+  const lookup = async (name: Name) => {
+    asked.push(name);
+    return entries[name] ?? null;
+  };
+  return Object.assign(lookup, { asked });
+}
+
+export const name = (n: string): Name => {
+  const p = parseName(n);
+  if (!p.ok) throw new Error(n);
+  return p.value;
+};
+
+export const me = (address: string, n: string, kind: AccountKind): Me => ({ address, name: name(n), kind });
+
+export const randomBytes = (n: number): Uint8Array => crypto.getRandomValues(new Uint8Array(n));
+
+export const localId = (): LocalId => {
+  const id = localIdFrom(randomBytes(16));
+  if (!id.ok) throw new Error("id");
+  return id.value;
+};
+
+/** Whether a record's plaintext decodes as a letter record at all. */
+export const decodes = (text: string): boolean => decodeLetterRecord(text).ok;
+
+/** Three more valid Aleo addresses. */
+export const ADDRESS_C = "aleo1qnr4dkkvkgfqph0vzc3y6z2eu975wnpz2925ntjccd5cfqxtyu8s7pyjh9";
