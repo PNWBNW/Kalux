@@ -7,15 +7,19 @@
 // built", "planned" or "yet": the reader should never need a tag from a screen earlier.
 // The salmon and the river are the visitor's strength, so no word here comes from
 // fishing. landing.test.tsx holds both rules.
+//
+// The product's name, tagline and address come from @kalux/core, written once there.
+
+import { PRODUCT_NAME, PRODUCT_TAGLINE, PRODUCT_URL } from "@kalux/core";
 
 export const SITE = {
-  name: "Kalux",
-  title: "Kalux: work, trade, connect",
+  name: PRODUCT_NAME,
+  title: `${PRODUCT_NAME}: work, trade, connect`,
   description:
-    "Find work, find a business, or find customers. Kalux is a private-by-default marketplace being built on Aleo.",
-  url: "https://kalux.hewnaccounting.com",
-  tagline: "Work · Trade · Connect",
-  imageAlt: "The Kalux logo on evergreen",
+    `Find work, find a business, or find customers. ${PRODUCT_NAME} is a private-by-default marketplace being built on Aleo.`,
+  url: PRODUCT_URL,
+  tagline: PRODUCT_TAGLINE,
+  imageAlt: `The ${PRODUCT_NAME} logo on evergreen`,
 } as const;
 
 // The sibling product. A link out and nothing else: the two apps share no programs,
@@ -34,18 +38,18 @@ export const LABELS = {
   menu: "Menu",
   toDark: "Switch to the dark theme",
   toLight: "Switch to the light theme",
-  home: "Kalux, top of the page",
+  home: `${PRODUCT_NAME}, top of the page`,
   notFound: "Wrong address",
 } as const;
 
 export const STATUS =
-  "Kalux is being built and is not live yet. The listings on this page are samples.";
+  `${PRODUCT_NAME} is being built and is not live yet. The listings on this page are samples.`;
 
 export const HERO = {
   eyebrow: SITE.tagline,
   headline: "Where People and Opportunity Connect.",
   support:
-    "Kalux is being built as a marketplace for work and trade between real people and businesses, private by default. Your applications and messages will be sealed, nobody will sell your data, and no company server will hold it.",
+    `${PRODUCT_NAME} is being built as a marketplace for work and trade between real people and businesses, private by default. Your applications and messages will be sealed, nobody will sell your data, and no company server will hold it.`,
   doorsLabel: "Which one are you?",
 } as const;
 
@@ -119,7 +123,7 @@ export const BUSINESS: Audience = {
 export const CARD = {
   eyebrow: "Over time",
   heading: "Build lasting commercial relationships.",
-  text: "Every account will carry a Kalux card. It will be yours alone, never sold or handed on, and it will show how long you have been here. The people you work with will be able to check it, and you will decide what else they see.",
+  text: `Every account will carry a ${PRODUCT_NAME} card. It will be yours alone, never sold or handed on, and it will show how long you have been here. The people you work with will be able to check it, and you will decide what else they see.`,
 } as const;
 
 export const PRIVACY = {
@@ -163,9 +167,9 @@ export const PRIVACY = {
   },
   noServer: {
     title: "No server",
-    text: "Kalux will have no company server and no company database. Your account will live on your own device, encrypted, and what you send will travel as sealed records on the Aleo network.",
+    text: `${PRODUCT_NAME} will have no company server and no company database. Your account will live on your own device, encrypted, and what you send will travel as sealed records on the Aleo network.`,
   },
-  smallPrint: "This is how Kalux is being built. It is not live yet.",
+  smallPrint: `This is how ${PRODUCT_NAME} is being built. It is not live yet.`,
 } as const;
 
 export const COST = {
@@ -182,7 +186,7 @@ export const QUESTIONS = {
   heading: "Questions",
   items: [
     {
-      q: "Is Kalux live?",
+      q: `Is ${PRODUCT_NAME} live?`,
       a: "Not yet. It is being built, and this page shows what it will do.",
     },
     {
@@ -195,7 +199,7 @@ export const QUESTIONS = {
     },
     {
       q: "Where will my data be kept?",
-      a: "It will be kept on your own device, encrypted, and as sealed records on the Aleo network that only you and the people you send them to will be able to open. Nothing sent to Aleo is ever deleted. Kalux will have no company server holding it.",
+      a: `It will be kept on your own device, encrypted, and as sealed records on the Aleo network that only you and the people you send them to will be able to open. Nothing sent to Aleo is ever deleted. ${PRODUCT_NAME} will have no company server holding it.`,
     },
     {
       q: "What will it cost?",
@@ -206,21 +210,21 @@ export const QUESTIONS = {
       a: "A blockchain built for privacy. It lets an app prove something is true without showing the details behind it.",
     },
     {
-      q: "How is Kalux related to Hewn?",
-      a: "They come from the same builder and share an approach to privacy, and nothing else: Kalux will have its own programs and its own accounts. Hewn is for running a business, and Kalux is being built for finding work, customers and businesses.",
+      q: `How is ${PRODUCT_NAME} related to Hewn?`,
+      a: `They come from the same builder and share an approach to privacy, and nothing else: ${PRODUCT_NAME} will have its own programs and its own accounts. Hewn is for running a business, and ${PRODUCT_NAME} is being built for finding work, customers and businesses.`,
     },
   ],
 } as const;
 
 export const SIBLING_NOTE = {
-  heading: "Kalux and Hewn",
-  text: "Kalux is a sibling of Hewn, open-source accounting and payroll on Aleo, from the same builder. The two share an approach to privacy and nothing else: Kalux will have its own programs and its own accounts.",
+  heading: `${PRODUCT_NAME} and Hewn`,
+  text: `${PRODUCT_NAME} is a sibling of Hewn, open-source accounting and payroll on Aleo, from the same builder. The two share an approach to privacy and nothing else: ${PRODUCT_NAME} will have its own programs and its own accounts.`,
   link: "Visit Hewn",
 } as const;
 
 export const CLOSING = {
   heading: "Accounts are not open yet.",
-  text: "Kalux is still being built, and there is nothing to join today. Until it opens, each door shows what is planned for you.",
+  text: `${PRODUCT_NAME} is still being built, and there is nothing to join today. Until it opens, each door shows what is planned for you.`,
   doorsLabel: "What is planned, by who you are",
 } as const;
 
@@ -232,9 +236,9 @@ export const FOOTER = {
 
 // The page a wrong address gets.
 export const NOT_FOUND = {
-  title: "Kalux: page not found",
+  title: `${PRODUCT_NAME}: page not found`,
   heading: "That page is not here",
-  text: "The address may be mistyped. Kalux is still being built, and so far it is one page.",
+  text: `The address may be mistyped. ${PRODUCT_NAME} is still being built, and so far it is one page.`,
   link: "Find your way back to the front page",
 } as const;
 
@@ -304,13 +308,13 @@ export const SAMPLES = {
       },
     ],
   },
-  cardLabel: "Sample Kalux card",
+  cardLabel: `Sample ${PRODUCT_NAME} card`,
   card: {
-    label: "Kalux card",
+    label: `${PRODUCT_NAME} card`,
     name: "Your name",
     rows: [
       { term: "Kind of account", value: "Worker" },
-      { term: "On Kalux since", value: "The day you join" },
+      { term: `On ${PRODUCT_NAME} since`, value: "The day you join" },
     ],
     bound: "Cannot be sold or handed on",
   },
