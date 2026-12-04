@@ -9,7 +9,7 @@ import { PLACE_PATHS, type Place, placeRedirect } from "../../account/setup";
 import { LogoRow } from "../brand/Logo";
 import { SkipLink } from "../layout/SkipLink";
 import { JOBS } from "../jobs/copy";
-import { JOBS_PATHS } from "../jobs/paths";
+import { JOBS_PATHS, safeBack } from "../jobs/paths";
 import { MESSAGES, MESSAGES_PATHS } from "../messages/copy";
 import { ThemeSwitch } from "../theme/ThemeSwitch";
 import { StateTag } from "../ui/Tag";
@@ -34,8 +34,12 @@ function useKeepInPlace(place: Place): boolean {
   const path = pathname.endsWith("/") ? pathname : `${pathname}/`;
   const to = placeRedirect(place, account.status, account.step, path);
   useEffect(() => {
-    if (to) router.replace(to);
-  }, [to, router]);
+    if (!to) return;
+    // Logging in from a posting's Apply panel comes back to that posting, once setup is done.
+    // Only a posting's page on this site is taken (safeBack); anything else goes on as usual.
+    const back = place === "out" && account.status === "in" && account.step === "done" ? safeBack(new URLSearchParams(window.location.search).get("back")) : null;
+    router.replace(back ?? to);
+  }, [to, router, place, account.status, account.step]);
   return account.status === "loading" || to !== null;
 }
 

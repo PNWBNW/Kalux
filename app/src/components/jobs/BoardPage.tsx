@@ -91,7 +91,7 @@ function Board() {
   const business = account.status === "in" && account.session?.role === "business";
   return (
     <JobsPage>
-      {business ? <JobsTabs /> : null}
+      {business ? <JobsTabs /> : account.status === "in" && account.session?.role === "worker" ? <JobsTabs kind="person" /> : null}
       {SAMPLE_BUILD ? (
         <div className="mb-6">
           <SampleNotice />

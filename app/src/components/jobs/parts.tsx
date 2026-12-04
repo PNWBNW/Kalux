@@ -102,12 +102,12 @@ export function SampleNotice() {
   );
 }
 
-/** For a business: the board and its own postings, as two views of the jobs area. */
-export function JobsTabs() {
+/** For an open account: the board, and a business's own postings or a person's own applications. */
+export function JobsTabs({ kind = "business" }: { kind?: "business" | "person" }) {
   const pathname = usePathname() ?? "";
   const tabs = [
     { href: JOBS_PATHS.board, label: JOBS.tabs.board },
-    { href: JOBS_PATHS.yours, label: JOBS.tabs.yours },
+    kind === "business" ? { href: JOBS_PATHS.yours, label: JOBS.tabs.yours } : { href: JOBS_PATHS.applications, label: JOBS.tabs.applications },
   ];
   return (
     <nav aria-label={JOBS.tabs.label} className="mb-6 border-b border-line">
