@@ -12,15 +12,27 @@ import {
   parseMessage,
   postingOf,
 } from "./message";
-import { MAX_RESUME_FACTS, MAX_RESUME_TEXT_BYTES } from "./resume";
+import { validateResume } from "./resume";
+import { checkResumeDisclosure, discloseResume, newResumeCommitment } from "./resume_disclosure";
 import { BASE_POINT, messageId, postingId } from "./test_support";
 
 const pid = postingId(7);
 
+/** A disclosure of one fact from a one-fact resume, as the JSON object an application carries. */
+function oneFactDisclosure(): Record<string, unknown> {
+  const resume = validateResume({ facts: [{ kind: "skill", fields: { name: "Framing" } }] });
+  if (!resume.ok) throw new Error("resume");
+  let i = 0;
+  const shown = discloseResume(resume.value, newResumeCommitment(1, (n) => Uint8Array.from({ length: n }, () => (i += 7) & 0xff)), [0]);
+  if (!shown.ok) throw new Error("disclosure");
+  return JSON.parse(JSON.stringify(shown.value)) as Record<string, unknown>;
+}
+const DISCLOSURE = oneFactDisclosure();
+
 /** One valid body for each kind. */
 export const BODIES: { readonly [K in MessageKind]: unknown } = {
   text: { text: "Hello there." },
-  application: { postingId: pid, name: "sam-rivera", note: "I can start Monday.", facts: [{ kind: "skill", fields: { name: "Framing" } }] },
+  application: { postingId: pid, name: "sam-rivera", note: "I can start Monday.", disclosure: DISCLOSURE },
   application_reply: { postingId: pid, reply: "seen", note: "" },
   interview: { postingId: pid, when: "Tuesday 10am", where: "The yard on 3rd St", note: "" },
   offer: { postingId: pid, terms: "$24 an hour, 40 hours." },
@@ -66,9 +78,12 @@ describe("parseMessage", () => {
     ["an extra body field", wire("text", { text: "hi", html: "<b>" }), "bad_body"],
     ["an application with a bad name", wire("application", { ...(BODIES.application as object), name: "Sam" }), "bad_body"],
     ["an application with a bad posting id", wire("application", { ...(BODIES.application as object), postingId: "1" }), "bad_body"],
-    ["an application with a bad fact", wire("application", { ...(BODIES.application as object), facts: [{ kind: "skill", fields: {} }] }), "bad_body"],
-    ["an application with too many facts", wire("application", { ...(BODIES.application as object), facts: Array(MAX_RESUME_FACTS + 1).fill({ kind: "skill", fields: { name: "x" } }) }), "bad_body"],
-    ["an application with a sparse fact list", wire("application", { ...(BODIES.application as object), facts: [, { kind: "skill", fields: { name: "x" } }] }), "bad_body"],
+    ["an application with no disclosure field", wire("application", { postingId: pid, name: "sam-rivera", note: "" }), "bad_body"],
+    ["an application with plain facts in place of a disclosure", wire("application", { postingId: pid, name: "sam-rivera", note: "", facts: [] }), "bad_body"],
+    ["an application with plain facts beside its disclosure", wire("application", { ...(BODIES.application as object), facts: [] }), "bad_body"],
+    ["an application whose disclosure is a list", wire("application", { ...(BODIES.application as object), disclosure: [DISCLOSURE] }), "bad_body"],
+    ["an application whose disclosure is text", wire("application", { ...(BODIES.application as object), disclosure: JSON.stringify(DISCLOSURE) }), "bad_body"],
+    ["an application whose disclosure is a number", wire("application", { ...(BODIES.application as object), disclosure: 1 }), "bad_body"],
     ["a reply outside its list", wire("application_reply", { postingId: pid, reply: "hired", note: "" }), "bad_body"],
     ["an interview with no time", wire("interview", { postingId: pid, when: "", where: "x", note: "" }), "bad_body"],
     ["an offer over its limit", wire("offer", { postingId: pid, terms: "a".repeat(MAX_TERMS_BYTES + 1) }), "bad_body"],
@@ -87,6 +102,33 @@ describe("parseMessage", () => {
   it("never throws, whatever it is given", () => {
     const strange: unknown[] = [undefined, 0, Symbol("x"), () => 1, new Map(), Object.create(null), { v: 1n }, new Proxy({}, { get: () => { throw new Error("trap"); } })];
     for (const v of strange) expect(() => parseMessage(v)).not.toThrow();
+  });
+});
+
+describe("an application's disclosure", () => {
+  it("may be null: an application with no resume facts", () => {
+    const raw = wire("application", { postingId: pid, name: "sam-rivera", note: "", disclosure: null });
+    expect(parseMessage(raw)).toEqual({ ok: true, value: raw });
+  });
+
+  it("is read as it came, so the reader's check can refuse it and the rest of the application is still read", () => {
+    const d = DISCLOSURE as { facts: { salt: string }[] };
+    const changed = { ...d, facts: d.facts.map((f) => ({ ...f, salt: `A${f.salt.slice(1)}` === f.salt ? `B${f.salt.slice(1)}` : `A${f.salt.slice(1)}` })) };
+    for (const disclosure of [changed, { format: "something else" }, {}]) {
+      const r = parseMessage(wire("application", { ...(BODIES.application as object), disclosure }));
+      expect(r.ok).toBe(true);
+      if (r.ok && r.value.kind === "application") {
+        expect(r.value.body.note).toBe("I can start Monday.");
+        expect(checkResumeDisclosure(r.value.body.disclosure).ok).toBe(false);
+      }
+    }
+    const good = parseMessage(wire("application"));
+    expect(good.ok && good.value.kind === "application" && checkResumeDisclosure(good.value.body.disclosure).ok).toBe(true);
+  });
+
+  it("counts toward the message's size: one past the envelope's limit is refused as too large", () => {
+    const big = { pad: "a".repeat(MAX_MESSAGE_BYTES) };
+    expect(parseMessage(wire("application", { ...(BODIES.application as object), disclosure: big }))).toEqual({ ok: false, reason: "too_large" });
   });
 });
 
@@ -112,11 +154,10 @@ describe("sizes fit the envelope", () => {
   it("the largest message of every kind, written to be as long as JSON can make it, is under the envelope's limit", () => {
     // A quote or a backslash takes two bytes in JSON; every text is filled with them.
     const q = (bytes: number) => '"'.repeat(bytes);
-    // 50 facts of 240 bytes of text each (120 + 113 + the 7 of the month): the resume's whole limit of 12,000 bytes.
-    const fit = Array.from({ length: 50 }, () => ({ kind: "experience", fields: { role: q(120), employer: q(113), place: "", from: "2020-01", to: "", summary: "" } }));
     const largest: Record<MessageKind, unknown> = {
       text: { text: q(MAX_TEXT_BYTES) },
-      application: { postingId: pid, name: "a".repeat(31), note: q(MAX_NOTE_BYTES), facts: fit },
+      // The disclosure has no limit of its own: the envelope's limit is its limit (tested above).
+      application: { postingId: pid, name: "a".repeat(31), note: q(MAX_NOTE_BYTES), disclosure: DISCLOSURE },
       application_reply: { postingId: pid, reply: "closed", note: q(MAX_NOTE_BYTES) },
       interview: { postingId: pid, when: q(200), where: q(200), note: q(MAX_NOTE_BYTES) },
       offer: { postingId: pid, terms: q(MAX_TERMS_BYTES) },
@@ -126,7 +167,6 @@ describe("sizes fit the envelope", () => {
       hello: { name: "a".repeat(31), accountKind: "business", publicKey: toBase64Url(BASE_POINT), line: q(300) },
       note: { text: q(500) },
     };
-    expect(50 * 240).toBe(MAX_RESUME_TEXT_BYTES);
     for (const kind of MESSAGE_KINDS) {
       const raw = wire(kind, largest[kind]);
       const r = parseMessage(raw);

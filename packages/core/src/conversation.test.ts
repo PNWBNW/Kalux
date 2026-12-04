@@ -74,7 +74,7 @@ function expectKept(c: Conversation): void {
   expect(read.ok ? read.value.value : read.reason).toEqual(c);
 }
 
-const applicationBody = (name = "sam-rivera", p: PostingId = pid) => ({ postingId: p, name, note: "I can start Monday.", facts: [{ kind: "skill", fields: { name: "Framing" } }] });
+const applicationBody = (name = "sam-rivera", p: PostingId = pid) => ({ postingId: p, name, note: "I can start Monday.", disclosure: null });
 
 /** Both sides of an application, already sent and opened, with each side's message read in the other's slot. */
 function bothSides() {

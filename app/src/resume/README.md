@@ -6,7 +6,7 @@ A worker's resume, kept in the vault, and facts shown from it. The format and th
 
 | File | What |
 |---|---|
-| `service.ts` | Reading the resume, changing it (add, replace, remove, a new root, preparing a root), showing chosen facts, and `disclosureForApplication` for the apply flow |
+| `service.ts` | Reading the resume, changing it (add, replace, remove, a new root, preparing a root), showing chosen facts, and `disclosureForApplication` for the apply flow (`readKept` reads the resume inside a vault transaction) |
 | `resume.test.ts` | The service over a real vault in memory: roots, edits, refusals, lock and reopen, the older resume version |
 
 ## How it works
@@ -37,24 +37,22 @@ is shown, or the root is not the one the reader expected.
   from one resume, and one reader can tell two disclosures came from one resume, until the worker
   changes the resume or makes a new root.
 
-## Attaching facts to an application (not wired yet)
+## Attaching facts to an application
 
-`disclosureForApplication(deps, groups)` loads the resume, gives it a root if it has none (kept in
-the vault before anything is returned), and shows every fact in the chosen groups. It returns the
-disclosure and its text, or a refusal (`nothing_chosen` when the groups hold no fact). To use it:
+`disclosureForApplication(deps, facts)` loads the resume from the vault, finds each chosen fact in
+it (by its words: a fact no longer there is refused as `changed_elsewhere`, so a stale page never
+sends a fact the resume no longer holds), gives the resume a root if it has none (kept in the vault
+before anything is returned), and shows the chosen facts. It returns the disclosure and its text,
+or a refusal (`nothing_chosen` when no fact is chosen).
 
-1. Core: a new version of the `application` body in `packages/core/src/message.ts`, with a
-   `disclosure` field (the disclosure as a JSON object) in place of, or beside, `facts`. Its body
-   check runs `checkResumeDisclosure` and refuses an application whose disclosure is refused. The
-   whole message stays under crypto's 64 KiB; a disclosure of all 60 facts is under 60,000
-   characters, so a body carrying both the plain facts and the disclosure of a large resume can
-   pass it. Carrying only the disclosure avoids that: the facts are inside it.
-2. Apply, the applicant: in `apply/service.ts`, where the draft collects the ticked facts, call
-   `disclosureForApplication` with the ticked groups and put its disclosure in the body. The draft
-   shows exactly what will be sent, so the reader view from `components/resume/parts.tsx`
-   (`ReaderView`) can be shown there.
-3. Apply, the business: where an application is opened, show the proven facts with
-   `ReaderView`, and keep the root with the application so a later disclosure can be compared.
+Core's `application` body carries it as `disclosure` (the disclosure as a JSON object, or null for
+none) in place of the plain facts it carried before. The body check takes any object there, so an
+application whose disclosure fails the reader's check is still opened and read; the business's page
+runs `checkResumeDisclosure` on it and shows the facts as failed, the name and note as usual. The
+Apply panel (`components/apply`) uses the same picker as Show facts (`FactPicker` in
+`components/resume/parts.tsx`) and shows `ReaderView` on the very disclosure that will go, and the
+business's page shows `ReaderView` on what arrived, with the full root and a line naming the other
+applications on the posting that carry the same root. `apply/room.ts` says how many more facts fit.
 
 It travels inside the sealed application, so only the business holding the posting's hiring key
 reads it. Nothing in it is put on chain.

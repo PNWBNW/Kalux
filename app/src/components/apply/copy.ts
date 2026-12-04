@@ -49,10 +49,6 @@ export const APPLY = {
     noteCount: (bytes: number) => `${n(bytes)} of ${n(MAX_NOTE_BYTES)} bytes`,
     noteOver: (bytes: number) => `Too long by ${n(bytes)} bytes. Shorten it to send.`,
 
-    factsLegend: "Parts of your resume to include",
-    factsHint: "Only the parts you tick are sent. The rest stays in your account.",
-    factsCount: (count: number) => (count === 1 ? "1 entry" : `${n(count)} entries`),
-    noResume: "No resume is kept in this account yet, so your application carries your name and your note.",
 
     previewTitle: "What will be sent",
     previewTo: "To",
@@ -62,8 +58,6 @@ export const APPLY = {
     previewName: "Your name",
     previewNote: "Note",
     previewNoNote: "No note",
-    previewFacts: "Resume",
-    previewNoFacts: "None",
     oneLetter: "It goes as one signed record: one approval in Shield, with one fee.",
     whoReads:
       "The business opens it in its browser with a key made for this posting: P-256 and ML-KEM-768 together, so recording it now and breaking P-256 later is not enough to read it. Anyone can see that a transaction called the letters program, which function it called, and its fee.",
@@ -83,7 +77,7 @@ export const APPLY = {
       removed: "This posting was removed. This app sends no applications to it.",
       name_not_held: "The business name on this posting is no longer held by the account that posted it, so nothing is sent.",
       name_unchecked: "The business name on this posting could not be checked. Try again in a moment.",
-      too_long: "This application is too long to send as one signed record. Shorten the note or tick fewer parts of your resume.",
+      too_long: "This application is too long to send as one signed record. Shorten the note or untick some resume facts.",
       bad_note: "The note has characters that cannot be sent. Remove them and try again.",
     } satisfies Record<DraftRefusal, string>,
     refusedOther: {
@@ -180,8 +174,6 @@ export const APPLY = {
     from: "From",
     note: "Note",
     noNote: "No note",
-    facts: "Resume",
-    noFacts: "None",
     state: "Where it stands",
     unread: (count: number) => (count === 1 ? "1 unread" : `${n(count)} unread`),
     open: "Open the conversation",

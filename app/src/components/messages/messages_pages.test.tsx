@@ -221,7 +221,7 @@ describe("a hello received", () => {
 describe("the business's side of an application", () => {
   it("shows the name as the writer, since its account signed it, and offers a reply", () => {
     const posting = "1".repeat(62) as PostingId;
-    const application = makeMessage("3".repeat(32) as MessageId, "application", { postingId: posting, name: "ana-k" as Name, note: "Hi", facts: [] });
+    const application = makeMessage("3".repeat(32) as MessageId, "application", { postingId: posting, name: "ana-k" as Name, note: "Hi", disclosure: null });
     if (!application.ok) throw new Error();
     const started = startFromApplication({ id: TEST_ID, application: application.value, openedFor: posting, keys: { mySide: "high", pairKeyRef: TEST_ID }, them: { name: "ana-k" as Name, address: ADDRESS_A }, at: 1 });
     if (!started.ok) throw new Error(started.reason);

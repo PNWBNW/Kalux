@@ -7,14 +7,17 @@ program. The pages are in `components/apply`; the words in `components/apply/cop
 |---|---|
 | `service.ts` | Drafting (exactly what will be sent), applying, retrying, giving up; the business reading its applications; what the pages read |
 | `applying.ts` | The app's own vault collection `applying`: applications sealed and handed to Shield, not yet on chain, and the title of each posting applied to |
-| `view.ts` | Rows for "Your applications" and for the applications received on one posting |
+| `view.ts` | Rows for "Your applications" and for the applications received on one posting, each received one with its attached facts checked by the reader's check and the other applications on the posting under the same root |
+| `room.ts` | How much room one hello record has left for resume facts, before anything is sealed: what each fact costs, how many more fit, the most that fit beside the note |
 | `test_support.ts` | Tests only: a business with a posting and its hiring key, a worker, over the messages' fake chain |
 | `apply.test.ts` | The logic over the fake chain and the fake wallet |
+| `facts.test.ts` | Applying with 0, 1 and many resume facts over the fake chain: the business checks them, the same root links two applications, a changed disclosure shows as failed, the room is refused before sealing, lock and reopen |
+| `facts_shield.test.ts` | The same through the wallet's real write path and fake Shield, with the letters program put in chain's table for that test only |
 
 ## How it works
 
 The applicant: core's `application` message (the posting, the applicant's registered name, a
-note of up to 2,000 bytes, the resume facts they tick) is sealed by crypto's application exchange
+note of up to 2,000 bytes, and a disclosure of the resume facts they pick, or none) is sealed by crypto's application exchange
 to the posting's hybrid hiring key (P-256 and ML-KEM-768, published with the posting) and sent as
 one record of the letters program's `hello` function to the account that posted the job, under the
 posting's application lookup id. Shield asks the person to sign it, and the program writes their
@@ -45,6 +48,34 @@ toward the eight lookups of one read. Each accepted application becomes a connec
 in messages, under the pair key of the applicant's answer, shown as an application from the name:
 the business can reply in it.
 
+## Resume facts
+
+The applicant picks facts from their resume with the same picker as Show facts. The page builds the
+very disclosure that will go and runs the business's own check on it, so it shows exactly what the
+business will see and lists what stays hidden. When the application is sent, the facts are read
+from the vault again by their words (a fact changed in another tab is refused, nothing sent), the
+resume gets a root if it has none, and the disclosure goes in the body, inside the sealed parcel.
+Attaching nothing is allowed.
+
+Room: each fact's entry in a disclosure costs about 360 bytes (its place, a 32-byte salt and six
+32-byte hashes, in base64url) plus the base64url of the fact's record; the disclosure's wrapper
+costs 109 bytes more. A seven-letter skill is 406 bytes, a typical job about 590, the longest job
+the resume takes 2,330. A bare application with a 31-character name and no note is 1,375 bytes of
+the 7,936, which leaves room for about 15 short skills or about 10 typical jobs; a 2,000-byte note
+leaves room for about 10 and 7. `room.ts` gives the exact count for the facts picked (a test holds
+it equal to what the draft measures), the page shows it, and an application that does not fit is
+refused before anything is sealed, with the most facts that would fit.
+
+The business opens each application and runs `checkResumeDisclosure` on its disclosure: every
+proof against the root, a place or a fact shown twice refused, the full root shown. Facts that pass
+are shown as proven to belong to the resume behind that root, never as true; the rest of the resume
+stays hidden. A disclosure that fails is shown as failed, and the name and note still read.
+Applications on one posting whose disclosures carry the same full root are marked next to each
+application: under one name, as parts of one resume; under two or more names, with a warning that
+names the others, because one applicant may carry facts from another person's resume, or one
+person holds both names. Each set of facts that passes carries a line saying it is not proof that
+any fact is true. Applications to two different postings are not compared.
+
 ## What is not stopped (rule K-04)
 
 - **A second account.** Applying once is this app's rule, kept in the applicant's vault. The
@@ -56,7 +87,14 @@ the business can reply in it.
 - **Two applications from one name.** The name's account can apply twice from another device or
   another app. Both are kept and the later one is marked.
 - **Long applications.** An application goes as one hello record. A note with many resume facts
-  can be too long for it; the page says so before anything is sealed.
+  can be too long for it; the page says how many more fit and refuses before anything is sealed.
+- **Linked applications.** Every application with facts carries the resume's root until the
+  applicant changes the resume or makes a new root. Businesses who compare roots can tell they were
+  shown parts of one resume. The Apply panel says so and offers "Make a new root". A fact sent
+  under both the old and the new root still reads the same, so its words can link the two.
+- **Whose facts.** The facts carry no name. This app attaches only the applicant's own resume, but
+  another app could attach facts shown from someone else's resume. The business's page says so,
+  and warns next to applications under different names that share a root.
 - **Closed postings.** This app sends nothing to a posting that is closed, ended or removed (read
   again just before sealing). The letters program delivers to any address, so a letter from
   another app, or sent before the posting closed, still arrives and is listed. Once the posting
