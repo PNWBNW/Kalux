@@ -226,7 +226,9 @@ function readQuery(): SampleQuery {
 /** The sample model and the posting it shows, for a query (also used by the pages' tests). */
 export async function loadSample(query: SampleQuery): Promise<{ model: ApplyModel; posting: ChainPosting }> {
   const byIndex = samplePosting;
-  const data = query.as === "business" ? await businessData(byIndex) : workerData(byIndex);
+  let data = query.as === "business" ? await businessData(byIndex) : workerData(byIndex);
+  // "?stage=…": a send in progress, so the applications on their way show that stage.
+  if (query.stage !== "idle") data = { ...data, applying: { ...data.applying, entries: data.applying.entries.map((e) => ({ ...e, status: "asking" as const, problem: null })) } };
   const no = async () => ({ ok: false as const, reason: "sample" });
   const model: ApplyModel = {
     sample: true,

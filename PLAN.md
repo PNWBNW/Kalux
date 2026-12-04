@@ -13,6 +13,7 @@ Updated 2026-12-04.
 | 4. Programs | Written and tested (#10): `kalux_names_v1`, `kalux_letters_v1`, `kalux_jobs_v1`. Not deployed | Settle the open decision on names (12 below), then deploy | Joshua: decision 12, the admin address, then deploying |
 | 5. Accounts and the three doors | Built (#16): create an account, link Shield, pick a door; registering a name waits on deploying `kalux_names_v1` | Register a name once the names program is deployed | Joshua: deploying `kalux_names_v1` |
 | 6. Jobs: browse | In progress this round | The board lists postings from the chain, paged, one bad posting not blanking it | Joshua: deploying `kalux_jobs_v1`, to list real postings |
+| 7. Jobs: apply | Built: applying, "Your applications", and applications received on a business's posting; tested over a fake chain and the fake wallet. Nothing is sent until the letters program is deployed | Apply for real once the programs are live; the posting slice (8) keeps the hiring key the business side opens applications with | Joshua: deploying `kalux_letters_v1` and `kalux_jobs_v1` |
 | 9. Messages | In progress this round | Two accounts hold a conversation; history survives a lock and a second device | Joshua: deploying `kalux_letters_v1`, to send for real |
 
 ## Slices
