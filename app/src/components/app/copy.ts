@@ -85,7 +85,6 @@ export const ACCOUNT_ERRORS = {
   unreadable: "Something is stored on this device for this username that this version cannot read. Pick another username.",
   deviceOnly: "This is checked on this device only.",
   unexpected: "The account could not be made on this device. The browser may be refusing storage, as it can in a private window.",
-  damaged: "The account opened, but what is stored for it is damaged. A saved-account file is the way back: log out and open the account from it.",
 } as const;
 
 export const RECOVERY_STEP = {
@@ -254,20 +253,20 @@ export const SIDE = {
   },
   worker: {
     heading: "Jobs",
-    text: "Jobs posted by businesses will be listed here, and you will apply from here.",
+    text: "Jobs posted by businesses will be listed on the job board, and you will apply from there.",
     empty: "The job board opens when the programs are live.",
     emptyNext: "Until then there are no jobs to show.",
   },
   business: {
     heading: "Your business",
     field: (field: string) => `Field of work: ${field}`,
-    post: { heading: "Post a job", empty: "Posting a job opens when the programs are live.", next: "Your jobs will be listed here, with how long each stays open." },
+    post: { heading: "Post a job", empty: "Posting a job opens when the programs are live.", next: "Your jobs will be listed under Your postings, with how long each stays open." },
     requests: {
       heading: "Requests",
-      empty: (field: string) => `Requests from customers in ${field} will be listed here once the programs are live.`,
+      empty: (field: string) => `Requests from customers in ${field} will be listed under Requests in your field once the programs are live.`,
       next: "You will be able to answer one, or pass on it.",
     },
-    applicants: { heading: "Applicants", empty: "People who apply to your jobs will be listed here.", next: "There is nobody to show until you have posted a job." },
+    applicants: { heading: "Applicants", empty: "People who apply to your jobs will be listed under Your postings, on each posting's Applications received.", next: "There is nobody to show until you have posted a job." },
   },
   customer: {
     heading: "Businesses",

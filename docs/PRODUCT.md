@@ -62,9 +62,9 @@ the first five; apprenticeship is new.)
 Each account gets a card: a **soulbound NFT** (it cannot be transferred) that reflects tenure and
 activity on Kalux. Later, Hewn can read it as a reference for someone who is active on Kalux.
 
-Kalux issues its own card from its own program (`kalux_cards_v1`, planned). What it shows beyond
-tenure, and which parts are public, is open; nothing public may count a person's activity
-(`../CLAUDE.md`, K-03).
+Kalux issues its own card from its own program (`kalux_cards_v1`, written and tested in #24, not
+deployed). What it shows beyond tenure, and which parts are public, is open; nothing public may
+count a person's activity (`../CLAUDE.md`, K-03).
 
 ## Fees (Joshua)
 
@@ -103,8 +103,8 @@ finding work and finding a business never feels like changing products.
 
 The current list, with a proposal for each, is in `../PLAN.md`. Two were settled on 2026-12-03:
 
-1. **Names and identity:** *settled.* Kalux has its own registry (`kalux_names_v1`, planned). The
-   Aleo Name Service can come later.
+1. **Names and identity:** *settled.* Kalux has its own registry (`kalux_names_v1`, written and
+   tested in #10 and #20, not deployed). The Aleo Name Service can come later.
 2. **Programs:** *settled.* Kalux has its own Leo programs for everything; it calls none of Hewn's.
 3. **The one-cent fee: on which transactions, and how.** A fee paid as a public transfer shows
    who paid it. On a posting that costs nothing (the posting is public anyway). On a private

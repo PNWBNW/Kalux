@@ -7,7 +7,8 @@ businesses can find each other, and those are public on purpose. Everything in b
 
 "Built in Hewn" below means the mechanism exists in Hewn's code today (`HEWN_CONCEPTS.md`). It
 does not mean it exists in Kalux: Kalux stands alone and builds each of these itself
-(`../PLAN.md` says how far that has got).
+(`../PLAN.md` says how far that has got). "Built in Kalux (#nn), not deployed" means the code is
+on `main` from that pull request and no program it needs is on the Aleo network yet.
 
 ## The three levels
 
@@ -21,7 +22,7 @@ does not mean it exists in Kalux: Kalux stands alone and builds each of these it
 
 | Thing | Level | Notes |
 |---|---|---|
-| A job posting: title, place, description, pay range if given, kind of work | Public | Built in Hewn |
+| A job posting: title, place, description, pay range if given, kind of work | Public | Built in Kalux (#10, #25, #30), not deployed: `kalux_jobs_v1` and the pages Post a job, Edit and Close |
 | Which business posted it | Public | The business name in the clear; the program checks the poster owns it |
 | An account's name | Public to anyone who knows or guesses it; the chain stores only a hash | Built in `kalux_names_v1` (not deployed): the program keeps a key, a hash of the name, with its owner, kind, a business's field of work and the height. The name itself is in no public mapping, and the chain holds no list of names. But the key is an unsalted hash, public beside its account: anyone can hash every name of up to 6 characters in under an hour on one CPU core, up to 7 in about a day, and longer names with more hardware or from a list of words and people's names. The reserved names are public by their published list, and a business name by any posting that shows it |
 | That an account is a business or a person | Public | Its kind is kept for good, even after a release |
@@ -35,9 +36,10 @@ does not mean it exists in Kalux: Kalux stands alone and builds each of these it
 | A worker's resume | Selective | Sent only with an application, as the facts the worker picks under one root, inside the sealed application (#32); the rest stays in the vault. Chosen facts under one root: built (#26) |
 | Work history, licences, credentials | Selective | Shown or proven to whoever the holder picks |
 | Reviews | Selective, then public | Only a real customer can write one; public once the job is done (Hewn's design) |
-| Who applied to a job, and how many | Private | Nothing on chain says. Built in Hewn |
-| An application's contents | Private | Built in Hewn |
-| Every message, interview detail, offer and agreement | Private | Built in Hewn |
+| Who applied to a job, and how many | Private | Nothing public says. Built in Kalux (#22, #25), not deployed. Shield's proving service sees which account applied to which posting (see the next row), and anyone who can read the business's letters can count the applications per posting |
+| An application's contents | Private | Built in Kalux (#22, #25, #32), not deployed: the application, with any resume facts, is sealed to the posting's hybrid hiring key (P-256 and ML-KEM-768) and sent as one `hello` record the applicant signs in Shield. The business learns which account applied. Shield proves through Provable's service by default (`../packages/wallet/README.md`), which sees the private inputs of `hello`: the signing account, the business's address and the posting's application id. So that service can tell which account applied to which posting; it sees only the sealed text, never what was written (`../app/src/apply/README.md`) |
+| Every message | Private | Built in Kalux (#19, #25), not deployed: sealed letters, with a hybrid conversation key (P-256 and ML-KEM-768) |
+| Interview details, offers and agreements | Private | Built in Hewn, not in Kalux |
 | Each side's list of applicants, applications and their status | Private | Each side's own vault |
 
 ## How a private message is locked
@@ -77,8 +79,8 @@ blocks and no finished flow where someone proves a fact without showing the data
 
 | What a user can do | How | State |
 |---|---|---|
-| Show a resume to one business only | Sealed to a per-posting key | Built in Hewn |
-| Reveal chosen facts from a resume and keep the rest | One salted leaf per fact under a single root; show only the leaves you pick | Built in Kalux (#26): 64 places with blanks, a salted leaf per place, a reader's check; one root per resume until it changes (linkable by root); attached to applications inside the sealed application (round 7) |
+| Show a resume to one business only | Sealed to a per-posting key | Built in Kalux (#22, #25, #32), not deployed: the chosen facts go inside the application, sealed to the posting's hybrid hiring key |
+| Reveal chosen facts from a resume and keep the rest | One salted leaf per fact under a single root; show only the leaves you pick | Built in Kalux (#26): 64 places with blanks, a salted leaf per place, a reader's check; one root per resume until it changes (linkable by root); attached to applications inside the sealed application (#32) |
 | Prove a work history entry is real | A credential issued by the employer, held privately, with a public commitment | Issuing is built in Hewn; presenting it to a third party is not |
 | Prove "at least N years' experience" or "holds a current licence" without showing the document | A proof checked in an Aleo program | New |
 | Review only if you were really a customer | A one-use ticket made when the job is paid for | Designed in Hewn, not built |
@@ -134,7 +136,7 @@ Built in #32, in `app/src/apply/` and `components/apply`, over the same disclosu
 
 ## Job postings
 
-Built in Kalux (slice 8), in `app/src/post/` and the pages Post a job, Edit the posting and Close
+Built in Kalux (slice 8, #30), in `app/src/post/` and the pages Post a job, Edit the posting and Close
 the posting. Nothing is sent until `kalux_jobs_v1` is deployed.
 
 - **What is public.** Everything on the posting: title, place, description, pay if given, kind of

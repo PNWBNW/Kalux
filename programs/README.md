@@ -523,7 +523,7 @@ So this program does not claim it. What it builds instead:
 | Only businesses in that field can answer | Yes, on chain | `answer` reads the caller's own name (`name_of`, then `info`) and requires a business name in the request's field. This sorts answers by field; it does not keep anyone out: a business name in any field is free, and a business can move its name to another field at once (release, then register it again), so one account can answer in every field (`test_answer_two_fields_hop`) |
 | Nothing names the customer | Yes, with one limit | The customer's account is never an input and never stored. A request is keyed by its id, a hash of a secret the customer's vault keeps; `post` and `close` take the secret as a private input. The transaction still shows who paid its fee when the fee is public. The app must send `post` and `close` with a private fee (packages/wallet FeeChoice "private") and must not fall back to a public one; a fee Shield sponsors names Shield's payer instead |
 | Only the customer can close it | Yes | `close` takes the same secret and recomputes the id in its circuit |
-| Answers are readable only by the customer | Not yet (the app's) | The request carries a public answer key made for it alone (sized for a hybrid key: P-256 and ML-KEM-1024); the business's app must seal its answer to that key (slice 12, being built). The program stores whatever bytes it is given |
+| Answers are readable only by the customer | Yes, in the app (#31), not on chain | The request carries a public answer key made for it alone (sized for a hybrid key up to P-256 and ML-KEM-1024). The app makes it as P-256 and ML-KEM-768 together, and the business's app seals its answer to it, bound to the key of the answering business's name, so a reply copied from another business does not open (`app/src/requests/README.md`). The program stores whatever bytes it is given and checks none of this |
 | A request's words are readable only by its field | **No** | Anyone who reads the chain can read a request's body. The app shows a request only on its field's board, and must tell the customer before posting that the words are public and keep anything that names them out of the body; details go in a conversation after a business answers |
 | Which business answered which request is hidden | **No** | The answering account and its name's key are stored with each answer |
 
@@ -579,8 +579,10 @@ a field from 1 to 2^248 - 1 (31 random bytes); anything else fails. The chain pa
 
 - **Sizes.** The answer key holds 1,612 bytes: one algorithm byte, a compressed P-256 key (33) and
   an ML-KEM-1024 encapsulation key (1,568) are 1,602, with 10 to spare. The program checks only
-  the length (33 to 1,612); the layout is the app's. A reply holds 2,976 bytes: for example an ML-KEM-1024
-  ciphertext (1,568) and 1,408 bytes of sealed message.
+  the length (33 to 1,612); the layout is the app's. The app sends crypto's hybrid offer with
+  ML-KEM-768: 1 + 33 + 1,184 = 1,218 bytes. A reply holds 2,976 bytes: for example an ML-KEM-1024
+  ciphertext (1,568) and 1,408 bytes of sealed message. The app's reply is the hybrid answer with
+  ML-KEM-768 (1,122 bytes) and then the sealed envelope.
 - **Expiry**: `expires_at = height + days x 28,800`; nothing extends it. An expired request takes no
   answers and keeps status open until the customer closes it; the app shows it as expired.
 - **One answer per account per request.** Answers are never edited or removed: after `remove`
@@ -916,10 +918,11 @@ only").
    to `reserve_for(key, its account)` (decision 13), and that account registers the name itself.
 6. **Record what was deployed** (program, edition, transaction) in the chain package's program
    table, which is what the app reads.
-7. **Confirm the answer key's size.** Confirm the handshake slice's answer-key layout (today
-   1 + 33 + 1,568 = 1,602 bytes) fits `kalux_requests_v1`'s `AnswerKey` of 1,612; if not, resize
-   it before deploying. `post` takes the key as an input, and an upgrade can never change a
-   function's inputs.
+7. **The answer key's size.** The app's answer key is crypto's hybrid offer, 1 + 33 + 1,184 =
+   1,218 bytes with ML-KEM-768 (#25, #31); with ML-KEM-1024, held as a second algorithm id and
+   refused today, it would be 1 + 33 + 1,568 = 1,602. Both fit `kalux_requests_v1`'s `AnswerKey`
+   of 1,612. Keep it so before deploying: `post` takes the key as an input, and an upgrade can
+   never change a function's inputs.
 
 ## Tests
 

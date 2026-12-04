@@ -109,12 +109,14 @@ Written and tested, not deployed (`programs/README.md` has each one's contract):
   answers by field and keeps nobody out: business names are free in any field). The customer's
   account is never stored: a request's id is the SHA3-256 of a secret the customer's vault keeps
   (`KALUX::REQUEST_ID::v1`), and `post` and `close` take that secret as a private input; the app
-  must send both with a private fee, since a public fee names the payer. The business's app must
-  seal its answer to a one-time public key the request carries (room for P-256 and ML-KEM-1024;
-  being built, the program stores whatever bytes it is given). A request's words are not sealed:
+  must send both with a private fee, since a public fee names the payer. The business's app seals
+  its answer to a one-time public key the request carries: built in the app (#31), P-256 and
+  ML-KEM-768 together, bound to the key of the answering business's name (the program has room
+  for ML-KEM-1024 and stores whatever bytes it is given). A request's words are not sealed:
   without a server there is no key only a field's businesses could hold, so anyone can read them,
   and which business answered is public (Joshua, 2026-12-04). For something sensitive the customer
-  sends a private request instead: a sealed letter to each business they pick, never on the board.
+  sends a private request instead (#31): a signed hello to each business they pick, then the words
+  sealed in that conversation once the business answers it, never on the board.
 - `kalux_cards_v1`: one entry per name key (holder, issue height, shown), issued and switched only
   by the account holding the name, read from `name_of`; no name is ever an input and nothing is
   counted.
@@ -126,10 +128,11 @@ network is simply absent, and the app hides what depends on it.
 
 A message is a private record (Aleo's lock) holding bytes sealed again under a key only the two
 parties hold (the conversation's lock): AES-256-GCM, key from HKDF-SHA256 over a pair key agreed
-by P-256 key exchange. Where the next message will be is a hash of the pair key and a counter, so
-only the two can find it. A third, post-quantum layer (ML-KEM-1024) is planned.
+by a hybrid key exchange, P-256 and ML-KEM-768 together. Where the next message will be is a hash
+of the pair key and a counter, so only the two can find it. The outer lock, the record sealed to
+the recipient's Aleo account, is not post-quantum.
 
-Built since (2026-12-04): the post-quantum layer, with ML-KEM-768. Every pair key is hybrid, P-256
+Built 2026-12-04 (#25): the post-quantum part, with ML-KEM-768. Every pair key is hybrid, P-256
 key exchange and ML-KEM-768 together (`packages/crypto/src/hybrid.ts`), so reading a conversation
 takes breaking both; there is no form without ML-KEM. ML-KEM-1024 is held as a second algorithm id,
 refused today. The first message (the hello, carrying the offer) and the answer go through the
