@@ -12,9 +12,12 @@
 //         read as a little-endian unsigned integer
 //
 // where the name's 31 bytes are its characters followed by zero bytes. Every mapping is keyed by
-// the key, and `name_of` holds the key. Nothing public holds the name: someone who knows a name
-// can compute its key and look it up; nobody can list the names. A short or common name can still
-// be found by hashing guesses. The app computes the same key in the browser (packages/chain,
+// the key, and `name_of` holds the key. Nothing public holds the name, and the chain holds no list
+// of names: someone who knows a name computes its key and looks it up. But the key is an unsalted
+// hash, and every key is public beside its account, so a name can be found by hashing guesses:
+// every name of up to 6 characters in under an hour on one CPU core, up to 7 in about a day, and
+// longer ones with more hardware or from a list of words and people's names. A name is findable by
+// anyone who might guess it. The app computes the same key in the browser (packages/chain,
 // name_key.ts).
 //
 // The rules this program holds:
@@ -23,6 +26,9 @@
 //     changes, so a wallet is a business or a person, never both, even after a release.
 //   - Names are never transferred. A released name can be registered again only by the account
 //     that released it until RELEASE_HOLD_BLOCKS have passed.
+//   - Registration is closed until the admin opens it (`open_registration`), once, for good. So
+//     the admin can reserve the app's list before anyone can register a name; `claim_reserved`
+//     works before opening.
 //   - The admin reserves keys (it publishes hashes; the list of names lives in the app), one at a
 //     time or sixteen at a time, and can reserve a key for one account only, so that only that
 //     account may register the name. It can reserve only a key nobody holds and no release hold
@@ -167,6 +173,9 @@ program kalux_names_v1.aleo {
     mapping reserved_for: field => address;
     // key => who released the name last, and when.
     mapping released: field => Release;
+    // 0u8 => true once the admin has opened registration. Unset (closed) when the program is
+    // deployed; nothing sets it back.
+    mapping registration_open: u8 => bool;
 
     // Registers `name` to the caller. Free. The name is private; only its key is public.
     //
@@ -178,6 +187,7 @@ program kalux_names_v1.aleo {
         assert(fits_kind(kind, field_of_work));
         let account: address = std::ctx::caller();
         return final {
+            assert(registration_open.get_or_use(0u8, false));
             assert(!reserved.get_or_use(key, false));
             assert_eq(reserved_for.get_or_use(key, account), account);
             take_name(key, account, kind, field_of_work);
@@ -211,8 +221,21 @@ program kalux_names_v1.aleo {
         };
     }
 
-    // Admin: `reserve` for up to RESERVE_BATCH (16) keys at once. A zero key is an empty slot and is skipped; at
-    // least one slot must hold a key. One key that cannot be reserved fails the whole call.
+    // Admin: opens registration, for good. Until then `register` refuses every name, so the admin
+    // can reserve the app's list first, with nobody able to register one of its names in between.
+    fn open_registration() -> Final {
+        let admin_caller: address = std::ctx::caller();
+        return final {
+            assert_eq(admin_caller, std::ctx::program_owner());
+            registration_open.set(0u8, true);
+        };
+    }
+
+    // Admin: `reserve` for up to RESERVE_BATCH (16) keys at once. A zero key is an empty slot and
+    // is skipped; at least one slot must hold a key. A key `reserve` would refuse (someone holds
+    // it, a release hold covers it, or it is reserved for one account) is skipped too and left as
+    // it is, so one such key does not keep the others from being reserved. Read `reserved` after
+    // the call to see which keys it reserved.
     fn reserve_many(public keys: [field; 16]) -> Final {
         let any: bool = false;
         for i: u32 in 0u32..RESERVE_BATCH {
@@ -223,8 +246,7 @@ program kalux_names_v1.aleo {
         return final {
             assert_eq(admin_caller, std::ctx::program_owner());
             for i: u32 in 0u32..RESERVE_BATCH {
-                if keys[i] != 0field {
-                    assert_reservable(keys[i]);
+                if keys[i] != 0field && is_reservable(keys[i]) {
                     reserved.set(keys[i], true);
                 }
             }
@@ -302,19 +324,28 @@ program kalux_names_v1.aleo {
         };
     }
 
-    // A released name inside its hold cannot be reserved.
-    final fn assert_hold_over(key: field) {
-        if released.contains(key) {
-            assert(std::ctx::block_height() - released.get(key).height >= RELEASE_HOLD_BLOCKS);
-        }
+    // True unless a release hold covers the key: it was never released, or its last release was
+    // at least RELEASE_HOLD_BLOCKS ago.
+    final fn hold_is_over(key: field) -> bool {
+        // An unreleased key reads as released at height 0, which cannot underflow; the first test
+        // decides for it anyway.
+        let last: Release = released.get_or_use(key, Release { by: NOBODY, height: 0u32 });
+        return !released.contains(key) || std::ctx::block_height() - last.height >= RELEASE_HOLD_BLOCKS;
     }
 
-    // What `reserve` and `reserve_many` check for each key: nobody holds it, no release hold
-    // covers it, and it is not reserved for one account.
+    // A released name inside its hold cannot be reserved.
+    final fn assert_hold_over(key: field) {
+        assert(hold_is_over(key));
+    }
+
+    // What `reserve` requires of a key, and what `reserve_many` checks before reserving one:
+    // nobody holds it, no release hold covers it, and it is not reserved for one account.
+    final fn is_reservable(key: field) -> bool {
+        return !owner_of.contains(key) && hold_is_over(key) && !reserved_for.contains(key);
+    }
+
     final fn assert_reservable(key: field) {
-        assert(!owner_of.contains(key));
-        assert_hold_over(key);
-        assert(!reserved_for.contains(key));
+        assert(is_reservable(key));
     }
 
     // The on-chain checks and writes every registration shares.

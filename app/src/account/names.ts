@@ -1,14 +1,15 @@
 // Names at setup: the rule as the person types, the reserved list, availability on the chain, and
 // the register request. Every place this app turns a name into something a program takes, or a
 // key it reads, is here and goes through @kalux/chain's bindings (registerInputs, readOwnerOf,
-// readReserved, readReservedFor, readRelease), which in turn go through chain's name_key.ts.
+// readReserved, readReservedFor, readRelease, readRegistrationOpen), which in turn go through
+// chain's name_key.ts.
 //
 // Names are not a public directory (PLAN.md, decision 12). `register` takes the name as a private
 // input and the names program keys every mapping by a hash of it; chain's name_key.ts computes the
 // same key here, so these functions still take the name as typed. The explorer's operator sees the
 // key being asked about, and anyone can hash a guessed name to find the same key.
 
-import { type ChainContext, NAMES_PROGRAM, programTable, readOwnerOf, readRelease, readReserved, readReservedFor, registerInputs } from "@kalux/chain";
+import { type ChainContext, NAMES_PROGRAM, programTable, readOwnerOf, readRegistrationOpen, readRelease, readReserved, readReservedFor, registerInputs } from "@kalux/chain";
 import { type FieldOfWork, NAME_PROBLEM_TEXT, type Name, type NameProblem, lookAlikeOf, normalizeName, reservedMatch } from "@kalux/core";
 import type { Role } from "@kalux/vault";
 import type { WriteRequest } from "@kalux/wallet";
@@ -46,7 +47,7 @@ export function checkTypedName(typed: string, known: readonly string[] = []): Ty
 }
 
 export type Availability =
-  /** The names program is not live on this network: nothing was read. */
+  /** The names program is not live on this network (nothing was read), or its admin has not opened registration yet. */
   | { readonly state: "not_open" }
   | { readonly state: "free" }
   /** The connected account holds it already. */
@@ -81,6 +82,10 @@ export async function availability(context: ChainContext, name: Name, me: string
     if (!height.ok) return { state: "unreadable", why: height.reason };
     if (height.value < release.value.holdEndsAt) return { state: "held" };
   }
+  // The program refuses every name until its admin opens registration.
+  const open = await readRegistrationOpen(context, read);
+  if (!open.ok) return { state: "unreadable", why: open.reason };
+  if (!open.value) return { state: "not_open" };
   return { state: "free" };
 }
 

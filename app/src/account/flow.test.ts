@@ -9,6 +9,9 @@ import { NEW_SETUP, SETUP_COLLECTION, chooseRecovery, putOffName, putOffWallet, 
 import { makeAccount, readAccountState, saveMove } from "./store";
 import { ADDRESS_A, ADDRESS_B, NAMES_LIVE, PASSPHRASE, memoryVault, namesPath, scriptedExplorer } from "./test_support";
 
+/** The names program's registration gate, as the explorer is asked for it. */
+const OPEN = namesPath("registration_open", "0u8");
+
 // Setup end to end, below the screens: the vault in memory, the fake Shield, and an explorer that
 // answers from a script. The program table is the real one (no program deployed) unless a test
 // passes the table in which the names program is live.
@@ -234,14 +237,14 @@ describe("registering a name", () => {
       return accepted();
     };
     // The chain does not show the name as ours: not kept.
-    const unconfirmed = scriptedExplorer({ "block/height/latest": 100 });
+    const unconfirmed = scriptedExplorer({ "block/height/latest": 100, [OPEN]: "true" });
     expect(await registerName({ chain: { explorer: unconfirmed.explorer, table: NAMES_LIVE }, send }, session, { name: NAME, fieldOfWork: "none", address: ADDRESS_A })).toEqual({ state: "unconfirmed" });
     let read = await readAccountState(session);
     expect(read.ok && read.state.profile.name).toBeNull();
 
     // After the write, owner_of names this account.
     let writes = 0;
-    const { explorer } = scriptedExplorer({ "block/height/latest": 100 });
+    const { explorer } = scriptedExplorer({ "block/height/latest": 100, [OPEN]: "true" });
     const confirming = { ...explorer, mapping: async (...args: Parameters<typeof explorer.mapping>) => (args[1] === "owner_of" && writes > 0 ? { ok: true as const, value: { present: true as const, text: ADDRESS_A, value: { kind: "literal" as const, literal: { type: "address" as const, value: ADDRESS_A } } } } : explorer.mapping(...args)) };
     const out = await registerName({ chain: { explorer: confirming as typeof explorer, table: NAMES_LIVE }, send: async (r) => { writes++; return send(r); } }, session, { name: NAME, fieldOfWork: "none", address: ADDRESS_A });
     expect(out).toEqual({ state: "registered", name: NAME });
@@ -261,15 +264,32 @@ describe("registering a name", () => {
     expect(await registerName({ chain: { explorer: taken.explorer, table: NAMES_LIVE }, send }, session, { name: NAME, fieldOfWork: "none", address: ADDRESS_A })).toEqual({ state: "unavailable", why: "taken" });
     const reserved = scriptedExplorer({ [namesPath("reserved", key(NAME))]: "true" });
     expect(await availability({ explorer: reserved.explorer, table: NAMES_LIVE }, NAME, ADDRESS_A)).toEqual({ state: "reserved" });
-    const reservedForB = scriptedExplorer({ [namesPath("reserved_for", key(NAME))]: ADDRESS_B });
+    const reservedForB = scriptedExplorer({ [namesPath("reserved_for", key(NAME))]: ADDRESS_B, [OPEN]: "true" });
     expect(await availability({ explorer: reservedForB.explorer, table: NAMES_LIVE }, NAME, ADDRESS_A)).toEqual({ state: "reserved" });
     expect(await availability({ explorer: reservedForB.explorer, table: NAMES_LIVE }, NAME, ADDRESS_B)).toEqual({ state: "free" });
     const held = scriptedExplorer({
       [namesPath("released", key(NAME))]: `{\n  by: ${ADDRESS_B},\n  height: 50u32\n}`,
       "block/height/latest": 100,
+      [OPEN]: "true",
     });
     expect(await availability({ explorer: held.explorer, table: NAMES_LIVE }, NAME, ADDRESS_A)).toEqual({ state: "held" });
     expect(await availability({ explorer: held.explorer, table: NAMES_LIVE }, NAME, ADDRESS_B)).toEqual({ state: "free" });
+    expect(sends).toBe(0);
+  });
+
+  it("does not send while the admin has not opened registration, even for a free name", async () => {
+    const session = await linkedWorker();
+    let sends = 0;
+    const send = async () => {
+      sends++;
+      return accepted();
+    };
+    const closed = scriptedExplorer({ "block/height/latest": 100 });
+    expect(await availability({ explorer: closed.explorer, table: NAMES_LIVE }, NAME, ADDRESS_A)).toEqual({ state: "not_open" });
+    expect(closed.asked).toContain(OPEN);
+    expect(await registerName({ chain: { explorer: closed.explorer, table: NAMES_LIVE }, send }, session, { name: NAME, fieldOfWork: "none", address: ADDRESS_A })).toEqual({ state: "not_open" });
+    const open = scriptedExplorer({ "block/height/latest": 100, [OPEN]: "true" });
+    expect(await availability({ explorer: open.explorer, table: NAMES_LIVE }, NAME, ADDRESS_A)).toEqual({ state: "free" });
     expect(sends).toBe(0);
   });
 });

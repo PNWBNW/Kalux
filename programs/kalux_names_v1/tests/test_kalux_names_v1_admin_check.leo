@@ -1,5 +1,5 @@
-// Tests for kalux_names_v1: the admin check. The admin's functions (reserve, reserve_many,
-// reserve_for, unreserve, claim_reserved) accept only a direct call from the program's owner. Here
+// Tests for kalux_names_v1: the admin check. The admin's functions (open_registration, reserve,
+// reserve_many, reserve_for, unreserve, claim_reserved) accept only a direct call from the program's owner. Here
 // the signer is the development account `leo test` uses by default, which deploys the program and
 // so is its owner, and every call still comes from a program (this test program, or
 // kalux_party_names.aleo in the middle), so every call must be refused. That is the case of a
@@ -30,6 +30,20 @@ program test_kalux_names_v1_admin_check.aleo {
     fn test_signer_is_the_owner() -> Final {
         assert_eq(std::ctx::signer(), DEV);
         let f1: Final = kalux_names_v1.aleo::register(ANA, 2u8, 0u8);
+        return final { f1.run(); };
+    }
+
+    @test
+    @should_fail
+    fn test_open_by_program_fails() -> Final {
+        let f1: Final = kalux_names_v1.aleo::open_registration();
+        return final { f1.run(); };
+    }
+
+    @test
+    @should_fail
+    fn test_open_via_party_fails() -> Final {
+        let f1: Final = kalux_party_names.aleo::open_registration();
         return final { f1.run(); };
     }
 

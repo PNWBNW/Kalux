@@ -16,6 +16,11 @@ program kalux_party_names.aleo {
     }
 
     // Programs in the middle: the admin check must refuse these calls even when the admin signs.
+    fn open_registration() -> Final {
+        let f: Final = kalux_names_v1.aleo::open_registration();
+        return final { f.run(); };
+    }
+
     fn reserve(public key: field) -> Final {
         let f: Final = kalux_names_v1.aleo::reserve(key);
         return final { f.run(); };

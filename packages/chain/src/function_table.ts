@@ -66,6 +66,7 @@ export const RESERVE_BATCH = 16;
 const NAMES = {
   register: { inputs: [["name", "field", "private"], ["kind", "u8"], ["field_of_work", "u8"]], visibility: "public", admin: false, touches: [] },
   release: { inputs: [], visibility: "public", admin: false, touches: [] },
+  open_registration: { inputs: [], visibility: "public", admin: true, touches: [] },
   reserve: { inputs: [["key", "field"]], visibility: "public", admin: true, touches: [] },
   reserve_many: { inputs: [["keys", { array: "field", length: RESERVE_BATCH }]], visibility: "public", admin: true, touches: [] },
   reserve_for: { inputs: [["key", "field"], ["account", "address"]], visibility: "public", admin: true, touches: [] },

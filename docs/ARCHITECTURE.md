@@ -9,7 +9,7 @@ A static web app, three places data lives, and nothing else:
 
 | Place | Holds | Who reads it |
 |---|---|---|
-| Public mappings on Aleo | What is public on purpose: postings, listings, cards; for names, only a hash of each | Anyone, through the explorer |
+| Public mappings on Aleo | What is public on purpose: postings, listings, cards; for names, only a hash of each, which anyone can match to a name they guess | Anyone, through the explorer |
 | Private records on Aleo | Messages, applications, offers, sealed requests | The record's owner, through Shield |
 | The vault (encrypted IndexedDB in the browser) | The working copy of an account: conversations, drafts, keys | Whoever unlocks it |
 
@@ -75,10 +75,14 @@ SHA3-256 over the tag `KALUX::NAME_KEY::v1` and the name. Every mapping is keyed
 - who released it last and when, by key;
 - whether the admin reserves it, for nobody or for one account, by key.
 
-The name itself is in no mapping and no public input. Someone who knows a name hashes it and looks
-it up; nobody can list the names. **The limit:** a key can be matched to a name by hashing guesses,
-so a short or common name is as good as public, and so is every name the app publishes in its
-reserved list (`packages/core`) and every business name a job posting shows (a posting publishes
+The name itself is in no mapping of `kalux_names_v1` and no public input of it. Someone who knows
+a name hashes it and looks it up, and the chain holds no list of names. **The limit:** the key is an
+unsalted hash, and every key is public beside its account, so a key can be matched to a name by
+hashing guesses: every name of up to 6 characters in under an hour on one CPU core (about a
+million SHA3-256 hashes a second, measured 2026-12-04 with Python's `hashlib`), up to 7 in about a
+day, and longer names with more hardware or from a list of words and people's names. Treat a name
+as findable by anyone who might guess it. A short or common name is as good as public, and so is
+every name the app publishes in its reserved list (`packages/core`) and every business name a job posting shows (a posting publishes
 its business name on purpose, and `kalux_jobs_v1` hashes it the same way to check the poster owns
 it). The explorer's operator also sees which key the app asks about. A key cannot be read back, so
 the app keeps its own name in the vault and learns others' names from what they publish or seal to
@@ -90,7 +94,8 @@ it; Aleo's own hashes (BHP256, Poseidon) would need the Provable SDK's WebAssemb
 
 The admin reserves keys, never names in a program (decision 13): one, sixteen to a call, or for one
 account only, which is how a well-known business gets its name once the admin has checked who it
-is.
+is. Registration is closed when `kalux_names_v1` is deployed and opens when the admin calls
+`open_registration`, so the reserved list goes in before anyone can register a name from it.
 
 Planned, not written: `kalux_listings_v1` (business listings), `kalux_requests_v1` (customers'
 requests sealed to one field of work; public only that a request exists, and when) and

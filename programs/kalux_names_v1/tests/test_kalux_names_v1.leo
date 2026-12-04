@@ -10,6 +10,10 @@
 //     program and so is its owner, the admin. The admin's functions accept only a direct call
 //     from the owner, and here the test program is the caller, so they are refused (see
 //     test_kalux_names_v1_admin_check.leo). What they do is tested in ../admin_tests/.
+//   - Registration is closed when the program is deployed, and only the admin can open it. So
+//     programs/run_tests.py runs these tests against a copy in which `register` reads the unset
+//     gate as open; the gate itself is tested in ../admin_tests/test_kalux_names_v1_admin_gate.leo.
+//     A plain `leo test` runs the program as committed, and every test that registers fails.
 //
 // Names, as fields (the name's bytes read as a little-endian integer):
 //   ana 6385249, bea 6382946, acme-bakery 146820244811142296272462689, kalux 517366112619,

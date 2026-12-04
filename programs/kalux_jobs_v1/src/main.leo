@@ -17,8 +17,10 @@
 // program's mappings in this program's on-chain code. Reading a mapping is not a call, so every
 // function here is a single program call. A posting publishes its business name, so `post` takes
 // the name in the clear and computes its key in the circuit, exactly as kalux_names_v1 does
-// (`business_key`, below); the ownership check reads kalux_names_v1's mappings by that key. So a
-// posting can never show a name its poster does not own.
+// (`business_key`, below); the ownership check reads kalux_names_v1's mappings by that key. So
+// when a posting is posted or updated, its poster owns the name. After the poster releases the
+// name, the posting still shows it until it is closed or expires; the app marks such a posting
+// as not held (packages/chain, jobs.ts).
 //
 // The board is read by index without a server: `board_count[0u8]` is how many postings were ever
 // made, `board_at[i]` the key of the i-th, `postings[key]` and `bodies[key]` the posting. A

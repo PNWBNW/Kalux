@@ -10,8 +10,9 @@ The full interface, the public state and the admin's powers are in
 
 - `post`: the business name is in the clear, since a posting publishes it; the program computes
   its key in the circuit exactly as `kalux_names_v1` does, and the caller must own the name with
-  that key (read, not called), so a posting never shows a name its poster does not own. The
-  posting keeps the name and the key; up to 30
+  that key (read, not called), so when a posting is posted or updated, its poster owns the name.
+  After a release the posting still shows the name until it is closed or expires, and the app
+  marks it not held. The posting keeps the name and the key; up to 30
   days; at most 25 open postings per account by default; free in v1, and refused while the
   posting fee setting is not 0. A posting's key is the poster's account and the id the app
   chose, so ids are per account and no one can take another account's id first.

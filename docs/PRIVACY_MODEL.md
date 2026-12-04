@@ -23,7 +23,7 @@ does not mean it exists in Kalux: Kalux stands alone and builds each of these it
 |---|---|---|
 | A job posting: title, place, description, pay range if given, kind of work | Public | Built in Hewn |
 | Which business posted it | Public | The business name in the clear; the program checks the poster owns it |
-| An account's name | Public as a hash only | Built in `kalux_names_v1` (not deployed): the program keeps a key, a hash of the name, with its owner, kind, a business's field of work and the height. The name itself is in no public mapping. Someone who knows a name can look it up; nobody can list the names. A short or common name can be found by hashing guesses, and the reserved names are public by their published list |
+| An account's name | Public to anyone who knows or guesses it; the chain stores only a hash | Built in `kalux_names_v1` (not deployed): the program keeps a key, a hash of the name, with its owner, kind, a business's field of work and the height. The name itself is in no public mapping, and the chain holds no list of names. But the key is an unsalted hash, public beside its account: anyone can hash every name of up to 6 characters in under an hour on one CPU core, up to 7 in about a day, and longer names with more hardware or from a list of words and people's names. The reserved names are public by their published list, and a business name by any posting that shows it |
 | That an account is a business or a person | Public | Its kind is kept for good, even after a release |
 | A business listing: name, field of work, area, taking clients or not | Public | Designed in Hewn, not built |
 | The card: that an account exists and since when | Public | Built in Hewn for tenure |

@@ -9,10 +9,12 @@ import {
   assertPersonInputs,
   claimReservedInputs,
   holdIsOver,
+  openRegistrationInputs,
   readAccountKind,
   readNameInfo,
   readNameOf,
   readOwnerOf,
+  readRegistrationOpen,
   readRelease,
   readReserved,
   readReservedFor,
@@ -79,6 +81,9 @@ describe("the builders", () => {
 
   it("the rest: the admin's by key (claim_reserved by name), the assert functions by key", () => {
     expect(releaseInputs()).toEqual({ program: "kalux_names_v1", function: "release", inputs: [] });
+    expect(openRegistrationInputs()).toEqual({ program: "kalux_names_v1", function: "open_registration", inputs: [] });
+    expect(NAMES_FUNCTIONS.open_registration.admin).toBe(true);
+    expectConforms(NAMES_FUNCTIONS.open_registration, openRegistrationInputs().inputs, STRUCTS);
     expect(reserveInputs("kalux")).toEqual({ ok: true, value: { program: "kalux_names_v1", function: "reserve", inputs: [KALUX_KEY] } });
     expect(unreserveInputs("kalux")).toEqual({ ok: true, value: { program: "kalux_names_v1", function: "unreserve", inputs: [KALUX_KEY] } });
     expect(reserveForInputs("kalux", BEN)).toEqual({ ok: true, value: { program: "kalux_names_v1", function: "reserve_for", inputs: [KALUX_KEY, BEN] } });
@@ -169,6 +174,19 @@ describe("the readers", () => {
     expect((await read({ "reserved_for/76993510506104957914822134448200441275707179168022897948396624213565469632field": json(BEN) }, (c) => readReservedFor(c, "kalux"))).r).toEqual({ ok: true, value: BEN });
     expect((await read({}, (c) => readReservedFor(c, "kalux"))).r).toEqual({ ok: true, value: null });
     expect((await read({ "reserved_for/76993510506104957914822134448200441275707179168022897948396624213565469632field": json("true") }, (c) => readReservedFor(c, "kalux"))).r).toMatchObject({ ok: false, reason: "bad_value" });
+  });
+
+  it("registration_open: false until the admin opens it, read at 0u8", async () => {
+    expect((await read({}, (c) => readRegistrationOpen(c))).r).toEqual({ ok: true, value: false });
+    const open = await read({ "registration_open/0u8": json("true") }, (c) => readRegistrationOpen(c));
+    expect(open.r).toEqual({ ok: true, value: true });
+    expect(open.net.calls.some((c) => c.url.endsWith("/registration_open/0u8"))).toBe(true);
+    for (const bad of ["false", "1u8", "0field"]) {
+      expect((await read({ "registration_open/0u8": json(bad) }, (c) => readRegistrationOpen(c))).r, bad).toMatchObject({ ok: false, reason: "bad_value" });
+    }
+    const { explorer, vc, net } = names({});
+    expect(await drive(readRegistrationOpen({ explorer, table: buildProgramTable("testnet", {}) }), vc)).toEqual({ ok: false, reason: "not_deployed", program: "kalux_names_v1" });
+    expect(net.calls).toHaveLength(0);
   });
 
   it("released, with the end of the hold at the program's own comparison", async () => {

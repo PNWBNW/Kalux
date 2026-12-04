@@ -13,7 +13,9 @@
 // key in the browser; the test vectors in name_key.test.ts are asserted by the names program's own
 // Leo tests too.
 //
-// A key cannot be read back into a name. Whoever needs a name keeps it: the account its own (in the
+// A key cannot be computed back into a name, but it can be matched to one by hashing guesses: the
+// key is unsalted and public beside its account, so every name of up to 6 characters can be found
+// in under an hour on one CPU core, up to 7 in about a day. Whoever needs a name keeps it: the account its own (in the
 // vault), a conversation the name its hello carried, the board the name a posting publishes.
 // The jobs program's `post` takes the business name in the clear, since a posting publishes it,
 // and computes the same key in its circuit to check the poster owns it.

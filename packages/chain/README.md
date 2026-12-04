@@ -497,9 +497,11 @@ posting's `business_key`). The vectors in `name_key.test.ts` (3, 5, 11, 17 and 3
 digits and hyphens) are asserted by `kalux_names_v1`'s Leo tests too, and the test checks that
 both programs carry the tag byte for byte.
 
-What a key does not hide: anyone can hash a guessed name and compare keys, and the explorer's
-operator sees the key being asked about. A short or common name, a business name a posting
-publishes, and every name on the app's reserved list are as good as public.
+What a key does not hide: the key is an unsalted hash, public beside its account, so anyone can
+hash guessed names and compare keys (every name of up to 6 characters in under an hour on one CPU
+core, up to 7 in about a day), and the explorer's operator sees the key being asked about. A short
+or common name, a business name a posting publishes, and every name on the app's reserved list are
+as good as public.
 
 ### kalux_names_v1
 
@@ -507,8 +509,9 @@ publishes, and every name on the app's reserved list are as good as public.
 |---|---|---|
 | `registerInputs(name, kind, fieldOfWork)` | `name: field` (private), `kind: u8`, `field_of_work: u8` | A bad name (`too_short`, `too_long`, `bad_character`, `bad_hyphen`), `bad_kind`, `bad_field_of_work`, `kind_and_field_do_not_fit` (a business with `none`, a person with anything else) |
 | `releaseInputs()` | none | nothing |
+| `openRegistrationInputs()` | none | nothing (the admin's; until it is sent, the program refuses every `register`) |
 | `reserveInputs(name)`, `unreserveInputs(name)` | `key: field` | A bad name |
-| `reserveManyInputs(names)` | `keys: [field; 16]`, the unused slots `0field` | `no_names`, `too_many_names` (over 16, `RESERVE_BATCH`), a bad name |
+| `reserveManyInputs(names)` | `keys: [field; 16]`, the unused slots `0field` | `no_names`, `too_many_names` (over 16, `RESERVE_BATCH`), a bad name. On chain a key that cannot be reserved is skipped, so read `reserved` back afterwards |
 | `reserveForInputs(name, account)` | `key: field`, `account: address` | A bad name, `bad_address` (including the zero address) |
 | `claimReservedInputs(name, kind, fieldOfWork)` | as `register` | As `register` |
 | `assertBusinessInputs(name, account)`, `assertPersonInputs(name, account)` | `key: field`, `account: address` | A bad name, `bad_address` |
@@ -525,6 +528,7 @@ names; `keyLiteral` serves a list published as keys.
 | `readAccountKind(ctx, account)` | `account_kind` | `"business"`, `"person"` or null |
 | `readReserved(ctx, name)` | `reserved` | true, or false when unset; a stored `false` (the program removes the key instead) is `bad_value` |
 | `readReservedFor(ctx, name)` | `reserved_for` | The one account that may register the name, or null |
+| `readRegistrationOpen(ctx)` | `registration_open` (at `0u8`) | true once the admin has opened registration, or false when unset; a stored `false` is `bad_value` |
 | `readRelease(ctx, name)` | `released` | `{ by, height, holdEndsAt }` (`height + 10,512,000`), or null. The key stays after the name is taken again, so read `owner_of` too. `holdIsOver(release, height)` is the program's own comparison |
 
 Example, decoded: `info[347245478966234107304975183624799480131000846743421429385827536751456574004field]`

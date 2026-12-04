@@ -30,6 +30,13 @@ program test_kalux_names_v1_signer.aleo {
 
     @test(private_key = "OTHER_SIGNER_PRIVATE_KEY")
     @should_fail
+    fn test_open_not_admin_fails() -> Final {
+        let f1: Final = kalux_names_v1.aleo::open_registration();
+        return final { f1.run(); };
+    }
+
+    @test(private_key = "OTHER_SIGNER_PRIVATE_KEY")
+    @should_fail
     fn test_reserve_not_admin_fails() -> Final {
         let f1: Final = kalux_names_v1.aleo::reserve(KALUX_KEY);
         return final { f1.run(); };

@@ -1,5 +1,5 @@
 // The names program: who owns which name, and what kind of account it is (programs/README.md,
-// its section). Its functions (from the function table), an input builder per function, and readers of its seven
+// its section). Its functions (from the function table), an input builder per function, and readers of its eight
 // mappings.
 //
 // The program stores every name under its key, a hash (name_key.ts); nothing public holds a name.
@@ -40,6 +40,7 @@ export const NAMES_MAPPINGS = {
   reserved: { key: "field", value: "bool" },
   reserved_for: { key: "field", value: "address" },
   released: { key: "field", value: "Release" },
+  registration_open: { key: "u8", value: "bool" },
 } as const satisfies Record<string, MappingSpec>;
 
 /** The program's structs: each member's name and Leo type, in order. The decoders read their types from here. */
@@ -67,7 +68,8 @@ function kindInputs(kind: AccountKind, fieldOfWork: FieldOfWork): Result<[string
  * `register(name, kind, field_of_work)`: registers the name to the signer. The name is a private
  * input; the program computes its key and only the key is public. Refuses a name that breaks the
  * rule, an unknown kind or field, and a kind and field that do not fit. The program also refuses,
- * in its on-chain code only: a reserved name, a name reserved for another account, a name someone
+ * in its on-chain code only: any name while the admin has not opened registration
+ * (`readRegistrationOpen`), a reserved name, a name reserved for another account, a name someone
  * holds, a name inside another account's release hold, a signer that already holds a name, and a
  * signer whose kind, fixed by its first registration, is the other one.
  */
@@ -84,6 +86,11 @@ export function releaseInputs(): NamesCall {
   return call("release", []);
 }
 
+/** `open_registration()`, the admin's: opens registration for good. On chain only: a call that is not the admin's own. */
+export function openRegistrationInputs(): NamesCall {
+  return call("open_registration", []);
+}
+
 /**
  * `reserve(key)`, the admin's, for the key of `name`. On chain only: a call that is not the
  * admin's own, a name someone holds, a name released less than 365 days ago, a name reserved for
@@ -96,8 +103,10 @@ export function reserveInputs(name: string): Result<NamesCall, NamesInputFailure
 
 /**
  * `reserve_many(keys)`, the admin's: the keys of 1 to 16 names in one call, the empty slots
- * zero. Refuses no names, more than 16, and any name that breaks the rule. On chain only: as
- * `reserve`, for each key; one key that cannot be reserved fails the whole call.
+ * zero. Refuses no names, more than 16, and any name that breaks the rule. On chain only: a call
+ * that is not the admin's own. A key `reserve` would refuse (held, inside a release hold, or
+ * reserved for one account) is skipped, not reserved, and the rest are reserved: read `reserved`
+ * afterwards to see which were.
  */
 export function reserveManyInputs(names: readonly string[]): Result<NamesCall, NamesInputFailure> {
   if (!Array.isArray(names) || names.length === 0) return fail("no_names");
@@ -253,6 +262,22 @@ export async function readReserved(context: ChainContext, name: string, options?
     NAMES_PROGRAM,
     "reserved",
     nameMappingKey(name),
+    (v) => (v.kind === "literal" && v.literal.type === "bool" && v.visibility === undefined && v.literal.value === true ? ok(true) : fail("not_true")),
+    options,
+  );
+  return r.ok ? ok(r.value ?? false) : r;
+}
+
+/**
+ * `registration_open[0u8]`: true once the admin has opened registration. Until then `register`
+ * refuses every name. Unset reads as false (closed), as the program reads it.
+ */
+export async function readRegistrationOpen(context: ChainContext, options?: ReadOptions): Promise<ReaderResult<boolean, never>> {
+  const r = await readMapping<boolean, never>(
+    context,
+    NAMES_PROGRAM,
+    "registration_open",
+    ok(lit("u8", 0)),
     (v) => (v.kind === "literal" && v.literal.type === "bool" && v.visibility === undefined && v.literal.value === true ? ok(true) : fail("not_true")),
     options,
   );
