@@ -589,14 +589,6 @@ a field from 1 to 2^248 - 1 (31 random bytes); anything else fails. The chain pa
   an ML-KEM-1024 encapsulation key (1,568) are 1,602, with 10 to spare. The program checks only
   the length (33 to 1,612); the layout is the app's. A reply holds 2,976 bytes: for example an ML-KEM-1024
   ciphertext (1,568) and 1,408 bytes of sealed message.
-- **The last block a post may land in** (`valid_until`, added 2026-12-04 before any deployment):
-  the post is refused in a block above it. A transaction can wait to be included for as long as
-  the network keeps it, and a post's fee is public with nothing spent that a second transaction
-  could use up, so without a bound an app that lost Shield's answer could never know a post would
-  not still land. With it, once the chain is past `valid_until` and the posting is not there,
-  that post never landed and never will. The app sets it about an hour of blocks after the
-  height it reads before asking Shield (`app/src/post/README.md`). `update` and `close` take no
-  bound: nothing kept in the vault depends on whether they land.
 - **Expiry**: `expires_at = height + days x 28,800`; nothing extends it. An expired request takes no
   answers and keeps status open until the customer closes it; the app shows it as expired.
 - **One answer per account per request.** Answers are never edited or removed: after `remove`

@@ -138,7 +138,7 @@ export const POST = {
     } satisfies Record<OutboxProblem, string>,
     status: { waiting: "Waiting to send", asking: "Sending", failed: "Not sent", given_up: POST_ENDS.givenUp.tag } satisfies Record<SendStatus, string>,
     action: { post: "New posting", update: "Change", close: "Close" } satisfies Record<SendAction, string>,
-    discardPost: "Giving it up deletes its hiring key from this account. If Shield may have sent it, the key is kept, since the posting may still reach the chain and receive applications.",
+    discardPost: "Giving it up deletes its hiring key from this account. If Shield may have sent it, the key is kept until the chain shows the posting never landed, since it may still reach the chain and receive applications.",
     retried: (title: string) => `${title}: on chain.`,
     discarded: (title: string) => `${title}: given up.`,
     discardedKept: (title: string) => `${title}: given up. Its hiring key and its line stay in this account, since it may be on chain.`,
