@@ -58,11 +58,13 @@ function ApplyPanel({ open: initiallyOpen = false, signedIn }: { open?: boolean;
   );
 }
 
-function Fact({ term, children }: { term: string; children: ReactNode }) {
+function Fact({ term, children, dir }: { term: string; children: ReactNode; dir?: "auto" }) {
   return (
     <div className="border-t border-line py-3 sm:grid sm:grid-cols-[12rem_1fr] sm:gap-4">
       <dt className="text-step--1 font-semibold text-muted">{term}</dt>
-      <dd className="mt-1 min-w-0 break-words sm:mt-0">{children}</dd>
+      <dd dir={dir} className="mt-1 min-w-0 [overflow-wrap:anywhere] sm:mt-0">
+        {children}
+      </dd>
     </div>
   );
 }
@@ -81,10 +83,13 @@ export function PostingDetail({ posting, signedIn, applyOpen = false }: { postin
           {JOBS.posting.public}
         </span>
       </div>
-      <h1 id="posting-title" className="mt-4 text-step-4 font-extrabold [overflow-wrap:anywhere]">
+      <p className="mt-2 max-w-text text-step--1 text-muted">{JOBS.unchecked}</p>
+      <h1 id="posting-title" dir="auto" className="mt-4 text-step-4 font-extrabold [overflow-wrap:anywhere]">
         {p.title}
       </h1>
-      <p className="mt-2 text-step-1 text-muted">{posting.business}</p>
+      <p className="mt-2 text-step-1 text-muted [overflow-wrap:anywhere]">
+        <bdi>{posting.business}</bdi>
+      </p>
 
       {posting.businessName !== "held" ? (
         <div className="mt-6 max-w-2xl">
@@ -110,7 +115,9 @@ export function PostingDetail({ posting, signedIn, applyOpen = false }: { postin
           <h2 id="about-title" className="text-step-3 font-bold">
             {JOBS.posting.about}
           </h2>
-          <p className="mt-4 max-w-text whitespace-pre-line [overflow-wrap:anywhere]">{p.description}</p>
+          <p dir="auto" className="mt-4 max-w-text whitespace-pre-line [overflow-wrap:anywhere]">
+            {p.description}
+          </p>
         </section>
         <section aria-labelledby="facts-title" className="min-w-0">
           <h2 id="facts-title" className="text-step-3 font-bold">
@@ -120,7 +127,13 @@ export function PostingDetail({ posting, signedIn, applyOpen = false }: { postin
             <Fact term={JOBS.posting.business}>{posting.business}</Fact>
             <Fact term={JOBS.posting.jobKind}>{labelOf.jobKind(p.jobKind)}</Fact>
             <Fact term={JOBS.posting.placeType}>{labelOf.placeType(p.placeType)}</Fact>
-            <Fact term={JOBS.posting.location}>{p.location || JOBS.posting.noLocation}</Fact>
+            {p.location ? (
+              <Fact term={JOBS.posting.location} dir="auto">
+                {p.location}
+              </Fact>
+            ) : (
+              <Fact term={JOBS.posting.location}>{JOBS.posting.noLocation}</Fact>
+            )}
             <Fact term={JOBS.posting.fieldOfWork}>{labelOf.fieldOfWork(p.fieldOfWork)}</Fact>
             <Fact term={JOBS.posting.pay}>{pay ?? JOBS.card.noPay}</Fact>
             <Fact term={JOBS.posting.statusLabel}>{JOBS.posting.status[posting.status]}</Fact>

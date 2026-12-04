@@ -150,7 +150,7 @@ export function fits(p: ChainPosting, f: Filters): boolean {
 }
 
 export type Row =
-  | { readonly kind: "posting"; readonly posting: ChainPosting; readonly name: "held" | "not_held" | "unchecked" }
+  | { readonly kind: "posting"; readonly index: number; readonly posting: ChainPosting; readonly name: "held" | "not_held" | "unchecked" }
   | { readonly kind: "gap"; readonly index: number; readonly reason: GapReason; readonly failure?: string };
 
 export type BoardView = {
@@ -203,14 +203,22 @@ export function boardView(list: PostingList, filters: Filters, showNameNotHeld: 
       shownByName++;
     }
     shown++;
-    rows.push({ kind: "posting", posting: p, name: p.businessName });
+    rows.push({ kind: "posting", index: e.index, posting: p, name: p.businessName });
   }
   return { rows, shown, hiddenByName: showNameNotHeld ? 0 : hiddenByName, shownByName, ended, filteredOut, gaps };
 }
 
+/** Whether nothing on the board is shown for a reason other than the filters: every posting read so far has ended, was removed or is hidden. */
+export const noneOpen = (list: PostingList, view: BoardView, filters: Filters): boolean => list.total > 0 && view.rows.length === 0 && !isFiltered(filters);
+
+/** The first row read after `before`, the index the last page stopped at: where the person goes after "Load more". Null when none of them is shown. */
+export function firstNewRow(rows: readonly Row[], before: number): Row | null {
+  return rows.find((r) => r.index < before) ?? null;
+}
+
 /** A business's own list: every posting it made, whatever its status, and the gaps. */
 export function ownView(list: PostingList): Row[] {
-  return list.entries.map((e) => (e.kind === "gap" ? { kind: "gap", index: e.index, reason: e.reason, ...(e.failure ? { failure: e.failure } : {}) } : { kind: "posting", posting: e.posting, name: e.posting.businessName }));
+  return list.entries.map((e) => (e.kind === "gap" ? { kind: "gap", index: e.index, reason: e.reason, ...(e.failure ? { failure: e.failure } : {}) } : { kind: "posting", index: e.index, posting: e.posting, name: e.posting.businessName }));
 }
 
 // Words for pay and time

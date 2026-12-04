@@ -7,9 +7,11 @@ import {
   ago,
   boardView,
   endsIn,
+  firstNewRow,
   formatCents,
   jobsLive,
   nextPage,
+  noneOpen,
   ownView,
   parsePostingQuery,
   payText,
@@ -17,6 +19,7 @@ import {
   readSoFar,
   roughly,
 } from "./board";
+import { KEEP_FOR_MS, dropList, keepList, keepScroll, keptList, takeScroll } from "./list_cache";
 import { postingHref } from "./paths";
 import {
   SAMPLE_ACCOUNTS,
@@ -334,4 +337,61 @@ describe("the sample board", () => {
     expect(own.entries.length).toBeGreaterThan(5);
   });
 
+});
+
+describe("after a page, and coming back", () => {
+  it("finds the first posting a page added, for focus to move to; none when the filters hide them all", async () => {
+    const context = await chainOf(Array.from({ length: 30 }, (_, i) => posting(i + 1, i < 6 ? { facts: { ...FACTS, jobKind: "temporary" } } : {})));
+    const first = await nextPage(context, { kind: "board" }, null);
+    if (first.kind !== "ok") throw new Error(first.kind);
+    const before = first.value.next;
+    if (before === null) throw new Error("one page");
+    const second = await nextPage(context, { kind: "board" }, first.value);
+    if (second.kind !== "ok") throw new Error(second.kind);
+    const rows = boardView(second.value, NO_FILTERS, false).rows;
+    const row = firstNewRow(rows, before);
+    expect(row?.index).toBe(before - 1);
+    expect(rows.indexOf(row!)).toBe(PAGE_SIZE);
+    // The second page holds postings 7 to 18: none of them is temporary work.
+    expect(firstNewRow(boardView(second.value, { ...NO_FILTERS, jobKind: "temporary" }, false).rows, before)).toBeNull();
+  });
+
+  it("says nothing is open only when nothing shows and no filter is set", async () => {
+    const context = await chainOf([posting(1, { postedBlocksAgo: 31 * BLOCKS_PER_DAY })]);
+    const list = await whole(context);
+    expect(noneOpen(list, boardView(list, NO_FILTERS, false), NO_FILTERS)).toBe(true);
+    const filters = { ...NO_FILTERS, payShown: true };
+    expect(noneOpen(list, boardView(list, filters, false), filters)).toBe(false);
+    const open = await whole(await chainOf([posting(1)]));
+    expect(noneOpen(open, boardView(open, NO_FILTERS, false), NO_FILTERS)).toBe(false);
+  });
+
+  it("keeps the pages read in memory for half an hour, and the scroll place once", async () => {
+    const context = await chainOf(Array.from({ length: 30 }, (_, i) => posting(i + 1)));
+    const first = await nextPage(context, { kind: "board" }, null);
+    if (first.kind !== "ok") throw new Error(first.kind);
+    const second = await nextPage(context, { kind: "board" }, first.value);
+    if (second.kind !== "ok") throw new Error(second.kind);
+    expect(keptList(context, "board")).toBeNull();
+    keepList(context, "board", first.value, 1_000);
+    keepScroll(context, "board", 640);
+    // Reading on from the kept list keeps its first time and the place.
+    keepList(context, "board", second.value, 2_000);
+    expect(keptList(context, "board", 1_000 + KEEP_FOR_MS - 1)).toBe(second.value);
+    expect(keptList(context, "other", 1_000)).toBeNull();
+    expect(keptList(await chainOf([]), "board", 1_000)).toBeNull();
+    expect(takeScroll(context, "board")).toBe(640);
+    expect(takeScroll(context, "board")).toBeNull();
+    // Too old: dropped, and read again.
+    expect(keptList(context, "board", 1_000 + KEEP_FOR_MS)).toBeNull();
+    expect(keptList(context, "board", 1_000)).toBeNull();
+    // A list started again gets a new time and no place.
+    keepList(context, "board", second.value, 5_000);
+    keepScroll(context, "board", 10);
+    keepList(context, "board", { ...first.value, height: first.value.height + 1 }, 6_000);
+    expect(keptList(context, "board", 5_000 + KEEP_FOR_MS)).not.toBeNull();
+    expect(takeScroll(context, "board")).toBeNull();
+    dropList(context, "board");
+    expect(keptList(context, "board", 6_000)).toBeNull();
+  });
 });

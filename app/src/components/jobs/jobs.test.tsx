@@ -11,7 +11,11 @@ import { memoryVault } from "../../account/test_support";
 import { EM_DASH, FISHING, readable, spoken, strings } from "../copy_rules";
 import { type AccountContext, AccountContextProvider } from "../app/session";
 import { NO_FILTERS, type PostingList, nextPage } from "./board";
-import { BoardBody } from "./BoardPage";
+import { BoardBody, BoardPage } from "./BoardPage";
+import { fromHex } from "@kalux/crypto";
+import { type ChainPosting } from "@kalux/chain";
+import { encodePostingBody } from "@kalux/core";
+import { PostingCard } from "./PostingCard";
 import * as copy from "./copy";
 import { JobsFrame } from "./JobsFrame";
 import { failureText } from "./parts";
@@ -228,7 +232,10 @@ describe("the board's states", () => {
     expect(first).toContain(copy.JOBS.filters.note);
     const more = html.boardMore ?? "";
     expect(readable(more)).toContain(copy.JOBS.board.loadingMore);
-    expect(more).toMatch(/<button[^>]*disabled=""[^>]*aria-busy="true"/);
+    // "Load more" says it is busy and stays a button that can hold focus: never turned off.
+    const button = /<button[^>]*aria-busy="true"[^>]*>/.exec(more)?.[0] ?? "";
+    expect(button).toContain('aria-disabled="true"');
+    expect(button).not.toMatch(/\sdisabled=""/);
     const all = readable(html.boardAll ?? "");
     expect(all).toContain(copy.JOBS.board.where(SAMPLE_POSTINGS.length, SAMPLE_POSTINGS.length));
     expect(all).toContain(copy.JOBS.board.end);
@@ -364,6 +371,126 @@ describe("the jobs pages' markup", () => {
         expect(named, `${page}: ${b[0].slice(0, 80)}`).toBe(true);
       }
     }
+  });
+});
+
+describe("what a poster writes", () => {
+  const key = fromHex("036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296") as Uint8Array;
+  let base: ChainPosting;
+  beforeAll(() => {
+    const open = sampleList.entries.find((e) => e.kind === "posting" && e.posting.status === "open" && e.posting.businessName === "held");
+    if (open?.kind !== "posting") throw new Error("no open posting");
+    base = open.posting;
+  });
+  const posted = (title: string, location: string, description: string): ChainPosting => {
+    // Only text the jobs program would take: core's own encoder accepts it.
+    expect(encodePostingBody({ hiringKey: key, title, location, description }).ok, title).toBe(true);
+    return { ...base, posting: { ...base.posting, title, location, description } };
+  };
+  const tag = (markup: string, name: string, holding: string) => {
+    const at = markup.indexOf(holding);
+    expect(at, holding).toBeGreaterThan(-1);
+    const open = markup.lastIndexOf(`<${name}`, at);
+    return markup.slice(open, markup.indexOf(">", open) + 1);
+  };
+
+  it("a long unbroken title or location breaks inside its card, and no card can widen the list", () => {
+    const title = "W".repeat(120);
+    const location = "L".repeat(120);
+    const card = render(<PostingCard posting={posted(title, location, "D".repeat(1900))} name="held" />);
+    expect(tag(card, "h3", title)).toContain("[overflow-wrap:anywhere]");
+    expect(tag(card, "span", location)).toContain("[overflow-wrap:anywhere]");
+    expect(tag(card, "span", "an hour")).toContain("[overflow-wrap:anywhere]");
+    // Every list's columns may shrink below their content: one column on a phone, and each item min-w-0.
+    for (const page of ["boardFirst", "boardAll", "boardLoading", "ownList"]) {
+      const h = html[page] ?? "";
+      for (const grid of h.matchAll(/<ul class="([^"]*\bgrid\b[^"]*)"/g)) expect(grid[1], page).toContain("grid-cols-1");
+      for (const li of h.matchAll(/<li\b[^>]*>/g)) if (!li[0].includes('class="')) expect.fail(`${page}: ${li[0]}`);
+      for (const li of h.matchAll(/<ul class="[^"]*\bgrid\b[^"]*"[^>]*>(<li\b[^>]*>)/g)) expect(li[1], page).toContain("min-w-0");
+    }
+  });
+
+  it("sets what a poster wrote in its own direction, so right-to-left text keeps its ends", () => {
+    const title = "\u05e2\u05d5\u05d1\u05d3 \u05de\u05d7\u05e1\u05df 24/7 (\u05dc\u05d9\u05dc\u05d4)!";
+    const location = "\u05ea\u05dc \u05d0\u05d1\u05d9\u05d1 5";
+    const description = "\u05e2\u05d1\u05d5\u05d3\u05d4 \u05d1\u05dc\u05d9\u05dc\u05d4.";
+    const p = posted(title, location, description);
+    const card = render(<PostingCard posting={p} name="held" />);
+    expect(tag(card, "a", title)).toContain('dir="auto"');
+    expect(card).toContain(`<bdi dir="auto">${location}</bdi>`);
+    const page = render(<PostingDetail posting={p} signedIn={false} />);
+    expect(tag(page, "h1", title)).toContain('dir="auto"');
+    expect(tag(page, "p", description)).toContain('dir="auto"');
+    expect(tag(page, "dd", location)).toContain('dir="auto"');
+  });
+
+  it("says on the board and on every posting that this app does not check what a posting says", () => {
+    expect(copy.JOBS.unchecked).toContain("This app does not check what it says.");
+    const claim = "\u2714 Verified by an official hiring partner";
+    const page = readable(render(<PostingDetail posting={posted(claim, "Bend", "Apply here.")} signedIn={false} />));
+    expect(page).toContain(claim);
+    expect(page).toContain(copy.JOBS.unchecked);
+    expect(page.indexOf(copy.JOBS.unchecked)).toBeLessThan(page.indexOf(claim));
+    expect(readable(html.postingOpen ?? "")).toContain(copy.JOBS.unchecked);
+    expect(readable(render(<BoardPage />))).toContain(copy.JOBS.unchecked);
+  });
+
+  it("shows markup a poster wrote as text, and makes no link of an address in it", () => {
+    const card = render(<PostingCard posting={posted("<img src=x onerror=alert(1)> https://elsewhere.example", "Bend", "x")} name="held" />);
+    expect(card).not.toContain("<img");
+    expect(card).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    expect(card).not.toContain('href="https://elsewhere.example');
+  });
+});
+
+describe("the board for a keyboard and a screen reader", () => {
+  it("puts the postings under a heading of their own, after the filters", () => {
+    const h = html.boardFirst ?? "";
+    const filters = h.indexOf(copy.JOBS.filters.label);
+    const postings = h.indexOf(`<h2 class="sr-only">${copy.JOBS.board.listHeading}</h2>`);
+    expect(filters).toBeGreaterThan(-1);
+    expect(postings).toBeGreaterThan(filters);
+    expect(postings).toBeLessThan(h.indexOf("<h3"));
+  });
+
+  it("names the button that shows hidden postings by what it does, and gives it no pressed state", () => {
+    expect(html.boardAll).not.toContain("aria-pressed");
+    expect(html.boardShown).not.toContain("aria-pressed");
+    expect(readable(html.boardAll ?? "")).toContain(copy.JOBS.board.show);
+    expect(readable(html.boardShown ?? "")).toContain(copy.JOBS.board.hide);
+  });
+
+  it("counts a gap's place the way the list shows it, against the whole list", () => {
+    const gap = sampleList.entries.find((e) => e.kind === "gap");
+    if (!gap) throw new Error("no gap");
+    expect(readable(html.boardAll ?? "")).toContain(copy.JOBS.gap.at(gap.index, sampleList.total));
+    expect(copy.JOBS.gap.at(34, 35)).toBe("Posting 35 of 35, counted from the first one posted.");
+  });
+
+  it("says why nothing shows when every posting read so far has ended", () => {
+    const ended = sampleList.entries.filter((e) => e.kind === "posting" && e.posting.status !== "open");
+    expect(ended.length).toBeGreaterThan(0);
+    const some = board({ list: { ...firstPage, entries: ended }, phase: "idle", failure: null });
+    expect(readable(some)).toContain(copy.JOBS.board.noneOpen(true));
+    const all = board({ list: { ...sampleList, entries: ended }, phase: "idle", failure: null });
+    expect(readable(all)).toContain(copy.JOBS.board.noneOpen(false));
+    expect(readable(html.boardFirst ?? "")).not.toContain(copy.JOBS.board.noneOpen(true));
+  });
+
+  it("offers to read the list again, and keeps the list on the screen while it does", () => {
+    expect(readable(html.boardFirst ?? "")).toContain(copy.JOBS.board.refresh);
+    expect(readable(html.ownList ?? "")).toContain(copy.JOBS.yours.refresh);
+    const again = board({ list: firstPage, phase: "refresh", failure: null });
+    expect(readable(again)).toContain(copy.JOBS.board.refreshing);
+    expect(readable(again)).toContain(copy.JOBS.board.where(12, SAMPLE_POSTINGS.length));
+    const button = /<button[^>]*aria-busy="true"[^>]*>/.exec(again)?.[0] ?? "";
+    expect(button).toContain('aria-disabled="true"');
+    expect(button).not.toMatch(/\sdisabled=""/);
+  });
+
+  it("does not call a list the whole board once more may have been posted", () => {
+    expect(copy.JOBS.board.end).toContain("when this list was first read");
+    expect(readable(html.boardAll ?? "")).toContain(copy.JOBS.board.end);
   });
 });
 

@@ -30,17 +30,21 @@ export function StatusMark({ status }: { status: ChainPosting["status"] }) {
   return <span className="inline-flex min-h-6 items-center rounded-sm border border-line-strong px-2 text-step--1 font-medium text-text">{JOBS.posting.status[status]}</span>;
 }
 
+// Everything a poster wrote may be long and unbroken, or written right to left: it may break
+// anywhere, and sits in its own direction so the text around it keeps its place.
 export function PostingCard({ posting, name, showStatus = false }: { posting: ChainPosting; name: NameCheck; showStatus?: boolean }) {
   const p = posting.posting;
   const pay = payText(p.pay);
   return (
     <article className="relative flex h-full min-h-60 flex-col rounded-md border border-line bg-surface p-5 text-text transition-colors hover:border-primary has-[a:focus-visible]:border-primary has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-2 has-[a:focus-visible]:outline-ring has-[a:focus-visible]:outline-solid">
-      <h3 className="line-clamp-2 text-step-2 font-bold">
-        <Link href={postingHref(posting.key)} className="rounded-sm after:absolute after:inset-0 after:rounded-md focus-visible:underline focus-visible:outline-none">
+      <h3 className="line-clamp-2 text-step-2 font-bold [overflow-wrap:anywhere]">
+        <Link href={postingHref(posting.key)} dir="auto" className="rounded-sm after:absolute after:inset-0 after:rounded-md focus-visible:underline focus-visible:outline-none">
           {p.title}
         </Link>
       </h3>
-      <p className="mt-1 truncate text-muted">{posting.business}</p>
+      <p className="mt-1 truncate text-muted">
+        <bdi>{posting.business}</bdi>
+      </p>
       {name !== "held" || showStatus ? (
         <div className="mt-2 flex flex-wrap gap-2">
           {showStatus ? <StatusMark status={posting.status} /> : null}
@@ -49,7 +53,15 @@ export function PostingCard({ posting, name, showStatus = false }: { posting: Ch
       ) : null}
       <p className="mt-3 flex items-start gap-1.5 text-step--1 text-muted">
         <MapPin aria-hidden="true" size={16} strokeWidth={1.75} className="mt-0.5 shrink-0" />
-        <span className="min-w-0">{JOBS.card.place(p.location, labelOf.placeType(p.placeType))}</span>
+        <span className="min-w-0 [overflow-wrap:anywhere]">
+          {p.location ? (
+            <>
+              <bdi dir="auto">{p.location}</bdi>
+              {JOBS.card.placeJoin}
+            </>
+          ) : null}
+          {labelOf.placeType(p.placeType)}
+        </span>
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <Chip>{labelOf.jobKind(p.jobKind)}</Chip>
@@ -57,7 +69,7 @@ export function PostingCard({ posting, name, showStatus = false }: { posting: Ch
       </div>
       <p className="mt-3 flex items-start gap-1.5 text-step--1 font-medium">
         <Banknote aria-hidden="true" size={16} strokeWidth={1.75} className="mt-0.5 shrink-0" />
-        <span>{pay ?? JOBS.card.noPay}</span>
+        <span className="min-w-0 [overflow-wrap:anywhere]">{pay ?? JOBS.card.noPay}</span>
       </p>
       <p className="mt-auto flex items-start gap-1.5 pt-4 text-step--1 text-muted">
         <Clock aria-hidden="true" size={16} strokeWidth={1.75} className="mt-0.5 shrink-0" />

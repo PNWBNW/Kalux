@@ -24,6 +24,7 @@ export const JOBS = {
   },
   beingBuilt: "Being built",
   retry: "Try again",
+  unchecked: "Each posting is written by the business that posted it. This app does not check what it says.",
   timeNote: `Times are worked out from block heights, at about ${SECONDS_PER_BLOCK} seconds a block (${BLOCKS_PER_DAY.toLocaleString("en-US")} blocks a day), so they are close, not exact.`,
   sample: {
     tag: "Sample",
@@ -33,13 +34,18 @@ export const JOBS = {
   board: {
     heading: "Job board",
     lead: "Jobs posted by businesses, newest first. Anyone can read a posting. Applying needs an account.",
+    listHeading: "Postings",
     loading: "Reading the board from the network",
     where: (read: number, total: number) => `Read ${read.toLocaleString("en-US")} of ${plural(total, "posting", "postings")} on the board, newest first.`,
     showing: (n: number) => `Showing ${n.toLocaleString("en-US")}.`,
     empty: { title: "Nothing has been posted yet.", line: "When a business posts a job, it shows here." },
     loadMore: "Load more",
     loadingMore: "Reading more postings",
-    end: "That is the whole board.",
+    end: "That is every posting there was when this list was first read.",
+    refresh: "Read the board again",
+    refreshing: "Reading the board again",
+    noneOpen: (more: boolean) =>
+      more ? "None of the postings read so far is open. Load more to look further down the board." : "None of the postings on the board is open.",
     ended: (n: number) => `${plural(n, "closed or expired posting", "closed or expired postings")} left out.`,
     hiddenByName: (n: number) =>
       `${plural(n, "posting", "postings")} hidden: the business name on ${n === 1 ? "it" : "each"} is no longer held by the account that posted it, or could not be checked.`,
@@ -63,11 +69,11 @@ export const JOBS = {
     noPay: "Pay not shown",
     nameNotHeld: "Name no longer held by this poster",
     nameUnchecked: "Name not checked",
-    place: (location: string, place: string) => (location ? `${location} · ${place}` : place),
+    placeJoin: " · ",
   },
   gap: {
     title: "One posting could not be read",
-    at: (index: number) => `Place ${(index + 1).toLocaleString("en-US")} on the list.`,
+    at: (index: number, total: number) => `Posting ${(index + 1).toLocaleString("en-US")} of ${total.toLocaleString("en-US")}, counted from the first one posted.`,
     reasons: {
       missing_id: "The list has no entry at this place.",
       bad_id: "The entry at this place does not name a posting this app can read.",
@@ -146,6 +152,9 @@ export const JOBS = {
     lead: "Every job this business posted, open or not, read from the network by the Shield account that posted it.",
     loading: "Reading your postings from the network",
     where: (read: number, total: number) => `Read ${read.toLocaleString("en-US")} of ${plural(total, "posting", "postings")}, newest first.`,
+    end: "That is every posting this business had when this list was first read.",
+    refresh: "Read your postings again",
+    refreshing: "Reading your postings again",
     notBusiness: { title: "Only a business has postings", line: "Worker and customer accounts read the board. They do not post." },
     noWallet: {
       title: "No Shield account is linked yet",

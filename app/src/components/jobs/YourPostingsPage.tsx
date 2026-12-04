@@ -4,14 +4,14 @@ import Link from "next/link";
 import { PATHS } from "../app/AppShell";
 import { EmptyState } from "../app/EmptyState";
 import { useAccount } from "../app/session";
-import { Button, buttonClass } from "../ui/Button";
+import { buttonClass } from "../ui/Button";
 import { SampleTag } from "../ui/Tag";
-import { type ListKind, ownView, readSoFar } from "./board";
+import { type ListKind, type Row, ownView, readSoFar } from "./board";
 import { JOBS } from "./copy";
 import { JobsFrame } from "./JobsFrame";
-import { FailureBanner, GapCard, JobsPage, JobsTabs, NotLive, Reading, SampleNotice } from "./parts";
+import { ListFoot, PostingGrid, RefreshButton, useMoreFocus } from "./ListParts";
+import { FailureBanner, JobsPage, JobsTabs, NotLive, Reading, SampleNotice } from "./parts";
 import { JOBS_PATHS } from "./paths";
-import { PostingCard } from "./PostingCard";
 import { type ListState, usePostingList } from "./reads";
 import { SAMPLE_BUILD, useJobsSource } from "./source";
 
@@ -20,8 +20,10 @@ import { SAMPLE_BUILD, useJobsSource } from "./source";
 // account linked to it, since postings are listed by the account that made them.
 
 /** The list as it stands. No reads of its own. */
-export function OwnList({ state, onMore, onRetry }: { state: ListState; onMore: () => void; onRetry: () => void }) {
+export function OwnList({ state, onMore, onRetry, onRefresh = noop, onOpen }: { state: ListState; onMore: () => void; onRetry: () => void; onRefresh?: () => void; onOpen?: () => void }) {
   const { list, phase, failure } = state;
+  const rows = list === null ? NO_ROWS : ownView(list);
+  const focus = useMoreFocus(list, rows, phase);
   if (phase === "not_live") return <NotLive />;
   if (list === null) {
     if (phase === "failed" && failure) return <FailureBanner failure={failure} onRetry={onRetry} />;
@@ -36,46 +38,23 @@ export function OwnList({ state, onMore, onRetry }: { state: ListState; onMore: 
       </EmptyState>
     );
   }
-  const rows = ownView(list);
   return (
     <div>
       <div className="space-y-1 text-step--1" role="status" aria-live="polite">
         <p className="font-semibold">{JOBS.yours.where(readSoFar(list), list.total)}</p>
-        <p className="max-w-text text-muted">{JOBS.timeNote}</p>
       </div>
-      <ul className="mt-6 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-        {rows.map((row) =>
-          row.kind === "gap" ? (
-            <li key={`gap-${row.index}`}>
-              <GapCard index={row.index} reason={row.reason} {...(row.failure ? { failure: row.failure } : {})} />
-            </li>
-          ) : (
-            <li key={row.posting.key.id}>
-              <PostingCard posting={row.posting} name={row.name} showStatus />
-            </li>
-          ),
-        )}
-      </ul>
-      {phase === "more" ? (
-        <div className="mt-4">
-          <Reading label={JOBS.board.loadingMore} count={3} />
-        </div>
-      ) : null}
-      {phase === "failed" && failure ? (
-        <div className="mt-6 max-w-2xl">
-          <FailureBanner failure={failure} onRetry={onRetry} />
-        </div>
-      ) : null}
-      <div className="mt-8 flex min-h-11 items-center">
-        {list.next !== null && phase !== "failed" ? (
-          <Button variant="secondary" onClick={onMore} disabled={phase === "more"} aria-busy={phase === "more" ? true : undefined}>
-            {phase === "more" ? JOBS.board.loadingMore : JOBS.board.loadMore}
-          </Button>
-        ) : null}
+      <p className="mt-1 max-w-text text-step--1 text-muted">{JOBS.timeNote}</p>
+      <div className="mt-1 text-step--1">
+        <RefreshButton phase={phase} label={JOBS.yours.refresh} busyLabel={JOBS.yours.refreshing} onRefresh={onRefresh} />
       </div>
+      <PostingGrid rows={rows} total={list.total} showStatus gridRef={focus.gridRef} {...(onOpen ? { onOpen } : {})} />
+      <ListFoot list={list} phase={phase} failure={failure} end={JOBS.yours.end} footRef={focus.footRef} onMore={onMore} onRetry={onRetry} beforeMore={focus.beforeMore} />
     </div>
   );
 }
+
+const noop = () => {};
+const NO_ROWS: readonly Row[] = [];
 
 function Yours() {
   const account = useAccount();
@@ -84,7 +63,7 @@ function Yours() {
   const linked = account.state?.setup.wallet ?? null;
   const owner = role === "business" ? (linked ?? source.sampleBusiness) : null;
   const which: ListKind | null = owner ? { kind: "business", account: owner } : null;
-  const { state, more, retry } = usePostingList(source.chain, which);
+  const { state, more, retry, refresh, leaving } = usePostingList(source.chain, which);
 
   let body;
   if (role !== "business") {
@@ -107,7 +86,7 @@ function Yours() {
         </EmptyState>
       );
   } else {
-    body = <OwnList state={source.chain === null ? { list: null, phase: "first", failure: null } : state} onMore={more} onRetry={retry} />;
+    body = <OwnList state={source.chain === null ? { list: null, phase: "first", failure: null } : state} onMore={more} onRetry={retry} onRefresh={refresh} onOpen={leaving} />;
   }
 
   return (

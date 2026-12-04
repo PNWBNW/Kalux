@@ -38,7 +38,7 @@ export function NotLive() {
 }
 
 /** Where a posting could not be read: marked, at its place, saying why. */
-export function GapCard({ index, reason, failure }: { index: number; reason: keyof typeof JOBS.gap.reasons; failure?: string }) {
+export function GapCard({ index, total, reason, failure }: { index: number; total: number; reason: keyof typeof JOBS.gap.reasons; failure?: string }) {
   const why = JOBS.gap.reasons[reason];
   const more = failure ? failureText({ reason: failure }) : null;
   return (
@@ -51,7 +51,7 @@ export function GapCard({ index, reason, failure }: { index: number; reason: key
         {why}
         {more ? ` ${more}` : ""}
       </p>
-      <p className="mt-auto pt-4 text-step--1 text-muted">{JOBS.gap.at(index)}</p>
+      <p className="mt-auto pt-4 text-step--1 text-muted">{JOBS.gap.at(index, total)}</p>
     </div>
   );
 }
@@ -79,9 +79,9 @@ export function Reading({ label, count }: { label: string; count: number }) {
       <p className="sr-only" role="status">
         {label}
       </p>
-      <ul className="grid gap-4 md:grid-cols-2 lg:grid-cols-3" aria-hidden="true">
+      <ul className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3" aria-hidden="true">
         {Array.from({ length: count }, (_, i) => (
-          <li key={i}>
+          <li key={i} className="min-w-0">
             <CardPlaceholder />
           </li>
         ))}
