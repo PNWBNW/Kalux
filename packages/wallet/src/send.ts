@@ -198,6 +198,13 @@ export function checkRequest(
  */
 const asking = new WeakMap<object, Promise<void>>();
 
+/**
+ * Wallets a write has claimed but not yet asked: set before the write's first wait, so of two
+ * writes started together the first one started gets the wallet and the second is refused busy.
+ * Released once the write asks the wallet (then `asking` holds it) or stops before asking.
+ */
+const claimed = new WeakSet<object>();
+
 /** True while the wallet has not answered a write this path asked it for. */
 export const walletIsAsking = (port: ShieldPort): boolean => asking.has(port);
 
@@ -270,13 +277,20 @@ export async function sendWrite(deps: WriteDeps, request: WriteRequest, options:
     }
   };
   let checked: readonly ProgramName[] = [];
+  let claim: object | null = null;
+  const release = () => {
+    if (claim !== null) claimed.delete(claim);
+    claim = null;
+  };
   try {
     stage("checking");
     const network = deps.explorer.network;
     const shape = checkRequest(request, network, options);
     if (shape.reason !== null) return refused(shape);
     const snap = shape.request;
-    if (walletIsAsking(deps.port)) return refused({ reason: "busy" });
+    if (walletIsAsking(deps.port) || claimed.has(deps.port)) return refused({ reason: "busy" });
+    claimed.add(deps.port);
+    claim = deps.port;
     const before = walletCheck(deps.port, deps);
     if (before.reason !== null) return refused(before);
     if (signal?.aborted) return refused({ reason: "cancelled" });
@@ -300,7 +314,9 @@ export async function sendWrite(deps: WriteDeps, request: WriteRequest, options:
     if (walletIsAsking(deps.port)) return refused({ reason: "busy" });
 
     stage("asking_wallet");
-    const answer = await unlessCancelled(askShield(deps.port, snap, id), signal);
+    const asked = askShield(deps.port, snap, id);
+    release();
+    const answer = await unlessCancelled(asked, signal);
     if (answer === "cancelled") return { outcome: "unknown", handle: null, transactionId: null, why: "cancelled", checked };
     if (!answer.done) {
       const why = walletRefusal(answer.error);
@@ -316,5 +332,7 @@ export async function sendWrite(deps: WriteDeps, request: WriteRequest, options:
     return { ...followed, checked };
   } catch {
     return checked.length === 0 ? refused({ reason: "unexpected" }) : { outcome: "wallet_error", message: "Something went wrong after the check", checked };
+  } finally {
+    release();
   }
 }

@@ -96,8 +96,11 @@ function name used for something else, such as a step called "register" on a pag
    says `rejected` once the id is known, the explorer gets two more rounds, then Shield's word is
    taken. If the handle is Shield's own and Shield is gone, the follow ends at once.
 
-**One write per wallet at a time.** While Shield has not answered a write, every other write to
-the same wallet is refused as `busy`, from any component. Cancelling (or unmounting the
+**One write per wallet at a time.** A write claims its wallet at its first step, before it reads
+an edition, so of two writes started together the first one started gets the wallet. While a
+write holds its claim, or Shield has not answered a write, every other write to the same wallet
+is refused as `busy`, from any component. A write that stops before asking Shield (refused,
+cancelled) gives the claim back. Cancelling (or unmounting the
 component) while Shield is asking only stops the page waiting: the result is `unknown`, Shield's
 prompt may still be open and the person may still approve, so the wallet stays busy until Shield
 answers. `useWrite` shows that as the stage `wallet_still_open`. If Shield never answers, writes

@@ -67,7 +67,7 @@ export async function drive<T>(promise: Promise<T>, vc: VirtualClock, maxSteps =
     if (!vc.fireNext()) {
       // WebCrypto (the edition check's SHA-256) runs outside the virtual clock, so give it real
       // time: up to 5 s, which a loaded CI runner needs (200 short waits proved too few there).
-      const until = Date.now() + 5_000;
+      const until = Date.now() + 3_000;
       while (!settled && Date.now() < until) await new Promise<void>((r) => setTimeout(r, 2));
       await flush();
       if (settled) break;
