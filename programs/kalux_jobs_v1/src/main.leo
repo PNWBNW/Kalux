@@ -10,25 +10,27 @@
 //   remove   the admin's moderation tool: the posting stays on chain, marked removed, and every
 //            honest app hides it
 //
+// A posting is keyed by its poster's account and an id the app chooses (`PostingKey`), so each
+// account has its own ids: no other account can take an id first and make a post fail.
+//
 // Who may post: the caller must own the business name in kalux_names_v1, read from that
 // program's mappings in this program's on-chain code. Reading a mapping is not a call, so every
 // function here is a single program call.
 //
 // The board is read by index without a server: `board_count[0u8]` is how many postings were ever
-// made, `board_at[i]` the id of the i-th, `postings[id]` and `bodies[id]` the posting. A business's
-// own postings are indexed the same way under its account (`business_count`, `business_at`).
+// made, `board_at[i]` the key of the i-th, `postings[key]` and `bodies[key]` the posting. A
+// business's own postings are indexed the same way under its account (`business_count`,
+// `business_at`, which hold the ids).
+//
+// The admin is the program's owner, the account that deployed it, which the constructor's @admin
+// annotation fixes. Its functions accept only a direct call from that account: a program calling
+// them is refused, even in a transaction the admin signs.
 //
 // No fee in v1: fee amounts and where fees go are not decided. This program imports no token
 // program and moves no money. `settings[POSTING_FEE]` is 0 today and `post` requires it to be 0, so
 // a later upgrade can add a paid path without changing `post`'s inputs.
 
 import kalux_names_v1.aleo;
-
-// The admin. PLACEHOLDER: the public address of the development account that `leo test` signs
-// with by default, so the tests can run the admin's functions. It must be replaced by the address
-// Kalux's owner chooses before this program is deployed (programs/README.md, "Before deploying").
-// The constructor's @admin annotation below carries the same address.
-const ADMIN: address = aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px;
 
 // kalux_names_v1's kind for a business.
 const KIND_BUSINESS: u8 = 1u8;
@@ -85,6 +87,12 @@ export struct Body {
     words: [field; 48],
 }
 
+// A posting's key: the account that posted it and the id the app chose. Ids are per account.
+export struct PostingKey {
+    poster: address,
+    id: field,
+}
+
 // A key of the per-business index.
 export struct BusinessSlot {
     poster: address,
@@ -130,17 +138,17 @@ fn days_ok(days: u8) -> bool {
 }
 
 program kalux_jobs_v1.aleo {
-    // posting id => the posting.
-    mapping postings: field => Posting;
-    // posting id => its body.
-    mapping bodies: field => Body;
+    // (poster, posting id) => the posting.
+    mapping postings: PostingKey => Posting;
+    // (poster, posting id) => its body.
+    mapping bodies: PostingKey => Body;
     // 0u8 => how many postings were ever made.
     mapping board_count: u8 => u32;
-    // i => the id of the i-th posting ever made, counting from 0.
-    mapping board_at: u32 => field;
+    // i => the key of the i-th posting ever made, counting from 0.
+    mapping board_at: u32 => PostingKey;
     // business account => how many postings it ever made.
     mapping business_count: address => u32;
-    // (business account, i) => the id of its i-th posting.
+    // (business account, i) => the id of its i-th posting (its key is that account and this id).
     mapping business_at: BusinessSlot => field;
     // business account => how many of its postings are open (expired ones count until closed).
     mapping open_count: address => u32;
@@ -156,22 +164,22 @@ program kalux_jobs_v1.aleo {
         public body: Body,
     ) -> Final {
         assert_neq(posting_id, 0field);
-        assert_neq(business, 0field);
         assert(facts_ok(facts));
         assert(hiring_key_ok(hiring_key));
         assert(days_ok(days));
         assert(body_ok(body));
         let poster: address = std::ctx::caller();
+        let key: PostingKey = PostingKey { poster: poster, id: posting_id };
         let open_for: u32 = (days as u32) * BLOCKS_PER_DAY;
         return final {
             assert_eq(settings.get_or_use(POSTING_FEE, 0u64), 0u64);
             assert_eq(kalux_names_v1.aleo::owner_of.get(business), poster);
             assert_eq(kalux_names_v1.aleo::info.get(business).kind, KIND_BUSINESS);
-            assert(!postings.contains(posting_id));
+            assert(!postings.contains(key));
             let open: u32 = open_count.get_or_use(poster, 0u32);
             assert((open as u64) < settings.get_or_use(OPEN_CAP, DEFAULT_OPEN_CAP));
             let height: u32 = std::ctx::block_height();
-            postings.set(posting_id, Posting {
+            postings.set(key, Posting {
                 business: business,
                 poster: poster,
                 work_kind: facts.work_kind,
@@ -186,9 +194,9 @@ program kalux_jobs_v1.aleo {
                 expires_at: height + open_for,
                 status: OPEN,
             });
-            bodies.set(posting_id, body);
+            bodies.set(key, body);
             let n: u32 = board_count.get_or_use(0u8, 0u32);
-            board_at.set(n, posting_id);
+            board_at.set(n, key);
             board_count.set(0u8, n + 1u32);
             let mine: u32 = business_count.get_or_use(poster, 0u32);
             business_at.set(BusinessSlot { poster: poster, index: mine }, posting_id);
@@ -211,16 +219,17 @@ program kalux_jobs_v1.aleo {
         assert(days_ok(days));
         assert(body_ok(body));
         let poster: address = std::ctx::caller();
+        let key: PostingKey = PostingKey { poster: poster, id: posting_id };
         let open_for: u32 = (days as u32) * BLOCKS_PER_DAY;
         return final {
-            let current: Posting = postings.get(posting_id);
+            // Only the poster's own key: another account's posting is not found.
+            let current: Posting = postings.get(key);
             let height: u32 = std::ctx::block_height();
-            assert_eq(current.poster, poster);
             assert_eq(current.status, OPEN);
             assert(height < current.expires_at);
             assert_eq(kalux_names_v1.aleo::owner_of.get(current.business), poster);
             assert_eq(kalux_names_v1.aleo::info.get(current.business).kind, KIND_BUSINESS);
-            postings.set(posting_id, Posting {
+            postings.set(key, Posting {
                 business: current.business,
                 poster: poster,
                 work_kind: facts.work_kind,
@@ -235,7 +244,7 @@ program kalux_jobs_v1.aleo {
                 expires_at: height + open_for,
                 status: OPEN,
             });
-            bodies.set(posting_id, body);
+            bodies.set(key, body);
         };
     }
 
@@ -243,34 +252,37 @@ program kalux_jobs_v1.aleo {
     // not still own the business name, so a business that gave its name up can still close.
     fn close(public posting_id: field) -> Final {
         let poster: address = std::ctx::caller();
+        let key: PostingKey = PostingKey { poster: poster, id: posting_id };
         return final {
-            let current: Posting = postings.get(posting_id);
-            assert_eq(current.poster, poster);
+            let current: Posting = postings.get(key);
             assert_eq(current.status, OPEN);
-            postings.set(posting_id, with_status(current, CLOSED, std::ctx::block_height()));
+            postings.set(key, with_status(current, CLOSED, std::ctx::block_height()));
             open_count.set(poster, open_count.get(poster) - 1u32);
         };
     }
 
     // Admin: marks a posting removed, open or closed. Its owner can no longer update or close it.
-    fn remove(public posting_id: field) -> Final {
-        assert_eq(std::ctx::signer(), ADMIN);
+    fn remove(public poster: address, public posting_id: field) -> Final {
+        let key: PostingKey = PostingKey { poster: poster, id: posting_id };
+        let admin_caller: address = std::ctx::caller();
         return final {
-            let current: Posting = postings.get(posting_id);
+            assert_eq(admin_caller, std::ctx::program_owner());
+            let current: Posting = postings.get(key);
             assert_neq(current.status, REMOVED);
             if current.status == OPEN {
                 open_count.set(current.poster, open_count.get(current.poster) - 1u32);
             }
-            postings.set(posting_id, with_status(current, REMOVED, std::ctx::block_height()));
+            postings.set(key, with_status(current, REMOVED, std::ctx::block_height()));
         };
     }
 
     // Admin: how many open postings one business may hold, 1 to 1,000. It applies to the next
     // `post`; postings already open stay open.
     fn set_open_cap(public cap: u64) -> Final {
-        assert_eq(std::ctx::signer(), ADMIN);
         assert(cap >= 1u64 && cap <= MAX_OPEN_CAP);
+        let admin_caller: address = std::ctx::caller();
         return final {
+            assert_eq(admin_caller, std::ctx::program_owner());
             settings.set(OPEN_CAP, cap);
         };
     }
@@ -278,8 +290,9 @@ program kalux_jobs_v1.aleo {
     // Admin: the posting fee. `post` runs only while it is 0, so any other value stops new
     // postings until an upgrade adds a paid path.
     fn set_posting_fee(public fee: u64) -> Final {
-        assert_eq(std::ctx::signer(), ADMIN);
+        let admin_caller: address = std::ctx::caller();
         return final {
+            assert_eq(admin_caller, std::ctx::program_owner());
             settings.set(POSTING_FEE, fee);
         };
     }

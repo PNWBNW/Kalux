@@ -15,6 +15,12 @@ program kalux_party_names.aleo {
         return final { f.run(); };
     }
 
+    // A program in the middle: the admin check must refuse this call even when the admin signs.
+    fn reserve(public name: field) -> Final {
+        let f: Final = kalux_names_v1.aleo::reserve(name);
+        return final { f.run(); };
+    }
+
     @noupgrade
     constructor() {}
 }

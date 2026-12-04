@@ -2,6 +2,9 @@
 // makes a throwaway account for each run and writes its private key in place of
 // OTHER_SIGNER_PRIVATE_KEY in a temporary copy of this file; no key is kept in the repository.
 // Run `leo test` in the program folder directly and this file is not part of it.
+//
+// The admin's functions refuse this signer's calls twice over: they come from a program, and
+// the signer is not the program's owner (programs/README.md, "The admin").
 import kalux_names_v1.aleo;
 
 const ANA: field = 6385249field;

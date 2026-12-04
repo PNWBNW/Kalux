@@ -2,6 +2,9 @@
 // makes a throwaway account for each run and writes its private key in place of
 // OTHER_SIGNER_PRIVATE_KEY in a temporary copy of this file; no key is kept in the repository.
 // Run `leo test` in the program folder directly and this file is not part of it.
+//
+// The admin's functions refuse this signer's calls twice over: they come from a program, and
+// the signer is not the program's owner (programs/README.md, "The admin").
 import kalux_names_v1.aleo;
 import kalux_jobs_v1.aleo;
 
@@ -29,7 +32,7 @@ program test_kalux_jobs_v1_signer.aleo {
         let body: kalux_jobs_v1.aleo::Body = kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] };
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f2: Final = kalux_jobs_v1.aleo::post(1field, ACME, facts, KEY, 5u8, body);
-        let f3: Final = kalux_jobs_v1.aleo::remove(1field);
+        let f3: Final = kalux_jobs_v1.aleo::remove(std::ctx::addr(), 1field);
         return final { f1.run(); f2.run(); f3.run(); };
     }
 

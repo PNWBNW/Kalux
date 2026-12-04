@@ -23,6 +23,8 @@ program test_kalux_jobs_v1_input.aleo {
     @test
     @should_fail
     fn test_zero_business_fails() -> Final {
+        // No name is the field 0, so this fails where the name is read. It shows the outcome only:
+        // the program has no check of its own for a zero business.
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f2: Final = kalux_jobs_v1.aleo::post(1field, 0field, kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 }, KEY, 5u8, kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] });
         return final { f1.run(); f2.run(); };
@@ -227,16 +229,20 @@ program test_kalux_jobs_v1_input.aleo {
 
     @test
     @should_fail
-    fn test_open_cap_zero_fails() -> Final {
-        let f1: Final = kalux_jobs_v1.aleo::set_open_cap(0u64);
-        return final { f1.run(); };
+    fn test_key_prefix_six_fails() -> Final {
+        // The lowest byte is 0x06: bit 2 set; only 0x02 and 0x03 are a key's prefix.
+        let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
+        let f2: Final = kalux_jobs_v1.aleo::post(1field, ACME, kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 }, [6field, 0field], 5u8, kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] });
+        return final { f1.run(); f2.run(); };
     }
 
     @test
     @should_fail
-    fn test_open_cap_too_high_fails() -> Final {
-        let f1: Final = kalux_jobs_v1.aleo::set_open_cap(1001u64);
-        return final { f1.run(); };
+    fn test_key_prefix_seven_fails() -> Final {
+        // The lowest byte is 0x07: bits 0 to 2 set; only 0x02 and 0x03 are a key's prefix.
+        let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
+        let f2: Final = kalux_jobs_v1.aleo::post(1field, ACME, kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 }, [7field, 0field], 5u8, kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] });
+        return final { f1.run(); f2.run(); };
     }
 
     @noupgrade

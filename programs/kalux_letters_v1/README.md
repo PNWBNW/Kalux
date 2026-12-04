@@ -32,6 +32,8 @@ the records it expects by their lookup id and ignores the rest.
 
 ## Before deploying
 
-The admin address is a placeholder on lines 26 and 104 of `src/main.leo`; see
+The admin address is a placeholder in the `@admin(address = ...)` annotation on line 103 of
+`src/main.leo`, the only place it is written; see
 [Before deploying](../README.md#before-deploying). The program has no admin function; the admin
-can only upgrade it.
+can only upgrade it, and an upgrade could change what the functions do with future letters
+(never their inputs or outputs).

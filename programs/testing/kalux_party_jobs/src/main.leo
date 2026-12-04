@@ -22,6 +22,12 @@ program kalux_party_jobs.aleo {
         return final { f.run(); };
     }
 
+    // A program in the middle: the admin check must refuse this call even when the admin signs.
+    fn set_posting_fee(public fee: u64) -> Final {
+        let f: Final = kalux_jobs_v1.aleo::set_posting_fee(fee);
+        return final { f.run(); };
+    }
+
     @noupgrade
     constructor() {}
 }

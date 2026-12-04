@@ -11,18 +11,17 @@
 //     changes, so a wallet is a business or a person, never both, even after a release.
 //   - Names are never transferred. A released name can be registered again only by the account
 //     that released it until RELEASE_HOLD_BLOCKS have passed.
-//   - The admin can reserve names nobody may register, unreserve them, and register a reserved
-//     name to the admin's own account. It cannot take a name from its owner.
+//   - The admin can reserve a name nobody holds and no release hold covers, so nobody may
+//     register it; unreserve it; and register a reserved name to the admin's own account. It
+//     cannot take a name from its owner, or a released name from the account that may take it
+//     back.
+//   - The admin is the program's owner, the account that deployed it, which the constructor's
+//     @admin annotation fixes. Its functions accept only a direct call from that account: a
+//     program calling them is refused, even in a transaction the admin signs.
 //
 // The account that owns a name is the caller of `register`: an account signing for itself, or a
 // program calling this one. Other programs read `owner_of` and `info` in their on-chain code,
 // or call `assert_business` or `assert_person`.
-
-// The admin. PLACEHOLDER: this is the public address of the development account that `leo test`
-// signs with by default, so the tests can run the admin's functions. It must be replaced by the
-// address Kalux's owner chooses before this program is deployed (programs/README.md, "Before
-// deploying"). The constructor's @admin annotation below carries the same address.
-const ADMIN: address = aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px;
 
 const KIND_BUSINESS: u8 = 1u8;
 const KIND_PERSON: u8 = 2u8;
@@ -133,20 +132,27 @@ program kalux_names_v1.aleo {
         };
     }
 
-    // Admin: nobody may register `name` while it is reserved. Reserving a name someone owns
-    // does not take it from them; it stops anyone registering it after they release it.
+    // Admin: nobody may register `name` while it is reserved. Only a name nobody holds and no
+    // release hold covers can be reserved, so a reservation never takes a name from its owner,
+    // or a released name from the account that may still take it back.
     fn reserve(public name: field) -> Final {
-        assert_eq(std::ctx::signer(), ADMIN);
         assert(is_valid_name(name));
+        let admin_caller: address = std::ctx::caller();
         return final {
+            assert_eq(admin_caller, std::ctx::program_owner());
+            assert(!owner_of.contains(name));
+            if released.contains(name) {
+                assert(std::ctx::block_height() - released.get(name).height >= RELEASE_HOLD_BLOCKS);
+            }
             reserved.set(name, true);
         };
     }
 
     // Admin: lifts a reservation.
     fn unreserve(public name: field) -> Final {
-        assert_eq(std::ctx::signer(), ADMIN);
+        let admin_caller: address = std::ctx::caller();
         return final {
+            assert_eq(admin_caller, std::ctx::program_owner());
             assert(reserved.get_or_use(name, false));
             reserved.remove(name);
         };
@@ -154,15 +160,17 @@ program kalux_names_v1.aleo {
 
     // Admin: registers a reserved name to the admin's own account, under the same rules as
     // anyone's registration except the reservation. The name stays reserved, so if the admin
-    // releases it, nobody else can register it.
+    // releases it, nobody else can register it. Like any account, the admin holds one name at a
+    // time, and its first registration fixes its kind.
     // Only a valid name can be reserved, so the name is not checked again here.
     fn claim_reserved(public name: field, public kind: u8, public field_of_work: u8) -> Final {
-        assert_eq(std::ctx::signer(), ADMIN);
         assert(kind == KIND_BUSINESS || kind == KIND_PERSON);
         assert(fits_kind(kind, field_of_work));
+        let admin_caller: address = std::ctx::caller();
         return final {
+            assert_eq(admin_caller, std::ctx::program_owner());
             assert(reserved.get_or_use(name, false));
-            take_name(name, ADMIN, kind, field_of_work);
+            take_name(name, admin_caller, kind, field_of_work);
         };
     }
 

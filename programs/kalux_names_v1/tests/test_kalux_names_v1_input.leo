@@ -6,9 +6,10 @@
 //   - The test program is the caller of every program it calls, so a name it registers is owned
 //     by this test program's address (`std::ctx::addr()`).
 //   - kalux_party_names.aleo is a second account: a name it registers is owned by its address.
-//   - The signer is the development account `leo test` uses by default, which is also the
-//     placeholder ADMIN, so the admin's functions succeed here. The refusals of a different
-//     signer are in ../signer_tests/, run by programs/run_tests.py with a key made for the run.
+//   - The signer is the development account `leo test` uses by default, which also deploys the
+//     program and so is its owner, the admin. The admin's functions accept only a direct call
+//     from the owner, and here the test program is the caller, so they are refused (see
+//     test_kalux_names_v1_admin_check.leo). What they do is tested in ../admin_tests/.
 //
 // Names, as fields (the name's bytes read as a little-endian integer):
 //   ana 6385249, bea 6382946, acme-bakery 146820244811142296272462689, kalux 517366112619,
@@ -19,11 +20,9 @@ import kalux_party_names.aleo;
 const ANA: field = 6385249field;
 const BEA: field = 6382946field;
 const ACME: field = 146820244811142296272462689field;
-const KALUX: field = 517366112619field;
 const A1B: field = 6435169field;
 const ZERO_NINE: field = 3747120field;
 const LONGEST: field = 212853105215654770999211369501264536494981589458898095660767617661605017720field;
-const ADMIN: address = aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px;
 const BUSINESS: u8 = 1u8;
 const PERSON: u8 = 2u8;
 
@@ -137,17 +136,33 @@ program test_kalux_names_v1_input.aleo {
 
     @test
     @should_fail
-    fn test_claim_bad_kind_fails() -> Final {
-        let f1: Final = kalux_names_v1.aleo::reserve(KALUX);
-        let f2: Final = kalux_names_v1.aleo::claim_reserved(KALUX, BUSINESS, 0u8);
-        return final { f1.run(); f2.run(); };
+    fn test_brace_fails() -> Final {
+        // "a{a": byte 123, just above z.
+        let f1: Final = kalux_names_v1.aleo::register(6388577field, PERSON, 0u8);
+        return final { f1.run(); };
     }
 
     @test
     @should_fail
-    fn test_reserve_malformed_fails() -> Final {
-        // "Abc"
-        let f1: Final = kalux_names_v1.aleo::reserve(6513217field);
+    fn test_delete_byte_fails() -> Final {
+        // "a", byte 127, "a": the last ASCII byte.
+        let f1: Final = kalux_names_v1.aleo::register(6389601field, PERSON, 0u8);
+        return final { f1.run(); };
+    }
+
+    @test
+    @should_fail
+    fn test_dot_fails() -> Final {
+        // "a.a": byte 46, between the hyphen (45) and 0 (48).
+        let f1: Final = kalux_names_v1.aleo::register(6368865field, PERSON, 0u8);
+        return final { f1.run(); };
+    }
+
+    @test
+    @should_fail
+    fn test_slash_fails() -> Final {
+        // "a/a": byte 47, just below 0.
+        let f1: Final = kalux_names_v1.aleo::register(6369121field, PERSON, 0u8);
         return final { f1.run(); };
     }
 

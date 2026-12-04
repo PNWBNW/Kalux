@@ -18,12 +18,11 @@
 // lets the recipient's app find the next message of a conversation without opening the rest.
 //
 // Nothing in a record names its sender.
-
-// The admin. PLACEHOLDER: the public address of the development account that `leo test` signs
-// with by default. It must be replaced by the address Kalux's owner chooses before this program
-// is deployed (programs/README.md, "Before deploying"). This program has no admin function; the
-// address is only who may upgrade it, through the constructor below.
-const ADMIN: address = aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px;
+//
+// The program has no admin function. The constructor's @admin annotation names the account that
+// may upgrade it during the beta; an upgrade could change what `send`, `send_page` and `send_many`
+// do with future letters (for example whom a copy goes to), never their inputs or outputs. The
+// app's pinned-edition check is what notices an upgrade (programs/README.md, "The admin").
 
 // The zero address. Nobody holds its key, so a letter to it could never be read.
 const NOBODY: address = aleo1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq3ljyzc;

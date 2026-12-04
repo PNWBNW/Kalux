@@ -7,9 +7,11 @@
 //   - The test program is the caller of every program it calls: the names it registers and the
 //     postings it makes belong to this test program's address (`std::ctx::addr()`).
 //   - kalux_party_jobs.aleo is a second account, with its own names and postings.
-//   - The signer is the development account `leo test` uses by default, which is also the
-//     placeholder ADMIN, so the admin's functions succeed here. The refusals of a different
-//     signer are in ../signer_tests/, run by programs/run_tests.py with a key made for the run.
+//   - The signer is the development account `leo test` uses by default, which also deploys the
+//     program and so is its owner, the admin. The admin's functions accept only a direct call
+//     from the owner, and here the test program is the caller, so they are refused (see
+//     test_kalux_jobs_v1_admin_check.leo). What they do is tested in ../admin_tests/.
+//   - A posting's key is its poster's account and its id; the tests read the mappings with it.
 //
 // Names, as fields: acme-bakery 146820244811142296272462689 (a business the test program
 // registers), rival-co 8026308904419223922 (a business the party registers), bea 6382946.
@@ -39,7 +41,7 @@ program test_kalux_jobs_v1.aleo {
         let f4: Final = kalux_jobs_v1.aleo::close(11field);
         return final {
             f1.run(); f2.run(); f3.run(); f4.run();
-            let p: kalux_jobs_v1.aleo::Posting = kalux_jobs_v1.aleo::postings.get(11field);
+            let p: kalux_jobs_v1.aleo::Posting = kalux_jobs_v1.aleo::postings.get(kalux_jobs_v1.aleo::PostingKey { poster: std::ctx::addr(), id: 11field });
             let h: u32 = std::ctx::block_height();
             assert_eq(p.business, ACME);
             assert_eq(p.poster, std::ctx::addr());
@@ -51,13 +53,15 @@ program test_kalux_jobs_v1.aleo {
             assert_eq(p.field_of_work, 9u8);
             assert_eq(p.hiring_key[1u32], 65535field);
             assert_eq(p.posted_at, h);
+            // Every call in a test sees the same height, so this cannot tell the close's height
+            // from the post's; the local devnode run did (programs/README.md, "The admin").
             assert_eq(p.updated_at, h);
             assert_eq(p.expires_at, h + 30u32 * DAY);
             assert_eq(p.status, 2u8);
-            assert_eq(kalux_jobs_v1.aleo::bodies.get(11field).length, 40u16);
-            assert_eq(kalux_jobs_v1.aleo::bodies.get(11field).words[47u32], 6field);
+            assert_eq(kalux_jobs_v1.aleo::bodies.get(kalux_jobs_v1.aleo::PostingKey { poster: std::ctx::addr(), id: 11field }).length, 40u16);
+            assert_eq(kalux_jobs_v1.aleo::bodies.get(kalux_jobs_v1.aleo::PostingKey { poster: std::ctx::addr(), id: 11field }).words[47u32], 6field);
             assert_eq(kalux_jobs_v1.aleo::board_count.get(0u8), 1u32);
-            assert_eq(kalux_jobs_v1.aleo::board_at.get(0u32), 11field);
+            assert_eq(kalux_jobs_v1.aleo::board_at.get(0u32), kalux_jobs_v1.aleo::PostingKey { poster: std::ctx::addr(), id: 11field });
             assert_eq(kalux_jobs_v1.aleo::open_count.get(std::ctx::addr()), 0u32);
         };
     }
@@ -70,14 +74,14 @@ program test_kalux_jobs_v1.aleo {
         let f2: Final = kalux_jobs_v1.aleo::post(12field, ACME, facts, KEY, 1u8, body);
         return final {
             f1.run(); f2.run();
-            let p: kalux_jobs_v1.aleo::Posting = kalux_jobs_v1.aleo::postings.get(12field);
+            let p: kalux_jobs_v1.aleo::Posting = kalux_jobs_v1.aleo::postings.get(kalux_jobs_v1.aleo::PostingKey { poster: std::ctx::addr(), id: 12field });
             let h: u32 = std::ctx::block_height();
             assert_eq(p.status, 1u8);
             assert_eq(p.pay_type, 0u8);
             assert_eq(p.field_of_work, 255u8);
             assert_eq(p.hiring_key[0u32], 2field);
             assert_eq(p.expires_at, h + DAY);
-            assert_eq(kalux_jobs_v1.aleo::bodies.get(12field).length, 1488u16);
+            assert_eq(kalux_jobs_v1.aleo::bodies.get(kalux_jobs_v1.aleo::PostingKey { poster: std::ctx::addr(), id: 12field }).length, 1488u16);
             assert_eq(kalux_jobs_v1.aleo::open_count.get(std::ctx::addr()), 1u32);
             assert_eq(kalux_jobs_v1.aleo::business_count.get(std::ctx::addr()), 1u32);
             assert_eq(kalux_jobs_v1.aleo::business_at.get(kalux_jobs_v1.aleo::BusinessSlot { poster: std::ctx::addr(), index: 0u32 }), 12field);
@@ -97,7 +101,7 @@ program test_kalux_jobs_v1.aleo {
         return final {
             f0.run(); f1.run(); f2.run(); f3.run(); f4.run(); f5.run(); f6.run();
             assert_eq(kalux_jobs_v1.aleo::board_count.get(0u8), 6u32);
-            assert_eq(kalux_jobs_v1.aleo::board_at.get(5u32), 6field);
+            assert_eq(kalux_jobs_v1.aleo::board_at.get(5u32), kalux_jobs_v1.aleo::PostingKey { poster: std::ctx::addr(), id: 6field });
             assert_eq(kalux_jobs_v1.aleo::business_count.get(std::ctx::addr()), 6u32);
             assert_eq(kalux_jobs_v1.aleo::business_at.get(kalux_jobs_v1.aleo::BusinessSlot { poster: std::ctx::addr(), index: 3u32 }), 4field);
             assert_eq(kalux_jobs_v1.aleo::open_count.get(std::ctx::addr()), 6u32);
@@ -117,124 +121,15 @@ program test_kalux_jobs_v1.aleo {
         return final {
             f1.run(); f2.run(); f3.run(); f4.run(); f5.run();
             assert_eq(kalux_jobs_v1.aleo::board_count.get(0u8), 3u32);
-            assert_eq(kalux_jobs_v1.aleo::board_at.get(0u32), 21field);
-            assert_eq(kalux_jobs_v1.aleo::board_at.get(1u32), 22field);
-            assert_eq(kalux_jobs_v1.aleo::board_at.get(2u32), 23field);
+            assert_eq(kalux_jobs_v1.aleo::board_at.get(0u32), kalux_jobs_v1.aleo::PostingKey { poster: kalux_party_jobs.aleo, id: 21field });
+            assert_eq(kalux_jobs_v1.aleo::board_at.get(1u32), kalux_jobs_v1.aleo::PostingKey { poster: std::ctx::addr(), id: 22field });
+            assert_eq(kalux_jobs_v1.aleo::board_at.get(2u32), kalux_jobs_v1.aleo::PostingKey { poster: kalux_party_jobs.aleo, id: 23field });
             assert_eq(kalux_jobs_v1.aleo::business_count.get(kalux_party_jobs.aleo), 2u32);
             assert_eq(kalux_jobs_v1.aleo::business_at.get(kalux_jobs_v1.aleo::BusinessSlot { poster: kalux_party_jobs.aleo, index: 1u32 }), 23field);
             assert_eq(kalux_jobs_v1.aleo::business_count.get(std::ctx::addr()), 1u32);
-            assert_eq(kalux_jobs_v1.aleo::postings.get(21field).poster, kalux_party_jobs.aleo);
-            assert_eq(kalux_jobs_v1.aleo::postings.get(22field).poster, std::ctx::addr());
+            assert_eq(kalux_jobs_v1.aleo::postings.get(kalux_jobs_v1.aleo::PostingKey { poster: kalux_party_jobs.aleo, id: 21field }).business, RIVAL);
+            assert_eq(kalux_jobs_v1.aleo::postings.get(kalux_jobs_v1.aleo::PostingKey { poster: std::ctx::addr(), id: 22field }).business, ACME);
         };
-    }
-
-    @test
-    fn test_close_frees_a_place() -> Final {
-        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 };
-        let body: kalux_jobs_v1.aleo::Body = kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] };
-        let f1: Final = kalux_jobs_v1.aleo::set_open_cap(1u64);
-        let f2: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
-        let f3: Final = kalux_jobs_v1.aleo::post(31field, ACME, facts, KEY, 5u8, body);
-        let f4: Final = kalux_jobs_v1.aleo::close(31field);
-        let f5: Final = kalux_jobs_v1.aleo::post(32field, ACME, facts, KEY, 5u8, body);
-        return final {
-            f1.run(); f2.run(); f3.run(); f4.run(); f5.run();
-            assert_eq(kalux_jobs_v1.aleo::open_count.get(std::ctx::addr()), 1u32);
-            assert_eq(kalux_jobs_v1.aleo::settings.get(0u8), 1u64);
-        };
-    }
-
-    @test
-    fn test_remove_frees_a_place() -> Final {
-        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 };
-        let body: kalux_jobs_v1.aleo::Body = kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] };
-        let f1: Final = kalux_jobs_v1.aleo::set_open_cap(1u64);
-        let f2: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
-        let f3: Final = kalux_jobs_v1.aleo::post(41field, ACME, facts, KEY, 5u8, body);
-        let f4: Final = kalux_jobs_v1.aleo::remove(41field);
-        let f5: Final = kalux_jobs_v1.aleo::post(42field, ACME, facts, KEY, 5u8, body);
-        return final {
-            f1.run(); f2.run(); f3.run(); f4.run(); f5.run();
-            assert_eq(kalux_jobs_v1.aleo::postings.get(41field).status, 3u8);
-            assert_eq(kalux_jobs_v1.aleo::postings.get(42field).status, 1u8);
-            assert_eq(kalux_jobs_v1.aleo::open_count.get(std::ctx::addr()), 1u32);
-        };
-    }
-
-    @test
-    fn test_remove_closed() -> Final {
-        // Removing a closed posting hides it and leaves the open count alone.
-        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 };
-        let body: kalux_jobs_v1.aleo::Body = kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] };
-        let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
-        let f2: Final = kalux_jobs_v1.aleo::post(51field, ACME, facts, KEY, 5u8, body);
-        let f3: Final = kalux_jobs_v1.aleo::post(52field, ACME, facts, KEY, 5u8, body);
-        let f4: Final = kalux_jobs_v1.aleo::close(51field);
-        let f5: Final = kalux_jobs_v1.aleo::remove(51field);
-        return final {
-            f1.run(); f2.run(); f3.run(); f4.run(); f5.run();
-            assert_eq(kalux_jobs_v1.aleo::postings.get(51field).status, 3u8);
-            assert_eq(kalux_jobs_v1.aleo::open_count.get(std::ctx::addr()), 1u32);
-        };
-    }
-
-    @test
-    fn test_remove_someone_elses() -> Final {
-        // The admin removes the party's posting.
-        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 };
-        let body: kalux_jobs_v1.aleo::Body = kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] };
-        let f1: Final = kalux_party_jobs.aleo::register(RIVAL, 1u8, 3u8);
-        let f2: Final = kalux_party_jobs.aleo::post(53field, RIVAL, facts, KEY, 5u8, body);
-        let f3: Final = kalux_jobs_v1.aleo::remove(53field);
-        return final {
-            f1.run(); f2.run(); f3.run();
-            assert_eq(kalux_jobs_v1.aleo::postings.get(53field).status, 3u8);
-            assert_eq(kalux_jobs_v1.aleo::open_count.get(kalux_party_jobs.aleo), 0u32);
-        };
-    }
-
-    @test
-    fn test_cap_reached_exactly() -> Final {
-        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 };
-        let body: kalux_jobs_v1.aleo::Body = kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] };
-        let f1: Final = kalux_jobs_v1.aleo::set_open_cap(2u64);
-        let f2: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
-        let f3: Final = kalux_jobs_v1.aleo::post(61field, ACME, facts, KEY, 5u8, body);
-        let f4: Final = kalux_jobs_v1.aleo::post(62field, ACME, facts, KEY, 5u8, body);
-        return final {
-            f1.run(); f2.run(); f3.run(); f4.run();
-            assert_eq(kalux_jobs_v1.aleo::open_count.get(std::ctx::addr()), 2u32);
-        };
-    }
-
-    @test
-    fn test_cap_counts_each_business() -> Final {
-        // The cap is per business: with a cap of 1, each of two businesses holds one open posting.
-        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 };
-        let body: kalux_jobs_v1.aleo::Body = kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] };
-        let f1: Final = kalux_jobs_v1.aleo::set_open_cap(1u64);
-        let f2: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
-        let f3: Final = kalux_party_jobs.aleo::register(RIVAL, 1u8, 3u8);
-        let f4: Final = kalux_jobs_v1.aleo::post(63field, ACME, facts, KEY, 5u8, body);
-        let f5: Final = kalux_party_jobs.aleo::post(64field, RIVAL, facts, KEY, 5u8, body);
-        return final { f1.run(); f2.run(); f3.run(); f4.run(); f5.run(); };
-    }
-
-    @test
-    fn test_cap_limits_up_to_1000() -> Final {
-        let f1: Final = kalux_jobs_v1.aleo::set_open_cap(1000u64);
-        return final { f1.run(); assert_eq(kalux_jobs_v1.aleo::settings.get(0u8), 1000u64); };
-    }
-
-    @test
-    fn test_fee_set_and_back_to_zero() -> Final {
-        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 };
-        let body: kalux_jobs_v1.aleo::Body = kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] };
-        let f1: Final = kalux_jobs_v1.aleo::set_posting_fee(5u64);
-        let f2: Final = kalux_jobs_v1.aleo::set_posting_fee(0u64);
-        let f3: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
-        let f4: Final = kalux_jobs_v1.aleo::post(71field, ACME, facts, KEY, 5u8, body);
-        return final { f1.run(); f2.run(); f3.run(); f4.run(); };
     }
 
     @test
@@ -248,7 +143,7 @@ program test_kalux_jobs_v1.aleo {
         let f4: Final = kalux_jobs_v1.aleo::close(81field);
         return final {
             f1.run(); f2.run(); f3.run(); f4.run();
-            assert_eq(kalux_jobs_v1.aleo::postings.get(81field).status, 2u8);
+            assert_eq(kalux_jobs_v1.aleo::postings.get(kalux_jobs_v1.aleo::PostingKey { poster: std::ctx::addr(), id: 81field }).status, 2u8);
         };
     }
 
@@ -263,6 +158,43 @@ program test_kalux_jobs_v1.aleo {
         let f4: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f5: Final = kalux_jobs_v1.aleo::update(82field, facts, KEY, 5u8, body);
         return final { f1.run(); f2.run(); f3.run(); f4.run(); f5.run(); };
+    }
+
+    @test
+    fn test_same_id_two_accounts() -> Final {
+        // Ids are per account: the party and the test program both use id 1.
+        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 };
+        let body: kalux_jobs_v1.aleo::Body = kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] };
+        let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
+        let f2: Final = kalux_party_jobs.aleo::register(RIVAL, 1u8, 3u8);
+        let f3: Final = kalux_party_jobs.aleo::post(1field, RIVAL, facts, KEY, 5u8, body);
+        let f4: Final = kalux_jobs_v1.aleo::post(1field, ACME, facts, KEY, 5u8, body);
+        let f5: Final = kalux_jobs_v1.aleo::close(1field);
+        return final {
+            f1.run(); f2.run(); f3.run(); f4.run(); f5.run();
+            assert_eq(kalux_jobs_v1.aleo::postings.get(kalux_jobs_v1.aleo::PostingKey { poster: kalux_party_jobs.aleo, id: 1field }).status, 1u8);
+            assert_eq(kalux_jobs_v1.aleo::postings.get(kalux_jobs_v1.aleo::PostingKey { poster: std::ctx::addr(), id: 1field }).status, 2u8);
+            assert_eq(kalux_jobs_v1.aleo::board_count.get(0u8), 2u32);
+            assert_eq(kalux_jobs_v1.aleo::open_count.get(kalux_party_jobs.aleo), 1u32);
+            assert_eq(kalux_jobs_v1.aleo::open_count.get(std::ctx::addr()), 0u32);
+        };
+    }
+
+    @test
+    fn test_close_one_of_two() -> Final {
+        // The control for test_close_twice_of_two_fails: closing one of two open postings leaves
+        // one counted open.
+        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 };
+        let body: kalux_jobs_v1.aleo::Body = kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] };
+        let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
+        let f2: Final = kalux_jobs_v1.aleo::post(1field, ACME, facts, KEY, 5u8, body);
+        let f3: Final = kalux_jobs_v1.aleo::post(2field, ACME, facts, KEY, 5u8, body);
+        let f4: Final = kalux_jobs_v1.aleo::close(1field);
+        return final {
+            f1.run(); f2.run(); f3.run(); f4.run();
+            assert_eq(kalux_jobs_v1.aleo::open_count.get(std::ctx::addr()), 1u32);
+            assert_eq(kalux_jobs_v1.aleo::postings.get(kalux_jobs_v1.aleo::PostingKey { poster: std::ctx::addr(), id: 2field }).status, 1u8);
+        };
     }
 
     @noupgrade
