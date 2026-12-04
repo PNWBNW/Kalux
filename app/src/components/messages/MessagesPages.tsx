@@ -2,11 +2,11 @@
 
 import { ArrowLeft, Ban, MessageSquarePlus, RefreshCw } from "lucide-react";
 import Link from "next/link";
-import { type FormEvent, useEffect, useId, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 import { type Conversation, type LocalId, type StoredMessage, byteLength, cleanLine, MAX_HELLO_LINE_BYTES, parseLocalId } from "@kalux/core";
 import type { OutboxEntry } from "../../messages/outbox";
 import { countText } from "../../messages/composer";
-import { type ListRow, listRows, previewOf, threadOf } from "../../messages/view";
+import { type ListRow, type Thread, listRows, previewOf, threadOf } from "../../messages/view";
 import { PATHS } from "../app/AppShell";
 import { EmptyState } from "../app/EmptyState";
 import { Banner, FieldError, TextField } from "../app/Field";
@@ -20,11 +20,22 @@ import { type MessagesModel, useMessages } from "./model";
 // conversation with its hello, its messages, what is on its way and the composer. Every page
 // renders while the programs are absent, and then says what opens when they are live.
 
-const statusKey = (c: Pick<Conversation, "hello">): keyof typeof MESSAGES.hello.status =>
-  c.hello.status === "requested" ? (c.hello.by === "me" ? "requested_me" : "requested_them") : c.hello.status;
+const statusKey = (c: Pick<Conversation, "hello">, confirmed: boolean): keyof typeof MESSAGES.hello.status =>
+  c.hello.status === "requested" ? (c.hello.by === "me" ? "requested_me" : "requested_them") : c.hello.status === "connected" && !confirmed ? "waiting_first" : c.hello.status;
 
 const rowStatus = (row: ListRow): string =>
-  row.hello === "requested" ? (row.requestedBy === "me" ? MESSAGES.hello.status.requested_me : MESSAGES.hello.status.requested_them) : MESSAGES.hello.status[row.hello];
+  row.hello === "requested"
+    ? row.requestedBy === "me"
+      ? MESSAGES.hello.status.requested_me
+      : MESSAGES.hello.status.requested_them
+    : row.hello === "connected" && !row.confirmed
+      ? MESSAGES.hello.status.waiting_first
+      : MESSAGES.hello.status[row.hello];
+
+/** An error said where screen readers hear it. */
+function ActError({ id, text }: { id: string; text: string | null }) {
+  return <div role="alert">{text ? <FieldError id={id}>{text}</FieldError> : null}</div>;
+}
 
 /** The banners every messages page shows above its content, in order of what matters most. */
 export function Notices({ model, needNames = false }: { model: MessagesModel; needNames?: boolean }) {
@@ -43,6 +54,13 @@ export function Notices({ model, needNames = false }: { model: MessagesModel; ne
       {!model.lettersOpen ? (
         <Banner kind="info" title={MESSAGES.closed.title}>
           <p>{MESSAGES.closed.text}</p>
+        </Banner>
+      ) : model.otherWallet ? (
+        <Banner kind="warning" title={MESSAGES.otherWallet.title}>
+          <p>{MESSAGES.otherWallet.text}</p>
+          <Link href={PATHS.account} className="mt-2 inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
+            {MESSAGES.otherWallet.action}
+          </Link>
         </Banner>
       ) : !model.connected ? (
         <Banner kind="warning" title={MESSAGES.noWallet.title}>
@@ -104,7 +122,8 @@ export function Privacy() {
 
 function previewText(row: ListRow): string {
   if (!row.preview) return MESSAGES.list.noMessages;
-  const text = row.preview.kind === "hello" ? (row.preview.text ? `${MESSAGES.list.hello}: ${row.preview.text}` : MESSAGES.list.hello) : row.preview.text;
+  const label = row.preview.kind === "hello" && !row.preview.mine && !row.confirmed ? MESSAGES.list.helloUnconfirmed : MESSAGES.list.hello;
+  const text = row.preview.kind === "hello" ? (row.preview.text ? `${label}: ${row.preview.text}` : label) : row.preview.text;
   return row.preview.mine ? `${MESSAGES.list.you} ${text}` : text;
 }
 
@@ -229,7 +248,7 @@ export function StartConversation() {
 
 // ---- One conversation -------------------------------------------------------------------------
 
-function MessageItem({ item, them }: { item: StoredMessage; them: string }) {
+function MessageItem({ item, them, confirmed }: { item: StoredMessage; them: string; confirmed: boolean }) {
   const p = previewOf(item);
   const isHello = item.message.kind === "hello";
   const body = p.kind === "other" ? MESSAGES.thread.unknownKind : p.text;
@@ -238,7 +257,7 @@ function MessageItem({ item, them }: { item: StoredMessage; them: string }) {
       <div className={`max-w-[85%] rounded-md border p-3 sm:max-w-[70%] ${item.mine ? "border-primary bg-surface" : "border-line bg-sunk"}`}>
         <p className="text-step--1 font-semibold text-muted">
           {item.mine ? MESSAGES.thread.mine : them}
-          {isHello ? ` · ${MESSAGES.thread.helloMessage}` : ""}
+          {isHello ? ` · ${!item.mine && !confirmed ? MESSAGES.thread.helloUnconfirmed : MESSAGES.thread.helloMessage}` : ""}
         </p>
         {body ? <p className="mt-1 whitespace-pre-wrap break-words text-text">{body}</p> : null}
         {item.conflict ? <p className="mt-1 text-step--1 text-muted">{MESSAGES.thread.crossed}</p> : null}
@@ -295,13 +314,21 @@ export function PendingList({ pending, model }: { pending: readonly OutboxEntry[
   );
 }
 
-export function Composer({ id, model, blocked }: { id: LocalId; model: MessagesModel; blocked: boolean }) {
+export function Composer({ id, model, blocked, confirmed = true }: { id: LocalId; model: MessagesModel; blocked: boolean; confirmed?: boolean }) {
   const fieldId = useId();
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const count = countText(text);
   const running = model.stage !== "idle";
-  const closedWhy = blocked ? MESSAGES.composer.blocked : !model.lettersOpen ? MESSAGES.composer.closed : !model.connected ? MESSAGES.composer.notConnected : null;
+  const closedWhy = blocked
+    ? MESSAGES.composer.blocked
+    : !model.lettersOpen
+      ? MESSAGES.composer.closed
+      : !model.connected
+        ? MESSAGES.composer.notConnected
+        : !confirmed
+          ? MESSAGES.composer.notConfirmed
+          : null;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -310,7 +337,7 @@ export function Composer({ id, model, blocked }: { id: LocalId; model: MessagesM
     const sent = text;
     const r = await model.send(id, sent);
     if (r.ok) setText("");
-    else if (r.reason === "busy") setError(MESSAGES.errors.busy);
+    else if (!r.shown) setError(MESSAGES.errors.generic);
   }
 
   const countId = `${fieldId}-count`;
@@ -338,7 +365,7 @@ export function Composer({ id, model, blocked }: { id: LocalId; model: MessagesM
         {count.over ? <FieldError id={`${fieldId}-over`}>{MESSAGES.composer.over(-count.left)}</FieldError> : <p className="text-muted">{MESSAGES.composer.count(count.bytes)}</p>}
         {!count.over && count.goes === "maybe_page" ? <p className="mt-1 max-w-text text-muted">{MESSAGES.composer.page}</p> : null}
       </div>
-      {error ? <FieldError id={`${fieldId}-error`}>{error}</FieldError> : null}
+      <ActError id={`${fieldId}-error`} text={error} />
       <div className="mt-3">
         <Button type="submit" disabled={closedWhy !== null || count.empty || count.over || running}>
           {running ? MESSAGES.composer.sending : MESSAGES.composer.send}
@@ -348,20 +375,31 @@ export function Composer({ id, model, blocked }: { id: LocalId; model: MessagesM
   );
 }
 
-function HelloPanel({ c, model, helloOnItsWay }: { c: Conversation; model: MessagesModel; helloOnItsWay: boolean }) {
+function HelloPanel({ thread, model }: { thread: Thread; model: MessagesModel }) {
   const fieldId = useId();
   const [line, setLine] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const c = thread.conversation;
   const name = c.them.name ?? MESSAGES.list.unnamed;
   const tooLong = byteLength(cleanLine(line)) > MAX_HELLO_LINE_BYTES;
   const running = model.stage !== "idle";
   const canSend = model.lettersOpen && model.connected && !running && !tooLong;
-  const status = statusKey(c);
+  const status = statusKey(c, thread.confirmed);
+  const answering = thread.actions.includes("answer_hello");
 
   async function hello(e: FormEvent) {
     e.preventDefault();
     if (!canSend) return;
+    setError(null);
     const r = await model.sayHello(c.id, line);
     if (r.ok) setLine("");
+    else if (!r.shown) setError(MESSAGES.errors.generic);
+  }
+
+  async function decline() {
+    setError(null);
+    const r = await model.move(c.id, "decline");
+    if (!r.ok) setError(MESSAGES.errors.generic);
   }
 
   if (status === "connected") return null;
@@ -378,55 +416,74 @@ function HelloPanel({ c, model, helloOnItsWay }: { c: Conversation; model: Messa
       </section>
     );
   }
-  if (status === "requested_me" || helloOnItsWay) {
-    if (status !== "requested_me") return null;
-    return (
-      <section aria-labelledby={`${fieldId}-h`} className="mt-6 rounded-md border border-line bg-surface p-5">
-        <h2 id={`${fieldId}-h`} className="font-semibold">
-          {MESSAGES.hello.waitingHeading}
-        </h2>
-        <p className="mt-1 text-step--1 text-muted">{MESSAGES.hello.waitingText(name)}</p>
-      </section>
-    );
+
+  if (status === "stranger" && !thread.actions.includes("say_hello")) return null;
+
+  // Their hellos still to be told apart: the one the conversation holds, then the others.
+  const held = [...c.messages].reverse().find((m) => !m.mine && m.message.kind === "hello");
+  const lines = [...(held && status === "requested_them" ? [previewOf(held).text] : []), ...thread.others.map((o) => o.hello.body.line)];
+  const lineList =
+    lines.some((l) => l !== "") ? (
+      <ul className="mt-2 grid gap-1 text-step--1 text-muted">
+        {lines.map((l, i) =>
+          l ? (
+            <li key={i}>
+              {MESSAGES.hello.theirLine} <span className="whitespace-pre-wrap break-words text-text">{l}</span>
+            </li>
+          ) : null,
+        )}
+      </ul>
+    ) : null;
+
+  let heading: string;
+  let text: ReactNode;
+  if (status === "requested_me") {
+    heading = answering ? MESSAGES.hello.otherHeading(name) : MESSAGES.hello.waitingHeading;
+    text = answering ? MESSAGES.hello.otherText(name) : MESSAGES.hello.waitingText(name);
+  } else if (status === "waiting_first") {
+    heading = answering ? MESSAGES.hello.otherHeading(name) : MESSAGES.hello.firstHeading;
+    text = MESSAGES.hello.firstText(name);
+  } else if (status === "requested_them") {
+    heading = MESSAGES.hello.theirsHeading(name, lines.length);
+    text = MESSAGES.hello.unconfirmedText(name);
+  } else {
+    heading = MESSAGES.hello.sayHeading;
+    text = MESSAGES.hello.sayText(name);
   }
-  const theirs = status === "requested_them";
-  const theirLine = theirs ? [...c.messages].reverse().find((m) => !m.mine && m.message.kind === "hello") : undefined;
+  const offersForm = status === "stranger" ? thread.actions.includes("say_hello") : answering;
+
   return (
     <section aria-labelledby={`${fieldId}-h`} className="mt-6 rounded-md border border-line bg-surface p-5">
       <h2 id={`${fieldId}-h`} className="font-semibold">
-        {theirs ? MESSAGES.hello.theirsHeading(name) : MESSAGES.hello.sayHeading}
+        {heading}
       </h2>
-      {theirs ? (
-        theirLine && previewOf(theirLine).text ? (
-          <p className="mt-1 text-step--1 text-muted">
-            {MESSAGES.hello.theirLine} <span className="whitespace-pre-wrap break-words text-text">{previewOf(theirLine).text}</span>
-          </p>
-        ) : null
-      ) : (
-        <p className="mt-1 max-w-text text-step--1 text-muted">{MESSAGES.hello.sayText(name)}</p>
-      )}
-      <form onSubmit={hello} className="mt-4 grid gap-3" noValidate>
-        <TextField
-          id={`${fieldId}-line`}
-          label={MESSAGES.hello.lineLabel}
-          hint={MESSAGES.hello.lineHint}
-          value={line}
-          onChange={(e) => setLine(e.target.value)}
-          disabled={!model.lettersOpen}
-          error={tooLong ? MESSAGES.composer.over(byteLength(cleanLine(line)) - MAX_HELLO_LINE_BYTES) : undefined}
-        />
-        {!model.lettersOpen ? <p className="text-step--1 text-muted">{MESSAGES.composer.closed}</p> : null}
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={!canSend}>
-            {running ? MESSAGES.hello.sending : theirs ? MESSAGES.hello.answer : MESSAGES.hello.send}
-          </Button>
-          {theirs ? (
-            <Button variant="secondary" disabled={running} onClick={() => void model.move(c.id, "decline")}>
-              {MESSAGES.hello.decline}
+      <p className="mt-1 max-w-text text-step--1 text-muted">{text}</p>
+      {status !== "stranger" ? lineList : null}
+      {offersForm ? (
+        <form onSubmit={hello} className="mt-4 grid gap-3" noValidate>
+          <TextField
+            id={`${fieldId}-line`}
+            label={MESSAGES.hello.lineLabel}
+            hint={MESSAGES.hello.lineHint}
+            value={line}
+            onChange={(e) => setLine(e.target.value)}
+            disabled={!model.lettersOpen}
+            error={tooLong ? MESSAGES.composer.over(byteLength(cleanLine(line)) - MAX_HELLO_LINE_BYTES) : undefined}
+          />
+          {!model.lettersOpen ? <p className="text-step--1 text-muted">{MESSAGES.composer.closed}</p> : null}
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" disabled={!canSend}>
+              {running ? MESSAGES.hello.sending : status === "requested_them" ? MESSAGES.hello.answer : status === "stranger" ? MESSAGES.hello.send : MESSAGES.hello.answerAgain}
             </Button>
-          ) : null}
-        </div>
-      </form>
+            {thread.actions.includes("decline") ? (
+              <Button variant="secondary" disabled={running} onClick={() => void decline()}>
+                {MESSAGES.hello.decline}
+              </Button>
+            ) : null}
+          </div>
+        </form>
+      ) : null}
+      <ActError id={`${fieldId}-error`} text={error} />
     </section>
   );
 }
@@ -460,7 +517,6 @@ export function ThreadView({ id }: { id: LocalId | null }) {
   const c = thread.conversation;
   const name = c.them.name ?? MESSAGES.list.unnamed;
   const blocked = c.hello.status === "blocked";
-  const helloOnItsWay = thread.pending.some((e) => e.kind === "hello");
   return (
     <div className="page py-8 lg:py-12">
       <section aria-labelledby="thread-title" className="max-w-3xl">
@@ -480,20 +536,20 @@ export function ThreadView({ id }: { id: LocalId | null }) {
             </Button>
           ) : null}
         </div>
-        <p className="mt-2 text-step--1 text-muted">{MESSAGES.hello.status[statusKey(c)]}</p>
+        <p className="mt-2 text-step--1 text-muted">{MESSAGES.hello.status[statusKey(c, thread.confirmed)]}</p>
         <div className="mt-6">
           <Notices model={model} />
         </div>
-        <HelloPanel c={c} model={model} helloOnItsWay={helloOnItsWay} />
+        <HelloPanel thread={thread} model={model} />
         <h2 className="sr-only">{MESSAGES.thread.messages}</h2>
         {thread.messages.length === 0 && thread.pending.length === 0 ? <p className="mt-6 text-muted">{MESSAGES.thread.empty}</p> : null}
         <ol aria-label={MESSAGES.thread.messages} className="mt-6 grid gap-3">
           {thread.messages.map((m) => (
-            <MessageItem key={m.message.id} item={m} them={name} />
+            <MessageItem key={m.message.id} item={m} them={name} confirmed={thread.confirmed} />
           ))}
         </ol>
         <PendingList pending={thread.pending} model={model} />
-        {c.hello.status === "connected" || blocked ? <Composer id={c.id} model={model} blocked={blocked} /> : null}
+        {c.hello.status === "connected" || blocked ? <Composer id={c.id} model={model} blocked={blocked} confirmed={thread.confirmed} /> : null}
       </section>
       <Privacy />
     </div>

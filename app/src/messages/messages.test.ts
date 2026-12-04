@@ -135,6 +135,9 @@ describe("the hello", () => {
     expect(refused.ok).toBe(false);
     await moveHello(ben.deps, benId, "unblock");
     expect((await book(ben)).conversations.get(benId)?.hello.status).toBe("connected");
+    // Ben answered Ana's hello, so he writes once she has: her message, held while he blocked her, comes now.
+    await refresh(ben.deps);
+    expect(await texts(ben, benId)).toEqual(["<are you there?"]);
     await send(ben, benId, "back now");
     await refresh(ana.deps);
     expect(await texts(ana, anaId)).toEqual([">are you there?", "<back now"]);

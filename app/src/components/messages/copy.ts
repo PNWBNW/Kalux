@@ -31,6 +31,11 @@ export const MESSAGES = {
     text: "Messages travel as private records, and only Shield can send them or read them for this account.",
     action: "Go to your profile",
   },
+  otherWallet: {
+    title: "Shield is connected to another account",
+    text: "Letters for this account are sent and read only through the Shield account linked to it. Nothing is sent or read until Shield is connected to that account. Switch accounts in Shield, then connect again from your profile.",
+    action: "Go to your profile",
+  },
   damaged: {
     title: "Your conversations could not be read",
     text: "Part of what this account keeps for messages did not read. Nothing was changed. Try again, or open the account on a device that has a saved copy.",
@@ -46,6 +51,7 @@ export const MESSAGES = {
     unread: (count: number) => (count === 1 ? "1 unread" : `${n(count)} unread`),
     you: "You:",
     hello: "Hello",
+    helloUnconfirmed: "Hello, not confirmed",
     noMessages: "No messages yet",
     waiting: (count: number) => (count === 1 ? "1 on its way" : `${n(count)} on their way`),
     failed: "Not sent",
@@ -66,10 +72,11 @@ export const MESSAGES = {
     status: {
       stranger: "Not started",
       requested_me: "Waiting for their answer",
-      requested_them: "Wants to talk",
+      requested_them: "Hello received, not confirmed",
+      waiting_first: "Waiting for their first message",
       connected: "Connected",
       blocked: "Blocked",
-    } satisfies Record<Exclude<HelloStatus, "requested"> | "requested_me" | "requested_them", string>,
+    } satisfies Record<Exclude<HelloStatus, "requested"> | "requested_me" | "requested_them" | "waiting_first", string>,
     sayHeading: "Say hello",
     sayText: (name: string) => `A hello tells ${name} your name and gives them a key made for this conversation alone. Once they answer, you can write to each other.`,
     lineLabel: "A line to go with it (optional)",
@@ -78,8 +85,16 @@ export const MESSAGES = {
     sending: "Sending hello",
     waitingHeading: "Your hello is on chain",
     waitingText: (name: string) => `Messages open when ${name} answers.`,
-    theirsHeading: (name: string) => `${name} said hello`,
-    theirLine: "Their line:",
+    theirsHeading: (name: string, count: number) => (count === 1 ? `A hello that says it is from ${name}` : `${n(count)} hellos that say they are from ${name}`),
+    unconfirmedText: (name: string) =>
+      `Anyone can write a hello under any name. Your answer goes only to the account that holds ${name}, and the conversation is confirmed once they write to you after it.`,
+    theirLine: "Its line:",
+    otherHeading: (name: string) => `Another hello that says it is from ${name}`,
+    otherText: (name: string) =>
+      `It came while your hello waits for an answer. It may be ${name} writing at the same time as you, or someone else using the name. Answering sends your hello again, only to the account that holds ${name}.`,
+    answerAgain: "Answer it",
+    firstHeading: "Waiting for their first message",
+    firstText: (name: string) => `You answered. Anyone can write a hello under any name, so this conversation is confirmed once ${name} writes to you. You can write once they have.`,
     answer: "Answer and connect",
     decline: "Decline",
     declined: "Declined. Nothing was sent.",
@@ -100,6 +115,7 @@ export const MESSAGES = {
     mine: "You",
     onChain: "On chain",
     helloMessage: "Hello",
+    helloUnconfirmed: "Hello, not confirmed",
     empty: "No messages yet.",
     unknownKind: "A message this page cannot show yet.",
     crossed: "Crossed with one of yours",
@@ -109,12 +125,13 @@ export const MESSAGES = {
     label: "Message",
     count: (bytes: number) => `${n(bytes)} of ${n(MAX_TEXT_BYTES)} bytes`,
     over: (bytes: number) => `Too long by ${n(bytes)} bytes. Shorten it to send.`,
-    page: "A message this long may go as a page. They read it as usual, but your other devices will not see it, because a page leaves no copy for its sender.",
+    page: "A message this long may go as pages. They read it as usual, but a page leaves no copy for its sender: your other devices will not see it, and a message sent from another device afterwards may not arrive. Each page is its own approval in Shield, with its own fee.",
     send: "Send",
     sending: "Sending",
     closed: "Sending opens when the letters program is live. Nothing is sent until then.",
     notConnected: "Connect Shield on your profile page to send.",
     blocked: "Unblock to write.",
+    notConfirmed: "You can write once they have written to you.",
   },
 
   sending: {
@@ -160,16 +177,16 @@ export const MESSAGES = {
   privacy: {
     heading: "What is private here",
     items: [
-      "Each message is a private record that only the other account can read, sealed again with a key only the two of you hold.",
+      "Each message is a private record. The account it goes to can read it, you can read your own copy, and so can anyone who holds either account's view key. It is also sealed with a key only the two of you hold. A hello has only the record's lock, because there is no shared key yet.",
       "The conversation key does not rotate yet, and nothing on chain is ever deleted.",
       "Anyone can see that a transaction called the letters program, which function it called, and its fee. This app asks Shield for a private fee, which does not name your account; if Shield pays the fee itself, the fee names Shield's account.",
-      "Shield's proving service sees what it proves: the recipient's address and the sealed message, never the conversation's key.",
-      "Anyone can send a record to any account. A letter that is not a hello and not part of one of your conversations is dropped, at no cost to you.",
+      "Shield's proving service sees what it proves: your account, the recipient's address, the sealed message, and a hello in plain (both names and your line). It never sees the conversation's key.",
+      "The explorer sees, from your browser's address, the names this page looks up, including the name on each hello you receive.",
+      "Anyone can send a record to any account, and a hello can carry any name. A letter that is not a hello and not part of one of your conversations is dropped without an approval or a fee, but a flood of letters can slow this page.",
     ],
   },
 
   errors: {
     generic: "That did not work. Nothing was changed.",
-    busy: "Another send is still waiting for Shield.",
   },
 } as const;

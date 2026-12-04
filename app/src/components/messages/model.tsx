@@ -6,11 +6,11 @@
 
 import { LETTERS_PROGRAM, NAMES_PROGRAM, type ChainContext, programTable } from "@kalux/chain";
 import type { LocalId } from "@kalux/core";
-import { type UseWriteStage, useShield, useWrite } from "@kalux/wallet";
+import { type ShieldState, type UseWriteStage, useShield, useWrite } from "@kalux/wallet";
 import { useRouter } from "next/navigation";
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { Book } from "../../messages/book";
-import type { Me, ScanReport } from "../../messages/incoming";
+import type { Me, Remembered, ScanReport } from "../../messages/incoming";
 import { chainLookup } from "../../messages/names_lookup";
 import { type Delivery, type Deps, type StartRefusal, deliver, giveUp, loadBook, markRead, moveHello, refresh, sayHello, sendText, startConversation } from "../../messages/service";
 import { lettersPort } from "../../messages/wallet_port";
@@ -18,7 +18,11 @@ import { useAccount } from "../app/session";
 
 export type CheckState = { readonly busy: boolean; readonly report: ScanReport | null; readonly failed: boolean };
 
-export type ActResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+/**
+ * How an action ended. `shown` is true when the outcome is already on the page: a send that
+ * reached the outbox and stopped there shows its own state and reason in the conversation.
+ */
+export type ActResult = { readonly ok: true } | { readonly ok: false; readonly reason: string; readonly shown?: boolean };
 
 export type MessagesModel = {
   /** True only in the sample fixture: every page then carries the Sample label. */
@@ -27,7 +31,10 @@ export type MessagesModel = {
   readonly problem: string | null;
   readonly lettersOpen: boolean;
   readonly namesOpen: boolean;
+  /** Shield is connected, to the account linked to this one. */
   readonly connected: boolean;
+  /** Shield is connected to another account than the one linked to this one: nothing is sent or read. */
+  readonly otherWallet: boolean;
   /** Where the send in progress is, from the wallet's write path. */
   readonly stage: UseWriteStage;
   readonly check: CheckState;
@@ -61,7 +68,18 @@ export function programOpen(chain: ChainContext, program: typeof LETTERS_PROGRAM
 
 const randomBytes = (length: number) => crypto.getRandomValues(new Uint8Array(length));
 
-const fromDelivery = (d: Delivery): ActResult => (!d.ok ? d : d.outcome.kind === "on_chain" ? { ok: true } : { ok: false, reason: d.outcome.kind === "not_sent" ? d.outcome.problem : "uncertain" });
+const fromDelivery = (d: Delivery): ActResult =>
+  !d.ok ? d : d.outcome.kind === "on_chain" ? { ok: true } : { ok: false, reason: d.outcome.kind === "not_sent" ? d.outcome.problem : "uncertain", shown: true };
+
+/**
+ * Whether Shield can send and read for this account: connected, and to the account linked to it
+ * (`linked`, from setup). Connected to another account, its writes would be signed and paid by
+ * that account and its records read from it, so nothing is offered.
+ */
+export function walletFor(state: ShieldState, linked: string | null): "connected" | "other" | "none" {
+  if (state.status !== "connected") return "none";
+  return linked !== null && state.address === linked ? "connected" : "other";
+}
 
 /** The live model: the open account's vault, chain's bindings and the wallet's one write path. */
 export function LiveMessages({ children }: { children: ReactNode }) {
@@ -74,11 +92,13 @@ export function LiveMessages({ children }: { children: ReactNode }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [check, setCheck] = useState<CheckState>({ busy: false, report: null, failed: false });
   const refused = useRef(new Set<string>());
+  const remembered = useRef<Remembered>(new Map());
   const checkedOnce = useRef(false);
 
   const lettersOpen = programOpen(chain, LETTERS_PROGRAM);
   const namesOpen = programOpen(chain, NAMES_PROGRAM);
-  const connected = shield.state.status === "connected";
+  const wallet = walletFor(shield.state, state?.setup.wallet ?? null);
+  const connected = wallet === "connected";
 
   const me: Me | null = useMemo(() => {
     const address = state?.setup.wallet ?? null;
@@ -98,6 +118,7 @@ export function LiveMessages({ children }: { children: ReactNode }) {
       now: () => Date.now(),
       random: randomBytes,
       refused: refused.current,
+      remembered: remembered.current,
     };
   }, [session, me, chain, writeSend, readRecords]);
 
@@ -167,6 +188,7 @@ export function LiveMessages({ children }: { children: ReactNode }) {
     lettersOpen,
     namesOpen,
     connected,
+    otherWallet: wallet === "other",
     stage: write.stage,
     check,
     async start(typed) {

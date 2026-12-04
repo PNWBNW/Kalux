@@ -162,6 +162,7 @@ export function SampleMessages({ children }: { children: ReactNode }) {
     lettersOpen: !absent,
     namesOpen: !absent,
     connected: !absent,
+    otherWallet: false,
     stage,
     check: { busy: false, report: null, failed: false },
     start: no,

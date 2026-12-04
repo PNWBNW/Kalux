@@ -26,14 +26,16 @@ import {
   recordSent,
   reservedMatch,
   startWithHello,
+  theirHello,
 } from "@kalux/core";
 import { fromBase64Url, seal, toBase64Url } from "@kalux/crypto";
 import { messageCalls } from "@kalux/chain";
 import type { VaultSession, VaultTransaction } from "@kalux/vault";
 import { type Book, type BookRead, hasRoom, markRead as markBookRead, putConversation, readBook, writeBook } from "./book";
-import { encodeHelloLetter } from "./hello_letter";
-import { type Applied, type Me, type NameLookup, type ScanReport, applyRecords } from "./incoming";
-import { connectKeys, myHelloKey, newHelloKey, pairKeyOf } from "./keys";
+import { MAX_ANSWERED, answerTag, encodeHelloLetter } from "./hello_letter";
+import { type Applied, type Me, type NameLookup, type Remembered, type ScanReport, applyRecords, gather, namesToLookUp } from "./incoming";
+import { connectKeys, myHelloKey, newHelloKey, ownMessageId, pairKeyOf } from "./keys";
+import { isConfirmed, seenOf, withHandled, withSeen } from "./seen";
 import type { LettersPort, SendOutcome, SendStage } from "./letters";
 import { MAX_OUTBOX, type OutboxEntry, type OutboxProblem, nextCounter, tidy, withEntry, withoutEntry } from "./outbox";
 
@@ -45,8 +47,10 @@ export type Deps = {
   readonly now: () => number;
   /** Random bytes from the platform's cryptographic source. */
   readonly random: (length: number) => Uint8Array;
-  /** Names of strangers looked up and refused while this page is open. */
+  /** Names nobody held when looked up while this page is open. */
   readonly refused?: Set<string>;
+  /** Records decoded while this page is open, so they are not decoded again (incoming.ts, `gather`). */
+  readonly remembered?: Remembered;
 };
 
 export type BookProblem = Exclude<BookRead, { ok: true }>["reason"];
@@ -207,7 +211,10 @@ export type HelloRefusal = "no_conversation" | "not_now" | "line_too_long" | "fu
 /**
  * Seals nothing (there is no key yet): puts this side's hello for a conversation in the outbox,
  * making the conversation's key pair if it has none, and hands it to Shield. Allowed while the two
- * are strangers (starting) and while their hello waits (answering, which connects them).
+ * are strangers (starting) and while their hello waits (answering, which connects them). Also
+ * allowed, to answer again, while other hellos under their name wait beside the first: when this
+ * side said hello first, or answered and has not heard back. An answer carries the answer tag of
+ * every hello under the name it answers (hello_letter.ts), and goes to the name's owner.
  */
 export async function sayHello(deps: Deps, id: LocalId, typedLine = "", onStage?: (stage: SendStage) => void): Promise<Delivery> {
   const line = cleanLine(typedLine);
@@ -216,7 +223,11 @@ export async function sayHello(deps: Deps, id: LocalId, typedLine = "", onStage?
     if (!c || c.them.name === null || c.them.address === null) return { refused: "no_conversation" };
     const waiting = book.outbox.entries.find((e) => e.conversationId === id && e.kind === "hello");
     if (waiting) return { book, value: waiting.id };
-    if (!(c.hello.status === "stranger" || (c.hello.status === "requested" && c.hello.by === "them"))) return { refused: "not_now" };
+    const others = seenOf(book.seen, id).others;
+    const status = c.hello;
+    const opening = status.status === "stranger" || (status.status === "requested" && status.by === "them");
+    const again = others.some((o) => !o.answered) && ((status.status === "requested" && status.by === "me") || (status.status === "connected" && !isConfirmed(c, book.seen)));
+    if (!opening && !again) return { refused: "not_now" };
     if (book.outbox.entries.length >= MAX_OUTBOX) return { refused: "full" };
     let keys = book.keys;
     let publicKey = myHelloKey(keys, id);
@@ -225,9 +236,16 @@ export async function sayHello(deps: Deps, id: LocalId, typedLine = "", onStage?
       keys = made.keys;
       publicKey = made.publicKey;
     }
+    const held = status.status === "stranger" || (status.status === "requested" && status.by === "me") ? null : theirHello(c);
+    const answered = [...(held ? [held] : []), ...others.map((o) => o.hello)].slice(-MAX_ANSWERED);
+    const re: string[] = [];
+    for (const h of answered) {
+      const tag = await answerTag(h.body.publicKey);
+      if (tag && !re.includes(tag)) re.push(tag);
+    }
     const message = makeMessage(newMessageId(deps), "hello", { name: deps.me.name, accountKind: deps.me.kind, publicKey, line });
     if (!message.ok) return { refused: line.length > 0 ? "line_too_long" : "not_now" };
-    const letter = encodeHelloLetter(c.them.name, message.value);
+    const letter = encodeHelloLetter(c.them.name, message.value, re);
     if (!letter.ok) return { refused: "too_long" };
     const entry: OutboxEntry = {
       id: message.value.id,
@@ -243,7 +261,9 @@ export async function sayHello(deps: Deps, id: LocalId, typedLine = "", onStage?
       problem: null,
       at: deps.now(),
     };
-    return { book: { ...book, keys, outbox: withEntry(book.outbox, entry) }, value: entry.id };
+    const s = seenOf(book.seen, id);
+    const seen = s.others.length > 0 ? withSeen(book.seen, id, { confirmed: s.confirmed, others: s.others.map((o) => ({ ...o, answered: true })) }) : book.seen;
+    return { book: { ...book, keys, seen, outbox: withEntry(book.outbox, entry) }, value: entry.id };
   });
   if (!queued.ok) return queued;
   return deliver(deps, queued.value, onStage);
@@ -256,7 +276,8 @@ export { MAX_HELLO_LINE_BYTES };
 /**
  * Seals a text message at the conversation's next free counter, under the pair key, puts it in
  * the outbox and hands it to Shield. Refused with core's reason when the conversation may not take
- * it (not connected, blocked, too long, empty).
+ * it (not connected, blocked, too long, empty), and while the other side is not confirmed
+ * (seen.ts). The message's id is the one only this side can make for that counter (keys.ts).
  */
 export async function sendText(deps: Deps, id: LocalId, typed: string, onStage?: (stage: SendStage) => void): Promise<Delivery> {
   const text = cleanBlock(typed);
@@ -264,15 +285,19 @@ export async function sendText(deps: Deps, id: LocalId, typed: string, onStage?:
     const c = book.conversations.get(id);
     if (!c || c.them.address === null) return { refused: "no_conversation" };
     if (book.outbox.entries.length >= MAX_OUTBOX) return { refused: "full" };
-    const message = makeMessage(newMessageId(deps), "text", { text });
-    if (!message.ok) return { refused: message.reason };
-    const allowed = canSend(c, message.value);
+    const draft = makeMessage(newMessageId(deps), "text", { text });
+    if (!draft.ok) return { refused: draft.reason };
+    const allowed = canSend(c, draft.value);
     if (!allowed.ok) return { refused: allowed.reason };
+    if (!isConfirmed(c, book.seen)) return { refused: "not_confirmed" };
     const pairKey = pairKeyOf(book.keys, c);
     if (!pairKey || !c.keys) return { refused: "no_keys" };
-    const counter = nextCounter(c.nextOut, book.outbox, id);
     try {
-      const sealed = await seal(pairKey, { writer: c.keys.mySide, counter }, allowed.value as unknown as Record<string, unknown>);
+      const counter = nextCounter(c.nextOut, book.outbox, id);
+      const own = await ownMessageId(book.keys, id, counter, "text", draft.value.body);
+      const message = own ? makeMessage(own, "text", draft.value.body) : draft;
+      if (!message.ok) return { refused: message.reason };
+      const sealed = await seal(pairKey, { writer: c.keys.mySide, counter }, message.value as unknown as Record<string, unknown>);
       const entry: OutboxEntry = {
         id: message.value.id,
         conversationId: id,
@@ -321,7 +346,13 @@ export async function moveHello(deps: Deps, id: LocalId, event: "decline" | "blo
     if (!c) return { refused: "no_conversation" };
     const moved = changeHello(c, event);
     if (!moved.ok) return { refused: moved.reason };
-    return { book: putConversation(book, moved.value, 0, deps.now()), value: null };
+    let next = putConversation(book, moved.value, 0, deps.now());
+    if (event === "decline") {
+      // The other hellos under the name go with the one declined, and do not come back on a re-read.
+      const s = seenOf(next.seen, id);
+      next = { ...next, seen: withHandled(withSeen(next.seen, id, { confirmed: s.confirmed, others: [] }), s.others.map((o) => o.lid)) };
+    }
+    return { book: next, value: null };
   });
   return done.ok ? { ok: true } : done;
 }
@@ -335,33 +366,21 @@ export async function markRead(deps: Deps, id: LocalId): Promise<void> {
 export type Refresh = { readonly ok: true; readonly report: ScanReport } | { readonly ok: false; readonly reason: string };
 
 /**
- * Reads every letter record the account holds and applies them. The names of strangers are looked
- * up once, before the transaction (a read of the explorer can take longer than a transaction may),
- * and the answers are used again inside it.
+ * Reads every letter record the account holds and applies them. The records are decoded once.
+ * The names of strangers are looked up before the transaction (a read of the explorer can take
+ * longer than a transaction may), and the answers are used inside it.
  */
 export async function refresh(deps: Deps): Promise<Refresh> {
   const read = await deps.letters.records();
   if (!read.ok) return { ok: false, reason: read.reason };
-  const answers = new Map<string, Awaited<ReturnType<NameLookup>>>();
-  const remember: NameLookup = async (name) => {
-    if (!answers.has(name)) answers.set(name, await deps.lookup(name));
-    return answers.get(name) ?? null;
-  };
-  const known: NameLookup = async (name) => (answers.has(name) ? (answers.get(name) ?? null) : "unreadable");
-  // The same new ids in both passes, so a conversation made from a hello gets the id it got before.
-  const ids: LocalId[] = [];
-  const idAt = (i: number): LocalId => {
-    while (ids.length <= i) ids.push(newLocalId(deps));
-    return ids[i] as LocalId;
-  };
-  // First pass, on what is stored now, to learn which names to look up.
   const first = await loadBook(deps.session);
   if (!first.ok) return { ok: false, reason: first.reason };
-  let n = 0;
-  await applyRecords(first.book, read.records, { me: deps.me, now: deps.now, newId: () => idAt(n++), lookup: remember, refused: new Set(deps.refused) });
+  const gathered = await gather(read.records, deps.me, { handled: new Set(first.book.seen.handled), ...(deps.remembered ? { remembered: deps.remembered } : {}) });
+  const answers = new Map<string, Awaited<ReturnType<NameLookup>>>();
+  for (const name of await namesToLookUp(first.book, gathered, deps.me, deps.refused)) answers.set(name, await deps.lookup(name));
+  const known: NameLookup = async (name) => (answers.has(name) ? (answers.get(name) ?? null) : "unreadable");
   const done = await change(deps.session, async (book) => {
-    let m = 0;
-    const applied = await applyRecords(book, read.records, { me: deps.me, now: deps.now, newId: () => idAt(m++), lookup: known, ...(deps.refused ? { refused: deps.refused } : {}) });
+    const applied = await applyRecords(book, gathered, { me: deps.me, now: deps.now, newId: () => newLocalId(deps), lookup: known, ...(deps.refused ? { refused: deps.refused } : {}) });
     return { book: applied.book, value: applied.report, pages: applied.pages };
   });
   return done.ok ? { ok: true, report: done.value } : done;

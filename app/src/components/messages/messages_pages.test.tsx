@@ -11,7 +11,14 @@ import { EM_DASH, FISHING, readable, spoken, strings } from "../copy_rules";
 import * as copy from "./copy";
 import { Composer, ConversationList, MessagesList, Notices, Privacy, StartConversation, ThreadView } from "./MessagesPages";
 import { listRows } from "../../messages/view";
-import { type MessagesModel, MessagesModelProvider, programOpen } from "./model";
+import { type MessagesModel, MessagesModelProvider, programOpen, walletFor } from "./model";
+import { type LocalId, type MessageId, type Name, makeMessage, receiveHello, recordHelloSent, setKeys, startWithHello } from "@kalux/core";
+import { ADDRESS_A } from "../../account/test_support";
+import { ADDRESS_C } from "../../messages/test_support";
+import { putConversation } from "../../messages/book";
+
+const TEST_ID = "abcdef0123456789abcdef0123456789" as LocalId;
+const KEY = "A2vGy0xMYDkTBdwmZQ0P-Z2GZW27GR6pJFybHcd1ufx_";
 import { buildBook } from "./sample";
 
 // The messages pages without a browser: every word in copy.ts, and the markup of each page with
@@ -30,6 +37,7 @@ function model(over: Partial<MessagesModel> = {}): MessagesModel {
     lettersOpen: programOpen(realChain, LETTERS_PROGRAM),
     namesOpen: programOpen(realChain, NAMES_PROGRAM),
     connected: false,
+    otherWallet: false,
     stage: "idle",
     check: { busy: false, report: null, failed: false },
     start: no,
@@ -148,7 +156,8 @@ describe("with the sample's data", () => {
     expect(t).toContain("One more thing: is there parking on the street?");
     expect(t).toContain("Not sent");
     expect(t).toMatch(/river-bakery\s*Waiting for their answer/);
-    expect(t).toMatch(/maya-r\s*Wants to talk/);
+    expect(t).toMatch(/maya-r\s*Hello received, not confirmed/);
+    expect(t).toContain("Hello, not confirmed: Hi, I am looking for weekend work.");
   });
 
   it("shows each sending state in words, with the reason for a failure", () => {
@@ -175,6 +184,53 @@ describe("with the sample's data", () => {
     const m = model({ book: sample, lettersOpen: true, namesOpen: true, connected: true });
     const h = render(<Composer id={firstId} model={m} blocked={false} />, m);
     expect(readable(h)).toContain("0 of 4,000 bytes");
+  });
+});
+
+describe("a hello nobody has confirmed", () => {
+  it("never says the name wrote it, and says how it is confirmed", () => {
+    const t = readable(html.helloSample!);
+    expect(t).toContain("A hello that says it is from maya-r");
+    expect(t).toContain(copy.MESSAGES.hello.unconfirmedText("maya-r"));
+    expect(t).toContain(`maya-r · ${copy.MESSAGES.thread.helloUnconfirmed}`);
+    expect(t).not.toContain("maya-r said hello");
+  });
+
+  it("once answered, waits for their first message, and this side cannot write yet", () => {
+    let c = startWithHello(TEST_ID, { name: "ana-k" as Name, address: ADDRESS_A });
+    if (!c.ok) throw new Error();
+    const theirs = makeMessage("1".repeat(32) as MessageId, "hello", { name: "ana-k" as Name, accountKind: "person", publicKey: KEY, line: "hi" });
+    const mine = makeMessage("2".repeat(32) as MessageId, "hello", { name: "ben-works" as Name, accountKind: "business", publicKey: KEY, line: "" });
+    if (!theirs.ok || !mine.ok) throw new Error();
+    let conv = receiveHello(c.value, theirs.value, ADDRESS_A, 1).conversation;
+    const sent = recordHelloSent(conv, mine.value, 2);
+    if (!sent.ok) throw new Error();
+    const keyed = setKeys(sent.value, { mySide: "low", pairKeyRef: TEST_ID });
+    if (!keyed.ok) throw new Error();
+    conv = keyed.value;
+    const b = putConversation(EMPTY_BOOK, conv, 0, 3);
+    const m = model({ book: b, lettersOpen: true, namesOpen: true, connected: true });
+    const h = render(<ThreadView id={TEST_ID} />, m);
+    const t = readable(h);
+    expect(t).toContain(copy.MESSAGES.hello.firstHeading);
+    expect(t).toContain(copy.MESSAGES.composer.notConfirmed);
+    expect(h).toMatch(/<textarea[^>]*disabled/);
+    expect(readable(renderToStaticMarkup(<ConversationList rows={listRows(b)} />))).toMatch(/ana-k\s*Waiting for their first message/);
+  });
+});
+
+describe("Shield connected to another account", () => {
+  it("counts as not connected, and the page says which account it must be", () => {
+    expect(walletFor({ status: "connected", address: ADDRESS_C }, ADDRESS_A)).toBe("other");
+    expect(walletFor({ status: "connected", address: ADDRESS_A }, ADDRESS_A)).toBe("connected");
+    expect(walletFor({ status: "connected", address: ADDRESS_A }, null)).toBe("other");
+    expect(walletFor({ status: "ready" }, ADDRESS_A)).toBe("none");
+    const m = model({ lettersOpen: true, namesOpen: true, otherWallet: true });
+    const t = readable(render(<Notices model={m} />, m));
+    expect(t).toContain(copy.MESSAGES.otherWallet.title);
+    expect(t).not.toContain(copy.MESSAGES.noWallet.title);
+    const composer = render(<Composer id={firstId} model={{ ...m, book: sample }} blocked={false} />, m);
+    expect(composer).toMatch(/<textarea[^>]*disabled/);
   });
 });
 

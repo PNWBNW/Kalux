@@ -1,7 +1,8 @@
 // What this account keeps about its conversations, read from the vault and written back: the
 // collections core describes (`keys`, `conversations`, `conversation.<id>`, the pages of older
-// messages) and this app's outbox. Everything here runs inside one vault transaction, so a read
-// and the write that follows it cannot be split by another tab's write.
+// messages) and this app's own two: the outbox and what it keeps about hellos (seen.ts).
+// Everything here runs inside one vault transaction, so a read and the write that follows it
+// cannot be split by another tab's write.
 //
 // The working copy is immutable: a change makes new values, and only collections whose value
 // changed are written. A conversation or the keys collection that does not read is never written
@@ -26,6 +27,7 @@ import {
 } from "@kalux/core";
 import type { VaultTransaction } from "@kalux/vault";
 import { EMPTY_OUTBOX, OUTBOX_COLLECTION, type Outbox, parseOutbox } from "./outbox";
+import { EMPTY_SEEN, SEEN_COLLECTION, type Seen, parseSeen } from "./seen";
 
 export const KEYS_COLLECTION = "keys";
 export const INDEX_COLLECTION = "conversations";
@@ -35,11 +37,12 @@ export type Book = {
   readonly index: ConversationIndex;
   readonly conversations: ReadonlyMap<LocalId, Conversation>;
   readonly outbox: Outbox;
+  readonly seen: Seen;
   /** Conversations named by the index whose collection did not read. Never written over. */
   readonly damaged: readonly LocalId[];
 };
 
-export type BookRead = { readonly ok: true; readonly book: Book } | { readonly ok: false; readonly reason: "keys_damaged" | "index_damaged" | "outbox_damaged" };
+export type BookRead = { readonly ok: true; readonly book: Book } | { readonly ok: false; readonly reason: "keys_damaged" | "index_damaged" | "outbox_damaged" | "seen_damaged" };
 
 /** Reads every conversation this account keeps. Missing collections read as empty. */
 export async function readBook(tx: Pick<VaultTransaction, "read">): Promise<BookRead> {
@@ -59,6 +62,8 @@ export async function readBook(tx: Pick<VaultTransaction, "read">): Promise<Book
   }
   const outbox = parseOutbox(await tx.read(OUTBOX_COLLECTION));
   if (outbox === null) return { ok: false, reason: "outbox_damaged" };
+  const seen = parseSeen(await tx.read(SEEN_COLLECTION));
+  if (seen === null) return { ok: false, reason: "seen_damaged" };
   const conversations = new Map<LocalId, Conversation>();
   const damaged: LocalId[] = [];
   for (const line of index.entries) {
@@ -68,7 +73,7 @@ export async function readBook(tx: Pick<VaultTransaction, "read">): Promise<Book
     if (read && read.ok && read.value.kind === "conversation") conversations.set(line.id, read.value.value);
     else damaged.push(line.id);
   }
-  return { ok: true, book: { keys, index, conversations, outbox, damaged } };
+  return { ok: true, book: { keys, index, conversations, outbox, seen, damaged } };
 }
 
 /** The time a conversation last changed: its newest message, or `fallback` when it has none. */
@@ -116,6 +121,9 @@ export function pageOutOf(book: Book, c: Conversation, now: number): { book: Boo
 
 const PAGE_NAME = /^conversation\.([0-9a-f]{32})\.(\d+)$/;
 
+/** This app's own collections, which core's count of the vault's room does not include. */
+const OWN_COLLECTIONS = [OUTBOX_COLLECTION, SEEN_COLLECTION] as const;
+
 /**
  * Writes what changed between `before` and `after`, and the pages split off. A page is kept
  * under the conversation's next page number. When that conversation already has MAX_PAGES pages,
@@ -126,6 +134,7 @@ export function writeBook(tx: Pick<VaultTransaction, "write" | "list">, before: 
   if (after.keys !== before.keys) tx.write(KEYS_COLLECTION, after.keys);
   if (after.index !== before.index) tx.write(INDEX_COLLECTION, after.index);
   if (after.outbox !== before.outbox) tx.write(OUTBOX_COLLECTION, after.outbox);
+  if (after.seen !== before.seen) tx.write(SEEN_COLLECTION, after.seen);
   for (const [id, c] of after.conversations) {
     if (before.conversations.get(id) !== c && !before.damaged.includes(id)) tx.write(conversationCollection(id), c);
   }
@@ -137,7 +146,7 @@ export function writeBook(tx: Pick<VaultTransaction, "write" | "list">, before: 
     for (const page of pages) {
       const mine = names.filter((n) => n.startsWith(`${conversationCollection(page.conversationId)}.`));
       const n = mine.length;
-      if (n >= MAX_PAGES || total >= MAX_TOTAL_PAGES) {
+      if (n >= MAX_PAGES || total >= MAX_TOTAL_PAGES - OWN_COLLECTIONS.length) {
         pagesDropped++;
         continue;
       }
@@ -150,4 +159,4 @@ export function writeBook(tx: Pick<VaultTransaction, "write" | "list">, before: 
   return { pagesDropped };
 }
 
-export const EMPTY_BOOK: Book = { keys: emptyKeys(), index: { v: 1, entries: [] }, conversations: new Map(), outbox: EMPTY_OUTBOX, damaged: [] };
+export const EMPTY_BOOK: Book = { keys: emptyKeys(), index: { v: 1, entries: [] }, conversations: new Map(), outbox: EMPTY_OUTBOX, seen: EMPTY_SEEN, damaged: [] };

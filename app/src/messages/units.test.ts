@@ -8,7 +8,7 @@ import { toBase64Url, utf8 } from "@kalux/crypto";
 import { createFakeShield, readRecords, sendWrite } from "@kalux/wallet";
 import { ADDRESS_A, ADDRESS_B, NAMES_LIVE, namesPath, scriptedExplorer } from "../account/test_support";
 import { chainLookup } from "./names_lookup";
-import { decodeHelloLetter, encodeHelloLetter } from "./hello_letter";
+import { MAX_ANSWERED, answerTag, decodeHelloLetter, encodeHelloLetter } from "./hello_letter";
 import { LETTERS, outcomeOf } from "./letters";
 import { EMPTY_OUTBOX, nextCounter, parseOutbox, tidy, withEntry } from "./outbox";
 import { lettersPort } from "./wallet_port";
@@ -33,7 +33,7 @@ describe("the hello letter", () => {
     if (!e.ok) return;
     expect(e.bytes[0]).toBe("{".charCodeAt(0));
     expect(e.bytes.length).toBeLessThanOrEqual(LETTER_BYTES);
-    expect(decodeHelloLetter(e.bytes)).toEqual({ to: "ben-works", hello: h });
+    expect(decodeHelloLetter(e.bytes)).toEqual({ to: "ben-works", hello: h, re: [] });
   });
 
   it("refuses anything else", () => {
@@ -54,6 +54,36 @@ describe("the hello letter", () => {
     expect(decodeHelloLetter(Uint8Array.of(0x01, 0x7b))).toBeNull();
     expect(decodeHelloLetter(Uint8Array.of(0x7b, 0xff, 0x7d))).toBeNull();
     expect(decodeHelloLetter(utf8(good))).not.toBeNull();
+  });
+});
+
+describe("an answer's tags", () => {
+  it("round trip, and the largest hello with four tags still fits one letter", async () => {
+    const tags = await Promise.all([KEY, "A".repeat(44), "B".repeat(44), "C".repeat(44)].map((k) => answerTag(k)));
+    expect(tags.every((t) => t !== null && t.length === 22)).toBe(true);
+    expect(await answerTag(KEY)).toBe(tags[0]);
+    const id = messageIdFrom(randomBytes(16));
+    if (!id.ok) throw new Error();
+    const worst = makeMessage(id.value, "hello", { name: name("b".repeat(31)), accountKind: "business", publicKey: KEY, line: '"'.repeat(300) });
+    if (!worst.ok) throw new Error(worst.reason);
+    const e = encodeHelloLetter(name("a".repeat(31)), worst.value, tags as string[]);
+    expect(e.ok).toBe(true);
+    if (!e.ok) return;
+    expect(e.bytes.length).toBeLessThanOrEqual(LETTER_BYTES);
+    expect(decodeHelloLetter(e.bytes)?.re).toEqual(tags);
+  });
+
+  it("refuses an answer that names more than four, repeats one, or names something that is not a tag", async () => {
+    const tag = (await answerTag(KEY))!;
+    const h = hello();
+    expect(encodeHelloLetter(name("ben-works"), h, [tag, tag]).ok).toBe(false);
+    expect(encodeHelloLetter(name("ben-works"), h, ["AAAA"]).ok).toBe(false);
+    const five = await Promise.all(["A", "B", "C", "D", "E"].map((c) => answerTag(c.repeat(44))));
+    expect(five.length).toBeGreaterThan(MAX_ANSWERED);
+    expect(encodeHelloLetter(name("ben-works"), h, five as string[]).ok).toBe(false);
+    for (const re of [[], [tag, tag], ["AAAA"], five, "x", [1]]) {
+      expect(decodeHelloLetter(utf8(JSON.stringify({ v: 1, to: "ben-works", hello: h, re })))).toBeNull();
+    }
   });
 });
 
