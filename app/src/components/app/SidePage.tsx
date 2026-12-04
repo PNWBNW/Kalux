@@ -13,6 +13,7 @@ import { POST } from "../post/copy";
 import { POST_PATHS } from "../post/paths";
 import { DIRECTORY } from "../directory/copy";
 import { DIRECTORY_PATHS } from "../directory/paths";
+import { REQUESTS, REQUESTS_PATHS } from "../requests/copy";
 import { RESUME } from "../resume/copy";
 import { RESUME_PATHS } from "../resume/paths";
 import { Button, buttonClass } from "../ui/Button";
@@ -92,6 +93,11 @@ export function BusinessSide({ field }: { field: FieldOfWork }) {
           {DIRECTORY.side.card}
         </Link>
       </p>
+      <p>
+        <Link href={REQUESTS_PATHS.home} className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
+          {REQUESTS.side.business}
+        </Link>
+      </p>
       <div className="mt-8 grid gap-8 lg:grid-cols-3 lg:gap-6">
         {parts.map((p) => (
           <section key={p.id} aria-labelledby={`${p.id}-title`}>
@@ -121,6 +127,11 @@ export function CustomerSide() {
         </Link>
         <Link href={DIRECTORY_PATHS.card} className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
           {DIRECTORY.side.card}
+        </Link>
+      </p>
+      <p className="mt-2">
+        <Link href={REQUESTS_PATHS.home} className={buttonClass("secondary")}>
+          {REQUESTS.side.customer}
         </Link>
       </p>
       <SelectField id={`${id}-field`} label={SIDE.customer.filter} className="mt-8 max-w-sm" value={field} onChange={(e) => setField(e.target.value as FieldOfWork | "")}>

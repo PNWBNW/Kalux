@@ -219,3 +219,26 @@ its issuer still holds the name; it shows the name, the kind of account and the 
 issued in (not a date: the app does not read block times yet). Issuing, showing and hiding are public and permanent, and the card page says so before
 anything is signed. "Contact" on a listing calls the messages slice's `startConversation`. The
 logic is in `app/src/directory/` (its README has the details).
+
+## Customer requests
+
+A request on the board is `kalux_requests_v1`'s: its words (title, area, description in core's
+text format, deflated into the 1,488-byte body), its one field of work and a public answer key
+made for it alone. Nothing names the customer: the request's id is the SHA3-256 of a 31-byte
+secret the customer's vault keeps, `post` and `close` take the secret as a private input, and the
+app sends both with a private fee only, with no fallback to a public one (`app/src/requests/port.ts`).
+The vault keeps the secret and the answer key's private halves before Shield is asked.
+
+The answer key is crypto's hybrid offer (P-256 and ML-KEM-768, 1,218 bytes; the program allows
+1,612, room for ML-KEM-1024). A business answers by sealing with crypto's application exchange
+under a context of its own (`kalux-request-answer`, a zero byte, the request id, the key of the
+answering business's name), so the reply (the hybrid answer, then the sealed envelope, at most
+2,976 bytes) opens only with the request's private halves, in the customer's vault, and only under
+the business key the program stored beside it: a reply copied by another business does not open. The program checks the answering account holds a
+business name in the request's field and has not answered it; the app checks the same before
+signing. Which business answered is public, stored with the answer.
+
+A private request does not use the requests program. It goes to each chosen business through the
+messages flow, unchanged: a signed hello that says only that a request follows, then, once the
+business answers it, the words as a message sealed under the conversation's hybrid key. The
+details are in `app/src/requests/README.md`.

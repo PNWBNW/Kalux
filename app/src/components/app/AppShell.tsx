@@ -11,6 +11,7 @@ import { SkipLink } from "../layout/SkipLink";
 import { JOBS } from "../jobs/copy";
 import { JOBS_PATHS, safeBack } from "../jobs/paths";
 import { MESSAGES, MESSAGES_PATHS } from "../messages/copy";
+import { REQUESTS, REQUESTS_PATHS } from "../requests/copy";
 import { ThemeSwitch } from "../theme/ThemeSwitch";
 import { StateTag } from "../ui/Tag";
 import { Opening } from "./AppRoot";
@@ -68,6 +69,7 @@ export function AppShell({ place, children }: { place: Place; children: ReactNod
     { href: PATHS.side, label: APP.links.side },
     { href: JOBS_PATHS.board, label: JOBS.nav },
     { href: MESSAGES_PATHS.list, label: MESSAGES.link },
+    { href: REQUESTS_PATHS.home, label: REQUESTS.nav },
     { href: PATHS.account, label: APP.links.account },
   ];
 
@@ -101,7 +103,7 @@ export function AppShell({ place, children }: { place: Place; children: ReactNod
         </div>
         {showPlaces ? (
           <nav aria-label={APP.nav} className="border-t border-line">
-            <ul className="page flex gap-1">
+            <ul className="page flex flex-wrap gap-x-1">
               {links.map((link) => {
                 const current = pathname.startsWith(link.href.slice(0, -1));
                 return (
