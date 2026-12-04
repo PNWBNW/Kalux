@@ -151,8 +151,9 @@ so it cannot be registered here", or that the name reads too close to one.
 ## Reserving the list
 
 The admin reserves the list after deploying the names program, before names open to everyone
-(`../programs/README.md`, "Before deploying", step 5). Until those transactions land, anyone calling
-the program directly could take one of these names first.
+(`../programs/README.md`, "Before deploying", step 5). Registration is closed until the admin opens
+it, so nobody can take one of these names while the list goes in; a name that is not reserved when
+registration opens can be taken by anyone calling the program directly.
 
 The program reserves up to 16 keys a call with `reserve_many` (#20), so the whole list of 13,626
 names is about 852 calls, each signed with the admin key: about 17 credits at the 0.019780 credits
