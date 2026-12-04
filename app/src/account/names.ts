@@ -13,6 +13,7 @@ import { type FieldOfWork, NAME_PROBLEM_TEXT, type Name, type NameProblem, lookA
 import type { Role } from "@kalux/vault";
 import type { WriteRequest } from "@kalux/wallet";
 import { kindOfRole } from "./doors";
+import { businessMatch } from "@kalux/core";
 
 /** Whether the names program is in this network's program table: until it is, no name can be registered. */
 export function namesOpen(context: ChainContext): boolean {
@@ -23,15 +24,19 @@ export function namesOpen(context: ChainContext): boolean {
 export type TypedName =
   | { readonly state: "empty" }
   | { readonly state: "bad"; readonly problem: NameProblem; readonly message: string }
-  /** Reserved: the word it is, or the word it reads too close to (`exact` false). */
-  | { readonly state: "reserved"; readonly name: Name; readonly word: string; readonly exact: boolean }
+  /**
+   * Reserved: the word it is, or the word it reads too close to (`exact` false). `kept` says for
+   * whom: the app's own words, or a name kept for the business it names.
+   */
+  | { readonly state: "reserved"; readonly name: Name; readonly word: string; readonly exact: boolean; readonly kept: "app" | "business" }
   /** Allowed, but it looks like a name this account already knows. */
   | { readonly state: "look_alike"; readonly name: Name; readonly like: string }
   | { readonly state: "ok"; readonly name: Name };
 
 /**
- * What a person typed, checked as they type: the rule (core), then the reserved list, then the
- * names they already know (none at setup). Nothing here reads the chain.
+ * What a person typed, checked as they type: the rule (core), then the reserved lists (the app's own
+ * words, then the names kept for businesses), then the names they already know (none at setup).
+ * Nothing here reads the chain.
  */
 export function checkTypedName(typed: string, known: readonly string[] = []): TypedName {
   if (typed.trim().length === 0) return { state: "empty" };
@@ -39,7 +44,9 @@ export function checkTypedName(typed: string, known: readonly string[] = []): Ty
   if (!parsed.ok) return { state: "bad", problem: parsed.reason, message: NAME_PROBLEM_TEXT[parsed.reason] };
   const name = parsed.value;
   const word = reservedMatch(name);
-  if (word !== null) return { state: "reserved", name, word, exact: word === name };
+  if (word !== null) return { state: "reserved", name, word, exact: word === name, kept: "app" };
+  const business = businessMatch(name);
+  if (business !== null) return { state: "reserved", name, word: business.entry, exact: business.exact, kept: "business" };
   const like = lookAlikeOf(name, known);
   if (like !== null) return { state: "look_alike", name, like };
   return { state: "ok", name };

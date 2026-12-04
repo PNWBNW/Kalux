@@ -163,7 +163,7 @@ export function foldName(name: string, one: "l" | "i" = "l"): string {
 }
 
 /** The name with any digits at its start and end removed. */
-const withoutEdgeDigits = (name: string): string => name.replace(/^[0-9-]+/, "").replace(/[0-9-]+$/, "");
+export const withoutEdgeDigits = (name: string): string => name.replace(/^[0-9-]+/, "").replace(/[0-9-]+$/, "");
 
 /** Whether `longer` is `shorter` with one character added. */
 function oneAdded(longer: string, shorter: string): boolean {
@@ -174,7 +174,7 @@ function oneAdded(longer: string, shorter: string): boolean {
 }
 
 /** Whether `a` is `b` with two neighbouring characters swapped. */
-function oneSwap(a: string, b: string): boolean {
+export function oneSwap(a: string, b: string): boolean {
   if (a.length !== b.length || a === b) return false;
   let i = 0;
   while (a[i] === b[i]) i++;
@@ -323,7 +323,7 @@ export const isReservedName = (name: string): boolean => reservedMatch(name) !==
  * of step 3 are merged. `foldName` merges first, so a doubled "v" becomes a
  * "w" ("rivver" folds to "riwer"); here "rivver" folds to "river".
  */
-function foldRepeatsFirst(name: string, one: "l" | "i"): string {
+export function foldRepeatsFirst(name: string, one: "l" | "i"): string {
   let s = name.toLowerCase().replaceAll("-", "");
   s = s.replace(/[0-9]/g, (d) => (d === "1" ? one : (DIGIT_LOOKS[d] ?? d)));
   s = s.replace(/(.)\1+/g, "$1");

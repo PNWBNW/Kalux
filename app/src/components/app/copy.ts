@@ -157,6 +157,8 @@ export const NAME_STEP = {
   nameHint: `${MIN_NAME_LENGTH} to ${MAX_NAME_LENGTH} characters: the letters a to z, the digits 0 to 9 and hyphens.`,
   reserved: (name: string) => `${name} is reserved and cannot be registered.`,
   tooClose: (name: string, word: string) => `${name} reads too close to ${word}, which is reserved.`,
+  business: (name: string) => `${name} is kept for the business it names, so it cannot be registered here. A way for that business to claim it is being built.`,
+  businessClose: (name: string, word: string) => `${name} reads too close to ${word}, a name kept for the business it names. Pick a name that is plainly your own.`,
   lookAlike: (like: string) => `This looks like ${like}, a name you already know. Check that it is the one you mean.`,
   fits: (name: string) => `${name} follows the rule.`,
   closed: "Names open when the programs are live. Until then no name can be registered, and your account stays unfinished.",

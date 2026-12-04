@@ -1,0 +1,193 @@
+# Kalux: names kept for well-known businesses
+
+Written 2026-12-04, from Joshua's decision of that day (`../PLAN.md`, decision 13). Nothing on
+chain is deployed yet, so nothing below is enforced on chain today.
+
+## Why the list exists
+
+Names on Kalux are free and first come, first served. Without a list, anyone could register
+`paypal`, `chase-support` or `irs-refund` and write to people as that organisation. The admin
+reserves the names of well-known businesses and institutions, so that nobody can register them
+exactly; the app also refuses look-alikes on its name step. Giving a business its name is being
+built (see the last sections).
+
+The list holds real, well-known organisations only. No entry is there for a person; some brands
+are also given names or surnames (`chase`, `tiffany`, `mercedes`, `lincoln`, `hilton`, `dyson`),
+and those exact names are kept from everyone.
+
+Not yet covered: the messages code drops a hello or an application only for the app's own words
+(`reserved.ts`). A business look-alike registered directly with the program is not flagged in
+hellos or messages; whether it should be is undecided.
+
+## What it covers
+
+The list is `packages/core/src/business_list.ts`: one line per organisation, with the forms people
+type for it (`jpmorgan`, `jp-morgan`, `jpmorgan-chase`, `chase`). 2,419 organisations in 26 sectors
+give 2,985 forms. Every form must be a valid name (3 to 31 characters of a to z, 0 to 9 and the
+hyphen); the 14 forms under three characters (`hp`, `ge`, `bp` and the like) are kept in the source,
+because people type them, and dropped from what is reserved, since no such name can be registered
+at all.
+
+For the sectors people are most often deceived in (banks, investing, payments, crypto, technology,
+job boards, payroll and staffing, carriers, telecoms and government), each organisation also gets
+the forms impostors use: its name with `-support`, `-help`, `-official`, `-jobs`, `-careers`, `-hr`
+and `-pay` (`chase-support`, `usps-help`, `irs-pay`). These are built on the organisation's first
+form, the way people write it (`wells-fargo-support`, `bank-of-america-help`), and on every form
+without a hyphen (`wellsfargo-support`, `bofa-help`). An impostor form longer than 31 characters is
+left out. These seven endings are all the chain holds of impostor forms; every other look-alike is
+refused by the app only (next section but one).
+
+In all, 13,626 names, each once (2,971 forms and 10,655 impostor forms):
+
+| Sector | Organisations | Names | Impostor forms | Reserved |
+|---|---:|---:|---:|---:|
+| Banks, lenders and credit bureaus in the United States | 64 | 129 | 704 | 833 |
+| Banks in Canada and Latin America | 40 | 58 | 346 | 404 |
+| Banks in Europe | 81 | 111 | 652 | 763 |
+| Banks in Asia, the Pacific, the Middle East and Africa | 109 | 145 | 802 | 947 |
+| Brokers, asset managers, exchanges and ratings | 93 | 120 | 693 | 813 |
+| Card networks, payments and money apps | 170 | 203 | 1,320 | 1,523 |
+| Crypto exchanges, wallets, chains and stablecoins (Aleo's own included) | 142 | 171 | 1,099 | 1,270 |
+| Technology, software, social media, marketplaces and the web | 224 | 281 | 1,848 | 2,129 |
+| Job boards, gig and freelance marketplaces | 60 | 69 | 437 | 506 |
+| Payroll, HR and staffing | 58 | 66 | 437 | 503 |
+| Postal services, parcel carriers and logistics | 75 | 91 | 574 | 665 |
+| Telecoms, internet providers and pay television | 90 | 106 | 665 | 771 |
+| Government bodies and international institutions | 137 | 171 | 1,078 | 1,249 |
+| Retailers and supermarkets | 174 | 202 | | 202 |
+| Food, drink and restaurant brands | 91 | 113 | | 113 |
+| Clothing, luxury, beauty, household and toy brands | 104 | 113 | | 113 |
+| Airlines | 78 | 89 | | 89 |
+| Hotels, travel, car rental, cruises and trains | 62 | 70 | | 70 |
+| Carmakers, motorcycles and heavy machinery | 82 | 93 | | 93 |
+| Media, streaming, news, film, music and tickets | 98 | 119 | | 119 |
+| Insurers and health plans | 63 | 78 | | 78 |
+| Consulting, accounting and tax firms | 31 | 39 | | 39 |
+| Health care and pharmaceuticals | 54 | 59 | | 59 |
+| Energy, industry, materials and other large companies | 125 | 137 | | 137 |
+| Sports leagues, governing bodies and clubs | 50 | 64 | | 64 |
+| Charities, nonprofits and international organisations | 64 | 74 | | 74 |
+
+A name counts in the first sector it appears in. The counts come from `businessNameCounts()` in
+`packages/core/src/business_names.ts`, and the tests check they add up to the list.
+
+The app's own words (`kalux`, `admin`, `support` and the rest, in `reserved.ts`) are a separate
+list with their own rule, and are not repeated here.
+
+## What the chain refuses, and what only the app refuses
+
+The names program refuses a reserved name **exactly as written**, and nothing else. Once the admin
+has reserved `paypal`, the program refuses `paypal`; it does not refuse `paypa1`, `pay-pal-help` or
+`paypal-refunds`. Those look-alikes are refused by the Kalux app, before anything is sent. Someone
+who calls the names program without the app can register a look-alike.
+
+When decision 12 lands, the program keeps a hash of each name rather than the name itself. For
+these names that hides nothing: the list is in this repository.
+
+## The app's look-alike rule
+
+The rule is written at the top of `packages/core/src/business_names.ts`, and the tests prove it on
+more than 380 ordinary small-business names that must stay free and more than 190 impostor names
+that must be refused. In short:
+
+- Names are folded as in `reserved.ts`: hyphens out, digits read as the letters they look like,
+  `rn` as `m`, `vv` as `w`, a letter repeated in a row kept once. For a form of five folded letters
+  or more, `l` and `i` count as one letter (`linkedln`).
+- A form marked `~` in the list is also an ordinary word, a place or a name (`apple`, `delta`,
+  `shell`, `target`, `amazon`). It is refused as the whole name, and inside a longer name only
+  beside words such as `support`, `help`, `careers`, `login` or `refund` (`delta-careers`). With
+  honest words it is free: `apple-orchard-farm`, `delta-plumbing`, `shell-beach-cafe`,
+  `amazon-river-tours` and `target-practice-range` can all be registered.
+- Strong words include `support`, `help`, `login`, `verify`, `refund`, `account`, `fraud`,
+  `alert`, `secure`, `recruiter` and `giveaway`, and two service words together that say as much
+  (`customer-service`, `customer-care`, `gift-card`): `amazon-account`, `chase-fraud`,
+  `amazon-customer-service` and `indeed-recruiter` are refused. One service word beside a `~` form
+  is not enough, so `delta-security` (a guard firm) and `delta-delivery` (a courier) stay free, and
+  so do `amazon-security` and `chase-security`.
+- Other forms are coined names (`paypal`, `walmart`, `coinbase`). They are also refused beside
+  service words such as `online` or `tracking` (`walmart-online`, `usps-tracking`). For the sectors
+  impostors use most (the ones that get impostor forms), a coined form is also refused as a whole
+  part, or a run of whole parts, of a longer name (`paypal-refunds`, `my-coin-base`), unless the
+  name also holds a trade word such as `repair`, `parts`, `specialist`, `developer`, `agency`,
+  `advisors`, `planning`, `lawyer` or `law` (`iphone-repair`, `shopify-developer`,
+  `medicare-advisors`, `social-security-lawyer` are free). Brands of the other sectors are not read out of the parts of a longer name, so
+  `toyota-repair`, `ferrari-pizzeria` and `costco-crossing` are free.
+- A short form (under five folded letters, such as `irs`, `usps`, `hsbc`) is found beside
+  impostor words standing as whole parts (`irs-refund`, `irs-tax-refund`), or written together
+  with strong words after it, letter for letter (`irsrefund`, `hsbcsupport`). Strong words written
+  before a short form are not read, because too many words begin with one (`helping` is not `help`
+  and `ing`).
+- A long coined form with two neighbouring letters swapped is refused (`micorsoft`). A letter
+  dropped or added is not, because too many ordinary words sit one letter from a brand (`energy`
+  and `entergy`, `general` and `generali`). So `walmrt` is free; the program refuses only `walmart`.
+
+Fair names the rule still refuses, and why:
+
+- A run of parts that spells a coined brand of a sector impostors use, with no trade word:
+  `linked-in-heart-counseling`, `key-bank-street-cafe`, `pay-pal-pottery`. A business named after
+  a brand of those sectors with a word that is not a trade word is refused the same way: a
+  `paypal-themed-cafe` is not free.
+- A `~` brand beside a strong word, even when meant fairly: `visa-help-center` for help with
+  travel visas.
+- A single word that folds to a brand, as the whole name: `goggle` (google), `chasse` (chase),
+  `shoppe` (shopee), `automatic` (automattic), `mig` (mi6). Inside a longer name a `~` brand is
+  free, so `the-candle-shoppe` and `automatic-transmission-repair` can be registered.
+- A coined brand beside a service word, even when meant fairly: `walmart-online`.
+- Any exact name on the list, including the brands that are also ordinary words, places or
+  surnames (`delta`, `signal`, `lincoln`).
+
+An English word list (hunspell's `en_US`, 61,717 words of 3 to 31 letters) was run through the rule
+on 2026-12-04, and brands that are ordinary words were marked `~` as a result. After that, 181
+words are refused because they are a form on the list exactly (`apple`, `delta`, `signal`), and 13
+more for reading as one (`goggle`, `chasse`, `channel` next to `chanel`, `rebook` next to
+`reebok`, and the like). 6 words also refuse a longer name around them (`joes-google`): 5 are a
+brand's own name (`google`, `bitcoin`, `medicare`, `medicaid`, `redfin`), and `goggle` reads as
+google.
+
+When the app refuses a name for this reason it says so: "paypal is kept for the business it names,
+so it cannot be registered here", or that the name reads too close to one.
+
+## Reserving the list
+
+The admin reserves the list after deploying the names program, before names open to everyone
+(`../programs/README.md`, "Before deploying", step 5). Until those transactions land, anyone calling
+the program directly could take one of these names first.
+
+Today's program reserves one name per transaction: `reserve` takes a single name. The whole list is
+13,626 transactions, about 31 credits at the 0.002277 credits per `reserve` measured in
+`../programs/README.md`, each signed with the admin key. Sending them takes time, and every name
+not yet reserved can be taken by someone calling the program directly. Reserving many names in one
+transaction needs a `reserve_many` function, which the names slice has not written. PLAN.md
+decision 13 speaks of a short list; a list this long needs Joshua's confirmation, or the impostor
+forms (10,655 of the 13,626) can be left to the app alone.
+
+`businessReservationOrder()` gives the order: the forms of the most imitated sectors first, then
+the other sectors, then the impostor forms; within each sector, sorted. `reservationBatches(names,
+size)` cuts it into batches, ready for a program that takes several names at once; 16 is the
+default until one exists. Turning each name into what the program takes (its hash, under decision 12) is
+`packages/chain`'s job, not this list's.
+
+## How a real business gets its name
+
+A reserved name stays reserved until the admin acts. The plan, being built:
+
+1. The business asks for its name. There is no contact address for this yet.
+2. The admin checks that it is that business.
+3. The admin gives the name to the business's own Shield account with the names program's
+   `reserve_for`, which the names slice is adding with decision 12. Today's `kalux_names_v1` has no
+   such function: the admin can only unreserve a name, or take it for the admin's own account
+   (`claim_reserved`).
+
+Later, the claim opens with the verified business mark (`../PLAN.md`, "Later"), which is not built.
+
+## Adding or removing an entry
+
+1. Edit `packages/core/src/business_list.ts`: put the organisation's line in its sector, in sorted
+   order, with the forms people type. Mark a form `~` when it is also an ordinary word, place or
+   name. No entry for a person.
+2. Run `pnpm test`. The tests refuse a duplicate form, an unsorted line, an invalid or overlong
+   form, and any change that blocks one of the fair names in `business_names.test.ts`; add the new
+   brand's ordinary-word neighbours there if there are any.
+3. Open a pull request. Once it merges the app refuses the new names at once.
+4. On chain, the admin reserves the new names, or unreserves a removed one. Until the admin does,
+   the program and the app disagree on that name.
