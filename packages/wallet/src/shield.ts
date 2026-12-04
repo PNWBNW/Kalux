@@ -1,10 +1,10 @@
 // The real Shield adapter, and which way the page can reach Shield.
 //
 // Shield only: no other wallet is offered. The adapter packages are pinned exactly in
-// package.json (adapter-shield 1.5.0, adapter-core 1.3.0, adapter-react 1.5.0, wallet-standard
-// 1.6.0, aleo-types 1.3.0). This package does not use the React provider from adapter-react: it
-// keeps the chosen wallet's name in localStorage and disconnects when its props change identity,
-// and this package keeps no storage at all.
+// package.json (adapter-shield 1.5.0, wallet-standard 1.6.0, aleo-types 1.3.0; adapter-core 1.3.0
+// comes in through adapter-shield). This package does not depend on adapter-react: its React
+// provider keeps the chosen wallet's name in localStorage and disconnects when its props change
+// identity, and this package keeps no storage at all.
 //
 // Two ways in:
 // - "injected": the Shield extension on a computer, or Shield's own browser on a phone, puts

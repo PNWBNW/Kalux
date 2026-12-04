@@ -111,8 +111,13 @@ and each binding's builders take their function names from it (`NAMES_FUNCTIONS`
 `function_table.test.ts` reads each `main.leo` and fails unless every entry function is in the
 table with the same inputs, visibility, admin flag (the function checks the program's owner) and
 touched programs, and no other. A function name is written as text in shipped code only in
-`function_table.ts`, or as the name a binding hands its own call helper, whose parameter
-TypeScript checks against the table (a test holds both).
+`function_table.ts`, or as the name one of the three bindings (`names.ts`, `letters.ts`,
+`jobs.ts`) hands its own call helper, which each declares once with the table's function type, so
+TypeScript checks the name against the table (a test holds both).
+
+These scans cover this package. The app is scanned from the wallet's boundary test, beside the one
+write path: no shipped app file writes out a program id, a `.aleo` id or a function name given to
+a call as its `function`. `scripts/check_boundaries.py` does not hold rule K-09 yet.
 
 ## The explorer client
 

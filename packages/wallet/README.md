@@ -51,7 +51,9 @@ time (`upon_request`, unless the app chooses `auto`), and for `credits.aleo` plu
 this app that `@kalux/chain`'s table lists as deployed on the network. Today that is
 `credits.aleo` alone. No caller can pass another table. The name `credits.aleo` comes from
 `@kalux/chain` (`CREDITS_PROGRAM_ID`); nothing here writes out a program or function name
-(rule K-09; a test holds it).
+(rule K-09; a test holds it). The same test reads the app's shipped files: none writes out a
+program id or a `.aleo` id, or gives a call a function name as text (`function: "register"`). A
+function name used for something else, such as a step called "register" on a page, is allowed.
 
 ## The write path, step by step
 

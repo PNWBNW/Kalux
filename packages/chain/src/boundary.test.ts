@@ -31,8 +31,12 @@ const README = join(PACKAGE, "README.md");
 
 /** The files that make up the program table and the function table: the only ones that may name a program. */
 const TABLE_FILES = ["deployments.ts", "program_names.ts", "program_table.ts", "function_table.ts"];
-/** The code of a file with its comments taken out. */
-const codeOf = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/[^\n]*/g, "$1");
+/**
+ * The code of a file with its comments taken out. A line comment counts only at the start of a
+ * line or after whitespace, so a `//` inside a string such as "x//y" does not hide the rest of
+ * its line.
+ */
+const codeOf = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/[^\n]*/g, "$1");
 
 describe("the files", () => {
   it("are all in src or its one folder of bindings, with nothing hidden deeper", () => {
@@ -121,6 +125,10 @@ describe("function names", () => {
   const names = new Set(Object.values(FUNCTIONS).flatMap((table) => Object.keys(table)));
   /** A binding's call helper, whose function parameter TypeScript checks against the function table. */
   const typedCall = /\bcall\(\s*"[a-z_]+"/g;
+  /** The three bindings, each with the parameter type its call helper must declare. */
+  const BINDINGS: Record<string, string> = { "programs/names.ts": "NamesFunction", "programs/letters.ts": "LettersFunction", "programs/jobs.ts": "JobsFunction" };
+  /** A declaration of the name `call` as a const, let, var or function. */
+  const callDeclarations = (code: string) => code.match(/\b(?:const|let|var)\s+call\b|\bfunction\s+call\b/g) ?? [];
 
   it("the table lists some", () => {
     expect(names.size).toBeGreaterThan(10);
@@ -129,14 +137,27 @@ describe("function names", () => {
 
   it("are written as text only in function_table.ts, or as the name a binding hands its typed call helper", () => {
     for (const name of shipped.filter((n) => n !== "function_table.ts")) {
-      const code = codeOf(read(join(SRC, name))).replace(typedCall, "call(");
+      const code = name in BINDINGS ? codeOf(read(join(SRC, name))).replace(typedCall, "call(") : codeOf(read(join(SRC, name)));
       const found = [...code.matchAll(/["'`]([a-z_]+)["'`]/g)].map((m) => m[1]!).filter((s) => names.has(s));
       expect(found, name).toEqual([]);
     }
   });
 
-  it("the typed call helper is used only in the bindings", () => {
-    for (const name of shipped.filter((n) => !n.startsWith("programs/"))) expect(new RegExp(typedCall.source).test(codeOf(read(join(SRC, name)))), name).toBe(false);
+  it("the typed call helper is used only in the three bindings, each declaring it once with its table's function type", () => {
+    for (const name of shipped.filter((n) => !(n in BINDINGS))) expect(new RegExp(typedCall.source).test(codeOf(read(join(SRC, name)))), name).toBe(false);
+    for (const [name, type] of Object.entries(BINDINGS)) {
+      expect(shipped, name).toContain(name);
+      const code = codeOf(read(join(SRC, name)));
+      expect(callDeclarations(code), name).toHaveLength(1);
+      expect(new RegExp(`\\bconst call = \\(fn: ${type}, `).test(code), name).toBe(true);
+    }
+  });
+
+  it("the scan does not let a string with // in it hide the rest of its line", () => {
+    const code = codeOf('export const a = "x//y", b = "register"; // "register" in a comment');
+    expect([...code.matchAll(/["'`]([a-z_]+)["'`]/g)].map((m) => m[1]!).filter((s) => names.has(s))).toEqual(["register"]);
+    expect(codeOf("const a = 1; // register")).toBe("const a = 1; ");
+    expect(codeOf('const u = "https://x"; const v = "//y";')).toBe('const u = "https://x"; const v = "//y";');
   });
 });
 
