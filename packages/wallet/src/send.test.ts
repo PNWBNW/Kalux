@@ -1,11 +1,11 @@
 // The one write path, against a table where kalux_names_v1 and kalux_jobs_v1 are deployed on
 // testnet. The real table says nothing is deployed (send_real.test.ts holds that); here chain's
-// deployments are replaced, and the table the path is given is built with chain's buildProgramTable.
+// deployments are replaced, so chain's own table lists the two. The write path takes no table.
 import { type ProgramTable, buildProgramTable } from "@kalux/chain";
 import { describe, expect, it, vi } from "vitest";
 import { createFakeShield, type FakeScript } from "./fake_wallet";
 import type { ShieldPort } from "./port";
-import { type WriteRequest, sendWrite } from "./send";
+import { type WriteRequest, checkRequest, sendWrite, walletIsAsking } from "./send";
 import { type Reply, drive, json, status, testExplorer, transactionId } from "./test_support";
 
 const PINS = vi.hoisted(() => ({
@@ -71,7 +71,7 @@ describe("the write path, when every check passes", () => {
     const { fake, explorer, vc, net, executedBeforeEditionRead } = setup();
     await connected(fake);
     const stages: string[] = [];
-    const r = await drive(sendWrite({ port: fake, explorer, table: TABLE, clock: vc.clock }, REGISTER, { onStage: (s) => stages.push(s) }), vc);
+    const r = await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, REGISTER, { onStage: (s) => stages.push(s) }), vc);
     expect(r).toEqual({ outcome: "accepted", handle: transactionId(1), transactionId: transactionId(1), checked: ["kalux_names_v1"] });
     expect(fake.calls.execute).toEqual([{ program: "kalux_names_v1.aleo", function: "register", inputs: ["1234field", "1u8", "3u8"], privateFee: true }]);
     expect(stages).toEqual(["checking", "asking_wallet", "following"]);
@@ -82,7 +82,7 @@ describe("the write path, when every check passes", () => {
   it("checks every program the call touches, the table's and the caller's, once each", async () => {
     const { fake, explorer, vc, net } = setup();
     await connected(fake);
-    const r = await drive(sendWrite({ port: fake, explorer, table: TABLE, clock: vc.clock }, POST), vc);
+    const r = await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, POST), vc);
     expect(r).toMatchObject({ outcome: "accepted", checked: ["kalux_jobs_v1", "kalux_names_v1"] });
     expect(net.calls.filter((u) => u.includes("/program/"))).toHaveLength(4);
     expect(fake.calls.execute[0]).toMatchObject({ program: "kalux_jobs_v1.aleo", function: "post", privateFee: false });
@@ -91,8 +91,8 @@ describe("the write path, when every check passes", () => {
   it("reads the editions fresh for every write", async () => {
     const { fake, explorer, vc, net } = setup();
     await connected(fake);
-    await drive(sendWrite({ port: fake, explorer, table: TABLE, clock: vc.clock }, REGISTER), vc);
-    await drive(sendWrite({ port: fake, explorer, table: TABLE, clock: vc.clock }, REGISTER), vc);
+    await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, REGISTER), vc);
+    await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, REGISTER), vc);
     expect(net.calls.filter((u) => u.includes("/program/"))).toHaveLength(4);
   });
 });
@@ -122,7 +122,7 @@ describe("refusals before the wallet is asked", () => {
       const { fake, explorer, vc, net } = setup();
       await connected(fake);
       const request = typeof change === "function" ? change(REGISTER) : ({ ...REGISTER, ...change } as WriteRequest);
-      const r = await drive(sendWrite({ port: fake, explorer, table: TABLE, clock: vc.clock }, request), vc);
+      const r = await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, request), vc);
       expect(r).toMatchObject({ outcome: "refused", ...expected });
       expect(fake.calls.execute).toEqual([]);
       expect(net.calls).toEqual([]);
@@ -134,23 +134,24 @@ describe("refusals before the wallet is asked", () => {
     await connected(fake);
     const swapped = [...POST.inputs];
     swapped[2] = "{ place: 2u8, work_kind: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 3u8 }";
-    expect(await drive(sendWrite({ port: fake, explorer, table: TABLE, clock: vc.clock }, { ...POST, inputs: swapped }), vc)).toMatchObject({ outcome: "refused", reason: "bad_input", index: 2, name: "facts", problem: "wrong_shape" });
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, { ...POST, inputs: swapped }), vc)).toMatchObject({ outcome: "refused", reason: "bad_input", index: 2, name: "facts", problem: "wrong_shape" });
     const short = [...POST.inputs];
     short[5] = `{ length: 12u16, words: ${fields(47)} }`;
-    expect(await drive(sendWrite({ port: fake, explorer, table: TABLE, clock: vc.clock }, { ...POST, inputs: short }), vc)).toMatchObject({ outcome: "refused", reason: "bad_input", index: 5, problem: "wrong_shape" });
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, { ...POST, inputs: short }), vc)).toMatchObject({ outcome: "refused", reason: "bad_input", index: 5, problem: "wrong_shape" });
     expect(fake.calls.execute).toEqual([]);
   });
 
   it("refuses when Shield is not connected, without reading the chain", async () => {
     const { fake, explorer, vc, net } = setup();
-    expect(await drive(sendWrite({ port: fake, explorer, table: TABLE, clock: vc.clock }, REGISTER), vc)).toEqual({ outcome: "refused", reason: "not_connected" });
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, REGISTER), vc)).toEqual({ outcome: "refused", reason: "not_connected" });
     expect(net.calls).toEqual([]);
   });
 
   it("refuses when Shield is on another network", async () => {
-    const { fake, explorer, vc, net } = setup({ network: "mainnet" });
+    const { fake, explorer, vc, net } = setup();
     await connected(fake);
-    expect(await drive(sendWrite({ port: fake, explorer, table: TABLE, clock: vc.clock }, REGISTER), vc)).toEqual({ outcome: "refused", reason: "wrong_network", expected: "testnet", found: "mainnet" });
+    fake.moveNetwork("mainnet");
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, REGISTER), vc)).toEqual({ outcome: "refused", reason: "wrong_network", expected: "testnet", found: "mainnet" });
     expect(fake.calls.execute).toEqual([]);
     expect(net.calls).toEqual([]);
   });
@@ -158,7 +159,7 @@ describe("refusals before the wallet is asked", () => {
   it("refuses when a program's edition differs from its pin, and never asks the wallet", async () => {
     const { fake, explorer, vc } = setup({}, { edition: { "kalux_names_v1.aleo": json(2) } });
     await connected(fake);
-    const r = await drive(sendWrite({ port: fake, explorer, table: TABLE, clock: vc.clock }, POST), vc);
+    const r = await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, POST), vc);
     expect(r).toEqual({ outcome: "refused", reason: "edition_mismatch", problems: [{ program: "kalux_names_v1", reason: "wrong_edition", expected: 1, found: 2 }] });
     expect(fake.calls.execute).toEqual([]);
   });
@@ -166,7 +167,7 @@ describe("refusals before the wallet is asked", () => {
   it("refuses when the editions cannot be read, and never asks the wallet", async () => {
     const { fake, explorer, vc } = setup({}, { edition: { "kalux_names_v1.aleo": status(503) } });
     await connected(fake);
-    const r = await drive(sendWrite({ port: fake, explorer, table: TABLE, clock: vc.clock }, REGISTER), vc);
+    const r = await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, REGISTER), vc);
     expect(r).toMatchObject({ outcome: "refused", reason: "edition_unreadable", problems: [{ program: "kalux_names_v1", reason: "read_failed" }] });
     expect(fake.calls.execute).toEqual([]);
   });
@@ -174,26 +175,26 @@ describe("refusals before the wallet is asked", () => {
   it("refuses when the explorer cannot be reached at all", async () => {
     const fake = await connected(createFakeShield({ execute: [{ value: { transactionId: transactionId(1) } }] }));
     const { explorer, vc } = testExplorer(() => ["network_error"]);
-    expect(await drive(sendWrite({ port: fake, explorer, table: TABLE, clock: vc.clock }, REGISTER), vc)).toMatchObject({ outcome: "refused", reason: "edition_unreadable" });
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, REGISTER), vc)).toMatchObject({ outcome: "refused", reason: "edition_unreadable" });
     expect(fake.calls.execute).toEqual([]);
   });
 
-  it("refuses when the table given says deployed but chain's own table does not: the edition check is chain's", async () => {
+  it("refuses an admin-only function unless the caller says it is the admin", async () => {
     const { fake, explorer, vc, net } = setup();
     await connected(fake);
-    const wider = buildProgramTable("testnet", { ...PINS, kalux_letters_v1: { edition: 0, sha256: "24ab93be6b04a4848bb56d02b300a6c4b9d70f466182397834dc2d5cd5f190e5" } });
-    const send: WriteRequest = { program: "kalux_letters_v1", function: "send", inputs: [OTHER_ADDRESS, "[1field, 0field]", "3u16", fields(32)], fee: "private", touches: [] };
-    const r = await drive(sendWrite({ port: fake, explorer, table: wider, clock: vc.clock }, send), vc);
-    expect(r).toEqual({ outcome: "refused", reason: "edition_mismatch", problems: [{ program: "kalux_letters_v1", reason: "not_deployed" }] });
-    expect(fake.calls.execute).toEqual([]);
+    const reserve: WriteRequest = { program: "kalux_names_v1", function: "reserve", inputs: ["1234field"], fee: "public", touches: [] };
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, reserve), vc)).toEqual({ outcome: "refused", reason: "admin_only", function: "reserve" });
     expect(net.calls).toEqual([]);
+    expect(fake.calls.execute).toEqual([]);
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, reserve, { allowAdmin: true }), vc)).toMatchObject({ outcome: "accepted" });
+    expect(fake.calls.execute[0]).toMatchObject({ program: "kalux_names_v1.aleo", function: "reserve" });
   });
 
   it("refuses when Shield disconnects while the editions are read", async () => {
     let fakeRef: ReturnType<typeof createFakeShield> | null = null;
     const { fake, explorer, vc } = setup({}, { onEdition: () => fakeRef?.dropConnection() });
     fakeRef = await connected(fake);
-    expect(await drive(sendWrite({ port: fake, explorer, table: TABLE, clock: vc.clock }, REGISTER), vc)).toEqual({ outcome: "refused", reason: "not_connected" });
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, REGISTER), vc)).toEqual({ outcome: "refused", reason: "not_connected" });
     expect(fake.calls.execute).toEqual([]);
   });
 
@@ -202,7 +203,7 @@ describe("refusals before the wallet is asked", () => {
     const { fake, explorer, vc } = setup({}, { onEdition: () => (address = OTHER_ADDRESS) });
     await connected(fake);
     const port = new Proxy(fake, { get: (t, p) => (p === "account" ? { address } : Reflect.get(t, p, t)) }) as ShieldPort;
-    expect(await drive(sendWrite({ port, explorer, table: TABLE, clock: vc.clock }, REGISTER), vc)).toEqual({ outcome: "refused", reason: "account_changed" });
+    expect(await drive(sendWrite({ port, explorer, clock: vc.clock }, REGISTER), vc)).toEqual({ outcome: "refused", reason: "account_changed" });
     expect(fake.calls.execute).toEqual([]);
   });
 
@@ -211,11 +212,11 @@ describe("refusals before the wallet is asked", () => {
     await connected(fake);
     const c = new AbortController();
     c.abort();
-    expect(await drive(sendWrite({ port: fake, explorer, table: TABLE, clock: vc.clock }, REGISTER, { signal: c.signal }), vc)).toEqual({ outcome: "refused", reason: "cancelled" });
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, REGISTER, { signal: c.signal }), vc)).toEqual({ outcome: "refused", reason: "cancelled" });
     const d = new AbortController();
     const { fake: f2, explorer: e2, vc: v2 } = setup({}, { onEdition: () => d.abort() });
     await connected(f2);
-    expect(await drive(sendWrite({ port: f2, explorer: e2, table: TABLE, clock: v2.clock }, REGISTER, { signal: d.signal }), v2)).toEqual({ outcome: "refused", reason: "cancelled" });
+    expect(await drive(sendWrite({ port: f2, explorer: e2, clock: v2.clock }, REGISTER, { signal: d.signal }), v2)).toEqual({ outcome: "refused", reason: "cancelled" });
     expect(fake.calls.execute).toEqual([]);
     expect(f2.calls.execute).toEqual([]);
   });
@@ -223,7 +224,7 @@ describe("refusals before the wallet is asked", () => {
   it("refuses a request that is not an object, without throwing", async () => {
     const { fake, explorer, vc } = setup();
     await connected(fake);
-    expect(await drive(sendWrite({ port: fake, explorer, table: TABLE, clock: vc.clock }, null as never), vc)).toMatchObject({ outcome: "refused", reason: "unknown_program" });
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, null as never), vc)).toMatchObject({ outcome: "refused", reason: "unknown_program" });
   });
 });
 
@@ -231,7 +232,7 @@ describe("what the wallet answers", () => {
   const ask = async (script: FakeScript) => {
     const { fake, explorer, vc } = setup(script);
     await connected(fake);
-    return { r: await drive(sendWrite({ port: fake, explorer, table: TABLE, clock: vc.clock }, REGISTER), vc), fake };
+    return { r: await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, REGISTER), vc), fake };
   };
 
   it("the person declines: nothing sent", async () => {
@@ -265,15 +266,134 @@ describe("what the wallet answers", () => {
             }
           : Reflect.get(t, p, t),
     }) as ShieldPort;
-    expect(await drive(sendWrite({ port, explorer, table: TABLE, clock: vc.clock }, REGISTER), vc)).toMatchObject({ outcome: "wallet_error" });
+    expect(await drive(sendWrite({ port, explorer, clock: vc.clock }, REGISTER), vc)).toMatchObject({ outcome: "wallet_error" });
   });
 
   it("cancelled while Shield is still asking the person: unknown, it may still be approved", async () => {
     const { fake, explorer, vc } = setup({ execute: ["hang"] });
     await connected(fake);
     const c = new AbortController();
-    const p = sendWrite({ port: fake, explorer, table: TABLE, clock: vc.clock }, REGISTER, { signal: c.signal, onStage: (s) => s === "asking_wallet" && setTimeout(() => c.abort(), 0) });
+    const p = sendWrite({ port: fake, explorer, clock: vc.clock }, REGISTER, { signal: c.signal, onStage: (s) => s === "asking_wallet" && setTimeout(() => c.abort(), 0) });
     expect(await drive(p, vc)).toEqual({ outcome: "unknown", handle: null, transactionId: null, why: "cancelled", checked: ["kalux_names_v1"] });
     expect(fake.calls.execute).toHaveLength(1);
+  });
+});
+
+describe("the program id comes from chain's own table, never from the caller", () => {
+  // Built with the same entry shape as chain's table, with kalux_names_v1's id swapped.
+  const swapped = { ...TABLE, kalux_names_v1: { ...TABLE.kalux_names_v1, id: "someone_elses_v9.aleo" } } as ProgramTable;
+
+  it("a table slipped into the deps is ignored: the edition check and the wallet both see kalux_names_v1.aleo", async () => {
+    const { fake, explorer, vc, net } = setup();
+    await connected(fake);
+    const r = await drive(sendWrite({ port: fake, explorer, clock: vc.clock, table: swapped } as never, REGISTER), vc);
+    expect(r).toMatchObject({ outcome: "accepted" });
+    expect(fake.calls.execute.map((c) => c.program)).toEqual(["kalux_names_v1.aleo"]);
+    expect(net.calls.some((u) => u.includes("someone_elses"))).toBe(false);
+  });
+
+  it("a table that says a program is deployed when chain's does not changes nothing", async () => {
+    const { fake, explorer, vc, net } = setup();
+    await connected(fake);
+    const wider = buildProgramTable("testnet", { ...PINS, kalux_letters_v1: { edition: 0, sha256: "24ab93be6b04a4848bb56d02b300a6c4b9d70f466182397834dc2d5cd5f190e5" } });
+    const send: WriteRequest = { program: "kalux_letters_v1", function: "send", inputs: [OTHER_ADDRESS, "[1field, 0field]", "3u16", fields(32)], fee: "private", touches: [] };
+    const r = await drive(sendWrite({ port: fake, explorer, clock: vc.clock, table: wider } as never, send), vc);
+    expect(r).toEqual({ outcome: "refused", reason: "not_in_table", programs: ["kalux_letters_v1"] });
+    expect(fake.calls.execute).toEqual([]);
+    expect(net.calls).toEqual([]);
+  });
+});
+
+describe("the request is read once, before any check", () => {
+  it("a change to the inputs during the edition read does not reach Shield", async () => {
+    const inputs = ["1234field", "1u8", "3u8"];
+    const request = { ...REGISTER, inputs } as WriteRequest;
+    const { fake, explorer, vc } = setup({}, { onEdition: () => (inputs[1] = "999u64.private") });
+    await connected(fake);
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, request), vc)).toMatchObject({ outcome: "accepted" });
+    expect(fake.calls.execute[0]!.inputs).toEqual(["1234field", "1u8", "3u8"]);
+  });
+
+  it("a change to the function, the program or the fee during the edition read does not reach Shield", async () => {
+    const request = { ...REGISTER } as { -readonly [K in keyof typeof REGISTER]: unknown };
+    const { fake, explorer, vc } = setup({}, {
+      onEdition: () => {
+        request.function = "claim_reserved";
+        request.program = "kalux_jobs_v1";
+        request.fee = "public";
+      },
+    });
+    await connected(fake);
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, request as WriteRequest), vc)).toMatchObject({ outcome: "accepted", checked: ["kalux_names_v1"] });
+    expect(fake.calls.execute).toEqual([{ program: "kalux_names_v1.aleo", function: "register", inputs: ["1234field", "1u8", "3u8"], privateFee: true }]);
+  });
+
+  it("reads each field once, even through getters", () => {
+    let reads = 0;
+    const request = {
+      program: "kalux_names_v1",
+      get function() {
+        reads++;
+        return reads === 1 ? "register" : "claim_reserved";
+      },
+      inputs: ["1234field", "1u8", "3u8"],
+      fee: "private",
+      touches: [],
+    } as unknown as WriteRequest;
+    const r = checkRequest(request, "testnet");
+    expect(r).toMatchObject({ reason: null, request: { function: "register" } });
+    expect(reads).toBe(1);
+    expect(r.reason === null && Object.isFrozen(r.request) && Object.isFrozen(r.request.inputs)).toBe(true);
+  });
+});
+
+describe("one write at a time per wallet", () => {
+  it("after a cancel while Shield is asking, the wallet stays busy until Shield answers", async () => {
+    // Shield holds the first write's prompt open until the test answers it; later writes go to the fake.
+    let answer: (v: { transactionId: string }) => void = () => undefined;
+    let held = false;
+    const { fake, explorer, vc } = setup();
+    await connected(fake);
+    const port = new Proxy(fake, {
+      get: (t, p) => {
+        const real = Reflect.get(t, p, t);
+        if (p !== "executeTransaction" || held) return real;
+        return (o: unknown) => {
+          held = true;
+          void (real as (o: unknown) => Promise<unknown>)(o).catch(() => undefined);
+          return new Promise<{ transactionId: string }>((resolve) => (answer = resolve));
+        };
+      },
+    }) as ShieldPort;
+    const c = new AbortController();
+    const first = sendWrite({ port, explorer, clock: vc.clock }, REGISTER, { signal: c.signal, onStage: (s) => s === "asking_wallet" && setTimeout(() => c.abort(), 0) });
+    expect(await drive(first, vc)).toMatchObject({ outcome: "unknown", why: "cancelled", handle: null });
+    expect(walletIsAsking(port)).toBe(true);
+
+    expect(await drive(sendWrite({ port, explorer, clock: vc.clock }, REGISTER), vc)).toEqual({ outcome: "refused", reason: "busy" });
+    expect(fake.calls.execute).toHaveLength(1);
+
+    answer({ transactionId: transactionId(1) });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(walletIsAsking(port)).toBe(false);
+    expect(await drive(sendWrite({ port, explorer, clock: vc.clock }, REGISTER), vc)).toMatchObject({ outcome: "accepted" });
+    expect(fake.calls.execute).toHaveLength(2);
+  });
+
+  it("two writes started together on one wallet: the second is refused busy, Shield is asked once", async () => {
+    const { fake, explorer, vc } = setup({ execute: ["hang"] });
+    await connected(fake);
+    const a = sendWrite({ port: fake, explorer, clock: vc.clock }, REGISTER, { timeLimitMs: 1_000 });
+    const b = sendWrite({ port: fake, explorer, clock: vc.clock }, REGISTER, { timeLimitMs: 1_000 });
+    expect(await drive(b, vc)).toEqual({ outcome: "refused", reason: "busy" });
+    expect(fake.calls.execute).toHaveLength(1);
+    void a;
+  });
+
+  it("a wallet that has answered is free again, whatever it answered", async () => {
+    const { fake, explorer, vc } = setup({ execute: [{ error: "User rejected the transaction" }, { value: { transactionId: transactionId(1) } }] });
+    await connected(fake);
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, REGISTER), vc)).toMatchObject({ outcome: "not_sent" });
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, REGISTER), vc)).toMatchObject({ outcome: "accepted" });
   });
 });

@@ -21,7 +21,7 @@ describe("the real program table today", () => {
         await fake.connect("testnet" as never, "DECRYPT_UPON_REQUEST" as never, []);
         const { explorer, vc, net } = testExplorer(() => [{ status: 200, body: "1" }]);
         const request = { program, function: fn, inputs: [], fee: "private", touches: [] } as unknown as WriteRequest;
-        const r = await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, request), vc);
+        const r = await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, request, { allowAdmin: true }), vc);
         expect(r).toMatchObject({ outcome: "refused", reason: "not_in_table" });
         expect(fake.calls.execute).toEqual([]);
         expect(net.calls).toEqual([]);

@@ -1,19 +1,22 @@
-// The connection's states, driven by the fake wallet.
-import { NETWORKS, buildProgramTable } from "@kalux/chain";
+// The connection's states, driven by the fake wallet. Chain's deployments are replaced so that
+// kalux_names_v1 is deployed on testnet; the connection reads chain's table and takes no other.
+import { NETWORKS } from "@kalux/chain";
 import { WalletDecryptPermission, WalletReadyState } from "@provablehq/aleo-wallet-standard";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createConnection, grantedPrograms } from "./connection";
 import { createFakeShield, type FakeScript } from "./fake_wallet";
 import type { ShieldPort } from "./port";
 import { SHIELD_SITE_URL, isPhone, shieldRoute } from "./shield";
 import { flush, virtualClock } from "./test_support";
 
-const TABLE = buildProgramTable("testnet", { kalux_names_v1: { edition: 1, sha256: "7095c8ac9def705edaff6f2f4a2b5a06acf419ab355970a1d4dc1eb54871e73c" } });
+vi.mock("../../chain/src/deployments", () => ({
+  DEPLOYMENTS: { testnet: { kalux_names_v1: { edition: 1, sha256: "7095c8ac9def705edaff6f2f4a2b5a06acf419ab355970a1d4dc1eb54871e73c" } }, mainnet: {} },
+}));
 
 function setup(script: FakeScript = {}, extra: { phone?: boolean; phoneRelay?: boolean; decrypt?: "upon_request" | "auto" } = {}) {
   const fake = createFakeShield(script);
   const vc = virtualClock();
-  const connection = createConnection(fake, { network: NETWORKS.testnet, clock: vc.clock, table: TABLE, phone: extra.phone ?? false, lookForMs: 3_000, ...extra });
+  const connection = createConnection(fake, { network: NETWORKS.testnet, clock: vc.clock, phone: extra.phone ?? false, lookForMs: 3_000, ...extra });
   const seen: string[] = [];
   connection.subscribe(() => seen.push(connection.getSnapshot().state.status));
   connection.start();
@@ -99,9 +102,17 @@ describe("connecting", () => {
     expect(fake.calls.disconnect).toBe(1);
   });
 
-  it("is wrong_network when the wallet is on another network", async () => {
-    const { fake, connection } = setup({ network: "mainnet" });
-    expect(await connection.connect()).toEqual({ status: "wrong_network", address: fake.account!.address, expected: "testnet", found: "mainnet" });
+  it("is connected on the network it asked for: the adapter reports the network the page asked for", async () => {
+    const { fake, connection } = setup();
+    expect(await connection.connect()).toEqual({ status: "connected", address: fake.account!.address });
+    expect(String(fake.network)).toBe("testnet");
+  });
+
+  it("is wrong_network once Shield reports another network after the connect", async () => {
+    const { fake, connection, state } = setup();
+    await connection.connect();
+    fake.moveNetwork("mainnet");
+    expect(state()).toEqual({ status: "wrong_network", address: fake.account!.address, expected: "testnet", found: "mainnet" });
   });
 
   it("follows the wallet moving network and back", async () => {
@@ -125,6 +136,14 @@ describe("connecting", () => {
     expect(await b.connection.connect()).toMatchObject({ status: "connected" });
   });
 
+  it("keeps the first cause of a drop when a disconnect follows an account change", async () => {
+    const { fake, connection, state } = setup();
+    await connection.connect();
+    fake.changeAccount();
+    fake.dropConnection();
+    expect(state()).toEqual({ status: "dropped", cause: "account_changed" });
+  });
+
   it("goes back to ready when this page disconnects, not dropped", async () => {
     const { fake, connection } = setup();
     await connection.connect();
@@ -143,7 +162,7 @@ describe("connecting", () => {
   it("never rejects, even when the wallet throws something odd", async () => {
     const fake = createFakeShield();
     const port = new Proxy(fake, { get: (t, p) => (p === "connect" ? () => Promise.reject("odd") : Reflect.get(t, p, t)) }) as ShieldPort;
-    const c = createConnection(port, { network: NETWORKS.testnet, table: TABLE, phone: false });
+    const c = createConnection(port, { network: NETWORKS.testnet, phone: false });
     c.start();
     expect(await c.connect()).toMatchObject({ status: "connect_failed" });
   });
@@ -158,9 +177,19 @@ describe("connecting", () => {
 });
 
 describe("grantedPrograms", () => {
-  it("is credits and every present program; with the real table today, credits only", () => {
-    expect(grantedPrograms(TABLE)).toEqual(["credits.aleo", "kalux_names_v1.aleo"]);
+  it("is credits and every program chain's table lists as deployed on the network", () => {
+    expect(grantedPrograms("testnet")).toEqual(["credits.aleo", "kalux_names_v1.aleo"]);
+    expect(grantedPrograms(NETWORKS.mainnet)).toEqual(["credits.aleo"]);
     const c = createConnection(createFakeShield(), { network: NETWORKS.testnet, phone: false });
-    expect(c.programs).toEqual(["credits.aleo"]);
+    expect(c.programs).toEqual(["credits.aleo", "kalux_names_v1.aleo"]);
+  });
+
+  it("ignores a table slipped into the options: the grant is chain's", async () => {
+    const swapped = { kalux_names_v1: { name: "kalux_names_v1", present: true, id: "someone_elses_v9.aleo", edition: 1, sha256: "0".repeat(64) } };
+    const fake = createFakeShield();
+    const c = createConnection(fake, { network: NETWORKS.testnet, phone: false, table: swapped } as never);
+    c.start();
+    await c.connect();
+    expect(fake.calls.connect[0]!.programs).toEqual(["credits.aleo", "kalux_names_v1.aleo"]);
   });
 });

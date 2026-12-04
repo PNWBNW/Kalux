@@ -105,4 +105,67 @@ describe("followTransaction", () => {
     const explorer = { network: undefined, transactionStatus: () => { throw new Error("boom"); } } as never;
     expect(await drive(followTransaction({ explorer, clock: vc.clock }, ID), vc)).toEqual({ outcome: "unknown", handle: ID, transactionId: ID, why: "unexpected" });
   });
+
+  it("takes the wallet's rejected as final when the explorer still has no answer two rounds later", async () => {
+    const fake = await connectedFake({ [LOCAL]: [{ value: { status: "Rejected", transactionId: ID } }] });
+    const { explorer, vc, net } = explorerWith([status(404)]);
+    const start = vc.now;
+    expect(await drive(followTransaction({ explorer, port: fake, clock: vc.clock }, LOCAL), vc)).toEqual({ outcome: "rejected", handle: LOCAL, transactionId: ID });
+    expect(vc.now - start).toBeLessThan(10_000);
+    expect(net.calls.filter((u) => u.includes("/transaction/")).length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("still takes the explorer's answer when it has one after the wallet said rejected", async () => {
+    const fake = await connectedFake({ [ID]: [{ value: { status: "Rejected", transactionId: ID } }] });
+    const { explorer, vc } = explorerWith([status(404), json({ status: "accepted", type: "execute" })]);
+    expect(await drive(followTransaction({ explorer, port: fake, clock: vc.clock }, ID), vc)).toMatchObject({ outcome: "accepted" });
+  });
+
+  it("ends at once with wallet_gone when the handle is Shield's own and Shield is not there to turn it into an id", async () => {
+    const { explorer, vc, net } = explorerWith([status(404)]);
+    const start = vc.now;
+    expect(await drive(followTransaction({ explorer, clock: vc.clock }, LOCAL), vc)).toEqual({ outcome: "unknown", handle: LOCAL, transactionId: null, why: "wallet_gone" });
+    expect(vc.now).toBe(start);
+    expect(net.calls).toEqual([]);
+  });
+
+  it("ends with wallet_gone soon after Shield disconnects, not at the time limit", async () => {
+    const fake = await connectedFake({ [LOCAL]: [{ value: { status: "Pending" } }] });
+    const port = new Proxy(fake, {
+      get: (t, p) =>
+        p === "transactionStatus"
+          ? async (h: string) => {
+              const a = await t.transactionStatus(h);
+              t.dropConnection();
+              return a;
+            }
+          : Reflect.get(t, p, t),
+    });
+    const { explorer, vc, net } = explorerWith([status(404)]);
+    const start = vc.now;
+    expect(await drive(followTransaction({ explorer, port, clock: vc.clock }, LOCAL), vc)).toMatchObject({ outcome: "unknown", why: "wallet_gone" });
+    expect(vc.now - start).toBeLessThan(10_000);
+    expect(net.calls).toEqual([]);
+  });
+
+  it("ends at the time limit even when the wallet and the explorer are slow to answer", async () => {
+    const fake = await connectedFake({ [ID]: ["hang"] });
+    const { vc } = explorerWith([]);
+    const reads: AbortSignal[] = [];
+    const explorer = {
+      network: undefined,
+      transactionStatus: (_id: string, o: { signal?: AbortSignal } = {}) =>
+        new Promise((resolve) => {
+          reads.push(o.signal!);
+          o.signal?.addEventListener("abort", () => resolve({ ok: false, reason: "cancelled", attempts: 1 }), { once: true });
+        }),
+    } as never;
+    const start = vc.now;
+    const r = await drive(followTransaction({ explorer, port: fake, clock: vc.clock }, ID, { timeLimitMs: 15_000, walletTimeoutMs: 10_000 }), vc);
+    expect(r).toEqual({ outcome: "unknown", handle: ID, transactionId: ID, why: "time_limit" });
+    expect(vc.now - start).toBe(15_000);
+    expect(reads.length).toBeGreaterThan(0);
+    expect(reads.every((s) => s.aborted)).toBe(true);
+    expect(vc.timers).toBe(0);
+  });
 });

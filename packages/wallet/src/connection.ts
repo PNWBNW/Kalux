@@ -5,17 +5,19 @@
 //   missing          Shield is not in this page and cannot be paired with (`getShieldUrl` says where to get it).
 //   ready            Shield is there and not connected.
 //   connecting       Shield was asked to connect and has not answered yet.
-//   connected        Connected, on this app's network; `address` is the account's public address.
+//   connected        Shield accepted a connect for this app's network; `address` is the account's
+//                    public address. The adapter reports the network the page asked for, so a
+//                    later change in Shield shows as wrong_network.
 //   refused          The person declined the connection in Shield.
 //   connect_failed   The connection failed for another reason (`message` is the wallet's, shortened).
-//   wrong_network    Connected, but the wallet says it is on another network. Nothing is sent.
+//   wrong_network    Connected, then Shield reported another network. Nothing is sent.
 //   dropped          Connected, then the wallet ended it: Shield disconnected the page, or the
 //                    person chose another account in Shield (`cause`). They connect again.
 //
 // The address is public data and the only thing kept from the wallet, in memory only. Nothing is
 // stored: no localStorage, no IndexedDB, no cookie.
 
-import { type Clock, type Network, type ProgramTable, isAddress, programTable, systemClock } from "@kalux/chain";
+import { type Clock, type Network, type NetworkName, isAddress, programTable, systemClock } from "@kalux/chain";
 import { WalletDecryptPermission } from "@provablehq/aleo-wallet-standard";
 import { type ShieldPort, addressOf, onNetwork, walletNetworkOf } from "./port";
 import { SHIELD_SITE_URL, type ShieldRoute, isPhone, shieldRoute } from "./shield";
@@ -52,7 +54,6 @@ export type ConnectionOptions = {
   /** How long "looking" lasts before "missing", in milliseconds. */
   readonly lookForMs?: number;
   readonly clock?: Clock;
-  readonly table?: ProgramTable;
 };
 
 export type Connection = {
@@ -76,11 +77,11 @@ const CREDITS_PROGRAM = "credits.aleo";
 
 /**
  * The programs Shield is asked to allow: credits and every one of this app's programs deployed on
- * the network, in the table's order (a program after the programs it imports). Shield refuses a
- * call to a program it was not asked for at connect.
+ * the network by @kalux/chain's table, in the table's order (a program after the programs it
+ * imports). Shield refuses a call to a program it was not asked for at connect.
  */
-export function grantedPrograms(table: ProgramTable): readonly string[] {
-  const ids = Object.values(table).flatMap((entry) => (entry.present ? [entry.id] : []));
+export function grantedPrograms(network: Network | NetworkName): readonly string[] {
+  const ids = Object.values(programTable(network)).flatMap((entry) => (entry.present ? [entry.id] : []));
   return Object.freeze([CREDITS_PROGRAM, ...ids]);
 }
 
@@ -96,7 +97,7 @@ export function createConnection(port: ShieldPort, options: ConnectionOptions): 
   const phoneRelay = options.phoneRelay ?? false;
   const lookForMs = Math.max(0, options.lookForMs ?? DEFAULT_LOOK_FOR_MS);
   const permission = PERMISSION[options.decrypt ?? "upon_request"] ?? WalletDecryptPermission.UponRequest;
-  const programs = grantedPrograms(options.table ?? programTable(network));
+  const programs = grantedPrograms(network);
 
   const listeners = new Set<() => void>();
   let lookedEnough = false;
@@ -140,7 +141,8 @@ export function createConnection(port: ShieldPort, options: ConnectionOptions): 
     if (status() !== "connecting") set(resting());
   };
   const onDisconnect = () => {
-    if (disconnecting || status() === "connecting") return;
+    // A drop already says why (an account change is followed by a disconnect); keep the first cause.
+    if (disconnecting || status() === "connecting" || status() === "dropped") return;
     if (isLive()) set({ status: "dropped", cause: "disconnected" });
     else set(resting());
   };

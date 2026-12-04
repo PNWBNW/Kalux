@@ -35,18 +35,22 @@ Layer: above `@kalux/chain`, below the app. Dependencies: `@kalux/chain`, the pi
 | `missing` | Shield is not in this page and cannot be paired with. `getShieldUrl` says where to get it. |
 | `ready` | Shield is there and not connected. |
 | `connecting` | Shield was asked to connect and has not answered. |
-| `connected` | Connected on this app's network. `address` is the account's public address. |
+| `connected` | Shield accepted a connect for this app's network. `address` is the account's public address. The adapter reports the network the page asked for, so a later network change in Shield shows as `wrong_network`. |
 | `refused` | The person declined the connection in Shield. |
 | `connect_failed` | The connection failed for another reason. `message` is Shield's, shortened to one line. |
-| `wrong_network` | Connected, but Shield is on another network (`expected`, `found`). Nothing can be sent. |
-| `dropped` | Connected, then Shield ended it: it disconnected the page (`cause: "disconnected"`) or the person chose another account (`cause: "account_changed"`). They connect again. |
+| `wrong_network` | Connected, then Shield reported another network (`expected`, `found`). Nothing can be sent. |
+| `dropped` | Connected, then Shield ended it: it disconnected the page (`cause: "disconnected"`) or the person chose another account (`cause: "account_changed"`). A disconnect that follows keeps the first cause. They connect again. |
+
+What Shield does when it is set to another network at the moment the page asks to connect has
+not been seen: the pinned adapter reports the network asked for, whatever Shield is on.
 
 `route` is `injected` (the browser extension), `relay` (the Shield phone app, only on a phone and
 only when the relay is turned on), or `none`.
 
 The connection asks Shield for this app's network, for decryption only when the person agrees each
 time (`upon_request`, unless the app chooses `auto`), and for `credits.aleo` plus every program of
-this app that the network's table lists as deployed. Today that is `credits.aleo` alone.
+this app that `@kalux/chain`'s table lists as deployed on the network. Today that is
+`credits.aleo` alone. No caller can pass another table.
 
 ## The write path, step by step
 
@@ -56,25 +60,44 @@ this app that the network's table lists as deployed. Today that is `credits.aleo
 { program: "kalux_names_v1", function: "register", inputs: ["1234field", "1u8", "3u8"], fee: "private", touches: [] }
 ```
 
-1. **The request on its own.** The program is one of this app's (`ProgramName`). The function is
-   in that program's function table. Every program the call touches (the program, what the table
-   lists for the function, and `touches`) is present in this network's program table. The number
+1. **The request on its own.** The request is copied once, at the start: each field read once,
+   the lists copied and frozen. Only that copy is checked and sent, so a change to the caller's
+   object while the checks wait reaches nothing. The program is one of this app's
+   (`ProgramName`). The function is in that program's function table, and is not one only the
+   program's admin may run, unless the caller passes `allowAdmin: true` (anyone else's call
+   would fail on chain after its fee). Every program the call touches (the program, what the
+   table lists for the function, and `touches`) is present in `@kalux/chain`'s program table for
+   the explorer's network; no caller can pass another table. The number
    of inputs matches. Each input parses as an Aleo value, carries no visibility suffix, is
    written in the one-line form `@kalux/chain`'s `formatValue` writes, and has the shape the
    function takes (literal type, array length, struct members in order). The fee is `public` or
    `private`.
-2. **The wallet.** Shield is connected, on this app's network.
+2. **The wallet.** Shield has no earlier write still unanswered, and is connected, on this app's
+   network.
 3. **The pinned-edition check.** `@kalux/chain`'s `checkEditions` reads every touched program from
    the explorer, fresh, and compares its edition and the SHA-256 of its text with chain's table.
-   Any difference, or any read that fails, refuses the write.
+   Any difference, or any read that fails, refuses the write. The check runs before Shield's
+   prompt opens: an upgrade while the prompt is open, or while Shield proves and sends, is not
+   seen.
 4. **The wallet again.** Still connected, the same account, the same network: step 3 takes time.
 5. **Shield.** Only now is Shield asked to prove, sign and send: `executeTransaction` with the
-   program's id from the table, the function, the inputs and the fee choice. Shield asks the
-   person; nothing is signed unless they approve.
+   program's id from `@kalux/chain`'s table (the one the edition check read), the function, the
+   inputs and the fee choice, all from the copy made in step 1. Shield asks the person; nothing
+   is signed unless they approve.
 6. **Following.** Shield's handle is followed to a final status. Each round asks Shield (it alone
    knows a transaction that failed before reaching the chain, and it turns its own handle into
    the chain id) and then the explorer, through chain's client, fresh. Waits start at 2 seconds
-   and grow by half each round to 15 seconds. After 5 minutes the follow stops.
+   and grow by half each round to 15 seconds. After 5 minutes the follow stops; the time left
+   bounds each question to Shield and each explorer read, so it stops at the limit. If Shield
+   says `rejected` once the id is known, the explorer gets two more rounds, then Shield's word is
+   taken. If the handle is Shield's own and Shield is gone, the follow ends at once.
+
+**One write per wallet at a time.** While Shield has not answered a write, every other write to
+the same wallet is refused as `busy`, from any component. Cancelling (or unmounting the
+component) while Shield is asking only stops the page waiting: the result is `unknown`, Shield's
+prompt may still be open and the person may still approve, so the wallet stays busy until Shield
+answers. `useWrite` shows that as the stage `wallet_still_open`. If Shield never answers, writes
+stay refused until the page reloads.
 
 Steps 1 to 4 never ask the wallet. Every outcome is a typed result, and the promise never rejects.
 
@@ -84,9 +107,9 @@ Steps 1 to 4 never ask the wallet. Every outcome is a typed result, and the prom
 | `not_sent` | Shield was asked and said no: `declined` (the person said no) or `program_not_allowed` (Shield was not asked for the program at connect). Nothing was sent. |
 | `wallet_error` | Shield failed in another way. Whether anything was sent cannot be told. |
 | `accepted` | In a block and accepted. |
-| `rejected` | In a block and rejected (the fee is still paid), or Shield reports it rejected. |
+| `rejected` | In a block and rejected (the fee is still paid), or Shield reports it rejected and the explorer has no answer two rounds later. |
 | `failed` | Shield reports it failed before reaching the chain (`walletStatus`). |
-| `unknown` | No final answer: the time limit passed (`time_limit`), the page stopped waiting (`cancelled`), or something unexpected. The transaction may still land. |
+| `unknown` | No final answer: the time limit passed (`time_limit`), the page stopped waiting (`cancelled`), Shield's own handle could not be turned into a chain id because Shield is gone (`wallet_gone`), or something unexpected. The transaction may still land. |
 
 Every outcome after step 4 carries `checked`: the programs whose editions were checked.
 
@@ -96,6 +119,7 @@ Every outcome after step 4 carries `checked`: the programs whose editions were c
 |---|---|
 | `unknown_program` | The program, or a touched program, is not one of this app's. |
 | `unknown_function` | The program has no function of that name. A planned program has none yet. |
+| `admin_only` | Only the program's admin may run the function, and the caller did not pass `allowAdmin: true`. |
 | `not_in_table` | A program the call touches is not deployed on this network by chain's table (`programs` lists them). Today that is every program. |
 | `wrong_input_count` | Too many or too few inputs (`expected`, `found`). |
 | `bad_input` | An input is not text, not an Aleo value, out of range, carries a visibility suffix, is not in the one-line form, or has the wrong shape (`index`, `name`, `problem`). |
@@ -106,7 +130,7 @@ Every outcome after step 4 carries `checked`: the programs whose editions were c
 | `edition_unreadable` | The explorer could not be read for every program (`problems`). |
 | `account_changed` | The person chose another account in Shield during the check. |
 | `cancelled` | The page stopped before Shield was asked. |
-| `busy` | `useWrite` only: a write is already in flight. |
+| `busy` | Shield has not answered an earlier write to the same wallet, or (in `useWrite`) this component's write is still in flight. |
 | `unexpected` | Something threw that should not have. |
 
 ## What Shield shows the person
@@ -131,9 +155,21 @@ With `upon_request`, Shield also asks before it hands a page record plaintexts.
 - **Hold a key.** No private key, view key or seed phrase passes through here. Nothing takes a
   pasted key.
 - **Sign without the person.** Every write and every signature goes through Shield's approval
-  screen. Nothing outside `send*.ts` calls `executeTransaction`, and nothing in the repository
-  deploys, reads transaction history, asks for transition view keys or asks Shield to decrypt
-  (`boundary.test.ts` reads the repository to hold this).
+  screen. The real adapter is made inside `ShieldProvider` and is not exported, and the app
+  cannot import the adapter packages (`scripts/check_boundaries.py`). `boundary.test.ts` fails
+  if the name `executeTransaction` appears in code anywhere outside `send.ts`, `port.ts` and
+  `fake_wallet.ts` (tests aside), however it is used, and if anything in the repository names
+  deploying, transaction history, transition view keys or a wallet's decrypt. That scan is a
+  guard against mistakes, not a security boundary: code in the same page can build a name at run
+  time.
+
+## What the explorer's operator sees
+
+Every write reads each program it touches from the explorer first, and the follow sends the
+transaction id to the explorer each round. So the explorer's operator sees, from this browser's
+address, which programs it is about to write to and which transactions it follows. With a public
+fee, the transaction names the paying account, so the operator can link that address to the
+account.
 
 ## Signing a message, reading records
 
@@ -153,15 +189,28 @@ With `upon_request`, Shield also asks before it hands a page record plaintexts.
 state, the address, the network, how each connect ends, what each `executeTransaction`,
 `transactionStatus`, `signMessage` and `requestRecords` answers (a value, an error, or never),
 and `calls` records every request. `setReadyState`, `moveNetwork`, `dropConnection` and
-`changeAccount` play what Shield does on its own. Pass it to `ShieldProvider` as `port`.
+`changeAccount` play what Shield does on its own. Like the pinned adapter, a connect reports the
+network the page asked for; only `moveNetwork` makes it differ. Pass it to `ShieldProvider` as
+`port`.
+
+## The provider
+
+`ShieldProvider` makes the wallet and the connection once for a network and its settings. When the
+explorer's network, `phoneRelay` or `decrypt` changes, it makes them afresh, so the connection and
+the write path never disagree about the network. It takes no program table: everything reads
+`@kalux/chain`'s.
 
 ## Limits
 
 - No Kalux program is deployed, so today every write is refused as `not_in_table`, and the
   connection asks Shield for `credits.aleo` only.
-- The function table lives in this package (`functions.ts`). Rule K-09 says function names come
-  from chain's program table; it moves there when chain carries it. A test compares it with each
-  program's `main.leo`.
+- The function table lives in this package (`functions.ts`), and `connection.ts` writes out
+  `credits.aleo`. Rule K-09 says function names come from chain's program table; both move there
+  when chain carries them. A test compares the function table with each program's `main.leo`.
+- `package.json` still declares `@provablehq/aleo-wallet-adapter-react` and
+  `@provablehq/aleo-wallet-adapter-core`, which nothing here imports, and `react` as a dependency
+  rather than a peer dependency. Changing them is left to a pull request that may touch
+  `package.json` and the lockfile.
 - Shield's errors are sorted by class name and wording, which Shield does not document. An error
   that does not match is `wallet_error` or `failed`, never a false `declined`.
 - A Shield handle may be Shield's own before the transaction is broadcast; the follow asks Shield

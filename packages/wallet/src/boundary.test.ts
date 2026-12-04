@@ -41,8 +41,16 @@ function sourceFiles(dir: string): string[] {
 const repoSources = () => [join(ROOT, "app"), ...readdirSync(join(ROOT, "packages")).map((p) => join(ROOT, "packages", p))].flatMap(sourceFiles);
 
 describe("the one write path", () => {
-  const execute = new RegExp(`(\\.|\\[\\s*["'\`])(${[word("execute", "Transaction"), word("request", "Transaction"), word("request", "Execution")].join("|")})\\b(["'\`]\\s*\\])?\\s*\\(`);
-  const never = new RegExp(`(\\.|\\[\\s*["'\`])(${[word("execute", "Deployment"), word("request", "Deploy"), word("request", "TransactionHistory"), word("transition", "ViewKeys"), word("request", "BulkTransactions"), word("prepare", "ShieldedUsdcxMint")].join("|")})\\b(["'\`]\\s*\\])?\\s*\\(`);
+  // A guard against mistakes, not a security boundary: code running in the same page can always
+  // build a name at run time. It fails on the names themselves, wherever they appear in code (a
+  // call, `.call`, `.bind`, destructuring, a string key), not only on call syntax.
+  const executeNames = [word("execute", "Transaction"), word("request", "Transaction"), word("request", "Execution")];
+  const neverNames = [word("execute", "Deployment"), word("request", "Deploy"), word("request", "TransactionHistory"), word("transition", "ViewKeys"), word("request", "BulkTransactions"), word("prepare", "ShieldedUsdcxMint")];
+  const execute = new RegExp(`\\b(${executeNames.join("|")})\\b`);
+  const never = new RegExp(`\\b(${neverNames.join("|")})\\b`);
+  /** The shipped files allowed to name the execute call: the write path, the port's type, and the fake that stands in for Shield. */
+  const mayName = ["packages/wallet/src/send.ts", "packages/wallet/src/port.ts", "packages/wallet/src/fake_wallet.ts"];
+  const isTestFile = (rel: string) => /\.test\.tsx?$/.test(rel) || rel.endsWith("/test_support.ts");
 
   it("found the files it scans", () => {
     const files = repoSources().map((p) => relative(ROOT, p));
@@ -51,16 +59,23 @@ describe("the one write path", () => {
     expect(files.some((f) => f.startsWith("packages/chain/"))).toBe(true);
   });
 
-  it("nothing outside packages/wallet/src/send*.ts asks a wallet to execute", () => {
-    const callers: string[] = [];
-    for (const path of repoSources()) {
-      if (path.endsWith(THIS_FILE)) continue;
-      const rel = relative(ROOT, path);
-      const tests = rel.endsWith(".test.ts") || rel.endsWith(".test.tsx");
-      if (execute.test(codeOf(read(path))) && !tests) callers.push(rel);
+  it("the scan sees the indirect ways of reaching the call, not only a plain call", () => {
+    const name = executeNames[0]!;
+    for (const sample of [`port.${name}(x)`, `port.${name}.call(port, x)`, `port.${name}.bind(port)(x)`, `const { ${name} } = port; ${name}(x)`, `port["${name}"](x)`, `const f = port.${name};`]) {
+      expect(execute.test(codeOf(sample)), sample).toBe(true);
     }
-    expect(callers.filter((f) => !/^packages\/wallet\/src\/send[a-z_]*\.ts$/.test(f))).toEqual([]);
-    expect(callers).toContain("packages/wallet/src/send.ts");
+    expect(execute.test(codeOf(`// ${name} in a comment`))).toBe(false);
+  });
+
+  it("nothing outside send.ts, the port's type and the fake names the execute call", () => {
+    const naming: string[] = [];
+    for (const path of repoSources()) {
+      const rel = relative(ROOT, path);
+      if (isTestFile(rel)) continue;
+      if (execute.test(codeOf(read(path)))) naming.push(rel);
+    }
+    expect(naming.filter((f) => !mayName.includes(f))).toEqual([]);
+    expect(naming).toContain("packages/wallet/src/send.ts");
   });
 
   it("send.ts asks once, and the follow never sends", () => {
@@ -195,8 +210,13 @@ describe("the public API", () => {
   });
 
   it("offers the provider, the write path, signing, records and the fake wallet", () => {
-    for (const name of ["ShieldProvider", "useShield", "useWrite", "createConnection", "sendWrite", "followTransaction", "checkRequest", "FUNCTIONS", "signMessage", "readRecords", "createFakeShield", "createShieldAdapter"]) {
+    for (const name of ["ShieldProvider", "useShield", "useWrite", "createConnection", "sendWrite", "followTransaction", "checkRequest", "walletIsAsking", "whenWalletAnswers", "FUNCTIONS", "signMessage", "readRecords", "createFakeShield"]) {
       expect(Object.keys(api), name).toContain(name);
     }
+  });
+
+  it("does not hand out the real adapter: only ShieldProvider makes it, and only sendWrite asks it to execute", () => {
+    expect(Object.keys(api)).not.toContain("createShieldAdapter");
+    expect(Object.keys(api)).not.toContain("ShieldWalletAdapter");
   });
 });

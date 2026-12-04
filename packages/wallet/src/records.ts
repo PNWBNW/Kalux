@@ -10,7 +10,7 @@
 // returns plaintexts. The adapter takes no page, cursor or height: each read returns every record
 // Shield holds for the program.
 
-import { type Network, type ProgramName, type ProgramTable, isProgramName, programTable } from "@kalux/chain";
+import { type Network, type ProgramName, deployedProgramId, isProgramName } from "@kalux/chain";
 import { type ShieldPort, addressOf, onNetwork } from "./port";
 import { shortMessage, walletRefusal } from "./wallet_errors";
 
@@ -23,22 +23,23 @@ export type RecordsResult =
 
 export type RecordsOptions = {
   readonly status?: RecordStatus;
-  /** The program table; this network's table from @kalux/chain unless a test gives another. */
-  readonly table?: ProgramTable;
 };
 
-/** The connected account's records of `program`, plaintexts included. Never rejects. */
+/**
+ * The connected account's records of `program`, plaintexts included. The program id Shield is
+ * asked for comes from @kalux/chain's table for the network, never from the caller. Never rejects.
+ */
 export async function readRecords(port: ShieldPort, network: Network, program: ProgramName, options: RecordsOptions = {}): Promise<RecordsResult> {
   if (!isProgramName(program)) return { ok: false, reason: "unknown_program" };
-  const entry = (options.table ?? programTable(network))[program];
-  if (!entry?.present) return { ok: false, reason: "not_in_table" };
+  const id = deployedProgramId(network, program);
+  if (id === null) return { ok: false, reason: "not_in_table" };
   const address = addressOf(port);
   if (address === null) return { ok: false, reason: "not_connected" };
   if (!onNetwork(port, network)) return { ok: false, reason: "wrong_network" };
   const status = options.status ?? "all";
   if (status !== "all" && status !== "unspent" && status !== "spent") return { ok: false, reason: "bad_status" };
   try {
-    const records: unknown = await port.requestRecords(entry.id, true, status);
+    const records: unknown = await port.requestRecords(id, true, status);
     if (!Array.isArray(records)) return { ok: false, reason: "bad_answer" };
     if (addressOf(port) !== address) return { ok: false, reason: "not_connected" };
     return { ok: true, value: { address, records: Object.freeze([...records]) } };

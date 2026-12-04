@@ -13,8 +13,6 @@ export type FakeScript = {
   readonly readyState?: WalletReadyState;
   /** The account a connect gives. */
   readonly address?: string;
-  /** The network the wallet says it is on after a connect; the one asked for unless set. */
-  readonly network?: "testnet" | "mainnet";
   /** How each connect ends, in order (the last repeats): approve, the person declines, or another failure. */
   readonly connect?: readonly ("approve" | "decline" | "fail")[];
   /** What each executeTransaction answers, in order (the last repeats). */
@@ -73,7 +71,9 @@ export function createFakeShield(script: FakeScript = {}): FakeShield {
   const calls: FakeCalls = { connect: [], execute: [], status: [], sign: [], records: [], disconnect: 0 };
   let readyState = script.readyState ?? WalletReadyState.INSTALLED;
   let account: Account | undefined;
-  let network = (script.network ?? "testnet") as WalletNetwork;
+  // Like the pinned adapter, which reports the network the page asked for at connect: only
+  // moveNetwork (Shield's own networkChange) makes it differ.
+  let network = "testnet" as WalletNetwork;
   let executed = 0;
   const statusSeen = new Map<string, number>();
 
@@ -97,7 +97,7 @@ export function createFakeShield(script: FakeScript = {}): FakeShield {
       if (how === "decline") throw Object.assign(new Error("User rejected the request"), { name: "WalletConnectionError" });
       if (how === "fail") throw Object.assign(new Error("Connection failed"), { name: "WalletConnectionError" });
       account = { address: script.address ?? DEFAULT_ADDRESS };
-      network = (script.network ?? String(asked)) as WalletNetwork;
+      network = asked;
       emit("connect", account);
       return account;
     },
