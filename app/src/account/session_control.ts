@@ -24,11 +24,12 @@ export type SessionStatus = "loading" | "out" | "in";
 /**
  * What went wrong, if anything.
  *   damaged           the account opened, but its profile or setup record did not read
+ *   newer_version     its profile or setup record was written by a newer version of this app
  *   wrong_kind        its profile is of the other kind of account
  *   storage           the browser's storage refused
  *   still_remembered  logged out, but the kept session could not be confirmed gone
  */
-export type SessionProblem = "damaged" | "wrong_kind" | "storage" | "still_remembered";
+export type SessionProblem = "damaged" | "newer_version" | "wrong_kind" | "storage" | "still_remembered";
 
 export type SessionSnapshot = {
   readonly status: SessionStatus;

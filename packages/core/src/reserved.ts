@@ -13,6 +13,10 @@
 //   3. letter pairs that look like one letter    "rn" -> m, "vv" -> w
 //   4. a letter repeated in a row is kept once   kaaluxx      -> kalux
 //
+// The look-alike check between two names also folds each with step 4 before
+// step 3, so a doubled "v" reads as one "v" as well as a "w" ("rivver" is
+// near "river").
+//
 // The "light" form stops after step 3. The digit 1 looks like both l and i,
 // so a name with a 1 in it is folded twice, once each way, and either form
 // counts. A name is also compared with its digits at either end removed, so
@@ -229,7 +233,11 @@ function nearProduct(forms: Forms): boolean {
   return SOUND_ALIKES.some((t) => nearFolded(forms.folded, t.folded));
 }
 
-/** The forms a name is compared by: as it is and without edge digits, each with 1 read as l and as i. */
+/**
+ * The forms a name is compared by: as it is and without edge digits, each with 1 read as l and as
+ * i, and each folded both ways (pairs merged first, and repeats kept once first, so "vverify"
+ * folds to "verify" as well as "werify"). The light form, for short words, is the same for both.
+ */
 const candidates = (name: string): Forms[] => {
   const texts = [name];
   const trimmed = withoutEdgeDigits(name);
@@ -238,11 +246,13 @@ const candidates = (name: string): Forms[] => {
   const out: Forms[] = [];
   for (const t of texts)
     for (const one of ["l", "i"] as const) {
-      const forms = { folded: foldName(t, one), light: lightFold(t, one) };
-      const key = `${forms.folded}/${forms.light}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        out.push(forms);
+      const light = lightFold(t, one);
+      for (const folded of [foldName(t, one), foldRepeatsFirst(t, one)]) {
+        const key = `${folded}/${light}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push({ folded, light });
+        }
       }
     }
   return out;
@@ -309,14 +319,58 @@ export function reservedMatch(name: string): string | null {
 export const isReservedName = (name: string): boolean => reservedMatch(name) !== null;
 
 /**
+ * The folded form with letters repeated in a row kept once before the pairs
+ * of step 3 are merged. `foldName` merges first, so a doubled "v" becomes a
+ * "w" ("rivver" folds to "riwer"); here "rivver" folds to "river".
+ */
+function foldRepeatsFirst(name: string, one: "l" | "i"): string {
+  let s = name.toLowerCase().replaceAll("-", "");
+  s = s.replace(/[0-9]/g, (d) => (d === "1" ? one : (DIGIT_LOOKS[d] ?? d)));
+  s = s.replace(/(.)\1+/g, "$1");
+  return s.replaceAll("rn", "m").replaceAll("vv", "w").replace(/(.)\1+/g, "$1");
+}
+
+/**
+ * Every folded form of a name for the look-alike check: both ways of reading
+ * the digit 1, both orders of folding (pairs first, repeats first), and also
+ * without digits at either end.
+ */
+function lookAlikeForms(name: string): Set<string> {
+  const texts = [name];
+  const trimmed = withoutEdgeDigits(name);
+  if (trimmed.length > 0 && trimmed !== name) texts.push(trimmed);
+  const out = new Set<string>();
+  for (const t of texts)
+    for (const one of ["l", "i"] as const) {
+      out.add(foldName(t, one));
+      out.add(foldRepeatsFirst(t, one));
+    }
+  return out;
+}
+
+/**
+ * Whether two folded forms are near for the look-alike check: equal, or, when
+ * the shorter has at least five letters, one letter added or dropped or two
+ * neighbours swapped. It gives the same answer with its arguments swapped.
+ */
+function nearEitherWay(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) < NEAR_MIN_LENGTH) return false;
+  return oneAdded(a, b) || oneAdded(b, a) || oneSwap(a, b);
+}
+
+/**
  * Whether `name` looks like `trusted` without being it: digits for letters,
  * doubled or dropped letters, swapped neighbours, added hyphens, or digits
- * added at either end. The same name is not a look-alike of itself.
+ * added at either end. Both names are folded every way `lookAlikeForms`
+ * gives and compared by `nearEitherWay`, so the answer is the same whichever
+ * of the two is changed. The same name is not a look-alike of itself.
  */
 export function isLookAlike(name: string, trusted: string): boolean {
   if (name === trusted) return false;
-  const folded = foldName(trusted);
-  return candidates(name).some((forms) => nearFolded(forms.folded, folded));
+  const targets = [...lookAlikeForms(trusted)];
+  for (const form of lookAlikeForms(name)) if (targets.some((t) => nearEitherWay(form, t))) return true;
+  return false;
 }
 
 /** The first of `trusted` that `name` looks like, or null. */

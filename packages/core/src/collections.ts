@@ -6,6 +6,7 @@
 // whenever it changes. So the collections are split by how they grow:
 //
 //   profile, settings, hidden, resume   small; change when the person edits them
+//   setup                               where the account stands in its setup steps
 //   keys                                every secret, by purpose; changes when a key is made
 //   conversations                       a short line per conversation, for the list screen
 //   conversation.<id>                   one conversation: its state and newest messages
@@ -23,9 +24,9 @@
 // the oldest 200 move to a page that is never rewritten (`pageOut` in
 // conversation.ts), so every page holds 200.
 //
-// The vault allows 2,048 collections an account. The fixed collections, at
-// most 1,500 conversations and an applicant list for each of at most 200
-// postings come to 1,709, which leaves 339 for pages of older messages, for
+// The vault allows 2,048 collections an account. The ten fixed collections,
+// at most 1,500 conversations and an applicant list for each of at most 200
+// postings come to 1,710, which leaves 338 for pages of older messages, for
 // all conversations together (MAX_TOTAL_PAGES). MAX_PAGES caps one
 // conversation. Counting pages across conversations, and dropping the oldest
 // when the total is reached, is the app's job: this module reads one
@@ -332,6 +333,36 @@ export function parseStoredResume(raw: unknown): Result<StoredResume, "damaged">
   return facts && factTextBytes(facts) <= MAX_RESUME_TEXT_BYTES ? ok({ v: 1, facts }) : fail("damaged");
 }
 
+// ---- setup -----------------------------------------------------------------------------
+
+/** The recovery step's answer: a recovery key made and saved, or skipped knowingly. */
+export const RECOVERY_CHOICES = ["made", "skipped"] as const;
+export type RecoveryChoice = (typeof RECOVERY_CHOICES)[number];
+
+/** Where an account stands in its setup steps, beside its profile. The app moves it on. */
+export type SetupRecord = {
+  readonly v: 1;
+  /** Whether a recovery key was made and saved, or skipped knowingly; null before the step. */
+  readonly recovery: RecoveryChoice | null;
+  /** The Shield account linked to this account, or null. A public address. */
+  readonly wallet: string | null;
+  /** The person chose to link Shield later, while the programs are not live. */
+  readonly walletLater: boolean;
+  /** The person chose to register a name later, while the programs are not live. */
+  readonly nameLater: boolean;
+};
+
+/** A new account's setup record: nothing chosen, nothing linked. */
+export const NEW_SETUP: SetupRecord = Object.freeze({ v: 1, recovery: null, wallet: null, walletLater: false, nameLater: false });
+
+export function parseSetupRecord(raw: unknown): Result<SetupRecord, "damaged"> {
+  if (!isRecord(raw) || !hasOnlyKeys(raw, ["v", "recovery", "wallet", "walletLater", "nameLater"]) || raw.v !== 1) return fail("damaged");
+  if (!(raw.recovery === null || (RECOVERY_CHOICES as readonly unknown[]).includes(raw.recovery))) return fail("damaged");
+  if (!(raw.wallet === null || isAddress(raw.wallet))) return fail("damaged");
+  if (typeof raw.walletLater !== "boolean" || typeof raw.nameLater !== "boolean") return fail("damaged");
+  return ok({ v: 1, recovery: raw.recovery as RecoveryChoice | null, wallet: raw.wallet, walletLater: raw.walletLater, nameLater: raw.nameLater });
+}
+
 // ---- names and routing ---------------------------------------------------------------------
 
 export const conversationCollection = (id: LocalId): string => `conversation.${id}`;
@@ -350,7 +381,8 @@ export type CollectionValue =
   | { readonly kind: "drafts"; readonly value: Drafts }
   | { readonly kind: "settings"; readonly value: Settings }
   | { readonly kind: "hidden"; readonly value: Hidden }
-  | { readonly kind: "resume"; readonly value: StoredResume };
+  | { readonly kind: "resume"; readonly value: StoredResume }
+  | { readonly kind: "setup"; readonly value: SetupRecord };
 
 /** The schema of every collection, at its current version. */
 export const SCHEMAS = {
@@ -366,9 +398,12 @@ export const SCHEMAS = {
   settings: firstVersion(parseSettings),
   hidden: firstVersion(parseHidden),
   resume: firstVersion(parseStoredResume),
+  setup: firstVersion(parseSetupRecord),
 } as const satisfies Record<CollectionValue["kind"], Schema<unknown>>;
 
-const FIXED = ["profile", "keys", "conversations", "postings", "applications", "drafts", "settings", "hidden", "resume"] as const;
+/** The collections every account may have one of, by these names. */
+export const FIXED_COLLECTIONS = ["profile", "keys", "conversations", "postings", "applications", "drafts", "settings", "hidden", "resume", "setup"] as const;
+const FIXED = FIXED_COLLECTIONS;
 
 /** The pages of older messages the vault has room for, across every conversation. */
 export const MAX_TOTAL_PAGES = VAULT_COLLECTION_LIMIT - FIXED.length - MAX_CONVERSATIONS - MAX_MY_POSTINGS;
