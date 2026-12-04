@@ -59,9 +59,10 @@ export function PlacesNav({ label, places, pathname, keep }: { label: string; pl
       </ul>
       {/* Below 640px: the folded places behind one button, then the kept ones. */}
       {folded.length > 0 ? (
-        <div className="page flex items-center justify-between gap-1 sm:hidden">
+        // Wraps rather than run off the side when the text is large: the row may become two.
+        <div className="page flex flex-wrap items-center justify-between gap-1 sm:hidden">
           <FoldedPlaces places={folded} current={current} />
-          <ul className="flex gap-x-1">
+          <ul className="flex flex-wrap gap-x-1">
             {kept.map((p) => (
               <li key={p.href}>{link(p)}</li>
             ))}

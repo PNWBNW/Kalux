@@ -142,8 +142,12 @@ The explorer has no smaller answer for a block's time than the whole block (`blo
 and `block/<h>/timestamp` are 404), so `blockTime` reads the block, 140 to 230 KB on 2026-12-04,
 keeps only `header.metadata.timestamp` and lets the rest go. It takes the answer only when
 `header.metadata.network` is the client's network id and `header.metadata.height` is the height
-asked for, and the timestamp is a whole number of seconds from 2020-01-01 to 2100-01-01
-(`MIN_BLOCK_TIMESTAMP`, `MAX_BLOCK_TIMESTAMP`); anything else is `bad_body`. The height must be a
+asked for, and the timestamp is a whole number of seconds from the network's first block
+(`Network.genesisTimestamp`: 1715776496 on testnet, 2024-05-15, and 1725462000 on mainnet,
+2024-09-04, each read from `block/0` on 2026-12-04) to 2100-01-01 (`MAX_BLOCK_TIMESTAMP`);
+anything else is `bad_body`. A time inside those bounds can still be later than now; this package
+has no clock to judge that by, so the caller must: the app keeps a block time only when it is at
+most 10 minutes past the device's clock, and otherwise stays on its estimate from heights. The height must be a
 whole number from 0 to `MAX_HEIGHT` (a u32), or the read is `bad_request` with `bad_height` and
 nothing is sent.
 
@@ -184,7 +188,10 @@ What happens to every request, in order:
    newer answer in place.
 5. **The concurrency limit.** At most 6 requests are in flight at once across the client
    (`maxConcurrent`); the rest wait in order. A caller that aborts while waiting never sends. The
-   place is held for the request only, not during the wait between attempts.
+   place is held for the request only, not during the wait between attempts. Block reads
+   (`blockTime`) have 2 places of their own (`maxBlockConcurrent`) and never take one of the 6:
+   a block is 140 to 230 KB and only a page's dates need it, so a page's block reads on a slow
+   link never hold up the reads it works from.
 6. **The request.** A plain `GET` with `Accept: application/json`, no body, no credentials, no
    referrer, `cache: "no-store"` and redirects refused. Each attempt has a timeout of 10 s
    (`timeoutMs`), which also covers reading the body.
@@ -210,7 +217,10 @@ What happens to every request, in order:
      (`breakerCooldownMs`). A read that would send in that time, a first attempt or a retry, ends
      at once with `unavailable` and `retryAfterMs` set to what is left of the pause. Once the pause
      is over, requests go out again; one more failure starts the next pause, and any answer
-     (a value, absent, a 4xx, a body of the wrong shape) ends the run of failures.
+     (a value, absent, a 4xx, a body of the wrong shape) ends the run of failures. Block reads
+     are left out of this count both ways: twelve block reads that time out do not pause the
+     client, and a block that answers does not end a run of the other reads' failures. A block
+     read still waits out a pause and a hold like every other read.
    
    So an outage costs a handful of requests, not every retry of every read: a page of 100 entries
    against an explorer answering 503 made 13 requests in the test and ended after 375 ms of

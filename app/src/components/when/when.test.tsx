@@ -11,7 +11,7 @@ import { SAMPLE_HEIGHT as BOARD_HEIGHT, SAMPLE_POSTINGS, sampleChain as sampleBo
 import { readOne } from "../jobs/board";
 import { sampleDirectory, sampleListingId, SAMPLE_ACCOUNTS } from "../directory/sample_directory";
 import { readOne as readListing } from "../../directory/directory";
-import { blockTimesFor, createBlockTimes, RETRY_MS } from "./block_times";
+import { AHEAD_S, blockTimesFor, createBlockTimes, RETRY_MS } from "./block_times";
 import { WHEN } from "./copy";
 import { SAMPLE_BLOCK_MARKER, sampleBlockAnswer } from "./sample_blocks";
 import { Ago, BlockTimesProvider } from "./When";
@@ -161,6 +161,50 @@ describe("the block times a page reads", () => {
     expect(asked.filter((p) => p === "block/height/latest")).toHaveLength(2);
   });
 
+  it("keeps no time that is in the future: a block from 2099 stays on the estimate", async () => {
+    const IN_2099 = 4_102_000_000;
+    const { explorer } = blockExplorer({ 100: IN_2099, 200: NOW_S + AHEAD_S, 300: NOW_S + AHEAD_S + 1 });
+    const times = createBlockTimes(explorer, { now: () => NOW_MS });
+    for (const h of [100, 200, 300]) times.want(h);
+    await settle();
+    expect(times.timeOf(100)).toEqual(ESTIMATE);
+    // A device clock up to ten minutes behind the block's is taken as a clock a little behind.
+    expect(times.timeOf(200)).toEqual(read(NOW_S + AHEAD_S));
+    expect(times.timeOf(300)).toEqual(ESTIMATE);
+  });
+
+  it("a read no one wants any more is stopped, and the height may be asked again", async () => {
+    const signals: AbortSignal[] = [];
+    const fetch: FetchLike = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        signals.push(init.signal as AbortSignal);
+        init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
+      });
+    const explorer = createExplorer({ network: NETWORKS.testnet, fetch, random: () => 0.5, maxAttempts: 1 });
+    const times = createBlockTimes(explorer, { now: () => NOW_MS });
+    let told = 0;
+    times.subscribe(() => told++);
+    // Two on the page want block 100: one leaving keeps the read going.
+    const first = times.want(100);
+    const second = times.want(100);
+    await settle();
+    expect(signals).toHaveLength(1);
+    first();
+    first();
+    await settle();
+    expect(signals[0]!.aborted).toBe(false);
+    // The last one leaving stops it; nothing is marked failed, so nothing waits RETRY_MS.
+    second();
+    await settle();
+    expect(signals[0]!.aborted).toBe(true);
+    expect(times.timeOf(100)).toEqual(ESTIMATE);
+    expect(told).toBe(0);
+    const again = times.want(100);
+    await settle();
+    expect(signals).toHaveLength(2);
+    again();
+  });
+
   it("one store per explorer client", () => {
     const { explorer } = blockExplorer({});
     expect(blockTimesFor(explorer)).toBe(blockTimesFor(explorer));
@@ -230,6 +274,28 @@ describe("the pages, from real block times and from the fallback", () => {
     expect(dated).toMatch(/Card issued (November 3|November 4), 2026/);
     expect(dated).toContain("Block 22,000,000");
     expect(dated).toContain(WHEN.card.readNote);
+  });
+
+  it("a card whose explorer answers a time in 2099 stays on the estimate, with no date and no <time>", async () => {
+    const { explorer } = blockExplorer({ 22_000_000: 4_102_000_000 });
+    const chain: ChainContext = { explorer };
+    const face = { name: "sample-harbor-cafe", kind: "business" as const, issuedAt: 22_000_000 };
+    const times = blockTimesFor(explorer);
+    times.wantLatest();
+    times.want(22_000_000);
+    await settle();
+    const out = renderToStaticMarkup(<BlockTimesProvider chain={chain}>{<CardFaceView face={face} />}</BlockTimesProvider>);
+    expect(readable(out)).toMatch(/Card issued about \d+ days ago/);
+    expect(readable(out)).toContain(WHEN.card.estimateNote);
+    expect(out).not.toContain("<time");
+    expect(out).not.toMatch(/2099|December 26/);
+    const ago = renderToStaticMarkup(
+      <BlockTimesProvider chain={chain}>
+        <Ago at={22_000_000} height={22_000_000 + BLOCKS_PER_DAY} withDate />
+      </BlockTimesProvider>,
+    );
+    expect(readable(ago)).toContain("about a day ago");
+    expect(ago).not.toContain("<time");
   });
 
   it("a page whose block time is read shows the day too, on a posting's or listing's own page", async () => {

@@ -59,6 +59,20 @@ describe("the places row", () => {
     expect(readable(button)).toContain(PLACES.moreLabel);
   });
 
+  it("every row of places may wrap, so large text never pushes a place off the side of a phone", () => {
+    for (const path of ["/messages/", "/directory/"]) {
+      const out = html(path);
+      const phone = out.slice(out.lastIndexOf("<div", out.indexOf("sm:hidden")));
+      const row = phone.slice(0, phone.indexOf(">"));
+      expect(row).toContain("sm:hidden");
+      expect(row).toContain("flex-wrap");
+      // The places row from 640px, the phone row's kept links: each a list that wraps.
+      const lists = [...out.matchAll(/<ul class="([^"]*)"/g)].map((m) => m[1]!).filter((c) => !c.includes("absolute"));
+      expect(lists).toHaveLength(2);
+      for (const list of lists) expect(list).toContain("flex-wrap");
+    }
+  });
+
   it("folds nothing when every place is kept", () => {
     const out = renderToStaticMarkup(<PlacesNav label="Places" places={SIGNED_IN.slice(1, 3)} pathname="/jobs/" keep={2} />);
     expect(out).not.toContain("<button");

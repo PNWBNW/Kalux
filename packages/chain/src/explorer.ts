@@ -19,6 +19,10 @@
 //      before which no read of this client sends anything. And after `breakerThreshold` failed
 //      attempts in a row (network errors, timeouts, 5xx), across every read, the client sends
 //      nothing for `breakerCooldownMs`: reads in that time end at once as "unavailable".
+//      Block reads (a block's time) are the exception on two counts: they wait for places of
+//      their own (`maxBlockConcurrent`), and their attempts never count toward that pause. A block
+//      is a large answer only a page's dates need, so slow block reads never hold up or pause
+//      the reads a page works from. They still wait out a pause or a hold like every read.
 //   7. A JSON null where a value would be is "absent", not a failure. So is a 404 for a program,
 //      its edition, a transaction or a block, which the explorer answers when it has none. For a mapping
 //      value and the block height a 404 is "http_error": the explorer answers an unset key with
@@ -99,8 +103,10 @@ export type ExplorerOptions = {
   readonly baseDelayMs?: number;
   readonly maxDelayMs?: number;
   readonly maxRetryAfterMs?: number;
-  /** Requests in flight at once, across every read of this client. */
+  /** Requests in flight at once, across every read of this client except block reads. */
   readonly maxConcurrent?: number;
+  /** Block reads in flight at once; they have places of their own, apart from `maxConcurrent`. */
+  readonly maxBlockConcurrent?: number;
   /** Failed attempts in a row, across every read, after which the client pauses. */
   readonly breakerThreshold?: number;
   /** How long that pause lasts, in milliseconds. */
@@ -134,6 +140,7 @@ export const DEFAULT_BASE_DELAY_MS = 500;
 export const DEFAULT_MAX_DELAY_MS = 8_000;
 export const DEFAULT_MAX_RETRY_AFTER_MS = 30_000;
 export const DEFAULT_MAX_CONCURRENT = 6;
+export const DEFAULT_MAX_BLOCK_CONCURRENT = 2;
 export const DEFAULT_MAX_CACHE_ENTRIES = 500;
 export const DEFAULT_BREAKER_THRESHOLD = 8;
 export const DEFAULT_BREAKER_COOLDOWN_MS = 10_000;
@@ -260,6 +267,7 @@ export function createExplorer(options: ExplorerOptions): Explorer {
   const backoff = { baseDelayMs: positive("baseDelayMs", options.baseDelayMs, DEFAULT_BASE_DELAY_MS), maxDelayMs: positive("maxDelayMs", options.maxDelayMs, DEFAULT_MAX_DELAY_MS) };
   const maxRetryAfterMs = positive("maxRetryAfterMs", options.maxRetryAfterMs, DEFAULT_MAX_RETRY_AFTER_MS, true);
   const limiter = createLimiter(count("maxConcurrent", options.maxConcurrent, DEFAULT_MAX_CONCURRENT));
+  const blockLimiter = createLimiter(count("maxBlockConcurrent", options.maxBlockConcurrent, DEFAULT_MAX_BLOCK_CONCURRENT));
   const cache = createReadCache<unknown>(count("maxCacheEntries", options.maxCacheEntries, DEFAULT_MAX_CACHE_ENTRIES));
   const breakerThreshold = count("breakerThreshold", options.breakerThreshold, DEFAULT_BREAKER_THRESHOLD);
   const breakerCooldownMs = positive("breakerCooldownMs", options.breakerCooldownMs, DEFAULT_BREAKER_COOLDOWN_MS);
@@ -352,7 +360,7 @@ export function createExplorer(options: ExplorerOptions): Explorer {
    * place's release, or a failure when the client is pausing, when the explorer asked for a wait
    * beyond the cap, or when the signal aborts. `sent` is how many requests this read has made.
    */
-  async function admit(signal: AbortSignal, sent: number): Promise<(() => void) | ReadFailure> {
+  async function admit(kind: ReadKind, signal: AbortSignal, sent: number): Promise<(() => void) | ReadFailure> {
     for (;;) {
       const now = clock.now();
       if (now < pausedUntil) return failure("unavailable", sent, { retryAfterMs: pausedUntil - now });
@@ -363,7 +371,7 @@ export function createExplorer(options: ExplorerOptions): Explorer {
         if (signal.aborted) return failure("aborted", sent);
         continue;
       }
-      const release = await limiter.acquire(signal);
+      const release = await (kind === "block" ? blockLimiter : limiter).acquire(signal);
       if (!release) return failure("aborted", sent);
       // The wait for a place may have outlasted a pause or a hold set meanwhile.
       const later = clock.now();
@@ -375,8 +383,9 @@ export function createExplorer(options: ExplorerOptions): Explorer {
     }
   }
 
-  /** Counts an attempt's outcome toward the client-wide pause. */
-  function record(outcome: Attempt): void {
+  /** Counts an attempt's outcome toward the client-wide pause. A block read's never counts. */
+  function record(kind: ReadKind, outcome: Attempt): void {
+    if (kind === "block") return;
     if (outcome.kind === "done") {
       failuresInRow = 0;
       return;
@@ -394,7 +403,7 @@ export function createExplorer(options: ExplorerOptions): Explorer {
   /** Every attempt of one read, with the waits between them. */
   async function run<T>(path: ReadPath, decode: Decoder<T>, signal: AbortSignal): Promise<ReadResult<unknown>> {
     for (let n = 1; ; n++) {
-      const release = await admit(signal, n - 1);
+      const release = await admit(path.kind, signal, n - 1);
       if (typeof release !== "function") return release;
       let outcome: Attempt;
       try {
@@ -402,7 +411,7 @@ export function createExplorer(options: ExplorerOptions): Explorer {
       } finally {
         release();
       }
-      record(outcome);
+      record(path.kind, outcome);
       if (outcome.kind === "done") return outcome.result.ok ? outcome.result : { ...outcome.result, attempts: n };
       const extra = { ...(outcome.status === undefined ? {} : { status: outcome.status }), ...(outcome.kind === "retry" && outcome.retryAfterMs !== undefined ? { retryAfterMs: outcome.retryAfterMs } : {}) };
       if (outcome.kind === "stop") return failure(outcome.reason, n, extra);
@@ -495,7 +504,7 @@ export function createExplorer(options: ExplorerOptions): Explorer {
     programEdition: (programId, opts) => read(editionPath(programId), decodeEdition, opts),
     latestHeight: (opts) => read({ ok: true, value: heightPath() }, decodeHeight, opts),
     transactionStatus: (id, opts) => read(isTransactionId(id) ? transactionPath(id) : { ok: false, reason: "bad_transaction_id" }, decodeTransaction, opts),
-    blockTime: (height, opts) => read(blockPath(height), decodeBlockTime(height, network.networkId), opts),
+    blockTime: (height, opts) => read(blockPath(height), decodeBlockTime(height, network), opts),
     clearCache: () => cache.clear(),
   };
 }
@@ -534,8 +543,11 @@ function decodeTransaction(json: unknown): Decoded<TransactionStatus> {
   return yes({ present: true, status, type });
 }
 
-/** The earliest and latest block timestamps taken as real: 2020-01-01 and 2100-01-01, UTC. Outside them the answer is not a block of this network. */
-export const MIN_BLOCK_TIMESTAMP = 1_577_836_800;
+/**
+ * The latest block timestamp taken as real: 2100-01-01 UTC. The earliest is the network's own
+ * genesis timestamp (`Network.genesisTimestamp`). Outside them the answer is not a block of this
+ * network. A time inside them can still be in the future; the caller compares it with its clock.
+ */
 export const MAX_BLOCK_TIMESTAMP = 4_102_444_800;
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -546,13 +558,13 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
  * so an answer for another block or another network is never taken for this one. Everything else
  * in the block is ignored.
  */
-function decodeBlockTime(height: number, networkId: number): Decoder<BlockTime> {
+function decodeBlockTime(height: number, net: Network): Decoder<BlockTime> {
   return (json) => {
     if (json === null) return yes(ABSENT);
     if (!isObject(json) || !isObject(json.header) || !isObject(json.header.metadata)) return no;
     const { network, height: at, timestamp } = json.header.metadata;
-    if (network !== networkId || !isHeight(at) || at !== height) return no;
-    if (typeof timestamp !== "number" || !Number.isSafeInteger(timestamp) || timestamp < MIN_BLOCK_TIMESTAMP || timestamp > MAX_BLOCK_TIMESTAMP) return no;
+    if (network !== net.networkId || !isHeight(at) || at !== height) return no;
+    if (typeof timestamp !== "number" || !Number.isSafeInteger(timestamp) || timestamp < net.genesisTimestamp || timestamp > MAX_BLOCK_TIMESTAMP) return no;
     return yes({ present: true, height, timestamp });
   };
 }

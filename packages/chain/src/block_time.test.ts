@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_CACHE_MS, MAX_BODY_BYTES, type ReadResult } from "./explorer";
+import { DEFAULT_BREAKER_THRESHOLD, DEFAULT_CACHE_MS, DEFAULT_MAX_BLOCK_CONCURRENT, DEFAULT_MAX_CONCURRENT, DEFAULT_TIMEOUT_MS, MAX_BLOCK_TIMESTAMP, MAX_BODY_BYTES, type ReadResult } from "./explorer";
 import { MAX_HEIGHT } from "./explorer_paths";
 import { NETWORKS } from "./networks";
 import { BASE, type Reply, drive, json, status, testExplorer } from "./test_support";
@@ -78,6 +78,20 @@ describe("a block's time", () => {
     expect(value(await drive(nulled.explorer.blockTime(HEIGHT), nulled.vc))).toEqual({ present: false });
   });
 
+  it("takes a time from the network's first block on, and no earlier: each network has its own", async () => {
+    // Testnet's block 0 has timestamp 1715776496 and mainnet's 1725462000 (read 2026-12-04).
+    expect(NETWORKS.testnet.genesisTimestamp).toBe(1_715_776_496);
+    expect(NETWORKS.mainnet.genesisTimestamp).toBe(1_725_462_000);
+    const first = testExplorer(one(json(withMeta({ timestamp: NETWORKS.testnet.genesisTimestamp }))));
+    expect(value(await drive(first.explorer.blockTime(HEIGHT), first.vc))).toMatchObject({ present: true, timestamp: 1_715_776_496 });
+    // A time between the two networks' first blocks is a testnet time, never a mainnet one.
+    const between = NETWORKS.mainnet.genesisTimestamp - 1;
+    const test = testExplorer(one(json(withMeta({ timestamp: between }))));
+    expect(value(await drive(test.explorer.blockTime(HEIGHT), test.vc))).toMatchObject({ present: true });
+    const main = testExplorer(one(json(withMeta({ network: 0, timestamp: between }))), { network: NETWORKS.mainnet });
+    expect(await drive(main.explorer.blockTime(HEIGHT), main.vc)).toMatchObject({ ok: false, reason: "bad_body" });
+  });
+
   it("reads the network the client was made for, and refuses a block of the other one", async () => {
     const main = testExplorer(one(json(withMeta({ network: 0 }))), { network: NETWORKS.mainnet });
     expect(value(await drive(main.explorer.blockTime(HEIGHT), main.vc))).toMatchObject({ present: true });
@@ -102,6 +116,9 @@ describe("refusing a block that is not what was asked for", () => {
     ["a timestamp with a fraction", withMeta({ timestamp: 1726043046.5 })],
     ["a timestamp in milliseconds", withMeta({ timestamp: 1726043046000 })],
     ["a timestamp before 2020", withMeta({ timestamp: 1_000_000_000 })],
+    ["a timestamp in 2020, before the network began", withMeta({ timestamp: 1_577_836_800 })],
+    ["a timestamp one second before testnet's first block", withMeta({ timestamp: NETWORKS.testnet.genesisTimestamp - 1 })],
+    ["a timestamp after 2100", withMeta({ timestamp: MAX_BLOCK_TIMESTAMP + 1 })],
     ["a negative timestamp", withMeta({ timestamp: -1 })],
     ["no network", withMeta({ network: undefined })],
   ];
@@ -199,5 +216,70 @@ describe("a block's time is read once, and the explorer is not pressed", () => {
     const { explorer, vc, net } = testExplorer(one("hang"));
     expect(await drive(explorer.blockTime(HEIGHT), vc)).toMatchObject({ ok: false, reason: "timeout", attempts: 1 });
     expect(net.calls).toHaveLength(1);
+  });
+});
+
+describe("block reads never hold up or pause the page's own reads", () => {
+  const blocksHang = (url: string): readonly Reply[] => (/\/block\/\d+$/.test(url) ? ["hang"] : [json(22213739)]);
+
+  it("block reads have places of their own: twelve that hang take two, and the height read is sent at once", async () => {
+    expect(DEFAULT_MAX_BLOCK_CONCURRENT).toBe(2);
+    const { explorer, vc, net } = testExplorer(blocksHang);
+    const blocks = Array.from({ length: 12 }, (_, i) => explorer.blockTime(HEIGHT + i));
+    await vc.advance(1);
+    expect(net.calls).toHaveLength(DEFAULT_MAX_BLOCK_CONCURRENT);
+    const sentAt = vc.now;
+    expect(value(await drive(explorer.latestHeight(), vc))).toBe(22213739);
+    const heightCall = net.calls.find((c) => c.url.endsWith("/block/height/latest"))!;
+    expect(heightCall.at).toBe(sentAt);
+    // Every block read still ends, as a timeout, two at a time.
+    const all = await drive(Promise.all(blocks), vc);
+    expect(all.map((r) => (r.ok ? "ok" : r.reason))).toEqual(Array(12).fill("timeout"));
+    expect(net.maxOpen).toBeLessThanOrEqual(DEFAULT_MAX_BLOCK_CONCURRENT + 1);
+  });
+
+  it("twelve block reads that time out do not pause the client: a mapping read after them is still sent", async () => {
+    expect(12).toBeGreaterThan(DEFAULT_BREAKER_THRESHOLD);
+    const { explorer, vc, net } = testExplorer((url) => (/\/block\/\d+$/.test(url) ? ["hang"] : [json("1u8")]));
+    const all = await drive(Promise.all(Array.from({ length: 12 }, (_, i) => explorer.blockTime(HEIGHT + i))), vc);
+    expect(all.every((r) => !r.ok && r.reason === "timeout")).toBe(true);
+    const before = net.calls.length;
+    const r = await drive(explorer.mapping("credits.aleo", "account", "1u8"), vc);
+    expect(r).toMatchObject({ ok: true });
+    expect(net.calls.length).toBe(before + 1);
+  });
+
+  it("the page's own reads still pause the client, and a block read waits that pause out too", async () => {
+    const { explorer, vc, net } = testExplorer((url) => (/\/block\/\d+$/.test(url) ? [json(REAL_BLOCK)] : ["network_error"]), { maxAttempts: 1 });
+    for (let i = 0; i < DEFAULT_BREAKER_THRESHOLD; i++) await drive(explorer.mapping("credits.aleo", "account", `${i}u8`), vc);
+    const sent = net.calls.length;
+    expect(await drive(explorer.blockTime(HEIGHT), vc)).toMatchObject({ ok: false, reason: "unavailable", attempts: 0 });
+    expect(net.calls.length).toBe(sent);
+  });
+
+  it("block reads leave the page's six places free", async () => {
+    const { explorer, vc, net } = testExplorer((url) => (/\/block\/\d+$/.test(url) ? ["hang"] : ["hang"]));
+    void Array.from({ length: 12 }, (_, i) => explorer.blockTime(HEIGHT + i));
+    void Array.from({ length: DEFAULT_MAX_CONCURRENT }, (_, i) => explorer.mapping("credits.aleo", "account", `${i}u8`));
+    await vc.advance(1);
+    expect(net.calls.filter((c) => /\/block\/\d+$/.test(c.url))).toHaveLength(DEFAULT_MAX_BLOCK_CONCURRENT);
+    expect(net.calls.filter((c) => c.url.includes("/mapping/"))).toHaveLength(DEFAULT_MAX_CONCURRENT);
+    await vc.advance(DEFAULT_TIMEOUT_MS * 10);
+  });
+
+  it("a caller that gives up stops the block read: its place is freed for the next", async () => {
+    const { explorer, vc, net } = testExplorer(blocksHang);
+    const controller = new AbortController();
+    const first = explorer.blockTime(HEIGHT, { signal: controller.signal });
+    void explorer.blockTime(HEIGHT + 1);
+    void explorer.blockTime(HEIGHT + 2);
+    await vc.advance(1);
+    expect(net.calls).toHaveLength(2);
+    controller.abort();
+    expect(await first).toMatchObject({ ok: false, reason: "aborted" });
+    await vc.advance(1);
+    expect(net.calls.map((c) => c.url)).toEqual([URL, `${BASE}/block/${HEIGHT + 1}`, `${BASE}/block/${HEIGHT + 2}`]);
+    expect((net.calls[0]!.init.signal as AbortSignal).aborted).toBe(true);
+    await vc.advance(DEFAULT_TIMEOUT_MS * 10);
   });
 });

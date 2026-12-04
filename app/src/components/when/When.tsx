@@ -24,19 +24,18 @@ const zero = () => 0;
 export function useBlockTime(height: number): BlockTimeOf {
   const store = useContext(BlockTimesContext);
   useSyncExternalStore(store ? store.subscribe : noSubscribe, store ? store.version : zero, zero);
-  useEffect(() => {
-    store?.want(height);
-  }, [store, height]);
+  // Wanted while shown: leaving the page stops a read still under way.
+  useEffect(() => store?.want(height), [store, height]);
   return store ? store.timeOf(height) : ESTIMATE;
 }
 
-/** The chain's latest height, read once a minute at most, or null. */
-function useLatestHeight(): number | null {
+/** The chain's latest height, read once a minute at most while `enabled`, or null. */
+function useLatestHeight(enabled: boolean): number | null {
   const store = useContext(BlockTimesContext);
   useSyncExternalStore(store ? store.subscribe : noSubscribe, store ? store.version : zero, zero);
   useEffect(() => {
-    store?.wantLatest();
-  }, [store]);
+    if (enabled) store?.wantLatest();
+  }, [store, enabled]);
   return store ? store.latestHeight() : null;
 }
 
@@ -59,7 +58,8 @@ export function Ago({ at, height, withDate = false, render = (w: string) => w }:
 /** A card's "since": the date of its block once read, an estimate of how long ago until then, never an invented date. */
 export function useCardSince(issuedAt: number): { readonly words: string | null; readonly time: BlockTimeOf; readonly note: string } {
   const time = useBlockTime(issuedAt);
-  const height = useLatestHeight();
+  // The latest height only serves the estimate: once the block's own time is read it is not asked.
+  const height = useLatestHeight(time.kind !== "read");
   const words = sinceWords(issuedAt, height, time);
   const note = time.kind === "read" ? WHEN.card.readNote : words === null ? WHEN.card.blockOnlyNote : WHEN.card.estimateNote;
   return { words, time, note };
