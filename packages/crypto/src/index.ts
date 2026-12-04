@@ -10,6 +10,9 @@ export { MAX_ENCODED_CHARS, fromBase64Url, fromHex, toBase64Url, toHex } from ".
 // Domain tags and tagged hashing
 export { TAGS, TAG_SHAPE, type Tag, type TagName, taggedHash } from "./tags";
 
+// SHA3-256, for values an Aleo program also computes
+export { SHA3_256_BYTES, sha3_256 } from "./sha3";
+
 // Lookup ids
 export { LOOKUP_ID_BYTES, MAX_COUNTER, PAIR_KEY_BYTES, type Side, type Slot, lookupId, otherSide } from "./lookup";
 

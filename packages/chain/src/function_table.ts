@@ -17,10 +17,17 @@ export type InputShape =
   | { readonly array: InputShape; readonly length: number }
   | { readonly struct: string; readonly members: readonly (readonly [string, InputShape])[] };
 
+/** One input: its name and shape, and its visibility when it differs from the function's. */
+export type InputEntry = readonly [string, InputShape] | readonly [string, InputShape, "public" | "private"];
+
 export type FunctionSpec = {
   /** Each input's name and shape, in the order the function takes them. */
-  readonly inputs: readonly (readonly [string, InputShape])[];
-  /** Whether the inputs are public or private. In this app's programs a function's inputs are all one or the other. */
+  readonly inputs: readonly InputEntry[];
+  /**
+   * Whether the inputs are public or private. An input that names its own visibility (a third
+   * element) overrides it: `register` and `claim_reserved` take the name privately and the kind
+   * and field of work publicly.
+   */
   readonly visibility: "public" | "private";
   /** Only the program's admin, calling directly, may run it; anyone else's call fails on chain. */
   readonly admin: boolean;
@@ -53,14 +60,19 @@ const BODY = {
   ],
 } as const satisfies InputShape;
 
+/** How many keys `reserve_many` takes; a zero key is an empty slot. */
+export const RESERVE_BATCH = 16;
+
 const NAMES = {
-  register: { inputs: [["name", "field"], ["kind", "u8"], ["field_of_work", "u8"]], visibility: "public", admin: false, touches: [] },
+  register: { inputs: [["name", "field", "private"], ["kind", "u8"], ["field_of_work", "u8"]], visibility: "public", admin: false, touches: [] },
   release: { inputs: [], visibility: "public", admin: false, touches: [] },
-  reserve: { inputs: [["name", "field"]], visibility: "public", admin: true, touches: [] },
-  unreserve: { inputs: [["name", "field"]], visibility: "public", admin: true, touches: [] },
-  claim_reserved: { inputs: [["name", "field"], ["kind", "u8"], ["field_of_work", "u8"]], visibility: "public", admin: true, touches: [] },
-  assert_business: { inputs: [["name", "field"], ["account", "address"]], visibility: "public", admin: false, touches: [] },
-  assert_person: { inputs: [["name", "field"], ["account", "address"]], visibility: "public", admin: false, touches: [] },
+  reserve: { inputs: [["key", "field"]], visibility: "public", admin: true, touches: [] },
+  reserve_many: { inputs: [["keys", { array: "field", length: RESERVE_BATCH }]], visibility: "public", admin: true, touches: [] },
+  reserve_for: { inputs: [["key", "field"], ["account", "address"]], visibility: "public", admin: true, touches: [] },
+  unreserve: { inputs: [["key", "field"]], visibility: "public", admin: true, touches: [] },
+  claim_reserved: { inputs: [["name", "field", "private"], ["kind", "u8"], ["field_of_work", "u8"]], visibility: "public", admin: true, touches: [] },
+  assert_business: { inputs: [["key", "field"], ["account", "address"]], visibility: "public", admin: false, touches: [] },
+  assert_person: { inputs: [["key", "field"], ["account", "address"]], visibility: "public", admin: false, touches: [] },
 } as const satisfies Record<string, FunctionSpec>;
 
 const LETTERS = {
@@ -138,5 +150,5 @@ export function leoType(shape: InputShape): string {
 
 /** A function's inputs as the program writes them: name, Leo type and visibility, in order. */
 export function inputSpecs(spec: FunctionSpec): InputSpec[] {
-  return spec.inputs.map(([name, shape]) => ({ name, type: leoType(shape), visibility: spec.visibility }));
+  return spec.inputs.map(([name, shape, visibility]) => ({ name, type: leoType(shape), visibility: visibility ?? spec.visibility }));
 }

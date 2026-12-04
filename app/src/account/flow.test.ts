@@ -261,6 +261,9 @@ describe("registering a name", () => {
     expect(await registerName({ chain: { explorer: taken.explorer, table: NAMES_LIVE }, send }, session, { name: NAME, fieldOfWork: "none", address: ADDRESS_A })).toEqual({ state: "unavailable", why: "taken" });
     const reserved = scriptedExplorer({ [namesPath("reserved", key(NAME))]: "true" });
     expect(await availability({ explorer: reserved.explorer, table: NAMES_LIVE }, NAME, ADDRESS_A)).toEqual({ state: "reserved" });
+    const reservedForB = scriptedExplorer({ [namesPath("reserved_for", key(NAME))]: ADDRESS_B });
+    expect(await availability({ explorer: reservedForB.explorer, table: NAMES_LIVE }, NAME, ADDRESS_A)).toEqual({ state: "reserved" });
+    expect(await availability({ explorer: reservedForB.explorer, table: NAMES_LIVE }, NAME, ADDRESS_B)).toEqual({ state: "free" });
     const held = scriptedExplorer({
       [namesPath("released", key(NAME))]: `{\n  by: ${ADDRESS_B},\n  height: 50u32\n}`,
       "block/height/latest": 100,

@@ -1,6 +1,11 @@
 // The names program: who owns which name, and what kind of account it is (programs/README.md,
-// its section). Its functions (from the function table), an input builder per function, and readers of its six
+// its section). Its functions (from the function table), an input builder per function, and readers of its seven
 // mappings.
+//
+// The program stores every name under its key, a hash (name_key.ts); nothing public holds a name.
+// Every builder and reader here still takes the name as a string and computes the key itself, so
+// a caller never handles a key, except `readNameOf`, which can only give the key back: a key
+// cannot be read back into a name.
 
 import { ACCOUNT_KINDS, type AccountKind, FIELDS_OF_WORK, type FieldOfWork } from "@kalux/core";
 import { isAddress } from "../address";
@@ -9,9 +14,10 @@ import type { NameFailure } from "../name";
 import { NAMES_PROGRAM } from "../program_names";
 import { type Result, fail, ok } from "../result";
 import type { AleoValue } from "../value";
-import { FUNCTIONS } from "../function_table";
-import { type Call, type ChainContext, type MappingSpec, type ReaderResult, addressIn, exactStruct, lit, readMapping, smallIn } from "./binding";
-import { nameFromValue, nameInput, nameMappingKey } from "./name_key";
+import { FUNCTIONS, RESERVE_BATCH } from "../function_table";
+import { type Call, type ChainContext, type MappingSpec, type ReaderResult, addressIn, exactStruct, fieldArray, lit, numberIn, readMapping, smallIn } from "./binding";
+import { nameInput, nameKey, nameMappingKey } from "./name_key";
+import { ZERO_ADDRESS } from "./letters";
 
 export const KIND_BUSINESS = 1;
 export const KIND_PERSON = 2;
@@ -20,7 +26,7 @@ export const BLOCKS_PER_DAY = 28_800;
 /** A released name is held for its last owner for 365 days of blocks. */
 export const RELEASE_HOLD_BLOCKS = 365 * BLOCKS_PER_DAY;
 
-/** Every function of the names program, from the function table. All take public inputs. */
+/** Every function of the names program, from the function table. All take public inputs, except the name itself in `register` and `claim_reserved`. */
 export const NAMES_FUNCTIONS = FUNCTIONS[NAMES_PROGRAM];
 
 export type NamesFunction = keyof typeof NAMES_FUNCTIONS;
@@ -32,6 +38,7 @@ export const NAMES_MAPPINGS = {
   info: { key: "field", value: "NameInfo" },
   account_kind: { key: "address", value: "u8" },
   reserved: { key: "field", value: "bool" },
+  reserved_for: { key: "field", value: "address" },
   released: { key: "field", value: "Release" },
 } as const satisfies Record<string, MappingSpec>;
 
@@ -41,7 +48,7 @@ export const RELEASE_STRUCT = { by: "address", height: "u32" } as const;
 
 export type NamesCall = Call<typeof NAMES_PROGRAM, NamesFunction>;
 
-export type NamesInputFailure = NameFailure | "bad_kind" | "bad_field_of_work" | "kind_and_field_do_not_fit" | "bad_address";
+export type NamesInputFailure = NameFailure | "bad_kind" | "bad_field_of_work" | "kind_and_field_do_not_fit" | "bad_address" | "no_names" | "too_many_names";
 
 const call = (fn: NamesFunction, inputs: string[]): NamesCall => ({ program: NAMES_PROGRAM, function: fn, inputs });
 
@@ -57,11 +64,12 @@ function kindInputs(kind: AccountKind, fieldOfWork: FieldOfWork): Result<[string
 }
 
 /**
- * `register(name, kind, field_of_work)`: registers the name to the signer. Refuses a name that
- * breaks the rule, an unknown kind or field, and a kind and field that do not fit. The program
- * also refuses, in its on-chain code only: a reserved name, a name someone holds, a name inside
- * another account's release hold, a signer that already holds a name, and a signer whose kind,
- * fixed by its first registration, is the other one.
+ * `register(name, kind, field_of_work)`: registers the name to the signer. The name is a private
+ * input; the program computes its key and only the key is public. Refuses a name that breaks the
+ * rule, an unknown kind or field, and a kind and field that do not fit. The program also refuses,
+ * in its on-chain code only: a reserved name, a name reserved for another account, a name someone
+ * holds, a name inside another account's release hold, a signer that already holds a name, and a
+ * signer whose kind, fixed by its first registration, is the other one.
  */
 export function registerInputs(name: string, kind: AccountKind, fieldOfWork: FieldOfWork): Result<NamesCall, NamesInputFailure> {
   const n = nameInput(name);
@@ -77,29 +85,56 @@ export function releaseInputs(): NamesCall {
 }
 
 /**
- * `reserve(name)`, the admin's. Refuses a name that breaks the rule. On chain only: a call that is
- * not the admin's own, a name someone holds, a name released less than 365 days ago.
+ * `reserve(key)`, the admin's, for the key of `name`. On chain only: a call that is not the
+ * admin's own, a name someone holds, a name released less than 365 days ago, a name reserved for
+ * one account.
  */
 export function reserveInputs(name: string): Result<NamesCall, NamesInputFailure> {
-  const n = nameInput(name);
-  return n.ok ? ok(call("reserve", [n.value])) : n;
+  const k = nameMappingKey(name);
+  return k.ok ? ok(call("reserve", [k.value])) : k;
 }
 
 /**
- * `unreserve(name)`, the admin's. The program checks no name rule here; this builder still refuses
- * a name that breaks it, since no such name can be reserved. On chain only: a call that is not the
- * admin's own, a name that is not reserved.
+ * `reserve_many(keys)`, the admin's: the keys of 1 to 16 names in one call, the empty slots
+ * zero. Refuses no names, more than 16, and any name that breaks the rule. On chain only: as
+ * `reserve`, for each key; one key that cannot be reserved fails the whole call.
  */
-export function unreserveInputs(name: string): Result<NamesCall, NamesInputFailure> {
-  const n = nameInput(name);
-  return n.ok ? ok(call("unreserve", [n.value])) : n;
+export function reserveManyInputs(names: readonly string[]): Result<NamesCall, NamesInputFailure> {
+  if (!Array.isArray(names) || names.length === 0) return fail("no_names");
+  if (names.length > RESERVE_BATCH) return fail("too_many_names");
+  const keys: bigint[] = [];
+  for (const name of names) {
+    const k = nameKey(name);
+    if (!k.ok) return k;
+    keys.push(k.value);
+  }
+  while (keys.length < RESERVE_BATCH) keys.push(0n);
+  return ok(call("reserve_many", [fieldArray(keys)]));
 }
 
 /**
- * `claim_reserved(name, kind, field_of_work)`, the admin's. The program checks the kind and field
- * here, and not the name (only a valid name can be reserved); this builder refuses a bad name too.
- * On chain only: a call that is not the admin's own, a name that is not reserved, and every
- * on-chain rule of `register` but the reservation.
+ * `reserve_for(key, account)`, the admin's: only `account` may register `name`. Refuses a bad
+ * name, a bad address and the zero address. On chain only: a call that is not the admin's own, a
+ * name someone holds, a name released less than 365 days ago.
+ */
+export function reserveForInputs(name: string, account: string): Result<NamesCall, NamesInputFailure> {
+  const k = nameMappingKey(name);
+  if (!k.ok) return k;
+  if (!isAddress(account) || account === ZERO_ADDRESS) return fail("bad_address");
+  return ok(call("reserve_for", [k.value, account]));
+}
+
+/** `unreserve(key)`, the admin's, for the key of `name`. On chain only: a call that is not the admin's own, a key that is not reserved for anyone. */
+export function unreserveInputs(name: string): Result<NamesCall, NamesInputFailure> {
+  const k = nameMappingKey(name);
+  return k.ok ? ok(call("unreserve", [k.value])) : k;
+}
+
+/**
+ * `claim_reserved(name, kind, field_of_work)`, the admin's. The name is private, as in `register`,
+ * and checked the same way. On chain only: a call that is not the admin's own, a name that is not
+ * reserved (a reservation for one account does not count), and every on-chain rule of `register`
+ * but the reservation.
  */
 export function claimReservedInputs(name: string, kind: AccountKind, fieldOfWork: FieldOfWork): Result<NamesCall, NamesInputFailure> {
   const n = nameInput(name);
@@ -110,19 +145,19 @@ export function claimReservedInputs(name: string, kind: AccountKind, fieldOfWork
 }
 
 function assertArgs(name: string, account: string): Result<string[], NamesInputFailure> {
-  const n = nameInput(name);
+  const n = nameMappingKey(name);
   if (!n.ok) return n;
   if (!isAddress(account)) return fail("bad_address");
   return ok([n.value, account]);
 }
 
-/** `assert_business(name, account)`. On chain only: fails unless the account owns the name and it is a business name. */
+/** `assert_business(key, account)`, for the key of `name`. On chain only: fails unless the account owns the name and it is a business name. */
 export function assertBusinessInputs(name: string, account: string): Result<NamesCall, NamesInputFailure> {
   const a = assertArgs(name, account);
   return a.ok ? ok(call("assert_business", a.value)) : a;
 }
 
-/** `assert_person(name, account)`. On chain only: fails unless the account owns the name and it is a person's name. */
+/** `assert_person(key, account)`, for the key of `name`. On chain only: fails unless the account owns the name and it is a person's name. */
 export function assertPersonInputs(name: string, account: string): Result<NamesCall, NamesInputFailure> {
   const a = assertArgs(name, account);
   return a.ok ? ok(call("assert_person", a.value)) : a;
@@ -158,17 +193,27 @@ const decodeAddress = (v: AleoValue): Result<string, string> => {
 
 const kindOf = (code: number | null): AccountKind | null => (code === KIND_BUSINESS ? "business" : code === KIND_PERSON ? "person" : null);
 
-/** `owner_of[name]`: the account that holds the name, or null when nobody does. */
+/** `owner_of[key]`, for the key of `name`: the account that holds the name, or null when nobody does. */
 export function readOwnerOf(context: ChainContext, name: string, options?: ReadOptions): NameReader<string> {
   return readMapping(context, NAMES_PROGRAM, "owner_of", nameMappingKey(name), decodeAddress, options);
 }
 
-/** `name_of[account]`: the name the account holds now, or null. A field that is not a valid name is `bad_value`, never shown. */
-export function readNameOf(context: ChainContext, account: string, options?: ReadOptions): NameReader<string> {
-  return readMapping(context, NAMES_PROGRAM, "name_of", addressKey(account), (v) => nameFromValue(v), options);
+/**
+ * `name_of[account]`: the key of the name the account holds now, or null. Only the key: a key
+ * cannot be read back into a name. To ask whether an account holds a name it knows, compare with
+ * `nameKey(name)`; the app keeps its own name in the vault.
+ */
+export function readNameOf(context: ChainContext, account: string, options?: ReadOptions): NameReader<bigint> {
+  return readMapping(context, NAMES_PROGRAM, "name_of", addressKey(account), decodeKey, options);
 }
 
-/** `info[name]`: the kind, field of work and registration height of a held name, or null. */
+/** A key as the program writes it: a field below 2^248 (31 bytes of a hash), never 0. */
+function decodeKey(v: AleoValue): Result<bigint, string> {
+  const n = numberIn(v, "field");
+  return n !== null && n > 0n && n < 1n << 248n ? ok(n) : fail("not_a_key");
+}
+
+/** `info[key]`, for the key of `name`: the kind, field of work and registration height of a held name, or null. */
 export function readNameInfo(context: ChainContext, name: string, options?: ReadOptions): NameReader<NameInfo> {
   return readMapping(context, NAMES_PROGRAM, "info", nameMappingKey(name), decodeNameInfo, options);
 }
@@ -201,7 +246,7 @@ export function readAccountKind(context: ChainContext, account: string, options?
   );
 }
 
-/** `reserved[name]`: true while the admin reserves the name. The program removes the key on unreserve, so an unset key reads as false. */
+/** `reserved[key]`: true while the admin reserves the name for nobody. The program removes the key on unreserve, so an unset key reads as false. */
 export async function readReserved(context: ChainContext, name: string, options?: ReadOptions): Promise<ReaderResult<boolean, NameFailure>> {
   const r = await readMapping(
     context,
@@ -214,8 +259,13 @@ export async function readReserved(context: ChainContext, name: string, options?
   return r.ok ? ok(r.value ?? false) : r;
 }
 
+/** `reserved_for[key]`: the one account that may register the name while the admin reserves it for that account, or null. */
+export function readReservedFor(context: ChainContext, name: string, options?: ReadOptions): NameReader<string> {
+  return readMapping(context, NAMES_PROGRAM, "reserved_for", nameMappingKey(name), decodeAddress, options);
+}
+
 /**
- * `released[name]`: who released the name last, when, and when the hold ends; null when it was
+ * `released[key]`: who released the name last, when, and when the hold ends; null when it was
  * never released. The key stays after the name is registered again, so this alone does not say the
  * name is free: read `owner_of` too.
  */

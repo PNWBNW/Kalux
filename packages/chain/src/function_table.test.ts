@@ -1,6 +1,6 @@
 // The function table against the programs themselves: every entry function in each
 // programs/<name>/src/main.leo is in the table with the same inputs, no more and no fewer, the
-// admin flag matches the program's owner check, the visibility matches every input's, and every
+// admin flag matches the program's owner check, each input's visibility matches, and every
 // other program the function reads is in its touches.
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -81,7 +81,7 @@ describe("the function table matches the programs", () => {
             expect(shape.members.map(([n, s]) => [n, leoType(s)])).toEqual(structMap.get(shape.struct));
           }
         }
-        for (const v of fn.visibilities) expect(v).toBe(spec.visibility);
+        expect(fn.visibilities).toEqual(spec.inputs.map(([, , v]) => v ?? spec.visibility));
         expect(spec.admin).toBe(/std::ctx::program_owner\(\)/.test(fn.body));
         const others = PROGRAM_NAMES.filter((p) => p !== program && fn.body.includes(`${p}.aleo`));
         expect([...spec.touches].sort()).toEqual(others.sort());

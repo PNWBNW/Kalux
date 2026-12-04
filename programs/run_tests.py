@@ -50,7 +50,7 @@ ADMIN_LINE = "let admin_caller: address = std::ctx::caller();"
 ADMIN_LINE_TEST = "let admin_caller: address = std::ctx::signer();"
 ADMIN_CHECK = "assert_eq(admin_caller, std::ctx::program_owner());"
 # How many admin functions each program has; each holds ADMIN_LINE and ADMIN_CHECK once.
-ADMIN_FUNCTIONS = {"kalux_names_v1": 3, "kalux_letters_v1": 0, "kalux_jobs_v1": 3}
+ADMIN_FUNCTIONS = {"kalux_names_v1": 5, "kalux_letters_v1": 0, "kalux_jobs_v1": 3}
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 KEYLIKE = re.compile(r"APrivateKey1[1-9A-HJ-NP-Za-km-z]+")
 SUMMARY = re.compile(r"(\d+) tests? run: (\d+) passed, (\d+) failed")
