@@ -259,8 +259,8 @@ const STORED = { [REQUEST_OPEN]: "open", [REQUEST_CLOSED]: "closed", [REQUEST_RE
 
 /**
  * A `Request` value, strictly: every member there and of its type, a field of work, a status the
- * program sets, heights in order, and an expiry the program could have set (1 to 30 days of
- * 28,800 blocks after the posting).
+ * program sets, heights in order (an open request's two heights equal), and an expiry the program
+ * could have set (1 to 30 days of 28,800 blocks after the posting).
  */
 export function decodeRequestValue(value: AleoValue): Result<RequestParts, string> {
   const s = exactStruct(value, REQUEST_MEMBERS);
@@ -273,6 +273,8 @@ export function decodeRequestValue(value: AleoValue): Result<RequestParts, strin
   const stored = STORED[status];
   if (stored === undefined) return fail("bad_status");
   if (updatedAt < postedAt) return fail("bad_heights");
+  // Only close and remove change updated_at, and both change the status: an open request was never touched.
+  if (stored === "open" && updatedAt !== postedAt) return fail("bad_heights");
   const span = expiresAt - postedAt;
   if (span % REQUEST_BLOCKS_PER_DAY !== 0 || span < REQUEST_BLOCKS_PER_DAY || span > REQUEST_MAX_DAYS * REQUEST_BLOCKS_PER_DAY) return fail("bad_expiry");
   return ok({ fieldOfWork, postedAt, updatedAt, expiresAt, stored });

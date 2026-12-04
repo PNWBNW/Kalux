@@ -132,6 +132,33 @@ program test_kalux_listings_v1.aleo {
     }
 
     @test
+    fn test_hop_keeps_old() -> Final {
+        // A known limit, recorded: a business that releases its name and takes it back in another
+        // field of work, in one block, publishes in the new field while its old listing stays
+        // listed under the old one. owner_of still names it, so a reader must also compare the
+        // name's field in info with the listing's (programs/README.md, kalux_listings_v1).
+        let body: kalux_listings_v1.aleo::Body = kalux_listings_v1.aleo::Body { length: 9u16, words: [1field; 48] };
+        let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
+        let f2: Final = kalux_listings_v1.aleo::publish(1field, ACME, true, body);
+        let f3: Final = kalux_names_v1.aleo::release();
+        let f4: Final = kalux_names_v1.aleo::register(ACME, 1u8, 3u8);
+        let f5: Final = kalux_listings_v1.aleo::publish(2field, ACME, true, body);
+        return final {
+            f1.run(); f2.run(); f3.run(); f4.run(); f5.run();
+            let old: kalux_listings_v1.aleo::Listing = kalux_listings_v1.aleo::listings.get(kalux_listings_v1.aleo::ListingKey { poster: std::ctx::addr(), id: 1field });
+            let new: kalux_listings_v1.aleo::Listing = kalux_listings_v1.aleo::listings.get(kalux_listings_v1.aleo::ListingKey { poster: std::ctx::addr(), id: 2field });
+            assert_eq(old.status, 1u8);
+            assert_eq(old.field_of_work, 7u8);
+            assert_eq(new.field_of_work, 3u8);
+            assert_eq(kalux_listings_v1.aleo::field_count.get(7u8), 1u32);
+            assert_eq(kalux_listings_v1.aleo::field_count.get(3u8), 1u32);
+            assert_eq(kalux_names_v1.aleo::owner_of.get(ACME_KEY), std::ctx::addr());
+            assert_eq(kalux_names_v1.aleo::info.get(ACME_KEY).field_of_work, 3u8);
+            assert_eq(kalux_listings_v1.aleo::open_count.get(std::ctx::addr()), 2u32);
+        };
+    }
+
+    @test
     fn test_same_id_two_accounts() -> Final {
         // Ids are per account: the party and the test program both use id 1.
         let body: kalux_listings_v1.aleo::Body = kalux_listings_v1.aleo::Body { length: 9u16, words: [1field; 48] };

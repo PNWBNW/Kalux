@@ -20,8 +20,10 @@
 // (`business_key`, below); the ownership check reads kalux_names_v1's mappings by that key.
 //
 // The field of work is not an input: `publish` reads it from the name's entry in kalux_names_v1
-// (`info`), so a listing is always in the field its business registered, and `update` refuses to
-// run if that field has changed. A business that registered one field cannot list under another.
+// (`info`), so a listing starts in the field its business registered, and `update` refuses to
+// run if that field has changed. A business that releases its name and takes it back in another
+// field leaves its old listings listed under the old field until it withdraws them; readers hide
+// a listing whose field is no longer its name's (programs/README.md).
 //
 // The directory is read by index without a server: `board_count[0u8]` is how many listings were
 // ever published and `board_at[i]` the key of the i-th; `field_count[f]` and `field_at` do the same

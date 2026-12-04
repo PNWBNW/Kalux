@@ -450,15 +450,19 @@ mapping settings:       u8           => u64         // OPEN_CAP (unset: 5), LIST
 - **The business name** is taken in the clear and hashed in the circuit, exactly as `kalux_jobs_v1`
   does; the ownership check reads kalux_names_v1's `owner_of` and `info` by that key.
 - **The field of work is not an input** (**chosen here**): `publish` copies it from the name's
-  entry in kalux_names_v1, so a listing is always in the field its business registered and the
-  directory's per-field index cannot be filled with listings from another trade. `update` refuses
-  if that field has changed (it can change only if the name was released and registered again).
+  entry in kalux_names_v1, so a listing starts in the field its business registered. A business
+  that releases its name and takes it back in another field leaves its old listings listed under
+  the old field until it withdraws them; the app hides them (below). `update` refuses if that
+  field has changed (it can change only if the name was released and registered again);
+  `test_hop_keeps_old` records the case.
 - **Ids** are per account, as for postings: the key is the poster's account and the id.
 - **The cap** counts listings with status listed, 5 per account by default (**chosen here**: a
   business needs few), settable from 1 to 100. `withdraw` and `remove` free a place. Like the
   posting cap, it limits one account, not one person (Known limits).
 - **No expiry.** A listing stays listed until its owner withdraws it or the admin removes it. The
-  app shows a listing only while `owner_of[listing.business_key]` is `listing.poster`.
+  app shows a listing only while `owner_of[listing.business_key]` is `listing.poster` and
+  `info[listing.business_key].field_of_work` is `listing.field_of_work` (the chain package's
+  `readListing` returns `held` only then).
 - **No fee in v1**, as in `kalux_jobs_v1`: `publish` runs only while `settings[LISTING_FEE]` is 0.
 - **Reading the directory**: `board_count[0u8]` and `board_at[i]` for every listing,
   `field_count[f]` and `field_at[{f, i}]` for one field of work, `business_count[account]` and
@@ -480,10 +484,10 @@ So this program does not claim it. What it builds instead:
 | Property | Built | How |
 |---|---|---|
 | A request is listed in exactly one field of work | Yes | `post` takes one field; the per-field index has it once |
-| Only businesses in that field can answer | Yes, on chain | `answer` reads the caller's own name (`name_of`, then `info`) and requires a business name in the request's field |
-| Nothing names the customer | Yes, with one limit | The customer's account is never an input and never stored. A request is keyed by its id, a hash of a secret the customer's vault keeps; `post` and `close` take the secret as a private input. The transaction still shows who paid its fee when the fee is public |
+| Only businesses in that field can answer | Yes, on chain | `answer` reads the caller's own name (`name_of`, then `info`) and requires a business name in the request's field. This sorts answers by field; it does not keep anyone out: a business name in any field is free, and a business can move its name to another field at once (release, then register it again), so one account can answer in every field (`test_answer_two_fields_hop`) |
+| Nothing names the customer | Yes, with one limit | The customer's account is never an input and never stored. A request is keyed by its id, a hash of a secret the customer's vault keeps; `post` and `close` take the secret as a private input. The transaction still shows who paid its fee when the fee is public. The app must send `post` and `close` with a private fee (packages/wallet FeeChoice "private") and must not fall back to a public one; a fee Shield sponsors names Shield's payer instead |
 | Only the customer can close it | Yes | `close` takes the same secret and recomputes the id in its circuit |
-| Answers are readable only by the customer | Yes, by the app | The request carries a public answer key made for it alone (sized for a hybrid key: P-256 and ML-KEM-1024); a business's app seals its answer to that key, and the program stores the sealed bytes |
+| Answers are readable only by the customer | Not yet (the app's) | The request carries a public answer key made for it alone (sized for a hybrid key: P-256 and ML-KEM-1024); the business's app must seal its answer to that key (slice 12, being built). The program stores whatever bytes it is given |
 | A request's words are readable only by its field | **No** | Anyone who reads the chain can read a request's body. The app shows a request only on its field's board, and must tell the customer before posting that the words are public and keep anything that names them out of the body; details go in a conversation after a business answers |
 | Which business answered which request is hidden | **No** | The answering account and its name's key are stored with each answer |
 
@@ -689,7 +693,7 @@ There is no mapping, so nothing on chain counts anyone's letters.
 |---|---|---|---|
 | A request's words | `bodies`, `post`'s input | Everything the customer wrote | Everyone. Not sealed (kalux_requests_v1, "What only one field of work can read can mean") |
 | A request's field, heights, status, answer key | `requests`, `answer_keys`, `post`'s inputs | Which field it is in, when it was posted, closed or removed, when it expires | Everyone |
-| Who posted it | Nowhere in public state; the secret is a private input | Nothing, except the fee payer of `post` and `close` when the fee is public | Whoever reads the transaction, for a public fee |
+| Who posted it | Nowhere in public state; the secret is a private input | Nothing, except the fee payer of `post` and `close` when the fee is public | Whoever reads the transaction, for a public fee. So the app must send `post` and `close` with a private fee (packages/wallet FeeChoice "private") and must not fall back to a public one |
 | Answers | `answers`, `answer_count`, `answer_at`, `answer`'s inputs | Which business account (and its name's key) answered which request, when, and the sealed reply's length; not what it says | Everyone; the words only to the holder of the answer key's private half |
 | Settings | `settings` | The request fee setting | Everyone |
 
@@ -826,7 +830,7 @@ only").
    | `kalux_names_v1/src/main.leo` | 371 | `@admin(address = ...)` |
    | `kalux_letters_v1/src/main.leo` | 103 | `@admin(address = ...)` |
    | `kalux_jobs_v1/src/main.leo` | 364 | `@admin(address = ...)` |
-   | `kalux_listings_v1/src/main.leo` | 290 | `@admin(address = ...)` |
+   | `kalux_listings_v1/src/main.leo` | 292 | `@admin(address = ...)` |
    | `kalux_requests_v1/src/main.leo` | 286 | `@admin(address = ...)` |
    | `kalux_cards_v1/src/main.leo` | 68 | `@admin(address = ...)` |
 
@@ -861,6 +865,10 @@ only").
    to `reserve_for(key, its account)` (decision 13), and that account registers the name itself.
 6. **Record what was deployed** (program, edition, transaction) in the chain package's program
    table, which is what the app reads.
+7. **Confirm the answer key's size.** Confirm the handshake slice's answer-key layout (today
+   1 + 33 + 1,568 = 1,602 bytes) fits `kalux_requests_v1`'s `AnswerKey` of 1,612; if not, resize
+   it before deploying. `post` takes the key as an input, and an upgrade can never change a
+   function's inputs.
 
 ## Tests
 
@@ -884,12 +892,12 @@ is tested").
 | `kalux_letters_v1` | As deployed | 27 | 8 | 19 |
 | `kalux_jobs_v1` | As deployed | 60 | 10 | 50 |
 | `kalux_jobs_v1` | Admin functions | 20 | 9 | 11 |
-| `kalux_listings_v1` | As deployed | 41 | 10 | 31 |
+| `kalux_listings_v1` | As deployed | 42 | 11 | 31 |
 | `kalux_listings_v1` | Admin functions | 14 | 6 | 8 |
-| `kalux_requests_v1` | As deployed | 40 | 10 | 30 |
+| `kalux_requests_v1` | As deployed | 41 | 11 | 30 |
 | `kalux_requests_v1` | Admin functions | 9 | 4 | 5 |
 | `kalux_cards_v1` | As deployed | 16 | 6 | 10 |
-| All | | 329 | 92 | 237 |
+| All | | 331 | 94 | 237 |
 
 What the test framework can and cannot do, found by trying it:
 
@@ -948,7 +956,20 @@ What the test framework can and cannot do, found by trying it:
 - **Expired postings count against the cap** until their owner closes them.
 - **A request's words are public.** `kalux_requests_v1` lists a request under one field and lets
   only that field's businesses answer, but anyone can read its body (kalux_requests_v1). The
-  customer's account is not stored; a public fee on `post` or `close` still names it.
+  customer's account is not stored; a public fee on `post` or `close` still names it, which is why
+  the app must send both with a private fee and never fall back to a public one.
+- **Any account can answer in any field.** The field check on answers sorts answers by field; it
+  does not keep anyone out: a business name in any field is free, and a business can move its
+  name to another field at once (release, then register it again), so one account can answer in
+  every field.
+- **A listing can outlive its field.** A business that releases its name and takes it back in
+  another field keeps its old listings listed under the old field until it withdraws them; they
+  hold places under its cap, and readers hide them by comparing the name's field in
+  kalux_names_v1's `info` with the listing's.
+- **Only lengths are checked.** The programs check only lengths; bytes the app could not
+  have packed, and listing ids of 2^248 or more, are stored, and every reader skips them. A
+  listing with such an id cannot be withdrawn through the chain package's builder, yet holds one
+  of its account's places under the cap; only its own poster can make one.
 - **Which business answered which request is public**, and so is the length of each answer.
 - **The directory can be flooded** as the board can: listings are free in v1 and the cap (5) is
   per account.

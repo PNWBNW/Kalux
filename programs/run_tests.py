@@ -34,6 +34,9 @@ It fails unless every @admin annotation names ADMIN_ADDRESS, the admin address J
 on 2026-12-04, so a change that puts DEV_ADDRESS (or any other address) back fails CI. --release
 is accepted for the commands already written down; the check runs without it too.
 
+It fails unless the folders of programs/ that hold a program.json are exactly PROGRAMS, so a new
+program nobody added to the list is not skipped in silence.
+
 Usage, from the repository root:
     python3 -I programs/run_tests.py [--leo PATH_TO_LEO] [--release] [program ...]
 
@@ -213,6 +216,13 @@ def main() -> int:
     unknown = [name for name in args.programs if name not in PROGRAMS]
     if unknown:
         print(f"unknown programs: {unknown}; known: {PROGRAMS}")
+        return 1
+    # Every program folder must be in PROGRAMS, so a new one is never skipped without a word.
+    # testing/ does not match: its programs sit one level deeper.
+    found = {p.parent.name for p in ROOT.glob("*/program.json")}
+    if found != set(PROGRAMS):
+        print(f"FAIL - program folders not in PROGRAMS: {sorted(found - set(PROGRAMS))};"
+              f" in PROGRAMS but no folder: {sorted(set(PROGRAMS) - found)}")
         return 1
     version = subprocess.run([args.leo, "--version"], capture_output=True, text=True).stdout.strip()
     if not version.startswith("leo 4.4.6"):

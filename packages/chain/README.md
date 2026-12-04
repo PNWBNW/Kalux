@@ -710,7 +710,7 @@ the name's entry in the names program.
 
 | Reader | Answer |
 |---|---|
-| `readListing(ctx, poster, id)` | One `ChainListing` (the listing, its body bytes, `businessName` as for a posting), or null |
+| `readListing(ctx, poster, id)` | One `ChainListing` (the listing, its body bytes, `businessName`), or null. `businessName` is `held` only while `owner_of` names the poster and `info` says the name is a business's in the listing's field of work: a business that moved its name to another field keeps its old listings listed under the old field, and they read as `not_held`. `unchecked` when the names program could not be read |
 | `readListingBoardPage(ctx, { size, ... })` | A page of every listing, newest first |
 | `readFieldListings(ctx, fieldOfWork, { size, ... })` | A page of one field of work's listings |
 | `readBusinessListings(ctx, account, { size, ... })` | A page of one account's listings |

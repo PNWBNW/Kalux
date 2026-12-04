@@ -239,6 +239,10 @@ describe("reading one request", () => {
     expect(await bad({ status: "4u8" })).toEqual({ ok: false, reason: "bad_value", problem: "bad_status" });
     expect(await bad({ field_of_work: "0u8" })).toEqual({ ok: false, reason: "bad_value", problem: "bad_field_of_work" });
     expect(await bad({ updated_at: "99u32" })).toEqual({ ok: false, reason: "bad_value", problem: "bad_heights" });
+    // Open, yet changed after posting: only close and remove change updated_at, and both change the status.
+    expect(await bad({ updated_at: "101u32" })).toEqual({ ok: false, reason: "bad_value", problem: "bad_heights" });
+    expect(await bad({ updated_at: "101u32", status: "2u8" })).toMatchObject({ ok: true, value: { stored: "closed", updatedAt: 101 } });
+    expect(await bad({ updated_at: "101u32", status: "3u8" })).toMatchObject({ ok: true, value: { stored: "removed", updatedAt: 101 } });
     expect(await bad({ expires_at: "100u32" })).toEqual({ ok: false, reason: "bad_value", problem: "bad_expiry" });
     expect(await bad({ expires_at: `${101 + 28_800}u32` })).toEqual({ ok: false, reason: "bad_value", problem: "bad_expiry" });
     expect(await bad({ expires_at: `${100 + 31 * 28_800}u32` })).toEqual({ ok: false, reason: "bad_value", problem: "bad_expiry" });

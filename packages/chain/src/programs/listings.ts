@@ -35,6 +35,7 @@ import {
 } from "./binding";
 import type { NameCheck } from "./jobs";
 import { nameInput, nameKey, nameMappingKey } from "./name_key";
+import { readNameInfo } from "./names";
 import { type PackedSize, decodePacked, packedInput } from "./packed_struct";
 
 export const LISTING_LISTED = 1;
@@ -212,7 +213,11 @@ export type ChainListing = ListingParts & {
   readonly key: ListingKey;
   /** The body's bytes, exactly as published; the app decodes them. */
   readonly body: Uint8Array;
-  /** `held` while `owner_of[business_key]` is the poster; `not_held` once it is not; `unchecked` when the names program could not be read. */
+  /**
+   * `held` while `owner_of[business_key]` is the poster and `info[business_key]` is a business name
+   * in the listing's field of work; `not_held` once either is not; `unchecked` when the names
+   * program could not be read.
+   */
   readonly businessName: NameCheck;
 };
 
@@ -271,18 +276,29 @@ async function loadListing(context: ChainContext, programId: string, key: Listin
   if (parts.value.poster !== key.poster) return badValue("poster_does_not_match_key");
   const body = decodeListingBody(b.value.value);
   if (!body.ok) return badValue(body.reason);
-  const businessName = await checkName(context, parts.value.business, key.poster, options);
+  const businessName = await checkName(context, parts.value.business, key.poster, parts.value.fieldOfWork, options);
   return ok({ ...parts.value, key, body: body.value, businessName });
 }
 
-/** Whether `poster` still holds `business`: `owner_of` read by the name's key. */
-async function checkName(context: ChainContext, business: string, poster: string, options: ReadOptions): Promise<NameCheck> {
-  const owner = await readMapping(context, NAMES_PROGRAM, "owner_of", nameMappingKey(business), (v) => {
-    const a = addressIn(v);
-    return a === null ? fail("not_an_address") : ok(a);
-  }, options);
+/**
+ * Whether `poster` still holds `business` in the listing's field of work: `owner_of` names the
+ * poster, and `info` says the name is a business's in `fieldOfWork`. A business that released its
+ * name and took it back in another field still owns it, but its old listings stay under the old
+ * field (programs/README.md, the listings section), so they read as `not_held`.
+ */
+async function checkName(context: ChainContext, business: string, poster: string, fieldOfWork: number, options: ReadOptions): Promise<NameCheck> {
+  const [owner, info] = await Promise.all([
+    readMapping(context, NAMES_PROGRAM, "owner_of", nameMappingKey(business), (v) => {
+      const a = addressIn(v);
+      return a === null ? fail("not_an_address") : ok(a);
+    }, options),
+    readNameInfo(context, business, options),
+  ]);
   if (!owner.ok) return "unchecked";
-  return owner.value === poster ? "held" : "not_held";
+  if (owner.value !== poster) return "not_held";
+  if (!info.ok) return "unchecked";
+  const held = info.value !== null && info.value.kind === "business" && info.value.fieldOfWorkCode === fieldOfWork;
+  return held ? "held" : "not_held";
 }
 
 /** One listing by its poster and id, or null when there is none. */

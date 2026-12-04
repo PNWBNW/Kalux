@@ -175,7 +175,8 @@ function chain(values: Record<string, Reply>) {
   });
 }
 
-const held = { [`names:owner_of/${ABC_KEY}field`]: json(ANA) };
+const info = (kind: number, field: number) => json(`{ kind: ${kind}u8, field_of_work: ${field}u8, registered_at: 50u32 }`);
+const held = { [`names:owner_of/${ABC_KEY}field`]: json(ANA), [`names:info/${ABC_KEY}field`]: info(1, 4) };
 const stored = (over: Partial<Fields> = {}, id = 258n) => ({ [`listings/${keyOf(ANA, id)}`]: json(listingText(over)), [`bodies/${keyOf(ANA, id)}`]: json(bodyText()) });
 
 async function one(values: Record<string, Reply>) {
@@ -207,6 +208,17 @@ describe("reading one listing", () => {
     expect(await one({ ...stored(), [`names:owner_of/${ABC_KEY}field`]: json(BEN) })).toMatchObject({ ok: true, value: { businessName: "not_held" } });
     expect(await one({ ...stored(), [`names:owner_of/${ABC_KEY}field`]: status(403) })).toMatchObject({ ok: true, value: { businessName: "unchecked" } });
     expect(await one(stored())).toMatchObject({ ok: true, value: { businessName: "not_held" } });
+  });
+
+  it("is not held once the name moved to another field of work, or reads as unchecked", async () => {
+    // The poster released its name and took it back in field 3: it still owns the name, but the
+    // listing is in field 4, where update refuses it (programs/README.md, kalux_listings_v1).
+    const owner = { [`names:owner_of/${ABC_KEY}field`]: json(ANA) };
+    expect(await one({ ...stored(), ...owner, [`names:info/${ABC_KEY}field`]: info(1, 3) })).toMatchObject({ ok: true, value: { businessName: "not_held" } });
+    expect(await one({ ...stored(), ...owner })).toMatchObject({ ok: true, value: { businessName: "not_held" } });
+    expect(await one({ ...stored(), ...owner, [`names:info/${ABC_KEY}field`]: info(2, 0) })).toMatchObject({ ok: true, value: { businessName: "not_held" } });
+    expect(await one({ ...stored(), ...owner, [`names:info/${ABC_KEY}field`]: status(403) })).toMatchObject({ ok: true, value: { businessName: "unchecked" } });
+    expect(await one({ ...stored(), ...owner, [`names:info/${ABC_KEY}field`]: info(1, 4) })).toMatchObject({ ok: true, value: { businessName: "held" } });
   });
 
   it("null when there is none; refuses bad input; not deployed", async () => {

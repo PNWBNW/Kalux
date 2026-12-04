@@ -146,6 +146,27 @@ program test_kalux_requests_v1.aleo {
     }
 
     @test
+    fn test_answer_two_fields_hop() -> Final {
+        // A known limit, recorded: the field check sorts answers by field and keeps nobody out.
+        // One account answers in field 7, releases its name, takes it back in field 3 and answers
+        // there, all in one block (programs/README.md, kalux_requests_v1, Known limits).
+        let f1: Final = kalux_party_requests.aleo::post(1field, 7u8, kalux_requests_v1.aleo::AnswerKey { length: 1601u16, words: [3field; 52] }, 5u8, kalux_requests_v1.aleo::Body { length: 9u16, words: [1field; 48] });
+        let f2: Final = kalux_party_requests.aleo::post(2field, 3u8, kalux_requests_v1.aleo::AnswerKey { length: 1601u16, words: [3field; 52] }, 5u8, kalux_requests_v1.aleo::Body { length: 9u16, words: [1field; 48] });
+        let f3: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
+        let f4: Final = kalux_requests_v1.aleo::answer(ID1, kalux_requests_v1.aleo::Reply { length: 100u16, words: [4field; 96] });
+        let f5: Final = kalux_names_v1.aleo::release();
+        let f6: Final = kalux_names_v1.aleo::register(ACME, 1u8, 3u8);
+        let f7: Final = kalux_requests_v1.aleo::answer(ID2, kalux_requests_v1.aleo::Reply { length: 100u16, words: [4field; 96] });
+        return final {
+            f1.run(); f2.run(); f3.run(); f4.run(); f5.run(); f6.run(); f7.run();
+            assert_eq(kalux_requests_v1.aleo::answer_count.get(ID1), 1u32);
+            assert_eq(kalux_requests_v1.aleo::answer_count.get(ID2), 1u32);
+            assert_eq(kalux_requests_v1.aleo::answer_at.get(kalux_requests_v1.aleo::AnswerSlot { request: ID1, index: 0u32 }), std::ctx::addr());
+            assert_eq(kalux_requests_v1.aleo::answer_at.get(kalux_requests_v1.aleo::AnswerSlot { request: ID2, index: 0u32 }), std::ctx::addr());
+        };
+    }
+
+    @test
     fn test_close_one_of_two() -> Final {
         // The control for test_answer_closed_fails: the other request still takes answers.
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
