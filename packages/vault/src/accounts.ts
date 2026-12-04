@@ -5,6 +5,17 @@
 // (a key derivation is run and thrown away when there was nothing to try). DAMAGED is said only
 // after the secret has opened the key slot, so it tells a stranger nothing.
 //
+// NEWER_VERSION is held to the same rule. An account record a newer version of this app wrote
+// cannot be read here, but if its passphrase slot keeps the shape this version reads, the secret
+// is tried against it exactly as against a slot of this version: one key derivation, then the
+// wrapped key's tag. Only when that opens is the answer NEWER_VERSION, so only someone who knows
+// the passphrase learns that the account is there and that a newer version wrote it. A wrong
+// passphrase gets NO_MATCH after the same one derivation as for an account of this version; a
+// wrong username or role finds nothing and gets the decoy. The version number alone, which
+// anyone can read from storage, is never used to answer the login form: that would tell whoever
+// types a username that this device holds an account under it. A newer record whose slot this
+// version cannot check is answered as no account, with the decoy.
+//
 // That is a property of the login form's answer and its timing, and of nothing else. Whether a
 // username has an account on this device is not hidden from someone at the device: creating an
 // account answers EXISTS, `rolesHeld` answers at once, the stored data shows the account ids,
@@ -16,10 +27,10 @@ import { type VaultContext, kdfRounds } from "./context";
 import { VaultError } from "./errors";
 import { FORMAT_VERSION, VAULT_FORMAT, lockName } from "./format";
 import { sealHead } from "./head";
-import { makePassphraseSlot, openPassphraseSlot } from "./key_slots";
+import { makePassphraseSlot, openPassphraseSlot, opensNewerPassphraseSlot } from "./key_slots";
 import { startSession, storedHead } from "./open";
 import { checkNewPassphrase } from "./passphrase";
-import { type AccountRecord, type KeySlots, fromNewerVersion, nextRev, parseAccountRecord, storableRecord } from "./record";
+import { type AccountRecord, type KeySlots, fromNewerVersion, newerPassphraseSlot, nextRev, parseAccountRecord, storableRecord } from "./record";
 import { decoyDerivation, newDataKey } from "./sealed";
 import type { VaultSession } from "./session";
 
@@ -35,9 +46,20 @@ export type CreateResult =
   | WeakPassphrase
   | { ok: false; reason: "ROLE_CONFLICT"; conflict: RoleConflict };
 
-export type UnlockResult = { ok: true; session: VaultSession } | NoMatch | { ok: false; reason: "DAMAGED" };
+/**
+ * The secret opened the account's passphrase slot, but a newer version of this app wrote the
+ * account and this version cannot read it. Said only after the slot opened. Nothing was changed.
+ */
+export type NewerVersion = { ok: false; reason: "NEWER_VERSION" };
 
-export type UnlockAllResult = { ok: true; sessions: VaultSession[]; damaged: Role[] } | NoMatch | { ok: false; reason: "DAMAGED" };
+export type UnlockResult = { ok: true; session: VaultSession } | NoMatch | { ok: false; reason: "DAMAGED" } | NewerVersion;
+
+/**
+ * Every account the pair opens. `damaged` and `newer` name the roles whose slot the secret
+ * opened but whose account could not be used: damaged, or written by a newer version. With none
+ * opened, NEWER_VERSION comes before DAMAGED: it is the one with a way on that loses nothing.
+ */
+export type UnlockAllResult = { ok: true; sessions: VaultSession[]; damaged: Role[]; newer: Role[] } | NoMatch | { ok: false; reason: "DAMAGED" } | NewerVersion;
 
 export const NO_MATCH: NoMatch = Object.freeze({ ok: false, reason: "NO_MATCH" });
 
@@ -122,12 +144,22 @@ export async function createAccount(ctx: VaultContext, credentials: Credentials)
   });
 }
 
-type Attempt = { status: "absent" | "no-match" | "damaged" } | { status: "open"; session: VaultSession };
+type Attempt = { status: "absent" | "no-match" | "damaged" | "newer" } | { status: "open"; session: VaultSession };
 
+/**
+ * One try of the secret against one role's account. Exactly one key derivation runs when the
+ * answer is not "absent", and none when it is (the caller then runs the decoy), whatever the
+ * version that wrote the record.
+ */
 async function attempt(ctx: VaultContext, username: string, role: Role, passphrase: string): Promise<Attempt> {
   const id = await vaultIdFor(role, username);
-  const record = parseAccountRecord(await ctx.store.getAccount(id));
-  if (!record) return { status: "absent" };
+  const stored = await ctx.store.getAccount(id);
+  const record = parseAccountRecord(stored);
+  if (!record) {
+    const newer = newerPassphraseSlot(stored, id);
+    if (!newer) return { status: "absent" };
+    return (await opensNewerPassphraseSlot(id, newer.version, newer.slot, unlockSecret(username, passphrase))) ? { status: "newer" } : { status: "no-match" };
+  }
   const key = await openPassphraseSlot(record, unlockSecret(username, passphrase), false);
   if (!key) return { status: "no-match" };
   const session = await startSession(ctx, id, key, ctx.now());
@@ -140,6 +172,7 @@ export async function unlockAccount(ctx: VaultContext, credentials: Credentials)
   const tried: Attempt = username ? await attempt(ctx, username, credentials.role, credentials.passphrase) : { status: "absent" };
   if (tried.status === "open") return { ok: true, session: tried.session };
   if (tried.status === "damaged") return { ok: false, reason: "DAMAGED" };
+  if (tried.status === "newer") return { ok: false, reason: "NEWER_VERSION" };
   if (tried.status === "absent") await decoyDerivation(kdfRounds(ctx));
   return NO_MATCH;
 }
@@ -160,7 +193,9 @@ export async function unlockAll(ctx: VaultContext, credentials: { username: stri
   );
   const sessions = tries.flatMap(([, tried]) => (tried.status === "open" ? [tried.session] : []));
   const damaged = tries.flatMap(([role, tried]) => (tried.status === "damaged" ? [role] : []));
-  if (sessions.length > 0) return { ok: true, sessions, damaged };
+  const newer = tries.flatMap(([role, tried]) => (tried.status === "newer" ? [role] : []));
+  if (sessions.length > 0) return { ok: true, sessions, damaged, newer };
+  if (newer.length > 0) return { ok: false, reason: "NEWER_VERSION" };
   return damaged.length > 0 ? { ok: false, reason: "DAMAGED" } : NO_MATCH;
 }
 

@@ -27,7 +27,7 @@ import { ACCOUNT_FILE_FORMAT, ACCOUNT_FILE_VERSION, HEAD_ROW, dataAad, lockName 
 import { nonceOf } from "./head";
 import { makePassphraseSlot, openMaterialSlot, openPassphraseSlot } from "./key_slots";
 import { headOfAccount, startSession } from "./open";
-import { type AccountRecord, type BlobRow, type FileRow, type KeySlots, nextRev, parseAccountRecord, parseBlobRow, rowFromFile, rowToFile, storableRecord } from "./record";
+import { type AccountRecord, type BlobRow, type FileRow, type KeySlots, fromNewerVersion, nextRev, parseAccountRecord, parseBlobRow, rowFromFile, rowToFile, storableRecord } from "./record";
 import { parseRecoveryCode } from "./recovery_code";
 import { decoyDerivation, open } from "./sealed";
 import { type VaultSession, sessionKey } from "./session";
@@ -51,6 +51,11 @@ export type ImportResult =
         | "DAMAGED"
         /** The account is already on this device and `replace` was not asked for. */
         | "EXISTS"
+        /**
+         * What this device holds for that account was written by a newer version of this app. It
+         * is never replaced, with `replace` or without: that version can still open it.
+         */
+        | "NEWER_ON_DEVICE"
         /**
          * The account on this device opens under the file's key, is in another state, and has been
          * written as many times as the file's or more; `acceptOlder` was not asked for.
@@ -118,7 +123,8 @@ export type FileSecret = { passphrase: string } | { recoveryCode: string };
 /**
  * Opens a saved account and stores it on this device. `replace` lets it take the place of the
  * same account already here, and throws away what was here; `acceptOlder` lets it do so even
- * when the one here has been written as many times or more. Opened with a recovery key, the
+ * when the one here has been written as many times or more. An account here that a newer
+ * version wrote is never replaced (NEWER_ON_DEVICE). Opened with a recovery key, the
  * account keeps the passphrase the file was saved with: set a new one with resetWithRecoveryKey.
  */
 export async function importAccount(
@@ -173,6 +179,7 @@ export async function importAccount(
 
   return ctx.serialise(lockName(id), async (): Promise<ImportResult> => {
     const existing = await ctx.store.snapshot(id);
+    if (existing && fromNewerVersion(existing.account)) return { ok: false, reason: "NEWER_ON_DEVICE" };
     if (existing && !options.replace) return { ok: false, reason: "EXISTS" };
     // The revision is this device's own counter. The file's is never used: no key covers it.
     let rev = 0;

@@ -4,7 +4,7 @@ import { RefreshCw } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useShield } from "@kalux/wallet";
 import { useState } from "react";
-import { type ProblemScreen, problemScreen } from "../../account/problem";
+import { type LoginProblemScreen, type ProblemScreen, problemScreen } from "../../account/problem";
 import type { SessionProblem } from "../../account/session_control";
 import { Button } from "../ui/Button";
 import { PLACE_PATHS } from "../../account/setup";
@@ -15,10 +15,24 @@ import { StepHeading } from "./StepFrame";
 
 // The screen for an account that opened but whose stored profile or setup cannot be used here
 // (account/problem.ts): what happened, whether anything is lost, and the ways on. It takes the
-// place of the setup steps, so it shows no progress list: the person is not on a step.
+// place of the setup steps, so it shows no progress list: the person is not on a step. The login
+// page shows it too, for an account a newer version saved (LoginProblemScreen), with "Back to log
+// in" in place of "Log out", since nothing is open there.
 
-export function ProblemView({ screen, busy, onReload, onLogOut }: { screen: ProblemScreen; busy: boolean; onReload: () => void; onLogOut: () => void }) {
-  const words = ACCOUNT_PROBLEM[screen.problem];
+export function ProblemView({
+  screen,
+  busy,
+  onReload,
+  onLogOut,
+  onBack,
+}: {
+  screen: ProblemScreen | LoginProblemScreen;
+  busy: boolean;
+  onReload: () => void;
+  onLogOut?: () => void;
+  onBack?: () => void;
+}) {
+  const words = "atLogin" in screen ? ACCOUNT_PROBLEM.atLogin[screen.problem] : ACCOUNT_PROBLEM[screen.problem];
   const id = "problem-title";
   return (
     <section aria-labelledby={id} className="page py-8 lg:py-12">
@@ -35,6 +49,10 @@ export function ProblemView({ screen, busy, onReload, onLogOut }: { screen: Prob
               <Button key={action} variant={i === 0 ? "primary" : "secondary"} onClick={onReload} disabled={busy}>
                 <RefreshCw aria-hidden="true" size={18} strokeWidth={1.75} />
                 {ACCOUNT_PROBLEM.actions.reload}
+              </Button>
+            ) : action === "back" ? (
+              <Button key={action} variant={i === 0 ? "primary" : "secondary"} onClick={onBack} disabled={busy}>
+                {ACCOUNT_PROBLEM.actions.back}
               </Button>
             ) : (
               <Button key={action} variant={i === 0 ? "primary" : "secondary"} onClick={onLogOut} disabled={busy}>

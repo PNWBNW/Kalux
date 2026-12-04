@@ -196,7 +196,9 @@ describe("a failed unlock", () => {
     const record = (await rawStore(factory, "accounts"))[0]!.value;
     for (const broken of [
       { ...record, format: "other-vault" },
-      { ...record, version: 2 },
+      { ...record, version: 0 },
+      // A later version whose slot this version can check: NO_MATCH only without the passphrase (newer_version.test.ts).
+      { ...record, version: 2, slots: {} },
       { ...record, slots: {} },
       { ...record, rev: -1 },
       { ...record, rev: 1.5 },
@@ -585,7 +587,9 @@ describe("an account record this app cannot read", () => {
   it("is left alone when a newer version of this app wrote it", async () => {
     const { ctx, factory, record } = await unreadable((r) => ({ ...r, version: 2 }));
     const before = await rawRows(factory);
-    expect(await unlockAccount(ctx, ALICE)).toEqual(NO_MATCH);
+    // The passphrase opens its slot, so the person is told why (newer_version.test.ts); anyone else gets NO_MATCH.
+    expect(await unlockAccount(ctx, ALICE)).toEqual({ ok: false, reason: "NEWER_VERSION" });
+    expect(await unlockAccount(ctx, { ...ALICE, passphrase: "copper lantern river tenth" })).toEqual(NO_MATCH);
     expect(await createAccount(ctx, ALICE)).toEqual({ ok: false, reason: "ROLE_CONFLICT", conflict: "UNREADABLE" });
     expect(await removeUnreadableAccount(ctx, { username: "alice", role: "worker" })).toEqual({ ok: false, reason: "NEWER_VERSION" });
     expect(await rawRows(factory)).toEqual(before);

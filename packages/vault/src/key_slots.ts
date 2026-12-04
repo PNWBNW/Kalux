@@ -9,7 +9,7 @@
 // or adding a slot wraps the key again and seals no data again.
 
 import { type Bytes, fromBase64, randomBytes, toBase64 } from "./bytes";
-import { type SlotName, slotAad } from "./format";
+import { FORMAT_VERSION, type SlotName, passphraseSlotAadAt, slotAad } from "./format";
 import { type AccountRecord, type MaterialSlot, type PassphraseSlot, wrappedFromBytes, wrappedToBytes } from "./record";
 import { SALT_BYTES, materialKey, passphraseKey, unwrapDataKey, wrapDataKey } from "./sealed";
 
@@ -20,6 +20,24 @@ export async function openPassphraseSlot(record: AccountRecord, secret: string, 
   if (!salt) return null;
   const wrapping = await passphraseKey(secret, salt, slot.kdf.iterations);
   return unwrapDataKey(wrapping, wrappedToBytes(slot.wrapped), slotAad(record.id, "passphrase"), extractable);
+}
+
+/**
+ * True when the unlock secret opens the passphrase slot of a record a newer format version wrote.
+ * One key derivation, at the slot's own rounds, as for a slot of this version; then the wrapped
+ * key is tried under that version's associated data and under this version's (a newer version
+ * may have kept the slot as it was). AES-GCM checks the tag, so true means the secret is right.
+ * The key that comes out is dropped: this version cannot read what it seals.
+ */
+export async function opensNewerPassphraseSlot(vaultId: string, version: number, slot: PassphraseSlot, secret: string): Promise<boolean> {
+  const salt = fromBase64(slot.kdf.salt);
+  if (!salt) return false;
+  const wrapping = await passphraseKey(secret, salt, slot.kdf.iterations);
+  const wrapped = wrappedToBytes(slot.wrapped);
+  for (const aad of [passphraseSlotAadAt(version, vaultId), passphraseSlotAadAt(FORMAT_VERSION, vaultId)]) {
+    if (await unwrapDataKey(wrapping, wrapped, aad, false)) return true;
+  }
+  return false;
 }
 
 export async function makePassphraseSlot(vaultId: string, dataKey: CryptoKey, secret: string, iterations: number): Promise<PassphraseSlot> {

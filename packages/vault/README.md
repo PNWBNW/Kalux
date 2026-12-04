@@ -227,8 +227,10 @@ stores the whole account in one transaction.
   before it is stored. Opened with the recovery key there is no passphrase to wrap under, so the
   slot is stored as it came, and the next passphrase change or reset raises it.
 - **`replace`.** An account already on the device is refused (`EXISTS`) unless `replace` is set.
-  `replace` discards what the device holds for that account, whatever it is. This includes an
-  account the file's key does not open: one under another data key, or one that is damaged.
+  `replace` discards what the device holds for that account. This includes an account the
+  file's key does not open: one under another data key, or one that is damaged. It does not
+  include a record a newer version of this app wrote: that is refused (`NEWER_ON_DEVICE`) whatever
+  the options, after the file's own checks.
 - **`acceptOlder`.** When the account on the device opens under the file's key, is in another
   state, and has been written as many times as the file's or more (`seq`), the file is refused
   (`OLDER_THAN_DEVICE`) unless `acceptOlder` is set too. The same state is stored again without
@@ -276,7 +278,7 @@ A record stored under an account's id that this app cannot read (changed by hand
 written by a newer version) is a state of its own:
 
 - `unlockAccount` answers `NO_MATCH`, as for no account: nothing in the record can check a
-  passphrase.
+  passphrase. The one exception is a record written by a newer version (below).
 - `createAccount` answers `ROLE_CONFLICT` with `conflict: "UNREADABLE"`, and `rolesHeld` lists
   the role. Nothing is written over what is there.
 - `removeUnreadableAccount(ctx, { username, role })` removes it, so the username can be used
@@ -286,7 +288,31 @@ written by a newer version) is a state of its own:
   its remembered session go with it. The wrapped keys were in the record, so nothing but a
   session still open could have read those rows; a saved file is the only way back.
 - `importAccount` with `replace` and a saved file of the account is the other way out, and the
-  one that keeps the data.
+  one that keeps the data. Not over a record a newer version wrote: that is refused
+  (`NEWER_ON_DEVICE`), with `replace` or without.
+
+### Written by a newer version
+
+A record whose `format` is this app's and whose `version` is a whole number above this one's says
+a newer version of this app wrote it. This version cannot read it and never removes or replaces
+it. At login it is told apart from no account **only for someone who knows the passphrase**:
+
+1. If the record names the id it is stored under and its passphrase slot still has the shape this
+   version reads (`PBKDF2-SHA256`, a 16-byte salt, rounds up to the cap, a wrapped key), the unlock
+   secret is derived at the slot's own rounds, exactly as for a slot of this version.
+2. The wrapped key is tried under the slot's associated data with the record's version number in
+   the version line, then with this version's (a newer version may have kept the slot as it was).
+   AES-GCM checks the tag, so an unwrap that succeeds proves the secret. The key is dropped.
+3. If it opened, `unlockAccount` answers `NEWER_VERSION` and `unlockAll` does too, or, when other
+   accounts of the username opened, lists the role in `newer`. If it did not, the answer is
+   `NO_MATCH`, after the same one derivation a wrong passphrase costs on an account of this version.
+4. A newer record with no slot of that shape is answered as no account: `NO_MATCH`, with the decoy.
+
+The record's version alone, which anyone can read from storage, is never used to answer the login
+calls. Answering from it would tell whoever types a username that this device holds an account
+under it, which is what the one `NO_MATCH` answer is there to keep from the login form. A later
+version that wants this one to say "newer version" at login keeps its passphrase slot in the shape
+above, bound to its own version number or to 1.
 
 ## What is protected
 
@@ -300,7 +326,7 @@ written by a newer version) is a state of its own:
 | A file or blob from another app, or from another account | Refused before anything is stored. Tested with a real blob from the bookkeeping app Kalux was built beside. |
 | Two tabs, or two writes in one tab, at once | Serialised, and the store's compare-and-write refuses the loser, which starts again. Nothing is lost. |
 | A crash or a full disk during a write | The IndexedDB transaction did not commit: the old state stands, whole. |
-| A login form telling a stranger which usernames have accounts | `unlockAccount`, `unlockAll`, `changePassphrase`, `deleteAccount` and the recovery-key calls give one answer, `NO_MATCH`, for a wrong passphrase, a wrong username, a wrong role and no such account, at about the cost of one key derivation each (a decoy runs when there was nothing to try). This covers that answer and its timing only (below). |
+| A login form telling a stranger which usernames have accounts | `unlockAccount`, `unlockAll`, `changePassphrase`, `deleteAccount` and the recovery-key calls give one answer, `NO_MATCH`, for a wrong passphrase, a wrong username, a wrong role and no such account, at about the cost of one key derivation each (a decoy runs when there was nothing to try). `DAMAGED` and `NEWER_VERSION` come only after the secret opened the key slot. This covers that answer and its timing only (below). |
 | A recovery slot that opens but holds another key, used to reset the passphrase | Refused with `DAMAGED` before anything is written; the passphrase slot stays as it was. |
 | App code, or a file, asking for fewer key-derivation rounds | Not possible through the public API: `vaultContext` takes no round count, every new slot is made with 600,000, and a passphrase file with fewer is raised on the way in. |
 | A page script reading the remembered key, or an open session's | The key is non-extractable: `exportKey` and `wrapKey` refuse it. A session cannot be made with a key that is not. |
@@ -338,7 +364,9 @@ Said plainly, because a page must never claim a protection that is not built (ru
   the account ids, and `unlockWithKeySlot` runs no decoy on a miss (its material is 32 random
   bytes that cannot be guessed at, so there is no guessing to slow). The decoy runs 600,000
   rounds; a slot stored with another count (more, or fewer in a file opened with its recovery
-  key) takes a different time from a miss, which shows that an account is there.
+  key) takes a different time from a miss, which shows that an account is there. For a record a newer
+  version wrote, a wrong passphrase tries the wrapped key twice (two AES-GCM unwraps of 48 bytes)
+  where a slot of this version tries it once: microseconds beside the derivation, but not none.
 - **A saved file opened with `replace`.** What the device held for that account is gone. The
   guard is a count of writes, which cannot tell two copies written apart from older and newer
   (section 9).
@@ -400,8 +428,8 @@ itself is wrong.
 | Export | What it does |
 |---|---|
 | `createAccount(ctx, { username, role, passphrase })` | `{ ok, session }`, or `BAD_USERNAME`, `WEAK_PASSPHRASE` (with `problems`), `ROLE_CONFLICT` (with `conflict`: `EXISTS`, `UNREADABLE`, `PERSON_USERNAME` or `BUSINESS_USERNAME`). |
-| `unlockAccount(ctx, credentials)` | `{ ok, session }`, or `NO_MATCH`, or `DAMAGED` (said only after the secret opened the slot). |
-| `unlockAll(ctx, { username, passphrase })` | Every account on the device that the pair opens. One derivation runs per role either way. |
+| `unlockAccount(ctx, credentials)` | `{ ok, session }`, or `NO_MATCH`, or `DAMAGED` or `NEWER_VERSION` (each said only after the secret opened the slot). |
+| `unlockAll(ctx, { username, passphrase })` | `{ ok, sessions, damaged, newer }`: every account on the device that the pair opens, and the roles whose slot it opened but whose account is damaged or was written by a newer version. With none opened: `NEWER_VERSION`, else `DAMAGED`, else `NO_MATCH`. One derivation runs per role either way. |
 | `changePassphrase(ctx, credentials, newPassphrase)` | Wraps the data key again, at 600,000 rounds or the slot's own if it had more. Open sessions stay open; the old passphrase stops opening what is stored. Throws `DAMAGED`, with nothing written, when the passphrase's key does not open the account's data. |
 | `deleteAccount(ctx, credentials)` | Removes the slots, the data and the remembered session in one transaction. Takes the passphrase. |
 | `removeUnreadableAccount(ctx, { username, role })` | Removes a record this app cannot read: `{ ok }`, or `NOTHING_UNREADABLE`, or `NEWER_VERSION`. Takes no passphrase and removes nothing a passphrase could open. |
@@ -444,7 +472,7 @@ itself is wrong.
 | Export | What it does |
 |---|---|
 | `exportAccount(ctx, session)` | The text of a `.kalux` file, still sealed. |
-| `importAccount(ctx, { file, username, role, passphrase } or { ..., recoveryCode }, { replace?, acceptOlder? })` | `{ ok, session, replaced }`, or `NOT_A_KALUX_FILE`, `NEWER_VERSION`, `WRONG_ACCOUNT`, `NO_MATCH`, `DAMAGED`, `EXISTS`, `OLDER_THAN_DEVICE`, `ROLE_CONFLICT` (with `conflict`). `replace` discards what the device holds for that account. |
+| `importAccount(ctx, { file, username, role, passphrase } or { ..., recoveryCode }, { replace?, acceptOlder? })` | `{ ok, session, replaced }`, or `NOT_A_KALUX_FILE`, `NEWER_VERSION`, `WRONG_ACCOUNT`, `NO_MATCH`, `DAMAGED`, `EXISTS`, `NEWER_ON_DEVICE`, `OLDER_THAN_DEVICE`, `ROLE_CONFLICT` (with `conflict`). `replace` discards what the device holds for that account, unless a newer version wrote it (`NEWER_ON_DEVICE`). |
 
 **Other**
 
