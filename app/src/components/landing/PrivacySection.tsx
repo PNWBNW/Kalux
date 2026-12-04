@@ -2,6 +2,7 @@ import { Eye, Globe, Hammer, Lock, ServerOff } from "lucide-react";
 import { Section, titleId } from "../ui/Section";
 import { LABELS, PRIVACY } from "./copy";
 import { SectionIntro } from "./SectionIntro";
+import { keepTogether } from "./keep_together";
 import { TwoLocks } from "./TwoLocks";
 
 // Private by default: what is public, what is yours to show and what is always private,
@@ -50,11 +51,11 @@ export function PrivacySection() {
 
       <div className="mt-16 grid gap-12 lg:grid-cols-12 lg:items-center lg:gap-8">
         <div className="lg:col-span-6">
-          <TwoLocks {...locks.diagram} plannedLabel={LABELS.planned} />
+          <TwoLocks {...locks.diagram} />
         </div>
         <div className="lg:col-span-5 lg:col-start-8">
           <h3 className="text-step-3 font-bold">{locks.title}</h3>
-          <p className="mt-3 max-w-text text-muted">{locks.text}</p>
+          <p className="mt-3 max-w-text text-muted">{keepTogether(locks.text)}</p>
           <p className="mt-3 max-w-text text-muted">{locks.limits}</p>
           <h3 className="mt-10 flex items-center gap-3 text-step-3 font-bold">
             <ServerOff aria-hidden="true" size={24} strokeWidth={1.75} className="shrink-0" />
