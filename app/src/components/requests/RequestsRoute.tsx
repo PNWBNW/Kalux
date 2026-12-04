@@ -1,0 +1,49 @@
+"use client";
+
+import { useSearchParams } from "next/navigation";
+import { type ReactNode, Suspense } from "react";
+import { AppShell } from "../app/AppShell";
+import { OneRequest, RequestsHome, WriteRequest, idFromQuery } from "./RequestsPages";
+import { LiveRequests } from "./model";
+
+// The three requests routes, each on the open account (LiveRequests). Nothing here imports the
+// sample fixture (sample.tsx): only a page added for screenshots does, never a route of the app.
+
+function Frame({ children }: { children: ReactNode }) {
+  return (
+    <AppShell place="inside">
+      <LiveRequests>{children}</LiveRequests>
+    </AppShell>
+  );
+}
+
+export function RequestsHomeRoute() {
+  return (
+    <Frame>
+      <RequestsHome />
+    </Frame>
+  );
+}
+
+export function WriteRequestRoute() {
+  return (
+    <Frame>
+      <WriteRequest />
+    </Frame>
+  );
+}
+
+export function OneRequestFromQuery() {
+  const params = useSearchParams();
+  return <OneRequest id={idFromQuery(params.get("id"))} />;
+}
+
+export function OneRequestRoute() {
+  return (
+    <Frame>
+      <Suspense fallback={null}>
+        <OneRequestFromQuery />
+      </Suspense>
+    </Frame>
+  );
+}

@@ -11,6 +11,7 @@ import { SkipLink } from "../layout/SkipLink";
 import { JOBS } from "../jobs/copy";
 import { JOBS_PATHS, safeBack } from "../jobs/paths";
 import { MESSAGES, MESSAGES_PATHS } from "../messages/copy";
+import { REQUESTS, REQUESTS_PATHS } from "../requests/copy";
 import { ThemeSwitch } from "../theme/ThemeSwitch";
 import { StateTag } from "../ui/Tag";
 import { Opening } from "./AppRoot";
@@ -68,6 +69,7 @@ export function AppShell({ place, children }: { place: Place; children: ReactNod
     { href: PATHS.side, label: APP.links.side },
     { href: JOBS_PATHS.board, label: JOBS.nav },
     { href: MESSAGES_PATHS.list, label: MESSAGES.link },
+    { href: REQUESTS_PATHS.home, label: REQUESTS.nav },
     { href: PATHS.account, label: APP.links.account },
   ];
 

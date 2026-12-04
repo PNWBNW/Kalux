@@ -9,6 +9,7 @@ import { saveMove } from "../../account/store";
 import Link from "next/link";
 import { JOBS } from "../jobs/copy";
 import { JOBS_PATHS } from "../jobs/paths";
+import { REQUESTS, REQUESTS_PATHS } from "../requests/copy";
 import { RESUME } from "../resume/copy";
 import { RESUME_PATHS } from "../resume/paths";
 import { Button, buttonClass } from "../ui/Button";
@@ -70,6 +71,11 @@ export function BusinessSide({ field }: { field: FieldOfWork }) {
           {RESUME.side.business}
         </Link>
       </p>
+      <p>
+        <Link href={REQUESTS_PATHS.home} className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
+          {REQUESTS.side.business}
+        </Link>
+      </p>
       <div className="mt-8 grid gap-8 lg:grid-cols-3 lg:gap-6">
         {parts.map((p) => (
           <section key={p.id} aria-labelledby={`${p.id}-title`}>
@@ -93,6 +99,11 @@ export function CustomerSide() {
     <section aria-labelledby="side-title">
       <StepHeading id="side-title">{SIDE.customer.heading}</StepHeading>
       <p className="mt-4 max-w-lead text-step-1 text-muted">{SIDE.customer.text}</p>
+      <p className="mt-4">
+        <Link href={REQUESTS_PATHS.home} className={buttonClass("secondary")}>
+          {REQUESTS.side.customer}
+        </Link>
+      </p>
       <SelectField id={`${id}-field`} label={SIDE.customer.filter} className="mt-8 max-w-sm" value={field} onChange={(e) => setField(e.target.value as FieldOfWork | "")}>
         <option value="">{SIDE.customer.any}</option>
         {FIELDS_OF_WORK.entries

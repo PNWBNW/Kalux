@@ -17,6 +17,7 @@
 // A request can go to at most ten businesses at once. Each one is its own conversation, its own
 // approvals and its own fees, and each business sees only its own copy.
 
+import { type ChainContext, readFieldListings } from "@kalux/chain";
 import { FIELDS_OF_WORK, type LocalId, type Name, normalizeName, validateRequest, type RequestInput } from "@kalux/core";
 import { toBase64Url } from "@kalux/crypto";
 import { loadBook } from "../messages/service";
@@ -149,6 +150,25 @@ export async function forwardPrivate(deps: Deps, messages: MessagesDeps): Promis
     }
   }
   return { ok: true, sent };
+}
+
+/**
+ * Businesses to pick from, out of the directory's listings in one field of work: the newest page,
+ * only listings still listed, taking clients, and whose name its poster still holds. One bad
+ * listing is skipped, never the page. Each name once.
+ */
+export async function businessesInField(chain: ChainContext, fieldCode: number, size = 20): Promise<{ ok: true; names: Name[] } | { ok: false; reason: string }> {
+  const page = await readFieldListings(chain, fieldCode, { size });
+  if (!page.ok) return { ok: false, reason: page.reason === "not_deployed" ? "not_live" : page.reason };
+  const names: Name[] = [];
+  for (const e of page.value.entries) {
+    if (e.kind !== "item") continue;
+    const l = e.item;
+    if (l.stored !== "listed" || !l.takingClients || l.businessName !== "held") continue;
+    const n = normalizeName(l.business);
+    if (n.ok && !names.includes(n.value)) names.push(n.value);
+  }
+  return { ok: true, names };
 }
 
 export type { PrivateRequest, PrivateTo };
