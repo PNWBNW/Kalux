@@ -43,7 +43,7 @@ packages/vault/      The encrypted account store (IndexedDB). No network
 packages/core/       What an account holds and the marketplace's rules. Pure
 packages/chain/      Explorer reads, the program table per network, the codecs for records and mappings
 packages/wallet/     Shield: connecting, and the one path every write is signed through
-programs/            Kalux's Leo programs and their tests (none yet)
+programs/            Kalux's Leo programs and their tests; `programs/README.md` is their contract
 scripts/             The checks CI runs
 brand/               The logo and icons
 docs/                Product and design documents, and the reading notes on Hewn
@@ -52,16 +52,20 @@ docs/                Product and design documents, and the reading notes on Hewn
 Layers, lowest first: `crypto`; `vault` and `core`; `chain`; `wallet`; `app`. A package imports
 only from below (K-08; `scripts/check_boundaries.py`).
 
-## The programs (planned; none written or deployed)
+## The programs
+
+Written and tested, none deployed. `programs/README.md` is the contract the chain package is
+written from: encodings, mappings, functions and what makes each fail.
 
 | Program | Does | Public state |
 |---|---|---|
-| `kalux_names_v1` | Who owns which name, and what kind of account it is | Name hash, owner, kind, field of work |
+| `kalux_names_v1` | Who owns which name, and what kind of account it is | Today: each name, its owner, kind, field of work and height. Whether a name or only its hash should be public is open (`PLAN.md`, decision 12) |
 | `kalux_letters_v1` | The post box: private records carrying sealed messages | None |
-| `kalux_jobs_v1` | Job postings, paged so the board can grow | The posting and who posted it |
-| `kalux_listings_v1` | Business listings | The listing |
-| `kalux_requests_v1` | Customers' requests, sealed to one field of work | That a request exists, and when |
-| `kalux_cards_v1` | The card each account gets | That an account exists, and since when |
+| `kalux_jobs_v1` | Job postings, paged so the board can grow | The posting, who posted it, the board's indexes |
+
+Planned, not written: `kalux_listings_v1` (business listings), `kalux_requests_v1` (customers'
+requests sealed to one field of work; public only that a request exists, and when) and
+`kalux_cards_v1` (the card each account gets; public only that the account exists, and since when).
 
 The program table in `packages/chain` has one entry per network; a program not deployed on a
 network is simply absent, and the app hides what depends on it.

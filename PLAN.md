@@ -5,14 +5,14 @@ The only place that says what is being worked on, what is next and what is waiti
 
 ## Now
 
-Updated 2026-12-03.
+Updated 2026-12-04.
 
 | Slice | State | Next step | Waiting on |
 |---|---|---|---|
 | 2. Landing page | Done 2026-12-03 (#5) | Somewhere to serve it | Joshua: DNS and a static host |
-| 3. Core packages | `crypto` (#6) and `vault` (#7) done; `chain` and `core` in progress; `wallet` after `chain` | Finish `chain` and `core`, then `wallet` | |
-| 4. Programs | In progress | Write and test `kalux_names_v1`, `kalux_letters_v1`, `kalux_jobs_v1` in Leo 4.4.6 | Joshua: the admin address, then deploying |
-| 5. Accounts and the three doors | After 3 | Create an account, link Shield, pick a door | |
+| 3. Core packages | `crypto` (#6), `vault` (#7), `chain` (#9) and `core` (#11) done; `wallet` next | Build `wallet`: connect Shield, and the one checked path every write goes through | |
+| 4. Programs | Written and tested (#10): `kalux_names_v1`, `kalux_letters_v1`, `kalux_jobs_v1`. Not deployed | Settle the open decision on names (12 below), then deploy | Joshua: decision 12, the admin address, then deploying |
+| 5. Accounts and the three doors | After `wallet` | Create an account, link Shield, pick a door | |
 
 ## Slices
 
@@ -45,7 +45,8 @@ business mark, Opportunities (business to business), the post-quantum message la
 | A DNS record for `kalux.hewnaccounting.com`, and a static host for it | The landing page has nowhere to be seen until it exists | 2026-12-03 |
 | A lawyer's read of `LICENSE` | Before the repository is made public | 2026-12-03 |
 | Deploying programs to testnet (his admin key) | Slices 5 to 12 run against real programs only after this | 2026-12-03 |
-| Which address administers Kalux's programs | It is written into each program before it is deployed. Using Hewn's would put both apps behind one key | 2026-12-03 |
+| Which address administers Kalux's programs | It is written into each program before it is deployed (today a placeholder whose key is public). Using Hewn's would put both apps behind one key | 2026-12-03 |
+| Decisions 12 to 14 below | `kalux_names_v1` can't be deployed until 12 is settled: an upgrade can never change a function's inputs | 2026-12-04 |
 | A check of the landing page in Safari and Firefox, and with a screen reader | Only Chromium was available to the build | 2026-12-03 |
 
 ## Open decisions
@@ -63,3 +64,6 @@ business mark, Opportunities (business to business), the post-quantum message la
 | 9 | Which selective-disclosure feature comes first | The resume with chosen facts |
 | 10 | How the landing page ends | It says accounts are not open yet. There is no sign-up form because there is no server to hold emails; a contact address could be added |
 | 11 | Staying logged in to two accounts | One remembered session per device today; a person with a worker and a customer account stays logged in to one at a time |
+| 12 | Are names a public directory? Today `kalux_names_v1` takes the name in the clear, so anyone can list every name with its account, a person's included | Keep a hash of the name public instead, at least for persons: a name can be looked up by someone who knows it, not listed. A short or common name can still be guessed |
+| 13 | Squatting: names are free and first come, first served | The admin reserves a short list of names after deploying (the program allows it; the list is yours to write); a small fee or a business check later if squatting shows up |
+| 14 | The sizes the programs allow: a message 992 bytes, or up to 16 pages of 7,936; a posting body 1,488 bytes; 25 open postings per business; a released name held 365 days | As built; each can change only by a new program version once deployed |
