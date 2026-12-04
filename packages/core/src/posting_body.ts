@@ -18,7 +18,7 @@
 // ---------------------------------------------------------------------------
 
 import { PUBLIC_KEY_BYTES, isPublicKey, utf8ToText } from "@kalux/crypto";
-import { POSTING_TEXT_LIMITS, POSTING_TEXT_RULES, type PostingText } from "./posting";
+import { type FactsFailure, type JobPosting, POSTING_TEXT_LIMITS, POSTING_TEXT_RULES, type PostingText, locationFits, parsePostingFacts } from "./posting";
 import { type Result, fail, ok } from "./result";
 import { type TextRule, isClean, textProblems } from "./text";
 
@@ -83,4 +83,22 @@ export function decodePostingBody(bytes: unknown): Result<PostingBody, BodyFailu
   }
   if (at !== bytes.length) return fail("malformed");
   return ok({ hiringKey, title: texts[0] as string, location: texts[1] as string, description: texts[2] as string });
+}
+
+/** A whole posting read off chain: its body and its facts, with the key applications are sealed to. */
+export type ReadPosting = JobPosting & { readonly hiringKey: Uint8Array };
+
+/**
+ * A whole posting from its body's bytes and its facts as the program stores
+ * them. Never throws. Besides each part's own checks it applies the rule
+ * that spans both, as `validateJobPosting` does: a location is needed unless
+ * the work is remote. So every posting this accepts is one the form accepts.
+ */
+export function parsePosting(bodyBytes: unknown, factsRaw: unknown): Result<ReadPosting, BodyFailure | FactsFailure | "location_required"> {
+  const body = decodePostingBody(bodyBytes);
+  if (!body.ok) return body;
+  const facts = parsePostingFacts(factsRaw);
+  if (!facts.ok) return facts;
+  if (!locationFits(facts.value.placeType, body.value.location)) return fail("location_required");
+  return ok({ ...body.value, ...facts.value });
 }

@@ -12,30 +12,59 @@ const isTest = (f: string) => f.endsWith(".test.ts") || f === "test_support.ts";
 const source = all.filter((f) => !isTest(f));
 const read = (f: string) => readFileSync(join(SRC, f), "utf8");
 
+/** Every module a text imports or re-exports from, in either quote style, and bare side-effect imports. */
+function importsOf(text: string): string[] {
+  const from = [...text.matchAll(/\bfrom\s+["']([^"']+)["']/g)].map((m) => m[1] as string);
+  const bare = [...text.matchAll(/\bimport\s+["']([^"']+)["']/g)].map((m) => m[1] as string);
+  return [...from, ...bare];
+}
+
+/** What the source must never reach for, by name. */
+const FORBIDDEN: readonly (readonly [string, RegExp])[] = [
+  ["the network", /\b(fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon)\b/],
+  ["storage", /\b(localStorage|sessionStorage|indexedDB|IDBFactory|caches|document\.cookie)\b/],
+  ["the page", /\b(window|document|navigator)\.[a-zA-Z]|\b(globalThis|self)\b/],
+  ["the clock", /\b(Date\.now|new Date|performance\.now)\b|\bDate\s*\(/],
+  ["randomness", /\b(Math\.random|getRandomValues|randomUUID)\b/],
+  ["timers", /\b(setTimeout|setInterval|queueMicrotask)\b/],
+  ["code from text", /\b(eval|Function)\s*\(/],
+];
+const pattern = (name: string): RegExp => (FORBIDDEN.find(([n]) => n === name) as readonly [string, RegExp])[1];
+
 describe("the source", () => {
   it("has files to scan", () => {
     expect(source.length).toBeGreaterThan(15);
     expect(source).toContain("index.ts");
   });
 
-  it.each([
-    ["the network", /\b(fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon)\b/],
-    ["storage", /\b(localStorage|sessionStorage|indexedDB|IDBFactory|caches|document\.cookie)\b/],
-    ["the page", /\b(window|document|navigator)\.[a-zA-Z]|\bglobalThis\b/],
-    ["the clock", /\b(Date\.now|new Date|performance\.now)\b/],
-    ["randomness", /\b(Math\.random|getRandomValues|randomUUID)\b/],
-    ["timers", /\b(setTimeout|setInterval|queueMicrotask)\b/],
-    ["code from text", /\b(eval|Function)\s*\(/],
-  ])("never touches %s", (_, pattern) => {
-    for (const f of source) expect(read(f).match(pattern)?.[0], f).toBeUndefined();
+  it.each(FORBIDDEN)("never touches %s", (_, re) => {
+    for (const f of source) expect(read(f).match(re)?.[0], f).toBeUndefined();
   });
 
   it("imports only the crypto package and its own files", () => {
     for (const f of source) {
-      const from = [...read(f).matchAll(/\bfrom\s+"([^"]+)"/g)].map((m) => m[1]);
-      for (const spec of from) expect(spec === "@kalux/crypto" || /^\.\/[a-z_]+$/.test(spec as string), `${f}: ${spec}`).toBe(true);
-      expect(read(f), f).not.toMatch(/\bimport\s*\(|\brequire\s*\(/);
+      for (const spec of importsOf(read(f))) expect(spec === "@kalux/crypto" || /^\.\/[a-z_]+$/.test(spec), `${f}: ${spec}`).toBe(true);
+      expect(read(f), f).not.toMatch(/\bimport\s*\(|\brequire\s*\(|["'`]node:/);
     }
+  });
+
+  it("the import scan sees every way of writing an import", () => {
+    const planted = [
+      `import { readFileSync } from 'node:fs';`,
+      `import x from "node:path";`,
+      `import 'side-effect';`,
+      `import "other";`,
+      `export { a } from './ok';`,
+      `export * from "../up";`,
+    ].join("\n");
+    expect(importsOf(planted)).toEqual(["node:fs", "node:path", "./ok", "../up", "side-effect", "other"]);
+  });
+
+  it("the clock and page scans see the forms written without new or a dot", () => {
+    expect("export const when = Date();").toMatch(pattern("the clock"));
+    expect("export const when = new Date();").toMatch(pattern("the clock"));
+    expect('export const g = self["fet" + "ch"];').toMatch(pattern("the page"));
+    expect("export const g = globalThis;").toMatch(pattern("the page"));
   });
 
   it("index.ts exports every module, and not the test helpers", () => {

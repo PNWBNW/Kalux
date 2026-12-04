@@ -31,6 +31,15 @@ describe("validateListing", () => {
   });
 });
 
+describe("form validators given something that is not a form", () => {
+  it("answer with problems, never by throwing", () => {
+    for (const raw of [null, undefined, 5, "x", []]) {
+      expect(validateListing(raw as never).ok).toBe(false);
+      expect(validateRequest(raw as never).ok).toBe(false);
+    }
+  });
+});
+
 describe("validateRequest", () => {
   it("accepts a good request", () => {
     expect(validateRequest(request)).toEqual({ ok: true, value: request });

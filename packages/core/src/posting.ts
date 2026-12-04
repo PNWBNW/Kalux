@@ -49,12 +49,16 @@ export type PostingField = "title" | "location" | "description" | "fieldOfWork" 
 
 const clean = (v: unknown, block: boolean) => (typeof v === "string" ? (block ? cleanBlock(v) : cleanLine(v)) : v);
 
+/** The one rule across a posting's fields: a location is needed unless the work is remote. */
+export const locationFits = (placeType: PlaceType, location: string): boolean => placeType === "remote" || location !== "";
+
 /**
  * Checks a posting as a form gives it, after cleaning its text. Returns the
  * posting in its kept form, or one problem per field that has one. A location
  * is needed unless the work is remote.
  */
-export function validateJobPosting(input: JobPostingInput): Checked<JobPosting, PostingField> {
+export function validateJobPosting(raw: JobPostingInput): Checked<JobPosting, PostingField> {
+  const input: JobPostingInput = isRecord(raw) ? raw : {};
   const title = clean(input.title, false);
   const location = clean(input.location ?? "", false);
   const description = clean(input.description, true);
@@ -67,7 +71,7 @@ export function validateJobPosting(input: JobPostingInput): Checked<JobPosting, 
     problems.push({ field: "fieldOfWork", code: "not_in_list", message: "Choose the field of work." });
   if (!JOB_KINDS.isKey(input.jobKind)) problems.push({ field: "jobKind", code: "not_in_list", message: "Choose the kind of job." });
   if (!PLACE_TYPES.isKey(input.placeType)) problems.push({ field: "placeType", code: "not_in_list", message: "Choose where the work is done." });
-  else if (input.placeType !== "remote" && location === "" && !problems.some((p) => p.field === "location"))
+  else if (typeof location === "string" && !locationFits(input.placeType, location) && !problems.some((p) => p.field === "location"))
     problems.push({ field: "location", code: "required", message: "The location is needed for work on site or hybrid." });
   problems.push(...payProblems(input.payType, input.payMin, input.payMax));
   return checked(problems, () => {

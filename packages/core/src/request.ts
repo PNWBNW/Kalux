@@ -5,7 +5,7 @@
 // part of the request.
 // ---------------------------------------------------------------------------
 
-import { type Checked, type Problem, checked } from "./result";
+import { type Checked, type Problem, checked, isRecord } from "./result";
 import { type TextRule, cleanBlock, cleanLine, textProblems } from "./text";
 import { FIELDS_OF_WORK, type FieldOfWork } from "./vocabulary";
 
@@ -31,7 +31,8 @@ export type RequestInput = { readonly title?: unknown; readonly fieldOfWork?: un
 
 export type RequestField = "title" | "fieldOfWork" | "area" | "description";
 
-export function validateRequest(input: RequestInput): Checked<CustomerRequest, RequestField> {
+export function validateRequest(raw: RequestInput): Checked<CustomerRequest, RequestField> {
+  const input: RequestInput = isRecord(raw) ? raw : {};
   const title = typeof input.title === "string" ? cleanLine(input.title) : input.title;
   const area = typeof input.area === "string" ? cleanLine(input.area) : input.area;
   const description = typeof input.description === "string" ? cleanBlock(input.description) : input.description;

@@ -7,11 +7,11 @@
 // row. 31 is the most bytes one field element of an Aleo program carries
 // whole (31 bytes are always below 2^248), so a name can travel as one field.
 //
-// What a person types is trimmed and lower-cased. Anything outside ASCII is
-// refused, never folded: "ｋａｌｕｘ" (full-width) or "kalux" with a Kelvin
-// sign for the k would otherwise become "kalux" and pass for it. The check
-// for non-ASCII runs before lower-casing for the same reason (the Kelvin sign
-// lower-cases to a plain "k").
+// What a person types is trimmed of ASCII space and lower-cased. Anything
+// outside ASCII is refused, never folded or trimmed: "ｋａｌｕｘ" (full-width)
+// or "kalux" with a Kelvin sign for the k would otherwise become "kalux" and
+// pass for it. The check for non-ASCII runs before trimming and lower-casing
+// for the same reason (the Kelvin sign lower-cases to a plain "k").
 // ---------------------------------------------------------------------------
 
 import { type Result, fail, ok } from "./result";
@@ -60,11 +60,15 @@ export function parseName(value: unknown): Result<Name, NameProblem> {
 
 export const isName = (value: unknown): value is Name => parseName(value).ok;
 
-/** What a person typed, as a name: trimmed, lower-cased, ASCII only, then checked. */
+/**
+ * What a person typed, as a name: ASCII only, then ASCII spaces, tabs and
+ * line breaks trimmed from the ends, lower-cased, then checked. The ASCII
+ * check runs first, so no other kind of space is quietly removed.
+ */
 export function normalizeName(typed: unknown): Result<Name, NameProblem> {
   if (typeof typed !== "string") return fail("empty");
-  const trimmed = typed.trim();
+  for (let i = 0; i < typed.length; i++) if (typed.charCodeAt(i) > 0x7f) return fail("not_ascii");
+  const trimmed = typed.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
   if (trimmed.length === 0) return fail("empty");
-  for (let i = 0; i < trimmed.length; i++) if (trimmed.charCodeAt(i) > 0x7f) return fail("not_ascii");
   return parseName(trimmed.toLowerCase());
 }

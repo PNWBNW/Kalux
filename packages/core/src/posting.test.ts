@@ -23,6 +23,14 @@ const problemsOf = (input: JobPostingInput): [string, ProblemCode][] => {
 };
 
 describe("validateJobPosting", () => {
+  it("answers anything that is not a form with problems, never by throwing", () => {
+    for (const raw of [null, undefined, 5, "posting", []]) {
+      const r = validateJobPosting(raw as never);
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.problems.map((p) => p.field)).toContain("title");
+    }
+  });
+
   it("accepts a good posting and gives its kept form", () => {
     const r = validateJobPosting({ ...good, title: "  Apprentice electrician ", description: "Four days a week.\r\nTools provided.  " });
     expect(r).toEqual({
@@ -198,6 +206,34 @@ describe("text helpers", () => {
   it("leave text that is not well-formed for the check to refuse", () => {
     expect(cleanLine(" \uDC00 ")).toBe(" \uDC00 ");
     expect(textProblems("f", "F", " \uDC00 ", { maxBytes: 10, required: true, multiline: false })[0]?.code).toBe("bad_characters");
+  });
+  // Every character refused for drawing nothing, by code point: the reviewer's list and the ranges it sits in.
+  const INVISIBLE = [
+    0x00ad, 0x034f, 0x115f, 0x1160, 0x17b4, 0x17b5, 0x180b, 0x180c, 0x180d, 0x180e, 0x180f, 0x200b, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0x206a, 0x206f,
+    0x3164, 0xffa0, 0xfff9, 0xfffa, 0xfffb, 0xe0000, 0xe0001, 0xe0020, 0xe0041, 0xe007f,
+  ];
+  const line = { maxBytes: 120, required: true, multiline: false };
+  it.each(INVISIBLE.map((c) => [`U+${c.toString(16).toUpperCase().padStart(4, "0")}`, c]))("refuse %s in a title and in a block", (_, c) => {
+    const ch = String.fromCodePoint(c as number);
+    expect(textProblems("f", "F", `Kal${ch}ux Support`, line)[0]?.code).toBe("bad_characters");
+    expect(textProblems("f", "F", `a${ch}b\nc`, { ...line, multiline: true })[0]?.code).toBe("bad_characters");
+    expect(problemsOf({ ...good, title: `Kal${ch}ux Support` })).toEqual([["title", "bad_characters"]]);
+  });
+  it("refuse a zero-width joiner or non-joiner between two ASCII characters, and keep them where scripts and emoji need them", () => {
+    expect(textProblems("f", "F", "Kal\u200dux", line)[0]?.code).toBe("bad_characters");
+    expect(textProblems("f", "F", "Kal\u200cux", line)[0]?.code).toBe("bad_characters");
+    // A family emoji, Persian with a non-joiner, Devanagari with a joiner.
+    for (const ok of ["\u{1F468}\u200d\u{1F469}\u200d\u{1F467}", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "\u0915\u094d\u200d\u0937"])
+      expect(textProblems("f", "F", ok, line)).toEqual([]);
+  });
+  it("keep a flag written with tag characters, and refuse tags anywhere else", () => {
+    const england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
+    expect(textProblems("f", "F", `Fish and chips ${england}`, line)).toEqual([]);
+    expect(textProblems("f", "F", "\u{1F3F4}\u{E0067}\u{E0062}", line)[0]?.code).toBe("bad_characters");
+    expect(textProblems("f", "F", "\u{1F3F4}\u{E007F}", line)[0]?.code).toBe("bad_characters");
+    expect(textProblems("f", "F", "a\u{E0067}\u{E007F}", line)[0]?.code).toBe("bad_characters");
+    // A plain black flag and the emoji variation selector stay allowed.
+    expect(textProblems("f", "F", "\u{1F3F4} \u2764\ufe0f", line)).toEqual([]);
   });
   it("refuse the byte order mark and the line separators", () => {
     for (const c of ["﻿", " ", " ", "\u0085", "\u007F", "‎", "⁦"])

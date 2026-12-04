@@ -1,7 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { isName } from "./names";
 import { PRODUCT_NAME } from "./product";
-import { PRODUCT_SOUND_ALIKES, RESERVED_WORDS, foldName, isLookAlike, isReservedName, lookAlikeOf, nearFolded, reservedMatch } from "./reserved";
+import {
+  CLAIM_WORDS,
+  FILLER_WORDS,
+  PRODUCT_SOUND_ALIKES,
+  RESERVED_WORDS,
+  foldName,
+  isLookAlike,
+  isReservedName,
+  lightFold,
+  lookAlikeOf,
+  nearFolded,
+  reservedMatch,
+} from "./reserved";
 
 describe("foldName", () => {
   it("removes hyphens, reads digits as letters, merges look-alike pairs and repeats", () => {
@@ -13,6 +25,12 @@ describe("foldName", () => {
     expect(foldName("rnod")).toBe("mod");
     expect(foldName("vvallet")).toBe("walet");
     expect(foldName("5h13ld", "i")).toBe("shield");
+  });
+
+  it("the light form keeps repeated letters", () => {
+    expect(lightFold("r00t")).toBe("root");
+    expect(lightFold("Te-am")).toBe("team");
+    expect(lightFold("rnods")).toBe("mods");
   });
 });
 
@@ -33,7 +51,7 @@ describe("the reserved list", () => {
   });
 
   it("reserves every word on it, and each is a valid name", () => {
-    for (const word of [...RESERVED_WORDS, ...PRODUCT_SOUND_ALIKES]) {
+    for (const word of [...RESERVED_WORDS, ...CLAIM_WORDS, ...PRODUCT_SOUND_ALIKES]) {
       expect(isName(word), word).toBe(true);
       expect(isReservedName(word), word).toBe(true);
     }
@@ -91,6 +109,45 @@ describe("the reserved list", () => {
     "official-support",
     "verified",
     "noreply",
+    // One letter put for another inside the product's name.
+    "kalvx",
+    "kaiux",
+    "kelux",
+    "kalox",
+    "katux",
+    "my-ka-lux",
+    "ka-lux-pro",
+    "kalx-help",
+    // Claim words as any part of a name, also behind "the", "sys" or "site".
+    "the-admin",
+    "site-admin",
+    "siteadmin",
+    "sysadmin",
+    "theadmin",
+    "verified-business",
+    "verified-pro",
+    "staff-only",
+    "official-plumbing",
+    "mod",
+    "mods",
+    "postmaster",
+    "webmaster",
+    // Names made only of reserved and filler words.
+    "customer-support",
+    "the-support-team",
+    "support-teams",
+    "trust-and-safety",
+    "help-center",
+    "the-team",
+    "do-not-reply",
+    "no-reply",
+    // Whole words added to the list.
+    "billing",
+    "info",
+    "foundation",
+    "trust",
+    "admins",
+    "amdin",
   ])("refuses %s", (name) => {
     expect(isName(name), name).toBe(true);
     expect(isReservedName(name), name).toBe(true);
@@ -112,6 +169,38 @@ describe("the reserved list", () => {
     "shielded-fencing",
     "wallets-and-bags",
     "bling",
+    // A dropped letter does not count for words of five or six folded letters.
+    "sport",
+    "sport-shop",
+    "walt",
+    "wale",
+    "amin",
+    "shied",
+    // Folding "root" whole gives "rot"; short words compare by the light form.
+    "rot",
+    "rott",
+    // The product's name across a part boundary that is not one.
+    "alaska-luxury-homes",
+    "polka-luxe",
+    "eureka-luxury-rentals",
+    "osaka-lux",
+    "vodka-luxury",
+    "sitka-luxury-cabins",
+    // Trades whose names hold a reserved word that is not a claim.
+    "ace-security-services",
+    "medical-billing",
+    "abc-heating-systems",
+    "family-support-services",
+    "safety-first",
+    "trust-roofing",
+    "billings-plumbing",
+    // One letter from a short word, or from a sound-alike, is not near.
+    "calyx",
+    "stuff-n-things",
+    "admit-one",
+    // Known gaps, kept as free on purpose (see the README): one letter put for another in a short word.
+    "admim",
+    "sypport",
   ])("allows %s", (name) => {
     expect(isName(name), name).toBe(true);
     expect(reservedMatch(name), name).toBeNull();
@@ -121,6 +210,15 @@ describe("the reserved list", () => {
     expect(reservedMatch("ka1ux")).toBe("kalux");
     expect(reservedMatch("adm1n")).toBe("admin");
     expect(reservedMatch("support-team")).toBe("support-team");
+    expect(reservedMatch("verified-pro")).toBe("verified");
+    expect(reservedMatch("alaska-kalux")).toBe("kalux");
+  });
+
+  it("every filler word is a valid name part and is free on its own", () => {
+    for (const word of FILLER_WORDS) {
+      expect(/^[a-z]+$/.test(word), word).toBe(true);
+      if (word.length >= 3 && !RESERVED_WORDS.includes(word)) expect(reservedMatch(word), word).toBeNull();
+    }
   });
 });
 

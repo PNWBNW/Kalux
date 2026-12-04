@@ -4,7 +4,7 @@
 // on the names registry, never text the listing claims.
 // ---------------------------------------------------------------------------
 
-import { type Checked, type Problem, checked } from "./result";
+import { type Checked, type Problem, checked, isRecord } from "./result";
 import { type TextRule, cleanBlock, cleanLine, textProblems } from "./text";
 import { FIELDS_OF_WORK, type FieldOfWork } from "./vocabulary";
 
@@ -36,7 +36,8 @@ export type ListingInput = {
 
 export type ListingField = "headline" | "fieldOfWork" | "area" | "description" | "takingClients";
 
-export function validateListing(input: ListingInput): Checked<BusinessListing, ListingField> {
+export function validateListing(raw: ListingInput): Checked<BusinessListing, ListingField> {
+  const input: ListingInput = isRecord(raw) ? raw : {};
   const headline = typeof input.headline === "string" ? cleanLine(input.headline) : input.headline;
   const area = typeof input.area === "string" ? cleanLine(input.area) : input.area;
   const description = typeof input.description === "string" ? cleanBlock(input.description) : (input.description ?? "");

@@ -70,11 +70,17 @@ describe("normalizeName", () => {
     // A capital I with a dot lower-cases to two characters.
     expect(normalizeName("İris")).toEqual({ ok: false, reason: "not_ascii" });
     expect(normalizeName("ka​lux")).toEqual({ ok: false, reason: "not_ascii" });
+    // Spaces outside ASCII are refused, not trimmed.
+    for (const space of ["\u00a0", "\ufeff", "\u3000", "\u2003"]) {
+      expect(normalizeName(`${space}bob`)).toEqual({ ok: false, reason: "not_ascii" });
+      expect(normalizeName(`bob${space}`)).toEqual({ ok: false, reason: "not_ascii" });
+    }
   });
 
   it("refuses empty and blank input and non-strings", () => {
     expect(normalizeName("")).toEqual({ ok: false, reason: "empty" });
     expect(normalizeName("   ")).toEqual({ ok: false, reason: "empty" });
+    expect(normalizeName("\r\n bob \t")).toEqual({ ok: true, value: "bob" });
     expect(normalizeName(42)).toEqual({ ok: false, reason: "empty" });
   });
 
