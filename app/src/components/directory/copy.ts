@@ -3,8 +3,8 @@
 //
 // Rules (directory.test.tsx holds them): nothing claims a protection that is not built (rule K-04);
 // anything that waits on the programs says so; nothing pretends to have been sent or published;
-// times worked out from block heights say they are estimates, and a card shows its block, not a
-// date; no em dash; no word from fishing. The product's name comes from @kalux/core.
+// times and the card's "since" come from the block's own time (the words in ../when/copy.ts), and a
+// time worked out from block heights is an estimate, never a date; no em dash; no word from fishing. The product's name comes from @kalux/core.
 
 import { PRODUCT_NAME } from "@kalux/core";
 
@@ -19,7 +19,6 @@ export const DIRECTORY = {
   beingBuilt: "Being built",
   retry: "Try again",
   unchecked: "Each listing is written by the business that published it. This app does not check what it says.",
-  timeNote: "Times are worked out from block heights, not read from a clock, so they are estimates, not exact.",
   notLive: {
     title: "The directory opens when the listings program is live on the Aleo network.",
     line: "The program is written and tested, and not deployed yet. Until it is, there is nothing to read here, and nothing has been published.",
@@ -257,11 +256,8 @@ export const DIRECTORY = {
   face: {
     label: `${PRODUCT_NAME} card`,
     kind: "Kind of account",
-    since: "Card issued",
-    atBlock: (h: number) => `At block ${h.toLocaleString("en-US")}`,
     kinds: { business: "Business", person: "Person" },
     bound: "Cannot be sold or handed on",
-    blockNote: "The chain records the block a card was issued in, not a date.",
   },
   profile: {
     heading: (name: string) => name,

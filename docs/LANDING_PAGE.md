@@ -60,7 +60,8 @@ redesign:
 - the closing section's heading (section 12).
 
 No button on the page leads into the app, because there is no app to enter. The doors scroll to
-the section written for that visitor.
+the section written for that visitor. One text link does go in, from section 5: the directory,
+which anyone can read without an account.
 
 ## 1. Navigation
 
@@ -136,6 +137,9 @@ Kalux is being built and is not live yet. The listings on this page are samples.
   - Sending a request only to businesses you pick is being built. It will go sealed to each one, and each will hold proof that it came from your account.
   - Reviews are planned for later, and only from real customers.
 - **Shown:** a "Sample business listing" and a "Sample request", each marked "Sample".
+- **Link** under the points, a text link to `/directory/`: "Browse the business directory", with
+  the line "Anyone can read it, without an account. Listings appear there once the listings
+  program is deployed on the Aleo network."
 
 ## 6. For businesses
 

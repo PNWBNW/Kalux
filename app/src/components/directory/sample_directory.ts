@@ -37,6 +37,7 @@ import {
 } from "@kalux/chain";
 import { ACCOUNT_KINDS, type AccountKind, FIELDS_OF_WORK, type FieldOfWork } from "@kalux/core";
 import { packListingText } from "../../directory/listing_text";
+import { sampleBlockAnswer } from "../when/sample_blocks";
 
 /** A table in which the names, listings and cards programs are present. The editions and hashes are made up: nothing here is ever signed. */
 export const SAMPLE_TABLE: ProgramTable = buildProgramTable("testnet", {
@@ -82,6 +83,8 @@ export type FakeOptions = {
   readonly programs?: Readonly<Record<string, { readonly text: string; readonly edition: number }>>;
   /** Milliseconds before each answer, so a loading state can be seen. */
   readonly delayMs?: number;
+  /** The moment the latest block was made, in seconds (now when left out). */
+  readonly nowSeconds?: number;
 };
 
 /** The three programs' public state, in memory. */
@@ -105,8 +108,11 @@ export class FakeDirectory {
   readonly asked: string[] = [];
   readonly programs: Readonly<Record<string, { readonly text: string; readonly edition: number }>>;
   readonly delayMs: number;
+  /** The moment the latest block was made, in seconds: block times count back from it. */
+  readonly nowSeconds: number;
 
   constructor(options: FakeOptions = {}) {
+    this.nowSeconds = options.nowSeconds ?? Math.floor(Date.now() / 1000);
     this.table = options.table ?? SAMPLE_TABLE;
     this.height = options.height ?? 16_000_000;
     this.programs = options.programs ?? {};
@@ -244,6 +250,8 @@ export class FakeDirectory {
   /** The JSON value the explorer would answer for `path` (null when nothing is there). */
   serve(path: string): unknown {
     if (this.overrides.has(path)) return this.overrides.get(path);
+    const block = sampleBlockAnswer(path, this.height, this.nowSeconds);
+    if (block !== undefined) return block;
     if (path === "block/height/latest") return this.height;
     const tx = /^transaction\/confirmed\/(at1[a-z0-9]+)$/.exec(path);
     if (tx) {

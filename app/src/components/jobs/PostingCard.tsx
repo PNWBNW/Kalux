@@ -3,12 +3,13 @@ import Link from "next/link";
 import type { ChainPosting, NameCheck } from "@kalux/chain";
 import { FIELDS_OF_WORK, JOB_KINDS, PLACE_TYPES } from "@kalux/core";
 import { Chip } from "../ui/Tag";
-import { ago, endsIn, payText } from "./board";
+import { Ago } from "../when/When";
+import { endsIn, payText } from "./board";
 import { JOBS } from "./copy";
 import { postingHref } from "./paths";
 
 // One posting on a list: title, business, where, the kind and field of work, pay if shown, and
-// roughly when it was posted and when it closes. The whole card is one link to the posting.
+// when it was posted (from its block's time once read) and roughly when it closes. The whole card is one link to the posting.
 
 export const labelOf = {
   jobKind: (k: string) => JOB_KINDS.byKey(k)?.label ?? k,
@@ -74,7 +75,7 @@ export function PostingCard({ posting, name, showStatus = false }: { posting: Ch
       <p className="mt-auto flex items-start gap-1.5 pt-4 text-step--1 text-muted">
         <Clock aria-hidden="true" size={16} strokeWidth={1.75} className="mt-0.5 shrink-0" />
         <span>
-          {JOBS.card.posted(ago(posting.postedAt, posting.height))} · {posting.status === "open" ? JOBS.card.closes(endsIn(posting.expiresAt, posting.height)) : JOBS.posting.status[posting.status]}
+          <Ago at={posting.postedAt} height={posting.height} render={JOBS.card.posted} /> · {posting.status === "open" ? JOBS.card.closes(endsIn(posting.expiresAt, posting.height)) : JOBS.posting.status[posting.status]}
         </span>
       </p>
     </article>

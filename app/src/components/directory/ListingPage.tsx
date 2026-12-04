@@ -16,7 +16,8 @@ import { PATHS } from "../app/AppShell";
 import { EmptyState } from "../app/EmptyState";
 import { Banner } from "../app/Field";
 import { useAccount } from "../app/session";
-import { ago } from "../jobs/board";
+import { Ago, BlockTimesProvider } from "../when/When";
+import { WHEN } from "../when/copy";
 import { JobsFrame } from "../jobs/JobsFrame";
 import { threadHref } from "../messages/copy";
 import { programOpen } from "../messages/model";
@@ -162,8 +163,12 @@ export function ListingDetail({ item, height, contact, card }: { item: ReadListi
             </Fact>
             <Fact term={DIRECTORY.listing.taking}>{l.takingClients ? DIRECTORY.listing.yes : DIRECTORY.listing.no}</Fact>
             <Fact term={DIRECTORY.listing.statusLabel}>{DIRECTORY.status[l.stored]}</Fact>
-            <Fact term={DIRECTORY.listing.listed}>{ago(l.listedAt, height)}</Fact>
-            {l.updatedAt !== l.listedAt ? <Fact term={DIRECTORY.listing.updated}>{ago(l.updatedAt, height)}</Fact> : null}
+            <Fact term={DIRECTORY.listing.listed}>
+              <Ago at={l.listedAt} height={height} withDate />
+            </Fact>
+            {l.updatedAt !== l.listedAt ? <Fact term={DIRECTORY.listing.updated}>
+                <Ago at={l.updatedAt} height={height} withDate />
+              </Fact> : null}
             <Fact term={DIRECTORY.listing.poster}>
               <span className="font-mono text-step--1 break-all">{l.key.poster}</span>
             </Fact>
@@ -171,7 +176,7 @@ export function ListingDetail({ item, height, contact, card }: { item: ReadListi
               <span className="font-mono text-step--1 break-all">{l.key.id.toString(10)}</span>
             </Fact>
           </dl>
-          <p className="mt-3 text-step--1 text-muted">{DIRECTORY.timeNote}</p>
+          <p className="mt-3 text-step--1 text-muted">{WHEN.note}</p>
           {held ? (
             <p className="mt-4">
               <Link href={profileHref(l.business)} className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
@@ -282,7 +287,11 @@ function FromAddress() {
   const card = useProfileCard(source.chain, business);
   if (!query.ok) return <BadLink problem={query.problem} />;
   const contact = account.status === "in" && business ? <LiveContact business={business} /> : <ContactArea state="logged_out" onContact={noop} busy={false} outcome={null} />;
-  return <ListingBody state={source.chain === null ? { phase: "loading" } : state} onRetry={retry} contact={contact} card={<ListingCardPart state={card.state} />} />;
+  return (
+    <BlockTimesProvider chain={source.chain}>
+      <ListingBody state={source.chain === null ? { phase: "loading" } : state} onRetry={retry} contact={contact} card={<ListingCardPart state={card.state} />} />
+    </BlockTimesProvider>
+  );
 }
 
 const noop = () => {};
