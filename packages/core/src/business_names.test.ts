@@ -92,7 +92,7 @@ const FAIR_NAMES = [
   "carlyle-hotel-bar", "fitch-family-farm", "jefferies-catering", "schroders-bakery", "avanza-tutoring",
   "angel-one-salon", "legal-and-general-services", "personal-capital-planning", "concur-legal",
   "sofort-bakery", "tabby-and-tom", "cielo-azul-cafe", "brookfield-dental", "toast-bakery",
-  "swish-basketball-camp", "pix-photo-studio", "mars-hill-coffee", "maple-street-bakery",
+  "swish-basketball-camp", "pix-photo-studio", "mars-hill-coffee", "maple-street-bakery", "the-candle-shoppe", "automatic-transmission-repair",
   "blue-ridge-plumbing", "sunset-auto-repair", "golden-gate-tailors", "river-bend-farm",
 ];
 

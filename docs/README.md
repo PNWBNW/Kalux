@@ -6,6 +6,7 @@
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | How the code is laid out, Kalux's own names, tags, programs and storage, and why it stands alone |
 | [`PRODUCT.md`](PRODUCT.md) | What Kalux is, the three kinds of user and their doors, listings, the card, fees, hosting, open decisions |
 | [`PRIVACY_MODEL.md`](PRIVACY_MODEL.md) | What is public, selective and private; how messages are locked; where zero-knowledge proofs come in |
+| [`RESERVED_NAMES.md`](RESERVED_NAMES.md) | The names kept for well-known businesses: what the list covers, what the chain and the app each refuse, how a business gets its name |
 | [`LANDING_PAGE.md`](LANDING_PAGE.md) | The landing page, section by section, with the exact words |
 | [`COMPONENTS.md`](COMPONENTS.md) | Every interface part, its variants and states |
 | [`../DESIGN.md`](../DESIGN.md) | Colour, type, spacing, shape: the visual system |
