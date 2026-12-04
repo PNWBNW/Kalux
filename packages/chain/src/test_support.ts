@@ -1,9 +1,17 @@
 // Test helpers: a virtual clock, a scripted fetch and a seeded random source. Used by the tests
 // only; nothing shipped imports this file and index.ts does not export it.
 
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect } from "vitest";
 import type { Clock } from "./clock";
 import { createExplorer, type Explorer, type ExplorerOptions } from "./explorer";
 import { NETWORKS } from "./networks";
+import type { ProgramName } from "./program_names";
+import { buildProgramTable } from "./program_table";
+import type { FunctionSpec, MappingSpec } from "./programs/binding";
+import { type AleoValue, parseValue } from "./value";
 
 /** A clock whose time moves only when a test moves it. */
 export function virtualClock(start = Date.UTC(2026, 11, 3, 12, 0, 0)) {
@@ -168,3 +176,78 @@ export function testExplorer(route: (url: string) => readonly Reply[], options: 
   const explorer = createExplorer({ network: NETWORKS.testnet, fetch: net.fetch, clock: vc.clock, random: () => 0.5, ...options });
   return { explorer, vc, net };
 }
+
+// The programs' Leo source, read by the binding tests to compare their tables with it.
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+export const leoSource = (program: string) => readFileSync(join(ROOT, "programs", program, "src", "main.leo"), "utf8");
+
+/** The functions inside `program ... { }` (not the helpers outside it, not `final fn`), with their inputs. */
+export function leoFunctions(text: string): Record<string, { name: string; type: string; visibility: "public" | "private" }[]> {
+  const body = text.slice(text.indexOf("\nprogram "));
+  const out: Record<string, { name: string; type: string; visibility: "public" | "private" }[]> = {};
+  for (const m of body.matchAll(/^ {4}fn (\w+)\(([^)]*)\)/gm)) {
+    out[m[1]!] = m[2]!
+      .split(",")
+      .map((p) => p.trim())
+      .filter((p) => p !== "")
+      .map((p) => {
+        const pm = /^(public )?(\w+): (.+)$/.exec(p)!;
+        return { name: pm[2]!, type: pm[3]!.trim(), visibility: pm[1] ? "public" : "private" };
+      });
+  }
+  return out;
+}
+
+export function leoMappings(text: string): Record<string, MappingSpec> {
+  const out: Record<string, MappingSpec> = {};
+  for (const m of text.matchAll(/mapping (\w+): (.+?) => (.+?);/g)) out[m[1]!] = { key: m[2]!.trim(), value: m[3]!.trim() };
+  return out;
+}
+
+/** The members of each struct and record, in order, with their types. */
+export function leoStructs(text: string): Record<string, [string, string][]> {
+  const out: Record<string, [string, string][]> = {};
+  for (const m of text.matchAll(/(?:struct|record) (\w+) \{([^}]*)\}/g)) {
+    out[m[1]!] = m[2]!
+      .split("\n")
+      .map((l) => l.replace(/\/\/.*$/, "").trim())
+      .flatMap((l) => l.split(","))
+      .map((l) => l.trim())
+      .filter((l) => l !== "")
+      .map((l) => {
+        const [n, t] = l.split(":").map((s) => s.trim());
+        return [n!, t!] as [string, string];
+      });
+  }
+  return out;
+}
+
+
+
+/** True when `value` is a value of Leo type `type`, structs looked up in `structs`. */
+export function ofType(value: AleoValue, type: string, structs: Record<string, [string, string][]>): boolean {
+  const array = /^\[(.+); (\d+)\]$/.exec(type);
+  if (array) return value.kind === "array" && value.items.length === Number(array[2]) && value.items.every((v) => ofType(v, array[1]!, structs));
+  const struct = structs[type];
+  if (struct) return value.kind === "struct" && value.members.length === struct.length && struct.every(([n, t], i) => value.members[i]![0] === n && ofType(value.members[i]![1], t, structs));
+  return value.kind === "literal" && value.literal.type === type && value.visibility === undefined;
+}
+
+/** Fails unless the inputs are exactly the function's, in number, order and type. */
+export function expectConforms(spec: FunctionSpec, inputs: readonly string[], structs: Record<string, [string, string][]>) {
+  expect(inputs.length).toBe(spec.inputs.length);
+  spec.inputs.forEach((input, i) => {
+    const v = parseValue(inputs[i]!);
+    expect(v.ok, `${input.name}: ${inputs[i]}`).toBe(true);
+    if (v.ok) expect(ofType(v.value, input.type, structs), `${input.name} is a ${input.type}: ${inputs[i]}`).toBe(true);
+  });
+}
+
+
+/** A testnet program table in which the three written programs are deployed (their pins are made up). */
+export const DEPLOYED_TABLE = buildProgramTable("testnet", {
+  kalux_names_v1: { edition: 0, sha256: "1".repeat(64) },
+  kalux_letters_v1: { edition: 0, sha256: "2".repeat(64) },
+  kalux_jobs_v1: { edition: 0, sha256: "3".repeat(64) },
+} satisfies Partial<Record<ProgramName, { edition: number; sha256: string }>>);

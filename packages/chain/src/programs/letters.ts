@@ -1,0 +1,287 @@
+// The letters program: private records carrying bytes the app has already sealed
+// (its section in programs/README.md). Its function table, an input builder per function,
+// cutting a long message into pages, reading a record's plaintext as the wallet returns it, and
+// joining pages back into one sealed byte string.
+//
+// The program has no public state, so there is nothing here to read from the explorer. Anyone can
+// send any record to any address under any lookup id with any bytes, so every decoder here is
+// strict and every refusal is a typed answer: a record whose fields lie is junk to skip, never a
+// reason to stop reading the rest.
+
+import { LOOKUP_ID_BYTES } from "@kalux/crypto";
+import { isAddress } from "../address";
+import { FIELD_BYTES } from "../field";
+import { fieldsToLookupId, lookupIdToFields } from "../lookup_id";
+import { packBytes, unpackBytes } from "../packing";
+import { LETTERS_PROGRAM } from "../program_names";
+import { type Result, fail, ok } from "../result";
+import { type AleoValue, parseValue } from "../value";
+import { type Call, type FunctionSpec, addressArray, addressIn, fieldArray, fieldsIn, isWhole, lit, smallIn } from "./binding";
+
+/** A whole short letter: 32 fields of 31 bytes. */
+export const LETTER_FIELDS = 32;
+export const LETTER_BYTES = LETTER_FIELDS * FIELD_BYTES; // 992
+/** One page of a longer message: 256 fields of 31 bytes. */
+export const PAGE_FIELDS = 256;
+export const PAGE_BYTES = PAGE_FIELDS * FIELD_BYTES; // 7,936
+export const MAX_PAGES = 16;
+/** The largest message the pages carry: 126,976 bytes. */
+export const MAX_PAGED_BYTES = MAX_PAGES * PAGE_BYTES;
+/** `send_many` always has eight places. */
+export const SEND_MANY_PLACES = 8;
+/** The zero address. Nobody holds its key; the program refuses it as a recipient. */
+export const ZERO_ADDRESS = "aleo1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq3ljyzc";
+
+const priv = (name: string, type: string) => ({ name, type, visibility: "private" }) as const;
+
+/** Every function of the letters program, with its inputs in order. All are private. */
+export const LETTERS_FUNCTIONS = {
+  send: { inputs: [priv("to", "address"), priv("lookup", "[field; 2]"), priv("length", "u16"), priv("body", "[field; 32]")] },
+  send_page: { inputs: [priv("to", "address"), priv("lookup", "[field; 2]"), priv("page", "u8"), priv("pages", "u8"), priv("length", "u16"), priv("body", "[field; 256]")] },
+  send_many: { inputs: [priv("to", "[address; 8]"), priv("lookup", "[field; 2]"), priv("length", "u16"), priv("body", "[field; 32]")] },
+} as const satisfies Record<string, FunctionSpec>;
+
+export type LettersFunction = keyof typeof LETTERS_FUNCTIONS;
+export type LettersCall = Call<typeof LETTERS_PROGRAM, LettersFunction>;
+
+export type LettersInputFailure =
+  | "bad_address"
+  | "zero_address"
+  | "bad_lookup_id"
+  | "zero_lookup_id"
+  | "empty"
+  | "too_long"
+  | "bad_pages"
+  | "page_out_of_range"
+  | "no_recipients"
+  | "too_many_recipients";
+
+const call = (fn: LettersFunction, inputs: string[]): LettersCall => ({ program: LETTERS_PROGRAM, function: fn, inputs });
+
+function recipient(to: unknown): Result<string, LettersInputFailure> {
+  if (to === ZERO_ADDRESS) return fail("zero_address");
+  return isAddress(to) ? ok(to) : fail("bad_address");
+}
+
+function lookupInput(id: unknown): Result<string, LettersInputFailure> {
+  if (!(id instanceof Uint8Array) || id.length !== LOOKUP_ID_BYTES) return fail("bad_lookup_id");
+  if (id.every((b) => b === 0)) return fail("zero_lookup_id");
+  const fields = lookupIdToFields(id);
+  return fields.ok ? ok(fieldArray(fields.value)) : fail("bad_lookup_id");
+}
+
+function bodyInputs(bytes: unknown, fieldCount: number, capacity: number): Result<[string, string], LettersInputFailure> {
+  if (!(bytes instanceof Uint8Array)) return fail("empty");
+  if (bytes.length === 0) return fail("empty");
+  if (bytes.length > capacity) return fail("too_long");
+  const packed = packBytes(bytes, fieldCount);
+  if (!packed.ok) return fail("too_long");
+  return ok([lit("u16", packed.value.length), fieldArray(packed.value.fields)]);
+}
+
+/**
+ * `send(to, lookup, length, body)`: one letter of 1 to 992 sealed bytes to `to`, and a copy to the
+ * signer. Refuses everything the program refuses (the zero address, an all-zero lookup id, a
+ * length of 0 or over 992); the program has no on-chain code.
+ */
+export function sendInputs(to: string, lookupId: Uint8Array, sealed: Uint8Array): Result<LettersCall, LettersInputFailure> {
+  const t = recipient(to);
+  if (!t.ok) return t;
+  const l = lookupInput(lookupId);
+  if (!l.ok) return l;
+  const b = bodyInputs(sealed, LETTER_FIELDS, LETTER_BYTES);
+  if (!b.ok) return b;
+  return ok(call("send", [t.value, l.value, ...b.value]));
+}
+
+/**
+ * `send_page(to, lookup, page, pages, length, body)`: page `page` (from 0) of `pages` (1 to 16), of
+ * 1 to 7,936 bytes. No copy comes back to the sender. Refuses everything the program refuses.
+ */
+export function sendPageInputs(to: string, lookupId: Uint8Array, page: number, pages: number, bytes: Uint8Array): Result<LettersCall, LettersInputFailure> {
+  const t = recipient(to);
+  if (!t.ok) return t;
+  const l = lookupInput(lookupId);
+  if (!l.ok) return l;
+  if (!isWhole(pages, 1, MAX_PAGES)) return fail("bad_pages");
+  if (!isWhole(page, 0, pages - 1)) return fail("page_out_of_range");
+  const b = bodyInputs(bytes, PAGE_FIELDS, PAGE_BYTES);
+  if (!b.ok) return b;
+  return ok(call("send_page", [t.value, l.value, lit("u8", page), lit("u8", pages), ...b.value]));
+}
+
+/**
+ * `send_many(to, lookup, length, body)`: one letter to each of 1 to 8 recipients and a copy to the
+ * signer. The unused places are filled with the signer's own address, so nothing on chain shows how
+ * many are real. Refuses everything the program refuses.
+ */
+export function sendManyInputs(recipients: readonly string[], signer: string, lookupId: Uint8Array, sealed: Uint8Array): Result<LettersCall, LettersInputFailure> {
+  if (!Array.isArray(recipients) || recipients.length === 0) return fail("no_recipients");
+  if (recipients.length > SEND_MANY_PLACES) return fail("too_many_recipients");
+  const to: string[] = [];
+  for (const r of recipients) {
+    const t = recipient(r);
+    if (!t.ok) return t;
+    to.push(t.value);
+  }
+  const s = recipient(signer);
+  if (!s.ok) return s;
+  while (to.length < SEND_MANY_PLACES) to.push(s.value);
+  const l = lookupInput(lookupId);
+  if (!l.ok) return l;
+  const b = bodyInputs(sealed, LETTER_FIELDS, LETTER_BYTES);
+  if (!b.ok) return b;
+  return ok(call("send_many", [addressArray(to), l.value, ...b.value]));
+}
+
+/** A long message cut into pages of at most 7,936 bytes, in order. Refuses an empty message and one over 16 pages. */
+export function splitPages(sealed: Uint8Array): Result<Uint8Array[], "empty" | "too_long"> {
+  if (!(sealed instanceof Uint8Array) || sealed.length === 0) return fail("empty");
+  if (sealed.length > MAX_PAGED_BYTES) return fail("too_long");
+  const pages: Uint8Array[] = [];
+  for (let at = 0; at < sealed.length; at += PAGE_BYTES) pages.push(sealed.slice(at, at + PAGE_BYTES));
+  return ok(pages);
+}
+
+/**
+ * The calls that carry `sealed` to `to`: one `send` when it fits a letter (and the sender keeps a
+ * copy), otherwise one `send_page` per page, each its own transaction and approval.
+ */
+export function messageCalls(to: string, lookupId: Uint8Array, sealed: Uint8Array): Result<LettersCall[], LettersInputFailure> {
+  if (sealed instanceof Uint8Array && sealed.length <= LETTER_BYTES) {
+    const one = sendInputs(to, lookupId, sealed);
+    return one.ok ? ok([one.value]) : one;
+  }
+  const pages = splitPages(sealed);
+  if (!pages.ok) return pages;
+  const calls: LettersCall[] = [];
+  for (let i = 0; i < pages.value.length; i++) {
+    const c = sendPageInputs(to, lookupId, i, pages.value.length, pages.value[i]!);
+    if (!c.ok) return c;
+    calls.push(c.value);
+  }
+  return ok(calls);
+}
+
+// Reading records
+
+/** A whole letter, or one page of a longer message, read from a record. */
+export type LetterPiece =
+  | { readonly kind: "letter"; readonly owner: string; readonly lookupId: Uint8Array; readonly bytes: Uint8Array }
+  | { readonly kind: "page"; readonly owner: string; readonly lookupId: Uint8Array; readonly page: number; readonly pages: number; readonly bytes: Uint8Array };
+
+export type RecordFailure =
+  | "not_a_record"
+  | "unknown_record"
+  | "wrong_members"
+  | "wrong_type"
+  | "bad_lookup_id"
+  | "zero_lookup_id"
+  | "bad_length"
+  | "bad_pages"
+  | "page_out_of_range"
+  | "bytes_past_length"
+  | "nonzero_padding"
+  | "field_out_of_range";
+
+const PRIVATE = ["private", undefined] as const;
+const LETTER_MEMBERS = ["owner", "lookup", "length", "body"] as const;
+const PAGE_MEMBERS = ["owner", "lookup", "page", "pages", "length", "body"] as const;
+
+/**
+ * A record of the letters program, from its plaintext as the wallet returns it: either the text,
+ * or an object with `recordName` ("Letter" or "Page") and `recordPlaintext`. Each data member must
+ * be private (or carry no visibility), `_nonce` must be there and public, `_version` may be.
+ * Refuses a record whose fields lie: a member missing or extra, a length of 0 or beyond the
+ * capacity, bytes past the length or a non-zero field after it, an all-zero lookup id, a page
+ * count outside 1 to 16, a page at or beyond the count.
+ */
+export function decodeLetterRecord(raw: unknown): Result<LetterPiece, RecordFailure> {
+  let text: unknown = raw;
+  let name: unknown;
+  if (typeof raw === "object" && raw !== null) {
+    name = (raw as { recordName?: unknown }).recordName;
+    text = (raw as { recordPlaintext?: unknown }).recordPlaintext;
+    if (name !== "Letter" && name !== "Page") return fail("unknown_record");
+  }
+  if (typeof text !== "string") return fail("not_a_record");
+  const parsed = parseValue(text);
+  if (!parsed.ok || parsed.value.kind !== "struct") return fail("not_a_record");
+  const members = new Map<string, AleoValue>(parsed.value.members.map(([n, v]) => [n, v] as const));
+  const nonce = members.get("_nonce");
+  if (!nonce || nonce.kind !== "literal" || nonce.literal.type !== "group" || nonce.visibility !== "public") return fail("not_a_record");
+  const version = members.get("_version");
+  if (version !== undefined && (version.kind !== "literal" || version.literal.type !== "u8" || version.visibility !== "public")) return fail("not_a_record");
+  members.delete("_nonce");
+  members.delete("_version");
+  const names = [...members.keys()];
+  const isPage = names.includes("page");
+  if (name !== undefined && (name === "Page") !== isPage) return fail("unknown_record");
+  const expected = isPage ? PAGE_MEMBERS : LETTER_MEMBERS;
+  if (names.length !== expected.length || !expected.every((n, i) => names[i] === n)) return fail("wrong_members");
+
+  const owner = addressIn(members.get("owner"), PRIVATE);
+  const lookupFields = fieldsIn(members.get("lookup"), 2, PRIVATE);
+  const length = smallIn(members.get("length"), "u16", PRIVATE);
+  const body = fieldsIn(members.get("body"), isPage ? PAGE_FIELDS : LETTER_FIELDS, PRIVATE);
+  if (owner === null || lookupFields === null || length === null || body === null) return fail("wrong_type");
+  const lookupId = fieldsToLookupId(lookupFields);
+  if (!lookupId.ok) return fail("bad_lookup_id");
+  if (lookupId.value.every((b) => b === 0)) return fail("zero_lookup_id");
+  const capacity = isPage ? PAGE_BYTES : LETTER_BYTES;
+  if (length < 1 || length > capacity) return fail("bad_length");
+  let page = 0;
+  let pages = 1;
+  if (isPage) {
+    const p = smallIn(members.get("page"), "u8", PRIVATE);
+    const ps = smallIn(members.get("pages"), "u8", PRIVATE);
+    if (p === null || ps === null) return fail("wrong_type");
+    if (ps < 1 || ps > MAX_PAGES) return fail("bad_pages");
+    if (p >= ps) return fail("page_out_of_range");
+    page = p;
+    pages = ps;
+  }
+  const bytes = unpackBytes(body, length);
+  if (!bytes.ok) return fail(bytes.reason === "bad_length" ? "bad_length" : bytes.reason);
+  return ok(isPage ? { kind: "page", owner, lookupId: lookupId.value, page, pages, bytes: bytes.value } : { kind: "letter", owner, lookupId: lookupId.value, bytes: bytes.value });
+}
+
+export type JoinFailure = "no_pages" | "not_a_page" | "different_lookup_ids" | "different_counts" | "conflicting_page" | "missing_page" | "short_page";
+
+const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+/**
+ * The sealed bytes of a paged message, from its pages in any order. Every page must carry the same
+ * lookup id and the same count, and every page from 0 to the count less one must be there. The same
+ * page twice with the same bytes counts once (a page sent again after a timeout can land twice);
+ * the same page twice with different bytes is refused. Every page but the last must be full
+ * (7,936 bytes), as `splitPages` cuts them, so the join is the one message that was cut.
+ */
+export function joinPages(pieces: readonly LetterPiece[]): Result<Uint8Array, JoinFailure> {
+  if (!Array.isArray(pieces) || pieces.length === 0) return fail("no_pages");
+  const first = pieces[0]!;
+  if (first.kind !== "page") return fail("not_a_page");
+  const byPage = new Map<number, Uint8Array>();
+  for (const p of pieces) {
+    if (p.kind !== "page") return fail("not_a_page");
+    if (!sameBytes(p.lookupId, first.lookupId)) return fail("different_lookup_ids");
+    if (p.pages !== first.pages) return fail("different_counts");
+    const seen = byPage.get(p.page);
+    if (seen && !sameBytes(seen, p.bytes)) return fail("conflicting_page");
+    byPage.set(p.page, p.bytes);
+  }
+  const parts: Uint8Array[] = [];
+  for (let i = 0; i < first.pages; i++) {
+    const part = byPage.get(i);
+    if (!part) return fail("missing_page");
+    if (i < first.pages - 1 && part.length !== PAGE_BYTES) return fail("short_page");
+    parts.push(part);
+  }
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return ok(out);
+}

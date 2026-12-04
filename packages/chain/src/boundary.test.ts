@@ -10,7 +10,12 @@ const PACKAGE = dirname(SRC);
 const THIS_FILE = "boundary.test.ts";
 
 const read = (path: string) => readFileSync(path, "utf8");
-const all = readdirSync(SRC).filter((name) => name.endsWith(".ts")).sort();
+/** The one folder inside src: the bindings of each program. */
+const FOLDERS = ["programs"];
+const all = [
+  ...readdirSync(SRC).filter((name) => name.endsWith(".ts")),
+  ...FOLDERS.flatMap((folder) => readdirSync(join(SRC, folder)).filter((name) => name.endsWith(".ts")).map((name) => `${folder}/${name}`)),
+].sort();
 const isTest = (name: string) => name.endsWith(".test.ts") || name === "test_support.ts";
 const shipped = all.filter((name) => !isTest(name));
 const tests = all.filter(isTest);
@@ -27,31 +32,34 @@ const README = join(PACKAGE, "README.md");
 const TABLE_FILES = ["deployments.ts", "program_names.ts", "program_table.ts"];
 
 describe("the files", () => {
-  it("are all in src, with nothing hidden in a folder", () => {
-    expect(readdirSync(SRC, { withFileTypes: true }).filter((e) => e.isDirectory())).toEqual([]);
+  it("are all in src or its one folder of bindings, with nothing hidden deeper", () => {
+    expect(readdirSync(SRC, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name)).toEqual(FOLDERS);
+    for (const folder of FOLDERS) expect(readdirSync(join(SRC, folder), { withFileTypes: true }).filter((e) => e.isDirectory())).toEqual([]);
     expect(shipped).toContain("index.ts");
     expect(shipped).toContain("explorer.ts");
   });
 });
 
 describe("dependencies", () => {
-  it("are the two allowed, and shipped files import only each other and @kalux/crypto", () => {
+  it("are the two allowed, and shipped files import only each other, @kalux/crypto and @kalux/core", () => {
     const manifest = JSON.parse(read(join(PACKAGE, "package.json"))) as { dependencies?: Record<string, string> };
     expect(Object.keys(manifest.dependencies ?? {}).sort()).toEqual(["@kalux/core", "@kalux/crypto"]);
     for (const name of shipped) {
       for (const target of imports(read(join(SRC, name)))) {
-        if (target === "@kalux/crypto") continue;
-        expect(target, `${name} imports ${target}`).toMatch(/^\.\/[a-z_0-9]+$/);
-        expect(isTest(`${target.slice(2)}.ts`), `${name} imports test code`).toBe(false);
+        if (target === "@kalux/crypto" || target === "@kalux/core") continue;
+        expect(target, `${name} imports ${target}`).toMatch(/^\.\.?\/(programs\/)?[a-z_0-9]+$/);
+        const resolved = join(dirname(join(SRC, name)), `${target}.ts`).slice(SRC.length + 1);
+        expect(all, `${name} imports ${target}`).toContain(resolved);
+        expect(isTest(resolved), `${name} imports test code`).toBe(false);
       }
     }
   });
 
-  it("the tests import only the runner, Node, this package and @kalux/crypto", () => {
+  it("the tests import only the runner, Node, this package, @kalux/crypto and @kalux/core", () => {
     for (const name of tests) {
       for (const target of imports(read(join(SRC, name)))) {
-        if (target.startsWith("./")) continue;
-        expect(["vitest", "node:fs", "node:path", "node:url", "@kalux/crypto"], `${name} imports ${target}`).toContain(target);
+        if (target.startsWith("./") || target.startsWith("../")) continue;
+        expect(["vitest", "node:fs", "node:path", "node:url", "@kalux/crypto", "@kalux/core"], `${name} imports ${target}`).toContain(target);
       }
     }
   });
