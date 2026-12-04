@@ -34,7 +34,7 @@ Each slice is one pull request (or a few small ones) and ends when its test pass
 | 10 | Business listings | A business publishes a listing; the directory shows it |
 | 11 | Customer requests | A customer posts a request only one field of work can read; a business answers |
 | 12 | The card | Each account's card shows on its profile |
-| 13 | Programs: listings, requests, cards | Leo tests pass, including inputs that must fail |
+| 13 | Programs: listings, requests, cards | Leo tests pass, including inputs that must fail. Written and tested (#24): `kalux_listings_v1`, `kalux_requests_v1`, `kalux_cards_v1` and their chain bindings; 120 Leo tests pass. Not deployed. A request's words are public (programs/README.md, kalux_requests_v1): slice 11's "only one field of work can read" is met as "only one field can answer", for Joshua to confirm |
 | 14 | Selective disclosure: the resume | A worker shows chosen facts from a resume and keeps the rest |
 
 Later, not yet sliced: reviews from real customers only, verified work history, a verified

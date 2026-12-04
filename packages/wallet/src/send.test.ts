@@ -101,7 +101,7 @@ describe("refusals before the wallet is asked", () => {
   const cases: [string, Partial<WriteRequest> | ((r: WriteRequest) => WriteRequest), object][] = [
     ["a program this app does not know", { program: "credits" as never }, { reason: "unknown_program", program: "credits" }],
     ["a function the program does not have", { function: "transfer" as never }, { reason: "unknown_function", function: "transfer" }],
-    ["a planned program with no functions yet", { program: "kalux_cards_v1", function: "issue" as never }, { reason: "unknown_function" }],
+    ["a function its program does not have", { program: "kalux_cards_v1", function: "post" as never }, { reason: "unknown_function" }],
     ["a program absent from the table", { program: "kalux_letters_v1", function: "send" as never, inputs: [] }, { reason: "not_in_table", programs: ["kalux_letters_v1"] }],
     ["a touched program absent from the table", { touches: ["kalux_letters_v1"] }, { reason: "not_in_table", programs: ["kalux_letters_v1"] }],
     ["a touched program this app does not know", { touches: ["credits" as never] }, { reason: "unknown_program", program: "credits" }],

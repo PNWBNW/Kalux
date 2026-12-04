@@ -27,3 +27,6 @@ export const isProgramName = (name: unknown): name is ProgramName => (PROGRAM_NA
 export const NAMES_PROGRAM = "kalux_names_v1" satisfies ProgramName;
 export const LETTERS_PROGRAM = "kalux_letters_v1" satisfies ProgramName;
 export const JOBS_PROGRAM = "kalux_jobs_v1" satisfies ProgramName;
+export const LISTINGS_PROGRAM = "kalux_listings_v1" satisfies ProgramName;
+export const REQUESTS_PROGRAM = "kalux_requests_v1" satisfies ProgramName;
+export const CARDS_PROGRAM = "kalux_cards_v1" satisfies ProgramName;

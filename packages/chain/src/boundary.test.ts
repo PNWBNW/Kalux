@@ -126,7 +126,7 @@ describe("function names", () => {
   /** A binding's call helper, whose function parameter TypeScript checks against the function table. */
   const typedCall = /\bcall\(\s*"[a-z_]+"/g;
   /** The three bindings, each with the parameter type its call helper must declare. */
-  const BINDINGS: Record<string, string> = { "programs/names.ts": "NamesFunction", "programs/letters.ts": "LettersFunction", "programs/jobs.ts": "JobsFunction" };
+  const BINDINGS: Record<string, string> = { "programs/names.ts": "NamesFunction", "programs/letters.ts": "LettersFunction", "programs/jobs.ts": "JobsFunction", "programs/listings.ts": "ListingsFunction", "programs/requests.ts": "RequestsFunction", "programs/cards.ts": "CardsFunction" };
   /** A declaration of the name `call` as a const, let, var or function. */
   const callDeclarations = (code: string) => code.match(/\b(?:const|let|var)\s+call\b|\bfunction\s+call\b/g) ?? [];
 
@@ -143,7 +143,7 @@ describe("function names", () => {
     }
   });
 
-  it("the typed call helper is used only in the three bindings, each declaring it once with its table's function type", () => {
+  it("the typed call helper is used only in the bindings, each declaring it once with its table's function type", () => {
     for (const name of shipped.filter((n) => !(n in BINDINGS))) expect(new RegExp(typedCall.source).test(codeOf(read(join(SRC, name)))), name).toBe(false);
     for (const [name, type] of Object.entries(BINDINGS)) {
       expect(shipped, name).toContain(name);

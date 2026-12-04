@@ -97,9 +97,22 @@ account only, which is how a well-known business gets its name once the admin ha
 is. Registration is closed when `kalux_names_v1` is deployed and opens when the admin calls
 `open_registration`, so the reserved list goes in before anyone can register a name from it.
 
-Planned, not written: `kalux_listings_v1` (business listings), `kalux_requests_v1` (customers'
-requests sealed to one field of work; public only that a request exists, and when) and
-`kalux_cards_v1` (the card each account gets; public only that the account exists, and since when).
+Written and tested, not deployed (`programs/README.md` has each one's contract):
+
+- `kalux_listings_v1`: business listings, public on purpose. A listing takes its business name in
+  the clear, checked by key against `kalux_names_v1` as a posting is, and copies its field of work
+  from the name's entry. Indexes for the whole directory, one field and one business; at most 5
+  listed per account by default (the admin can set 1 to 100).
+- `kalux_requests_v1`: a customer's request, listed under one field of work; only an account
+  holding a business name in that field can answer it, once, before it expires. The customer's
+  account is never stored: a request's id is the SHA3-256 of a secret the customer's vault keeps
+  (`KALUX::REQUEST_ID::v1`), and `post` and `close` take that secret as a private input. Answers
+  are sealed by the business's app to a one-time public key the request carries (room for P-256
+  and ML-KEM-1024). A request's words are not sealed: without a server there is no key only a
+  field's businesses could hold, so anyone can read them, and which business answered is public.
+- `kalux_cards_v1`: one entry per name key (holder, issue height, shown), issued and switched only
+  by the account holding the name, read from `name_of`; no name is ever an input and nothing is
+  counted.
 
 The program table in `packages/chain` has one entry per network; a program not deployed on a
 network is simply absent, and the app hides what depends on it.
