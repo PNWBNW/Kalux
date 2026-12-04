@@ -43,6 +43,7 @@ import { type LocalId, type PostingId, isLocalId, isPostingId } from "./ids";
 import { type Name, isName } from "./names";
 import { type Result, fail, hasOnlyKeys, isRecord, ok } from "./result";
 import { MAX_RESUME_FACTS, MAX_RESUME_TEXT_BYTES, type Resume, factTextBytes, parseResumeFact } from "./resume";
+import { isPlaces } from "./resume_disclosure";
 import { type Read, type Schema, firstVersion, readWith } from "./schema";
 import { type TextRule, isClean, textProblems } from "./text";
 import { ACCOUNT_KINDS, type AccountKind, FIELDS_OF_WORK, type FieldOfWork } from "./vocabulary";
@@ -321,17 +322,33 @@ export const isHidden = (hidden: Hidden, name: Name): boolean => hidden.names.in
 
 // ---- the resume -------------------------------------------------------------------------
 
-export type StoredResume = Resume & { readonly v: 1 };
+/**
+ * The resume's commitment (resume_disclosure.ts) as kept: the reference of its
+ * seed in `keys.factSeeds`, and the place of each fact. Null until the person
+ * first shows facts, and made again whenever the facts change.
+ */
+export type StoredResumeCommitment = { readonly seed: LocalId; readonly places: readonly number[] };
+
+/** Version 2 adds the commitment. Version 1 was the facts alone. */
+export type StoredResume = Resume & { readonly v: 2; readonly commitment: StoredResumeCommitment | null };
 
 export function parseStoredResume(raw: unknown): Result<StoredResume, "damaged"> {
-  if (!isRecord(raw) || !hasOnlyKeys(raw, ["v", "facts"]) || raw.v !== 1) return fail("damaged");
+  if (!isRecord(raw) || !hasOnlyKeys(raw, ["v", "facts", "commitment"]) || raw.v !== 2) return fail("damaged");
   const facts = listOf(raw.facts, MAX_RESUME_FACTS, (f) => {
     const r = parseResumeFact(f);
     return r.ok ? r.value : null;
   });
   // The same total an application checks, so a resume kept here can always be sent.
-  return facts && factTextBytes(facts) <= MAX_RESUME_TEXT_BYTES ? ok({ v: 1, facts }) : fail("damaged");
+  if (!facts || factTextBytes(facts) > MAX_RESUME_TEXT_BYTES) return fail("damaged");
+  const c = raw.commitment;
+  if (c === null) return ok({ v: 2, facts, commitment: null });
+  // An empty resume has no commitment: there is nothing to show.
+  if (facts.length === 0 || !isRecord(c) || !hasOnlyKeys(c, ["seed", "places"]) || !isLocalId(c.seed) || !isPlaces(c.places, facts.length)) return fail("damaged");
+  return ok({ v: 2, facts, commitment: { seed: c.seed, places: [...c.places] } });
 }
+
+/** Version 1 to 2: the same facts, no commitment yet (one is made when the person first shows facts). */
+const resumeToV2 = (old: Record<string, unknown>) => ({ v: 2, facts: old.facts, commitment: null });
 
 // ---- setup -----------------------------------------------------------------------------
 
@@ -397,7 +414,7 @@ export const SCHEMAS = {
   drafts: firstVersion(parseDrafts),
   settings: firstVersion(parseSettings),
   hidden: firstVersion(parseHidden),
-  resume: firstVersion(parseStoredResume),
+  resume: { version: 2, parse: parseStoredResume, migrations: { 1: resumeToV2 } } as Schema<StoredResume>,
   setup: firstVersion(parseSetupRecord),
 } as const satisfies Record<CollectionValue["kind"], Schema<unknown>>;
 

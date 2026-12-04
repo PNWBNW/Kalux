@@ -19,6 +19,7 @@ export * from "./posting_status";
 export * from "./listing";
 export * from "./request";
 export * from "./resume";
+export * from "./resume_disclosure";
 export * from "./message";
 export * from "./slots";
 export * from "./hello";
