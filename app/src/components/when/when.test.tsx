@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BLOCKS_PER_DAY, type ChainContext, type FetchLike, NETWORKS, createExplorer } from "@kalux/chain";
 import { EM_DASH, FISHING, readable, strings } from "../copy_rules";
 import { CardFaceView, ListingCard } from "../directory/parts";
@@ -213,6 +213,16 @@ describe("the block times a page reads", () => {
 });
 
 describe("the pages, from real block times and from the fallback", () => {
+  // The pages measure "ago" from the clock, and the sample blocks are timed from NOW_S, so the
+  // clock is held at NOW_S: otherwise a listing crosses a day boundary as real time passes.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW_S * 1000);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   const html = (node: React.ReactNode) => readable(renderToStaticMarkup(node));
 
   it("a posting on the board: from its block's time, and the estimate while unread", async () => {
