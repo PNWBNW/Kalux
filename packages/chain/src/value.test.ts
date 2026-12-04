@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { isAddress, isTransactionId } from "./address";
 import { bech32mChecksum, bech32mDecode, bech32mEncode } from "./bech32m";
+import { EDWARDS_D, SQRT_MINUS_ONE, isSubgroupX, powMod, sqrtMod } from "./curve";
 import { FIELD_MODULUS, SCALAR_MODULUS } from "./field";
 import { type Literal, formatLiteral, numberLiteral, parseLiteral, rangeOf } from "./literal";
 import { seeded, seededBytes } from "./test_support";
@@ -111,6 +112,18 @@ describe("literals", () => {
   });
 });
 
+describe("the moduli", () => {
+  // The 64-bit limbs, least significant first, as snarkVM writes them in
+  // curves/src/bls12_377/fr.rs and curves/src/edwards_bls12/fr.rs (README cites the commit).
+  const fromLimbs = (limbs: bigint[]) => limbs.reduceRight((n, limb) => (n << 64n) | limb, 0n);
+  it("match snarkVM's limbs", () => {
+    expect(fromLimbs([725501752471715841n, 6461107452199829505n, 6968279316240510977n, 1345280370688173398n])).toBe(FIELD_MODULUS);
+    expect(fromLimbs([13356249993388743167n, 5950279507993463550n, 10965441865914903552n, 336320092672043349n])).toBe(SCALAR_MODULUS);
+    expect(FIELD_MODULUS.toString(2)).toHaveLength(253);
+    expect(SCALAR_MODULUS.toString(2)).toHaveLength(251);
+  });
+});
+
 describe("addresses", () => {
   it("accept a real one", () => {
     expect(isAddress(CREDITS_PROGRAM_ADDRESS)).toBe(true);
@@ -149,6 +162,49 @@ describe("addresses", () => {
     data[51] = data[51]! | 1;
     const padded = `aleo1${[...data, ...bech32mChecksum("aleo", data)].map((v) => CHARSET[v]).join("")}`;
     expect(bech32mDecode(padded, "aleo", 32)).toBeNull();
+  });
+
+  // Which small x coordinates the network's own address parser accepts, recorded by running it
+  // (snarkVM's Address::from_str, through its WebAssembly build) over x = 0 to 39.
+  const NETWORK_ACCEPTS = [0, 2, 18, 26, 30, 33, 34, 36];
+  const addressOfX = (x: bigint) => {
+    const bytes = new Uint8Array(32);
+    let r = x;
+    for (let i = 0; i < 32; i++, r >>= 8n) bytes[i] = Number(r & 0xffn);
+    return bech32mEncode("aleo", bytes);
+  };
+
+  it("accept exactly the x coordinates the network's own parser accepts", () => {
+    for (let x = 0; x < 40; x++) expect(isAddress(addressOfX(BigInt(x))), `x = ${x}`).toBe(NETWORK_ACCEPTS.includes(x));
+    // The curve's generator is in the subgroup.
+    expect(isAddress(addressOfX(1540945439182663264862696551825005342995406165131907382295858612069623286213n))).toBe(true);
+  });
+
+  it("refuse a checksummed x that is on the curve but outside the subgroup, and one that is on no point", () => {
+    const rejected = Array.from({ length: 40 }, (_, x) => BigInt(x)).filter((x) => !NETWORK_ACCEPTS.includes(Number(x)));
+    const onCurve = (x: bigint) => {
+      const x2 = (x * x) % FIELD_MODULUS;
+      const den = (EDWARDS_D * x2 - 1n + FIELD_MODULUS) % FIELD_MODULUS;
+      return sqrtMod(((FIELD_MODULUS - x2 - 1n) * powMod(den, FIELD_MODULUS - 2n)) % FIELD_MODULUS) !== null;
+    };
+    const outsideSubgroup = rejected.filter(onCurve);
+    const offCurve = rejected.filter((x) => !onCurve(x));
+    expect(outsideSubgroup.length).toBeGreaterThan(0);
+    expect(offCurve.length).toBeGreaterThan(0);
+    for (const x of [...outsideSubgroup, ...offCurve]) expect(isSubgroupX(x)).toBe(false);
+    // i is on the curve with y = 0, a point of order 4.
+    expect((SQRT_MINUS_ONE * SQRT_MINUS_ONE) % FIELD_MODULUS).toBe(FIELD_MODULUS - 1n);
+    expect(isSubgroupX(SQRT_MINUS_ONE)).toBe(false);
+  });
+
+  it("a square root found is a square root", () => {
+    const random = seeded(11);
+    for (let i = 0; i < 50; i++) {
+      const a = BigInt(Math.floor(random() * 2 ** 31)) ** 7n % FIELD_MODULUS;
+      const r = sqrtMod(a);
+      if (r !== null) expect((r * r) % FIELD_MODULUS).toBe(a);
+      else expect(powMod(a, (FIELD_MODULUS - 1n) / 2n)).toBe(FIELD_MODULUS - 1n);
+    }
   });
 
   it("round trip random bytes through bech32m", () => {

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { CHUNK_LIMIT, FIELD_MODULUS } from "./field";
 import { fieldsToLookupId, lookupIdToFields, lookupIdToU128s, u128sToLookupId } from "./lookup_id";
 import { MAX_NAME_LENGTH, MIN_NAME_LENGTH, fieldToName, isValidName, nameProblem, nameToField } from "./name";
-import { MAX_PACKED_BYTES, fieldsFor, packBytes, unpackBytes } from "./packing";
+import { MAX_PACKED_BYTES, MAX_PACKED_FIELDS, fieldsFor, packBytes, unpackBytes } from "./packing";
 import { fieldsToPublicKey, publicKeyToFields } from "./public_key";
 import { seeded, seededBytes } from "./test_support";
 
@@ -157,6 +157,10 @@ describe("packed bytes", () => {
     expect(unpackBytes([], 0)).toEqual({ ok: false, reason: "bad_length" });
     expect(packBytes(new Uint8Array(MAX_PACKED_BYTES + 1), fieldsFor(MAX_PACKED_BYTES + 1))).toEqual({ ok: false, reason: "too_long" });
     expect(packBytes(new Uint8Array(1), 0)).toEqual({ ok: false, reason: "bad_size" });
+    expect(MAX_PACKED_FIELDS).toBe(2115);
+    expect(packBytes(new Uint8Array(1), MAX_PACKED_FIELDS).ok).toBe(true);
+    expect(packBytes(new Uint8Array(1), MAX_PACKED_FIELDS + 1)).toEqual({ ok: false, reason: "bad_size" });
+    expect(packBytes(new Uint8Array(1), 1e9)).toEqual({ ok: false, reason: "bad_size" });
   });
 
   it("refuse non-zero padding after the last chunk", () => {

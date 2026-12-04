@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Explorer } from "./explorer";
 import { type ListSource, type MappingListSpec, type PageEntry, mappingListSource, readPage } from "./paged_list";
 import { ok } from "./result";
-import { type Reply, drive, json, status, testExplorer } from "./test_support";
+import { type Reply, drive, flush, json, status, testExplorer } from "./test_support";
 import type { AleoValue } from "./value";
 import { member, numberOf, smallIntegerOf } from "./value_read";
 
@@ -178,10 +178,22 @@ describe("bounded concurrency", () => {
     expect(r.ok && r.value.entries.map((e) => (e.kind === "item" ? e.item : -1))).toEqual(Array.from({ length: 20 }, (_, i) => 19 - i));
   });
 
-  it("passes the abort signal down to every read", async () => {
-    const { explorer, vc } = chain(3);
+  it("an abort before the page starts fails at the count", async () => {
+    const { explorer, vc, net } = chain(3);
     const c = new AbortController();
     c.abort();
     expect(await drive(readPage(mappingListSource(explorer, SPEC), { size: 3, signal: c.signal }), vc)).toMatchObject({ ok: false, reason: "aborted" });
+    expect(net.calls).toHaveLength(0);
+  });
+
+  it("an abort in the middle of a page answers aborted, not a page of gaps", async () => {
+    const { explorer, vc, net } = chain(3, { "item_at/0u32": "hang", "item_at/1u32": "hang", "item_at/2u32": "hang" });
+    const c = new AbortController();
+    const p = readPage(mappingListSource(explorer, SPEC), { size: 3, signal: c.signal });
+    await flush();
+    expect(net.calls.filter((x) => x.url.includes("/item_at/"))).toHaveLength(3);
+    c.abort();
+    expect(await drive(p, vc)).toEqual({ ok: false, reason: "aborted", attempts: 0 });
+    expect(net.calls.every((x) => x.init.signal?.aborted || x.url.includes("/item_count/"))).toBe(true);
   });
 });

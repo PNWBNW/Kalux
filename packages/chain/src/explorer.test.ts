@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { bech32mEncode } from "./bech32m";
-import { createExplorer, DEFAULT_CACHE_MS, DEFAULT_TIMEOUT_MS, type ReadResult } from "./explorer";
+import { createExplorer, DEFAULT_BREAKER_THRESHOLD, DEFAULT_CACHE_MS, DEFAULT_MAX_CONCURRENT, DEFAULT_TIMEOUT_MS, MAX_BODY_BYTES, type ReadResult } from "./explorer";
 import { NETWORKS } from "./networks";
+import { mappingListSource, readPage } from "./paged_list";
+import { ChainError } from "./result";
 import { BASE, type Reply, drive, flush, json, status, testExplorer, virtualClock, scriptedFetch } from "./test_support";
 
 const PROGRAM = "sample_list_v1.aleo";
@@ -34,10 +36,16 @@ describe("a mapping read", () => {
     expect(r.present && r.value.kind).toBe("struct");
   });
 
-  it("calls an unset key absent, whether the explorer says null or 404", async () => {
-    for (const reply of [json(null), status(404)]) {
-      const { explorer, vc } = testExplorer(one(reply));
-      expect(value(await drive(explorer.mapping(PROGRAM, "item_count", "0u8"), vc))).toEqual({ present: false });
+  it("calls an unset key absent when the explorer says null", async () => {
+    const { explorer, vc } = testExplorer(one(json(null)));
+    expect(value(await drive(explorer.mapping(PROGRAM, "item_count", "0u8"), vc))).toEqual({ present: false });
+  });
+
+  it("never calls a 404 absent: the explorer answers an unset key with null, so a 404 is some other trouble", async () => {
+    for (const reply of [status(404), { status: 404, body: "<html>Not Found</html>" }]) {
+      const { explorer, vc, net } = testExplorer(one(reply));
+      expect(await drive(explorer.mapping(PROGRAM, "names", "6513249field"), vc)).toEqual({ ok: false, reason: "http_error", status: 404, attempts: 1 });
+      expect(net.calls).toHaveLength(1);
     }
   });
 });
@@ -148,14 +156,113 @@ describe("retries", () => {
   });
 
   it("does not try 400, 401, 403, 404 or 410 again", async () => {
-    for (const code of [400, 401, 403, 410]) {
+    for (const code of [400, 401, 403, 404, 410]) {
       const { explorer, vc, net } = testExplorer(one(status(code)));
       expect(await drive(explorer.mapping(PROGRAM, "item_count", "0u8"), vc)).toMatchObject({ ok: false, reason: "http_error", status: code, attempts: 1 });
       expect(net.calls).toHaveLength(1);
     }
     const { explorer, vc, net } = testExplorer(one(status(404)));
-    expect(value(await drive(explorer.mapping(PROGRAM, "item_count", "0u8"), vc))).toEqual({ present: false });
+    expect(value(await drive(explorer.programText(PROGRAM), vc))).toEqual({ present: false });
     expect(net.calls).toHaveLength(1);
+  });
+
+  it("a 5xx whose Retry-After is beyond the cap also ends at once as rate_limited, keeping its status", async () => {
+    const { explorer, vc, net } = testExplorer(one(status(503, { "Retry-After": "120" })));
+    expect(await drive(explorer.mapping(PROGRAM, "item_count", "0u8"), vc)).toEqual({ ok: false, reason: "rate_limited", status: 503, retryAfterMs: 120_000, attempts: 1 });
+    expect(net.calls).toHaveLength(1);
+  });
+});
+
+describe("holding back as a whole client", () => {
+  const A = `${BASE}/program/${PROGRAM}/mapping/m/1u8`;
+
+  it("a 429 with Retry-After: 5 on one key delays a read of another key", async () => {
+    const { explorer, vc, net } = testExplorer((url) => (url === A ? [status(429, { "Retry-After": "5" }), json("1u32")] : [json("2u32")]));
+    const start = vc.now;
+    const first = explorer.mapping(PROGRAM, "m", "1u8");
+    await flush();
+    expect(net.calls).toHaveLength(1);
+    const second = explorer.mapping(PROGRAM, "m", "2u8");
+    await flush();
+    expect(net.calls).toHaveLength(1); // the other key waits too
+    const results = await drive(Promise.all([first, second]), vc);
+    expect(results.every((r) => r.ok)).toBe(true);
+    const other = net.calls.find((c) => c.url.endsWith("/2u8"))!;
+    expect(other.at - start).toBe(5_000);
+  });
+
+  it("a 429 with no Retry-After holds the client back for the backoff", async () => {
+    const { explorer, vc, net } = testExplorer((url) => (url === A ? [status(429), json("1u32")] : [json("2u32")]));
+    const first = explorer.mapping(PROGRAM, "m", "1u8");
+    await flush();
+    const second = explorer.mapping(PROGRAM, "m", "2u8");
+    await drive(Promise.all([first, second]), vc);
+    expect(net.calls.find((c) => c.url.endsWith("/2u8"))!.at - net.calls[0]!.at).toBe(375);
+  });
+
+  it("a wait beyond the cap asked on one read ends the others at once, saying how long is left", async () => {
+    const { explorer, vc, net } = testExplorer((url) => (url === A ? [status(429, { "Retry-After": "120" })] : [json("2u32")]));
+    await drive(explorer.mapping(PROGRAM, "m", "1u8"), vc);
+    await vc.advance(20_000);
+    expect(await drive(explorer.mapping(PROGRAM, "m", "2u8"), vc)).toEqual({ ok: false, reason: "rate_limited", retryAfterMs: 100_000, attempts: 0 });
+    expect(net.calls).toHaveLength(1);
+    await vc.advance(100_000);
+    expect(value(await drive(explorer.mapping(PROGRAM, "m", "2u8"), vc)).present).toBe(true);
+  });
+
+  it("an outage costs a few requests, not every retry of every entry on a page", async () => {
+    const { explorer, vc, net } = testExplorer((url) => (url.includes("/item_count/") ? [json("1000u32")] : [status(503)]));
+    const source = mappingListSource(explorer, {
+      programId: PROGRAM,
+      countMapping: "item_count",
+      countKey: "0u8",
+      countType: "u32",
+      indexMapping: "item_at",
+      indexType: "u32",
+      itemMapping: "items",
+      parseId: () => "1field",
+      parseItem: () => 1,
+    });
+    const start = vc.now;
+    const page = await drive(readPage(source, { size: 100, concurrency: 16 }), vc);
+    expect(page.ok).toBe(true);
+    // the count, then at most a threshold's worth of failures plus what was already in flight
+    expect(net.calls.length).toBeLessThanOrEqual(1 + DEFAULT_BREAKER_THRESHOLD + DEFAULT_MAX_CONCURRENT);
+    expect(vc.now - start).toBeLessThan(2_000);
+    const entries = page.ok ? page.value.entries : [];
+    expect(entries).toHaveLength(100);
+    expect(entries.filter((e) => e.kind === "gap" && e.failure?.reason === "unavailable").length).toBeGreaterThan(80);
+  });
+
+  it("pauses after failures in a row, says how long, and sends again once the pause is over", async () => {
+    const { explorer, vc, net } = testExplorer((url) => (url === A ? ["network_error"] : [json("2u32")]), { breakerThreshold: 3, breakerCooldownMs: 10_000, maxAttempts: 3 });
+    expect(await drive(explorer.mapping(PROGRAM, "m", "1u8"), vc)).toMatchObject({ ok: false, reason: "network", attempts: 3 });
+    const r = await drive(explorer.mapping(PROGRAM, "m", "2u8"), vc);
+    expect(r).toEqual({ ok: false, reason: "unavailable", retryAfterMs: 10_000, attempts: 0 });
+    expect(net.calls).toHaveLength(3);
+    await vc.advance(10_000);
+    expect(value(await drive(explorer.mapping(PROGRAM, "m", "2u8"), vc)).present).toBe(true);
+    expect(net.calls).toHaveLength(4);
+  });
+
+  it("after a pause one more failure pauses again, and one answer ends the run", async () => {
+    const { explorer, vc } = testExplorer((url) => (url === A ? ["network_error"] : [json("2u32")]), { breakerThreshold: 3, breakerCooldownMs: 10_000, maxAttempts: 1 });
+    for (let i = 0; i < 3; i++) await drive(explorer.mapping(PROGRAM, "m", "1u8"), vc);
+    await vc.advance(10_000);
+    await drive(explorer.mapping(PROGRAM, "m", "1u8"), vc); // one failure after the pause
+    expect(await drive(explorer.mapping(PROGRAM, "m", "2u8"), vc)).toMatchObject({ ok: false, reason: "unavailable" });
+    await vc.advance(10_000);
+    expect((await drive(explorer.mapping(PROGRAM, "m", "2u8"), vc)).ok).toBe(true); // an answer resets the run
+    await drive(explorer.mapping(PROGRAM, "m", "1u8"), vc);
+    expect((await drive(explorer.mapping(PROGRAM, "m", "3u8"), vc)).ok).toBe(true);
+  });
+
+  it("a 4xx or an absent answer is not a failure in a row", async () => {
+    const { explorer, vc } = testExplorer((url) => (url === A ? ["network_error"] : [status(400)]), { breakerThreshold: 2, maxAttempts: 1 });
+    await drive(explorer.mapping(PROGRAM, "m", "1u8"), vc);
+    await drive(explorer.mapping(PROGRAM, "m", "2u8"), vc); // answered: the run starts over
+    await drive(explorer.mapping(PROGRAM, "m", "1u8"), vc);
+    expect(await drive(explorer.mapping(PROGRAM, "m", "2u8"), vc)).toMatchObject({ ok: false, reason: "http_error" });
   });
 });
 
@@ -283,6 +390,32 @@ describe("sharing and caching", () => {
     expect(failing.net.calls).toHaveLength(2);
   });
 
+  it("an older answer that lands after a fresh one does not replace it in the cache", async () => {
+    const vc = virtualClock();
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    let n = 0;
+    const fetchFn = async () => {
+      n++;
+      if (n === 1) {
+        await gate;
+        return new Response(JSON.stringify("1u32"));
+      }
+      return new Response(JSON.stringify("2u32"));
+    };
+    const explorer = createExplorer({ network: NETWORKS.testnet, fetch: fetchFn, clock: vc.clock, random: () => 0.5 });
+    const old = explorer.mapping(PROGRAM, "item_count", "0u8");
+    await flush();
+    const fresh = value(await drive(explorer.mapping(PROGRAM, "item_count", "0u8", { fresh: true }), vc));
+    expect(fresh.present && fresh.text).toBe("2u32");
+    release!();
+    const late = value(await drive(old, vc));
+    expect(late.present && late.text).toBe("1u32");
+    const cached = value(await drive(explorer.mapping(PROGRAM, "item_count", "0u8"), vc));
+    expect(cached.present && cached.text).toBe("2u32");
+    expect(n).toBe(2);
+  });
+
   it("a fresh read skips the cache and refreshes it", async () => {
     const { explorer, vc, net } = testExplorer(one([json("1u32"), json("2u32")]));
     await drive(explorer.mapping(PROGRAM, "item_count", "0u8"), vc);
@@ -389,6 +522,46 @@ describe("a body that is not what was expected", () => {
     const { explorer, vc } = testExplorer(one({ status: 200, body: JSON.stringify("x".repeat(4 * 1024 * 1024 + 1)) }));
     expect(await drive(explorer.programText(PROGRAM), vc)).toMatchObject({ ok: false, reason: "bad_body" });
   });
+
+  /** A body that never ends, counting what was read from it. */
+  const endless = () => {
+    const seen = { pulls: 0, cancelled: false };
+    const chunk = new Uint8Array(1024 * 1024).fill(0x20);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        seen.pulls++;
+        controller.enqueue(chunk);
+      },
+      cancel() {
+        seen.cancelled = true;
+      },
+    });
+    return { stream, seen };
+  };
+
+  it("a declared length over the limit is refused before the body is read", async () => {
+    const vc = virtualClock();
+    const { stream, seen } = endless();
+    const explorer = createExplorer({ network: NETWORKS.testnet, fetch: async () => new Response(stream, { headers: { "content-length": String(MAX_BODY_BYTES + 1) } }), clock: vc.clock });
+    expect(await drive(explorer.programText(PROGRAM), vc)).toMatchObject({ ok: false, reason: "bad_body", attempts: 1 });
+    expect(seen.pulls).toBeLessThanOrEqual(1); // a stream may fill its queue once on its own
+    expect(seen.cancelled).toBe(true);
+  });
+
+  it("a body with no length stops being read once it passes the limit", async () => {
+    const vc = virtualClock();
+    const { stream, seen } = endless();
+    const explorer = createExplorer({ network: NETWORKS.testnet, fetch: async () => new Response(stream), clock: vc.clock });
+    expect(await drive(explorer.programText(PROGRAM), vc)).toMatchObject({ ok: false, reason: "bad_body", attempts: 1 });
+    expect(seen.pulls).toBeLessThanOrEqual(MAX_BODY_BYTES / (1024 * 1024) + 2);
+    expect(seen.cancelled).toBe(true);
+  });
+
+  it("a body that is not UTF-8", async () => {
+    const vc = virtualClock();
+    const explorer = createExplorer({ network: NETWORKS.testnet, fetch: async () => new Response(new Uint8Array([0x22, 0xff, 0x22])), clock: vc.clock });
+    expect(await drive(explorer.mapping(PROGRAM, "m", "1u8"), vc)).toMatchObject({ ok: false, reason: "bad_body" });
+  });
 });
 
 describe("refusing to build an address", () => {
@@ -450,9 +623,33 @@ describe("never a thrown error", () => {
   });
 
   it("settings that make no sense are refused when the client is made", () => {
-    expect(() => createExplorer({ network: NETWORKS.testnet, fetch: undefined as never })).toThrow();
-    expect(() => createExplorer({ network: NETWORKS.testnet, fetch: () => Promise.reject(new Error()), timeoutMs: 0 })).toThrow();
-    expect(() => createExplorer({ network: NETWORKS.testnet, fetch: () => Promise.reject(new Error()), maxConcurrent: -1 })).toThrow();
+    const f = () => Promise.reject(new Error());
+    expect(() => createExplorer({ network: NETWORKS.testnet, fetch: undefined as never })).toThrow(ChainError);
+    for (const bad of [
+      { timeoutMs: 0 },
+      { maxConcurrent: -1 },
+      { maxConcurrent: 0.5 },
+      { maxConcurrent: 2.5 },
+      { maxAttempts: 0.5 },
+      { maxAttempts: 0 },
+      { maxCacheEntries: 0.5 },
+      { maxCacheEntries: Number.NaN },
+      { breakerThreshold: 0 },
+      { breakerThreshold: 1.5 },
+      { breakerCooldownMs: 0 },
+    ]) {
+      expect(() => createExplorer({ network: NETWORKS.testnet, fetch: f, ...bad }), JSON.stringify(bad)).toThrow(ChainError);
+    }
+  });
+
+  it("refuses a network that is not one of NETWORKS, so the pins and the reads cannot disagree", () => {
+    const f = () => Promise.reject(new Error());
+    expect(() => createExplorer({ network: { ...NETWORKS.testnet, name: "mainnet" }, fetch: f })).toThrow(ChainError);
+    expect(() => createExplorer({ network: { ...NETWORKS.testnet }, fetch: f })).toThrow(ChainError);
+    expect(() => createExplorer({ network: { ...NETWORKS.mainnet, explorerBase: "https://example.invalid/v2/mainnet" }, fetch: f })).toThrow(ChainError);
+    expect(() => createExplorer({ network: undefined as never, fetch: f })).toThrow(ChainError);
+    expect(() => createExplorer({ network: { name: "toString" } as never, fetch: f })).toThrow(ChainError);
+    expect(createExplorer({ network: NETWORKS.mainnet, fetch: f }).network).toBe(NETWORKS.mainnet);
   });
 
   it("reads the network it was made for", async () => {

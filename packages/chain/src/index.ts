@@ -13,6 +13,8 @@ export { type Clock, systemClock } from "./clock";
 export {
   type Absent,
   DEFAULT_BASE_DELAY_MS,
+  DEFAULT_BREAKER_COOLDOWN_MS,
+  DEFAULT_BREAKER_THRESHOLD,
   DEFAULT_CACHE_MS,
   DEFAULT_MAX_ATTEMPTS,
   DEFAULT_MAX_CACHE_ENTRIES,
@@ -23,7 +25,7 @@ export {
   type Explorer,
   type ExplorerOptions,
   type FetchLike,
-  MAX_BODY_CHARS,
+  MAX_BODY_BYTES,
   type MappingValue,
   type ProgramEdition,
   type ProgramText,
@@ -68,6 +70,6 @@ export { type ShapeFailure, addressOf, boolOf, member, numberOf, numbersOf, smal
 
 // The encodings
 export { MAX_NAME_LENGTH, MIN_NAME_LENGTH, type NameFailure, fieldToName, isValidName, nameProblem, nameToField } from "./name";
-export { MAX_PACKED_BYTES, type PackFailure, type Packed, type UnpackFailure, fieldsFor, packBytes, unpackBytes } from "./packing";
+export { MAX_PACKED_BYTES, MAX_PACKED_FIELDS, type PackFailure, type Packed, type UnpackFailure, fieldsFor, packBytes, unpackBytes } from "./packing";
 export { type PublicKeyFailure, fieldsToPublicKey, publicKeyToFields } from "./public_key";
 export { fieldsToLookupId, lookupIdToFields, lookupIdToU128s, u128sToLookupId } from "./lookup_id";

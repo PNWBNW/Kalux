@@ -22,9 +22,12 @@ export type UnpackFailure = "bad_length" | "field_out_of_range" | "bytes_past_le
 /** How many fields `byteLength` bytes take. */
 export const fieldsFor = (byteLength: number): number => Math.ceil(byteLength / FIELD_BYTES);
 
+/** The most fields an array may have: enough for MAX_PACKED_BYTES, and no more. */
+export const MAX_PACKED_FIELDS = fieldsFor(MAX_PACKED_BYTES);
+
 /** `bytes` packed into an array of exactly `fieldCount` fields, with its length. */
 export function packBytes(bytes: Uint8Array, fieldCount: number): Result<Packed, PackFailure> {
-  if (!Number.isSafeInteger(fieldCount) || fieldCount < 1 || !(bytes instanceof Uint8Array)) return fail("bad_size");
+  if (!Number.isSafeInteger(fieldCount) || fieldCount < 1 || fieldCount > MAX_PACKED_FIELDS || !(bytes instanceof Uint8Array)) return fail("bad_size");
   if (bytes.length > MAX_PACKED_BYTES || fieldsFor(bytes.length) > fieldCount) return fail("too_long");
   const fields: bigint[] = [];
   for (let i = 0; i < fieldCount; i++) fields.push(bytesToBigintLE(bytes.subarray(i * FIELD_BYTES, (i + 1) * FIELD_BYTES)));

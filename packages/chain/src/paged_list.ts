@@ -5,7 +5,8 @@
 // down with a bounded number of item reads at once. One bad entry never blanks the page: an index
 // with no id, an id with no item, an item that does not parse, or a read that fails comes back as
 // a gap at its place, saying why, and the rest of the page is still there. Only a failure to read
-// the count fails the whole page, since without it there is nothing to page through.
+// the count fails the whole page, since without it there is nothing to page through, and so does
+// the caller's abort: an aborted page answers "aborted", never a page of gaps.
 
 import type { Explorer, ReadFailure, ReadOptions } from "./explorer";
 import { numberLiteral, type UnsignedType } from "./literal";
@@ -95,6 +96,8 @@ export async function readPage<T>(source: ListSource<T>, options: PageOptions): 
   const indices: number[] = [];
   for (let i = top - 1; i >= 0 && indices.length < size; i--) indices.push(i);
   const entries = await mapLimited(indices, concurrency, (index) => readEntry(source, index, readOptions));
+  // A page the caller gave up on is not a page of gaps: it is no page at all.
+  if (signal?.aborted) return { ok: false, reason: "aborted", attempts: 0 };
   const lowest = indices.length > 0 ? indices[indices.length - 1]! : 0;
   return ok({ total, entries, next: lowest > 0 ? lowest : null });
 }

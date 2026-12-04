@@ -9,9 +9,11 @@
 // unchecked.
 //
 // Every read here is fresh (never from the cache), and the check runs right before the wallet is
-// asked. The explorer's operator could make the app refuse; it cannot make it sign a program other
-// than the pinned one. What this cannot see is an upgrade in the seconds between the check and
-// the network taking the transaction.
+// asked. It trusts the one explorer it reads. An honest explorer's report of an upgrade refuses the
+// write. A misreport can make the app refuse. A dishonest explorer could also report the pinned
+// edition and text while the chain holds another, and this check would not see it: there is no
+// second source yet. Nor can it see an upgrade in the seconds between the check and the network
+// taking the transaction.
 
 import type { Explorer, ReadFailure } from "./explorer";
 import { PROGRAM_NAMES, type ProgramName } from "./program_names";

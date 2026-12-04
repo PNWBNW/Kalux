@@ -1,9 +1,9 @@
 // The numbers behind Aleo's field, and bytes read as little-endian integers.
 
-/** The modulus of Aleo's `field` (the scalar field of BLS12-377). Every field value is below it. */
+/** The modulus of Aleo's `field` (the scalar field of BLS12-377). Every field value is below it. Source: ../README.md. */
 export const FIELD_MODULUS = 8444461749428370424248824938781546531375899335154063827935233455917409239041n;
 
-/** The modulus of Aleo's `scalar` (the scalar field of the Edwards curve). */
+/** The modulus of Aleo's `scalar` (the scalar field of the Edwards curve, its subgroup's order r). Source: ../README.md. */
 export const SCALAR_MODULUS = 2111115437357092606062206234695386632838870926408408195193685246394721360383n;
 
 /** Bytes one field carries: 31 bytes are 248 bits, always below the modulus (about 2^252.9). */
