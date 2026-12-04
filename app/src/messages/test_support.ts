@@ -2,21 +2,29 @@
 // account. Nothing shipped imports this file.
 //
 // The fake follows the letters program as chain's bindings describe it: a short letter gives the
-// recipient a record and gives the signer a copy; a page gives only the recipient a record. A
-// record's plaintext is written the way the wallet hands it over, so chain's decoder reads it.
+// recipient a record and gives the signer a copy; a page gives only the recipient a record; a hello
+// gives both a record that names the signer as `from`. A record's plaintext is written the way the
+// wallet hands it over, so chain's decoder reads it.
 
-import { type LettersCall, decodeLetterRecord } from "@kalux/chain";
+import { HELLO_FIELDS, type LettersCall, decodeLetterRecord } from "@kalux/chain";
 import type { AccountKind, LocalId, Name } from "@kalux/core";
 import { localIdFrom, parseName } from "@kalux/core";
 import type { LettersPort, SendOutcome, SendStage } from "./letters";
 import type { Me, NameLookup } from "./incoming";
 
-/** The plaintext of one record, from the inputs of the call that made it, owned by `owner`. */
-export function recordText(inputs: readonly string[], owner: string): string {
+/** Whether a call is the hello function's: four inputs, a body of a hello's 256 fields. */
+export const isHelloCall = (inputs: readonly string[]): boolean => inputs.length === 4 && (inputs[3] ?? "").split(", ").length === HELLO_FIELDS;
+
+/**
+ * The plaintext of one record, from the inputs of the call that made it, owned by `owner`. A hello
+ * record names `from`, the signer; the program writes it, so a test passes the sending account.
+ */
+export function recordText(inputs: readonly string[], owner: string, from?: string): string {
   const priv = (v: string) => (v.startsWith("[") ? `[\n${v.slice(1, -1).split(", ").map((x) => `    ${x}.private`).join(",\n")}\n  ]` : `${v}.private`);
   const page = inputs.length === 6;
-  const names = page ? ["owner", "lookup", "page", "pages", "length", "body"] : ["owner", "lookup", "length", "body"];
-  const values = [owner, ...inputs.slice(1)];
+  const hello = from !== undefined;
+  const names = page ? ["owner", "lookup", "page", "pages", "length", "body"] : hello ? ["owner", "from", "lookup", "length", "body"] : ["owner", "lookup", "length", "body"];
+  const values = hello ? [owner, from as string, ...inputs.slice(1)] : [owner, ...inputs.slice(1)];
   const members: [string, string][] = names.map((n, i) => [n, priv(values[i] as string)]);
   return `{\n${[...members, ["_nonce", "72037856912846704071group.public"], ["_version", "1u8.public"]].map(([n, v]) => `  ${n}: ${v}`).join(",\n")}\n}`;
 }
@@ -56,8 +64,9 @@ export function fakeChain(): FakeChain {
           onStage?.("sent");
           const to = call.inputs[0] as string;
           const page = call.inputs.length === 6;
-          log.push({ owner: to, text: recordText(call.inputs, to), shown: !chain.holding, from: address, page });
-          if (!page) log.push({ owner: address, text: recordText(call.inputs, address), shown: !chain.holding, from: address, page });
+          const signed = isHelloCall(call.inputs) ? address : undefined;
+          log.push({ owner: to, text: recordText(call.inputs, to, signed), shown: !chain.holding, from: address, page });
+          if (!page) log.push({ owner: address, text: recordText(call.inputs, address, signed), shown: !chain.holding, from: address, page });
           return { kind: "on_chain" };
         },
         async records() {

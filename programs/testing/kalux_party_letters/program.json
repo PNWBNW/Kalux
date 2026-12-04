@@ -1,0 +1,15 @@
+{
+  "program": "kalux_party_letters.aleo",
+  "version": "0.1.0",
+  "description": "Test only, never deployed: a program in the middle for kalux_letters_v1's tests.",
+  "license": "SEE LICENSE IN LICENSE",
+  "leo": "4.4.6",
+  "dependencies": [
+    {
+      "name": "kalux_letters_v1.aleo",
+      "location": "local",
+      "path": "../../kalux_letters_v1"
+    }
+  ],
+  "dev_dependencies": null
+}

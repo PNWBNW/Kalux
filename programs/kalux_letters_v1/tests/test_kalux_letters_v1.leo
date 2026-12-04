@@ -1,6 +1,7 @@
 // Tests for kalux_letters_v1: what a letter and a page must carry, and what must fail.
 // These functions have no on-chain code, so each test calls one and reads the records it returns.
-// The signer is the development account `leo test` uses by default.
+// The signer is the development account `leo test` uses by default. `hello` is tested in
+// test_kalux_letters_v1_hello.leo.
 import kalux_letters_v1.aleo;
 
 const ANA: address = aleo1ncruukxn5w0rk5hk657y8pheajyhzz2e757p08sc9cn2ygts0yzqjzs37e;

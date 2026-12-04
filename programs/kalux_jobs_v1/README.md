@@ -2,8 +2,10 @@
 
 The public job board. A business account posts a job under its registered business name; the
 posting carries the facts of the job, a body (title, place, description; 1,488 bytes packed), and
-a P-256 hiring key that applications are sealed to. Applications never touch this program: they
-are letters (`kalux_letters_v1`). Not deployed.
+a hybrid hiring key that applications are sealed to: a P-256 public key in the posting, and an
+ML-KEM-768 encapsulation key in the `hiring_kems` mapping under the same key as the posting.
+Applications never touch this program: they are signed hellos (`kalux_letters_v1`'s `hello`).
+Not deployed.
 
 The full interface, the public state and the admin's powers are in
 [`../README.md`](../README.md#kalux_jobs_v1). In short:
@@ -18,6 +20,11 @@ The full interface, the public state and the admin's powers are in
   chose, so ids are per account and no one can take another account's id first.
 - `update`: the poster changes the facts, key and body and sets a new expiry, while the posting is
   open, not expired, and the poster still owns the name.
+- The ML-KEM half: `post` and `update` take a public `hiring_kem` (`alg: u8`, `length: u16`,
+  `words: [field; 51]`) and accept only algorithm 1 (ML-KEM-768) with a length of exactly 1,184
+  bytes. 51 fields hold 1,581 bytes, so ML-KEM-1024's 1,568-byte key fits later with an upgrade
+  of the check alone. The words are not checked here; the app checks them on every read (FIPS
+  203's modulus check included).
 - `close`: the poster closes it, expired or not.
 - Admin (the account that deployed the program, by direct call only): `remove` a posting,
   `set_open_cap` (1 to 1,000), `set_posting_fee`.
@@ -43,12 +50,13 @@ The full interface, the public state and the admin's powers are in
 | `tests/test_kalux_jobs_v1_admin_check.leo` | The admin check: a control, and `remove`, `set_open_cap` and `set_posting_fee` refused when a program calls them, directly or through `kalux_party_jobs`, with the owner signing |
 | `admin_tests/test_kalux_jobs_v1_admin.leo` | Run by `../run_tests.py` against a copy whose admin check reads the signer: 9 that must work and 11 that must fail (removed postings, the cap, the fee setting) |
 | `signer_tests/test_kalux_jobs_v1_signer.leo` | Run as a throwaway signer by `../run_tests.py`: a control that posts and closes, and `remove`, `set_open_cap` and `set_posting_fee` refused |
+| `tests/test_kalux_jobs_v1_kem.leo` | The ML-KEM half: 3 calls that must work (kept with the posting, replaced by `update`, one per poster) and 14 that must fail (algorithm 0, 2 at either length, 3 and 255; a length one short, one long, empty, ML-KEM-1024's, the ciphertext's, far over; and `update` with a wrong algorithm, a wrong length or an empty key) |
 
-80 tests in all: 19 must work, 61 must fail.
+97 tests in all: 22 must work, 75 must fail.
 
 ## Before deploying
 
 Deploy after `kalux_names_v1`. The admin address is Joshua's
 (`aleo1z0hm7szzffq864307fvz3hc69xnyaqzy7dftdjcrf0lgnsc5my8sjuwd5z`, given 2026-12-04), in the
-`@admin(address = ...)` annotation on line 362 of `src/main.leo`, the only place it is written;
+`@admin(address = ...)` annotation on line 395 of `src/main.leo`, the only place it is written;
 see [Before deploying](../README.md#before-deploying).

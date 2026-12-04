@@ -32,8 +32,12 @@ export const TAGS = {
   LOOKUP: "KALUX::LOOKUP::v1",
   /** HKDF salt: the pair key of two accounts that talk. */
   CONVERSATION_PAIR: "KALUX::CONVERSATION_PAIR::v1",
-  /** HKDF salt: the pair key of an applicant's one-time key and a posting's hiring key. */
-  APPLICATION_PAIR: "KALUX::APPLICATION_PAIR::v1",
+  /** HKDF salt: the hybrid (P-256 and ML-KEM) pair key of two accounts that talk. */
+  HYBRID_CONVERSATION_PAIR: "KALUX::HYBRID_CONVERSATION_PAIR::v1",
+  /** HKDF salt: the hybrid (P-256 and ML-KEM) pair key of an application and a posting's hiring key. */
+  HYBRID_APPLICATION_PAIR: "KALUX::HYBRID_APPLICATION_PAIR::v1",
+  /** HKDF salt: the randomness of a responder's ML-KEM encapsulation, from its P-256 scalar and the offer. */
+  HYBRID_ENCAPS: "KALUX::HYBRID_ENCAPS::v1",
   /** HKDF salt: the AES-256-GCM key an application is sealed under. */
   APPLICATION_KEY: "KALUX::APPLICATION_KEY::v1",
   /** Where every application to one posting is addressed. */

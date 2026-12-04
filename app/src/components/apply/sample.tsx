@@ -28,7 +28,7 @@ import {
   recordApplicationSent,
   startApplication,
 } from "@kalux/core";
-import { fromHex, generateKeyPair } from "@kalux/crypto";
+import { fromHex, generateKeyPair, hybridOffer } from "@kalux/crypto";
 import type { UseWriteStage } from "@kalux/wallet";
 import { type ReactNode, useEffect, useState } from "react";
 import { type Book, EMPTY_BOOK, putConversation } from "../../messages/book";
@@ -49,6 +49,8 @@ const CLINIC = "aleo1ncruukxn5w0rk5hk657y8pheajyhzz2e757p08sc9cn2ygts0yzqjzs37e"
 const WORKER = "aleo1qnr4dkkvkgfqph0vzc3y6z2eu975wnpz2925ntjccd5cfqxtyu8s7pyjh9";
 /** P-256's base point, compressed: a valid hiring key that opens nothing anyone holds. */
 const HIRING_KEY = fromHex("036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296") as Uint8Array;
+/** The whole sample hiring key: the P-256 key above and the ML-KEM-768 key of a fixed sample seed. */
+const HIRING_OFFER = hybridOffer(HIRING_KEY, new Uint8Array(64).fill(0x5a));
 const HEIGHT = 4_200_000;
 const DAY = 28_800;
 const T0 = Date.UTC(2026, 11, 1, 15, 0, 0);
@@ -90,6 +92,7 @@ export function samplePosting(n: number): ChainPosting {
     key: { poster, id: must(parsePostingId("5b" + hex(n, 60))) },
     business,
     posting: { title: `Sample: ${title}`, location, description: `This is a sample posting, made up to show how applying reads. ${title} for ${business}.\n\nNothing here is on the network, and nobody is hiring through it.`, hiringKey: HIRING_KEY, ...facts },
+    hiringOffer: HIRING_OFFER,
     postedAt,
     updatedAt: postedAt,
     expiresAt: postedAt + 30 * DAY,
@@ -241,7 +244,7 @@ export async function loadSample(query: SampleQuery): Promise<{ model: ApplyMode
     connected: !query.absent,
     otherWallet: false,
     stage: query.stage,
-    received: { busy: false, report: query.as === "business" ? { added: 2, duplicates: 1, repeats: 1, ignored: 1, refusedNames: 0, deferred: 0, noKey: 0 } : null, failed: false },
+    received: { busy: false, report: query.as === "business" ? { added: 2, duplicates: 1, repeats: 1, ignored: 1, refusedNames: 0, forged: 0, deferred: 0, noKey: 0 } : null, failed: false },
     apply: no,
     retry: no,
     giveUp: no,
