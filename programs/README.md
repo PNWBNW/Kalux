@@ -361,7 +361,7 @@ mapping settings:       u8           => u64      // OPEN_CAP (unset: 25), POSTIN
 
 | Function | Inputs (all public) | Output | Who | Fails when |
 |---|---|---|---|---|
-| `post` | `posting_id: field`, `business: field`, `facts: Facts`, `hiring_key: [field; 2]`, `days: u8`, `body: Body` | `Final` | The account that owns the business name in kalux_names_v1 | `posting_id` is 0; a fact out of range; a bad key shape; `days` not 1 to 30; `body.length` not 1 to 1,488; the posting fee setting is not 0; `business` has a bit set above its 31 bytes; the caller does not own the name with `business`'s key, or it is not a business name (0 or any field that is not a registered name finds nothing); the caller already used the id; the caller already holds the cap of open postings |
+| `post` | `posting_id: field`, `business: field`, `facts: Facts`, `hiring_key: [field; 2]`, `days: u8`, `body: Body`, `valid_until: u32` | `Final` | The account that owns the business name in kalux_names_v1 | The block height is past `valid_until`; `posting_id` is 0; a fact out of range; a bad key shape; `days` not 1 to 30; `body.length` not 1 to 1,488; the posting fee setting is not 0; `business` has a bit set above its 31 bytes; the caller does not own the name with `business`'s key, or it is not a business name (0 or any field that is not a registered name finds nothing); the caller already used the id; the caller already holds the cap of open postings |
 | `update` | `posting_id: field`, `facts: Facts`, `hiring_key: [field; 2]`, `days: u8`, `body: Body` | `Final` | The account that posted it, while it still owns the name | A fact out of range; a bad key shape; `days` not 1 to 30; `body.length` not 1 to 1,488; the caller has no posting with that id; it is not open, or has expired; the caller no longer owns the business name, or it is no longer a business name. It does not check `posting_id` against 0 (no posting has id 0, since `post` refuses it, so an id of 0 fails as no posting), the posting fee setting or the open-posting cap |
 | `close` | `posting_id: field` | `Final` | The account that posted it | The caller has no posting with that id; it is not open (an expired open posting can be closed) |
 | `remove` | `poster: address`, `posting_id: field` | `Final` | The admin, directly | Not a direct call from the admin; `poster` has no posting with that id; it is already removed |
@@ -381,6 +381,14 @@ mapping settings:       u8           => u64      // OPEN_CAP (unset: 25), POSTIN
   and `close` build it from their caller. Two accounts may use the same id, and no account can
   take an id first to make another account's `post` fail. The app knows the key before the
   transaction lands, for example to work out the application lookup id.
+- **The last block a post may land in** (`valid_until`, added 2026-12-04 before any deployment):
+  the post is refused in a block above it. A transaction can wait to be included for as long as
+  the network keeps it, and a post's fee is public with nothing spent that a second transaction
+  could use up, so without a bound an app that lost Shield's answer could never know a post would
+  not still land. With it, once the chain is past `valid_until` and the posting is not there,
+  that post never landed and never will. The app sets it about an hour of blocks after the
+  height it reads before asking Shield (`app/src/post/README.md`). `update` and `close` take no
+  bound: nothing kept in the vault depends on whether they land.
 - **Expiry**: `expires_at = height + days x 28,800`, so at most 30 days ahead. `update` sets it
   again from the height of the update, so a business keeps a posting up by updating it before it
   expires. An expired posting keeps status open until its owner closes it, and it **counts
@@ -581,6 +589,14 @@ a field from 1 to 2^248 - 1 (31 random bytes); anything else fails. The chain pa
   an ML-KEM-1024 encapsulation key (1,568) are 1,602, with 10 to spare. The program checks only
   the length (33 to 1,612); the layout is the app's. A reply holds 2,976 bytes: for example an ML-KEM-1024
   ciphertext (1,568) and 1,408 bytes of sealed message.
+- **The last block a post may land in** (`valid_until`, added 2026-12-04 before any deployment):
+  the post is refused in a block above it. A transaction can wait to be included for as long as
+  the network keeps it, and a post's fee is public with nothing spent that a second transaction
+  could use up, so without a bound an app that lost Shield's answer could never know a post would
+  not still land. With it, once the chain is past `valid_until` and the posting is not there,
+  that post never landed and never will. The app sets it about an hour of blocks after the
+  height it reads before asking Shield (`app/src/post/README.md`). `update` and `close` take no
+  bound: nothing kept in the vault depends on whether they land.
 - **Expiry**: `expires_at = height + days x 28,800`; nothing extends it. An expired request takes no
   answers and keeps status open until the customer closes it; the app shows it as expired.
 - **One answer per account per request.** Answers are never edited or removed: after `remove`

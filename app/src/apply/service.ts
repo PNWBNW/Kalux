@@ -84,17 +84,14 @@ import type { Me, NameLookup } from "../messages/incoming";
 import type { LettersPort, SendOutcome, SendStage } from "../messages/letters";
 import type { OutboxProblem } from "../messages/outbox";
 import { type Kept, type ShowRefusal, EMPTY_KEPT, disclosureForApplication, readKept } from "../resume/service";
+import type { HoldLock } from "../locks/hold";
 import { APPLYING_COLLECTION, type Applying, type ApplyingEntry, MAX_APPLYING, entryFor, parseApplying, withEntry, withTitle, withoutEntry, withoutTitle } from "./applying";
 
 export const APPLICATIONS_COLLECTION = "applications";
 export const POSTINGS_COLLECTION = "postings";
 
-/**
- * Runs `run` while holding the named lock across this browser's tabs and windows, or answers
- * `held: false` at once when another tab holds it (the Web Locks API, `ifAvailable`). A lock held by
- * a tab that closed or crashed is let go by the browser.
- */
-export type HoldLock = <T>(name: string, run: () => Promise<T>) => Promise<{ readonly held: true; readonly value: T } | { readonly held: false }>;
+/** The lock across this browser's tabs (Web Locks, or a lease in the vault where there are none): `../locks/hold.ts`. */
+export type { HoldLock };
 
 export type ApplyDeps = {
   readonly session: Pick<VaultSession, "transaction">;
@@ -105,8 +102,9 @@ export type ApplyDeps = {
   /** Random bytes from the platform's cryptographic source. */
   readonly random: (length: number) => Uint8Array;
   /**
-   * The lock that keeps two tabs from sending, or giving up, the same application at once. Without
-   * one (a browser with no Web Locks, the tests) nothing stops two tabs.
+   * The lock that keeps two tabs from sending, or giving up, the same application at once
+   * (`../locks/hold.ts`). Without one (some tests) only the check in the transaction that marks the
+   * entry "asking" stops a second tab.
    */
   readonly lock?: HoldLock;
   /**
@@ -394,11 +392,21 @@ export async function deliverApplication(deps: ApplyDeps, conversationId: LocalI
 /** The lock an application's sending and giving up hold, named for its conversation. */
 export const lockName = (conversationId: LocalId): string => `kalux-apply-${conversationId}`;
 
+/** Whether an entry is still where a try read it: a second tab that marked it "asking" since changed it. */
+const sameTry = (a: ApplyingEntry, b: ApplyingEntry) => a.status === b.status && a.problem === b.problem && a.done === b.done && a.mayHaveLanded === b.mayHaveLanded;
+
 async function deliverHeld(deps: ApplyDeps, conversationId: LocalId, onStage?: (stage: SendStage) => void): Promise<Delivery> {
+  const first = await loadApplications(deps.session);
+  if (!first.ok) return first;
+  const seen = entryFor(first.store.applying, conversationId);
+  if (!seen) return { ok: false, reason: "no_entry" };
   const ready = await change<ApplyingEntry>(deps.session, async (store) => {
     const entry = entryFor(store.applying, conversationId);
     if (!entry || entry.status === "given_up") return { refused: "no_entry" };
-    const asking: ApplyingEntry = { ...entry, status: "asking", problem: null };
+    // Another tab marked it "asking" (or ended a try) after this one read it: that tab is sending it.
+    if (!sameTry(entry, seen)) return { refused: "in_progress" };
+    // An entry left "asking" was handed to Shield by a page that went away: that try may have landed.
+    const asking: ApplyingEntry = { ...entry, status: "asking", problem: null, mayHaveLanded: entry.mayHaveLanded || entry.status === "asking" };
     return { store: { ...store, applying: withEntry(store.applying, asking) }, value: asking };
   });
   if (!ready.ok) return ready;

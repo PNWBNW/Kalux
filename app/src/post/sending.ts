@@ -17,8 +17,13 @@ export const MAX_SENDS = 50;
 
 export type SendAction = "post" | "update" | "close";
 
-/** Where an entry is. "waiting": kept, not yet handed to Shield, or handed and the page was closed. */
-export type SendStatus = "waiting" | "asking" | "failed";
+/**
+ * Where an entry is. "waiting": kept, not yet handed to Shield, or handed and the page was closed.
+ * "given_up": a post the business gave up that may still land; nothing sends it again, and its
+ * seeds and line stay until the chain shows it landed (it becomes a posting) or never landed (it
+ * can be cleared: `clearGivenUp`).
+ */
+export type SendStatus = "waiting" | "asking" | "failed" | "given_up";
 
 /**
  * The last try that may still reach the chain: when Shield was asked (or when its answer came back
@@ -54,6 +59,12 @@ export type SendEntry = {
    * nothing else that can be told apart). Null for a post or a close.
    */
   readonly baseUpdatedAt: number | null;
+  /**
+   * For a post: the highest `valid_until` of every try handed to Shield, the last block any of them
+   * may land in (kalux_jobs_v1 refuses a post in a later block). Written before Shield is asked.
+   * Null when no try was handed to Shield, and always for an edit or a close.
+   */
+  readonly landBy: number | null;
   /** When it was kept, by this device's clock. */
   readonly at: number;
 };
@@ -63,7 +74,11 @@ export type Sends = { readonly v: 1; readonly entries: readonly SendEntry[] };
 export const EMPTY_SENDS: Sends = { v: 1, entries: [] };
 
 const ACTIONS: readonly SendAction[] = ["post", "update", "close"];
-const STATUSES: readonly SendStatus[] = ["waiting", "asking", "failed"];
+const STATUSES: readonly SendStatus[] = ["waiting", "asking", "failed", "given_up"];
+const KEYS = "action,at,baseUpdatedAt,business,days,detail,landBy,lastTry,mayHaveLanded,posting,postingId,problem,status";
+/** The shape round seven kept, before `landBy`: read as no bound known. */
+const KEYS_BEFORE_BOUND = "action,at,baseUpdatedAt,business,days,detail,lastTry,mayHaveLanded,posting,postingId,problem,status";
+const MAX_HEIGHT = 0xffff_ffff;
 const PROBLEMS: readonly OutboxProblem[] = ["declined", "not_allowed", "refused", "rejected", "wallet_failed", "uncertain"];
 const isRecordOf = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const keysAre = (r: Record<string, unknown>, keys: string) => Object.keys(r).sort().join(",") === keys;
@@ -102,7 +117,9 @@ function parseLastTry(raw: unknown): LastTry | null | undefined {
 }
 
 function parseEntry(raw: unknown): SendEntry | null {
-  if (!isRecordOf(raw) || !keysAre(raw, "action,at,baseUpdatedAt,business,days,detail,lastTry,mayHaveLanded,posting,postingId,problem,status")) return null;
+  if (!isRecordOf(raw)) return null;
+  const bounded = keysAre(raw, KEYS);
+  if (!bounded && !keysAre(raw, KEYS_BEFORE_BOUND)) return null;
   if (!isPostingId(raw.postingId) || !ACTIONS.includes(raw.action as SendAction) || !isName(raw.business)) return null;
   const action = raw.action as SendAction;
   let posting: JobPosting | null = null;
@@ -119,6 +136,10 @@ function parseEntry(raw: unknown): SendEntry | null {
   if (action === "update" ? !isWhole(raw.baseUpdatedAt) : raw.baseUpdatedAt !== null) return null;
   const lastTry = parseLastTry(raw.lastTry);
   if (lastTry === undefined) return null;
+  const landBy = bounded ? raw.landBy : null;
+  // Only a post carries a bound; a given-up entry is always a post.
+  if (!(landBy === null || (action === "post" && isWhole(landBy) && landBy <= MAX_HEIGHT))) return null;
+  if (raw.status === "given_up" && action !== "post") return null;
   return {
     postingId: raw.postingId,
     action,
@@ -131,6 +152,7 @@ function parseEntry(raw: unknown): SendEntry | null {
     mayHaveLanded: raw.mayHaveLanded,
     lastTry,
     baseUpdatedAt: action === "update" ? (raw.baseUpdatedAt as number) : null,
+    landBy: landBy as number | null,
     at: raw.at,
   };
 }
@@ -155,6 +177,6 @@ export const withSend = (sends: Sends, entry: SendEntry): Sends => ({ v: 1, entr
 
 export const withoutSend = (sends: Sends, postingId: PostingId): Sends => ({ v: 1, entries: sends.entries.filter((e) => e.postingId !== postingId) });
 
-/** Posts that may still land and so count toward the cap of open postings: every post entry except one that surely failed. */
+/** Posts that may still land and so count toward the cap of open postings: every post entry except one that surely failed (a given-up one counts until it is cleared). */
 export const postsOnTheirWay = (sends: Sends, except?: PostingId): number =>
   sends.entries.filter((e) => e.action === "post" && e.postingId !== except && (e.status !== "failed" || e.mayHaveLanded)).length;

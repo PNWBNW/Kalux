@@ -1,8 +1,8 @@
 // For the tests only: a fake jobs program, served by a scripted explorer, and a jobs port over it
 // that asks wallet's fake Shield before anything lands. Nothing shipped imports this file.
 //
-// The fake follows kalux_jobs_v1 as its source reads: `post` refuses unless the posting fee setting
-// is 0, the caller holds the business name and it is a business's, the id is new and the caller is
+// The fake follows kalux_jobs_v1 as its source reads: `post` refuses in a block past its
+// `valid_until`, and unless the posting fee setting is 0, the caller holds the business name and it is a business's, the id is new and the caller is
 // below the cap of open postings; `update` refuses unless the posting is the caller's, open,
 // unexpired and its name still the caller's business name; `close` refuses unless it is open. What
 // lands is written to the mappings the way the program writes them, and every read goes through
@@ -228,7 +228,9 @@ export function fakeJobs(names: Record<string, { address: string; kind: AccountK
     const inputs = call.inputs;
     const height = fake.height;
     if (call.function === POST_FN) {
-      const [id, business, facts, hiringKey, kem, days, body] = inputs as string[];
+      const [id, business, facts, hiringKey, kem, days, body, validUntil] = inputs as string[];
+      // The last block the post may land in: refused in any later block.
+      if (validUntil === undefined || height > small(validUntil)) return "too_late";
       if ((fake.postingFee ?? 0n) !== 0n) return "fee";
       const n = nameByInput(business!);
       const owner = n === null ? undefined : nameMap.get(n);

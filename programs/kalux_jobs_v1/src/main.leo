@@ -5,7 +5,8 @@
 // sealed to the hybrid hiring key the posting carries: a P-256 public key (in the posting) and an
 // ML-KEM encapsulation key (in `hiring_kems`, under the same key as the posting).
 //
-//   post     a new posting under a business name the caller owns
+//   post     a new posting under a business name the caller owns, landing no later than the
+//            block the caller names (`valid_until`)
 //   update   replaces an open posting's facts, hiring key (both halves), body and expiry (its owner only)
 //   close    closes a posting for good (its owner only)
 //   remove   the admin's moderation tool: the posting stays on chain, marked removed, and every
@@ -230,6 +231,7 @@ program kalux_jobs_v1.aleo {
         public hiring_kem: HiringKem,
         public days: u8,
         public body: Body,
+        public valid_until: u32,
     ) -> Final {
         assert_neq(posting_id, 0field);
         assert(facts_ok(facts));
@@ -242,13 +244,16 @@ program kalux_jobs_v1.aleo {
         let key: PostingKey = PostingKey { poster: poster, id: posting_id };
         let open_for: u32 = (days as u32) * BLOCKS_PER_DAY;
         return final {
+            // The last block this call may land in: past it, the post is refused, so once the
+            // chain is past that block and the posting is not there, the call never landed.
+            let height: u32 = std::ctx::block_height();
+            assert(height <= valid_until);
             assert_eq(settings.get_or_use(POSTING_FEE, 0u64), 0u64);
             assert_eq(kalux_names_v1.aleo::owner_of.get(name_key), poster);
             assert_eq(kalux_names_v1.aleo::info.get(name_key).kind, KIND_BUSINESS);
             assert(!postings.contains(key));
             let open: u32 = open_count.get_or_use(poster, 0u32);
             assert((open as u64) < settings.get_or_use(OPEN_CAP, DEFAULT_OPEN_CAP));
-            let height: u32 = std::ctx::block_height();
             postings.set(key, Posting {
                 business: business,
                 business_key: name_key,

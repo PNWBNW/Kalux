@@ -115,7 +115,7 @@ const LETTERS = {
 
 const JOBS = {
   post: {
-    inputs: [["posting_id", "field"], ["business", "field"], ["facts", FACTS], ["hiring_key", field2], ["hiring_kem", HIRING_KEM], ["days", "u8"], ["body", BODY]],
+    inputs: [["posting_id", "field"], ["business", "field"], ["facts", FACTS], ["hiring_key", field2], ["hiring_kem", HIRING_KEM], ["days", "u8"], ["body", BODY], ["valid_until", "u32"]],
     visibility: "public",
     admin: false,
     touches: ["kalux_names_v1"],
