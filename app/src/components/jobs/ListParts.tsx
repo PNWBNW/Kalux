@@ -1,6 +1,7 @@
 "use client";
 
-import { type RefObject, useCallback, useEffect, useRef } from "react";
+import { type ReactNode, type RefObject, useCallback, useEffect, useRef } from "react";
+import type { ChainPosting } from "@kalux/chain";
 import { Button } from "../ui/Button";
 import { type Failure, type PostingList, type Row, firstNewRow } from "./board";
 import { JOBS } from "./copy";
@@ -23,12 +24,15 @@ export function PostingGrid({
   showStatus = false,
   gridRef,
   onOpen,
+  actions,
 }: {
   rows: readonly Row[];
   total: number;
   showStatus?: boolean;
   gridRef?: RefObject<HTMLUListElement | null>;
   onOpen?: () => void;
+  /** Links under each card, for the account that posted it (Your postings). */
+  actions?: (posting: ChainPosting) => ReactNode;
 }) {
   return (
     <ul
@@ -44,8 +48,17 @@ export function PostingGrid({
             <GapCard index={row.index} total={total} reason={row.reason} {...(row.failure ? { failure: row.failure } : {})} />
           </li>
         ) : (
-          <li key={`${row.posting.key.poster}-${row.posting.key.id}`} data-index={row.index} className="min-w-0">
-            <PostingCard posting={row.posting} name={row.name} showStatus={showStatus} />
+          <li key={`${row.posting.key.poster}-${row.posting.key.id}`} data-index={row.index} className={actions ? "flex min-w-0 flex-col" : "min-w-0"}>
+            {actions ? (
+              <>
+                <div className="flex-1">
+                  <PostingCard posting={row.posting} name={row.name} showStatus={showStatus} />
+                </div>
+                {actions(row.posting)}
+              </>
+            ) : (
+              <PostingCard posting={row.posting} name={row.name} showStatus={showStatus} />
+            )}
           </li>
         ),
       )}
