@@ -10,22 +10,28 @@ The layers, lowest first: crypto, then vault and core, then chain, then wallet, 
   - Nothing imports from Hewn: no "@pnw/" import and no path that leaves the repository.
   - Program and function names are written out only in @kalux/chain's table files (K-09). The
     names are read from chain's tables each run (program_names.ts, program_table.ts,
-    function_table.ts), so the list cannot drift. Outside those files:
-      - no program name, no ".aleo" id and no "credits.aleo", in app/ or any package;
-      - in app/, chain's other files and wallet, no string that is a function name ("register");
-        these layers can import chain and take every name from it;
-      - in crypto, vault and core, which sit below chain and cannot import it, a function name
-        with an underscore ("send_many"), or a function name used as one (`function: "post"`,
-        compared with a `.function`). Their own words that happen to match a short function
-        name, such as core's "send" and "close" for an application, are theirs.
+    function_table.ts), so the list cannot drift. Outside those files, in app/ and every package:
+      - no program name and no "credits.aleo" anywhere in code, and no "<id>.aleo" in a string
+        (a host such as "explorer.aleo.org" is not an id);
+      - no string that is a function name with an underscore ("send_many"), or that holds one
+        ("transition/claim_reserved", `${base}/send_many`);
+      - no string that is a function name used as one (`function: "register"`, `fn: "post"`,
+        compared with a `.function`). Function names include short words ("send", "post",
+        "close"), which stay free for other uses;
+      - none of these split across strings joined with + ("kalux_" + "jobs_v1") or hidden by
+        escapes ("send\\x5fmany").
     The typed call helper of chain's three bindings, `call("register", ...)`, may name a function:
     TypeScript checks its argument against the table. The app's tests are read too and take the
-    names from chain's exports; the packages' own tests are not (chain's test its tables and
-    the wallet's test its checks, so they must name what they test).
+    names from chain's exports; chain's and the wallet's own tests are not (chain's test its
+    tables and the wallet's test its checks, so they must name what they test).
 
 Comments are taken out by reading the source as tokens (strings, template literals, regular
-expressions, comments), so a "//" inside a string does not hide the rest of its line.
-Test files (*.test.ts, *.test.tsx) are read too, except for the network and storage rules.
+expressions, comments), so a "//" inside a string does not hide the rest of its line. A "/*" or a
+quote that is not closed is read as text (JSX text such as "app/src/*"). For the layer, network,
+storage and Hewn rules, a line-based strip of comment lines is kept as a floor: what either
+reading sees as code is checked. Self-tests of both readings run on every check.
+Test files (*.test.ts, *.test.tsx) are read too, except for the network, storage and IndexedDB
+rules.
 Standard library only. Run from the repository root: python3 -I scripts/check_boundaries.py
 """
 import re
@@ -60,7 +66,7 @@ CHAIN_TABLES = tuple(CHAIN_SRC + f for f in ("program_names.ts", "deployments.ts
 # Chain's bindings, whose typed call helper `call("name", ...)` may name a function of its table.
 CHAIN_BINDINGS = tuple(CHAIN_SRC + "programs/" + f for f in ("names.ts", "letters.ts", "jobs.ts"))
 TYPED_CALL = re.compile(r"""\bcall\(\s*$""")
-ALEO_ID = re.compile(r"[A-Za-z0-9_]+\.aleo\b")
+ALEO_ID = re.compile(r"(?<![\w.-])[A-Za-z0-9_]+\.aleo(?![\w.-])")
 FUNCTION_BEFORE = re.compile(r"(?:\b(?:function|fn)\s*:|\.function\s*[!=]==?)\s*$")
 FUNCTION_AFTER = re.compile(r"\s*[!=]==?\s*[\w$.?]*\.function\b")
 
@@ -76,8 +82,8 @@ class Source:
     code     the text with every comment replaced by spaces; line breaks are kept, so offsets
              and line numbers match the file
     masked   the same, with the inside of every string and template literal blanked too
-    strings  each string or template literal: (offset of its opening quote, its text, whether it
-             is plain text with no ${...} in it)
+    strings  each string or template literal: (offset of its opening quote, its text as written,
+             whether it is plain text with no ${...} in it, offset after its closing quote)
 
     A quote that is not closed on its own line is taken as text, not a string: in a .tsx file
     that is JSX text such as "don't". It is a careful reading, not a full parser: it is right
@@ -88,7 +94,7 @@ class Source:
         self.text = text
         self.code: list[str] = []
         self.masked: list[str] = []
-        self.strings: list[tuple[int, str, bool]] = []
+        self.strings: list[tuple[int, str, bool, int]] = []
         self.last = ""
         self.in_word = False
         self._code(0, nested=False)
@@ -128,7 +134,13 @@ class Source:
                 continue
             if c == "/" and nxt == "*":
                 j = t.find("*/", i + 2)
-                j = n if j < 0 else j + 2
+                if j < 0:
+                    # Not closed: text, as an unclosed quote is (JSX text such as "app/src/*").
+                    self._put(c)
+                    self._note(c)
+                    i += 1
+                    continue
+                j += 2
                 blank = re.sub(r"[^\n]", " ", t[i:j])
                 self._put(blank)
                 i = j
@@ -138,7 +150,7 @@ class Source:
                 while j < n and t[j] != c and t[j] != "\n":
                     j += 2 if t[j] == "\\" else 1
                 if j < n and t[j] == c:
-                    self.strings.append((i, t[i + 1 : j], True))
+                    self.strings.append((i, t[i + 1 : j], True, j + 1))
                     self._put(t[i : j + 1], c + re.sub(r"[^\n]", " ", t[i + 1 : j]) + c)
                     self._note("x")
                     self.in_word = False
@@ -215,10 +227,10 @@ class Source:
             text.append(ch)
             self._put(ch, ch if ch == "\n" else " ")
             j += 1
-        self.strings.append((i, "".join(text), plain))
         if j < n:
             self._put("`")
             j += 1
+        self.strings.append((i, "".join(text), plain, j))
         return j
 
 
@@ -236,21 +248,52 @@ def braced(text: str, open_at: int) -> str:
     raise ValueError("unbalanced")
 
 
-def top_level_keys(body: str) -> list[str]:
-    """The keys of an object literal's body (masked text), at its own level only."""
-    keys, depth, at_key = [], 0, True
-    for m in re.finditer(r"[{}\[\]()]|,|[A-Za-z_$][\w$]*(?=\s*:)", body):
+def top_level_entries(body: str) -> list[tuple[str, int]]:
+    """The keys of an object literal's body (masked text), at its own level only, each with the
+    offset in the body where its value starts."""
+    entries, depth, at_key = [], 0, True
+    for m in re.finditer(r"[{}\[\]()]|,|(?P<key>[A-Za-z_$][\w$]*)\s*:\s*", body):
         tok = m.group(0)
-        if tok in "{[(":
+        if m.group("key") is None and tok in "{[(":
             depth += 1
-        elif tok in "}])":
+        elif m.group("key") is None and tok in "}])":
             depth -= 1
         elif tok == ",":
             at_key = depth == 0
-        elif depth == 0 and at_key:
-            keys.append(tok)
+        elif m.group("key") is not None and depth == 0 and at_key:
+            entries.append((m.group("key"), m.end()))
             at_key = False
-    return keys
+    return entries
+
+
+def top_level_keys(body: str) -> list[str]:
+    return [key for key, _ in top_level_entries(body)]
+
+
+def word(name: str) -> re.Pattern[str]:
+    """A name standing on its own: not part of a longer identifier."""
+    return re.compile(rf"(?<![\w$]){re.escape(name)}(?![\w$])")
+
+
+def occurrences(name: str, text: str) -> int:
+    return len(word(name).findall(text))
+
+
+ESCAPE = re.compile(r"\\(?:x([0-9A-Fa-f]{2})|u\{([0-9A-Fa-f]{1,6})\}|u([0-9A-Fa-f]{4})|(\r\n|[\s\S]))")
+SIMPLE_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0", "\n": "", "\r\n": ""}
+
+
+def unescape(text: str) -> str:
+    """A string's text with its escapes read as JavaScript reads them ("\\x5f" is "_")."""
+
+    def one(m: re.Match[str]) -> str:
+        code = m.group(1) or m.group(2) or m.group(3)
+        if code:
+            point = int(code, 16)
+            return chr(point) if point <= 0x10FFFF else m.group(0)
+        return SIMPLE_ESCAPES.get(m.group(4), m.group(4))
+
+    return ESCAPE.sub(one, text) if "\\" in text else text
 
 
 class ChainNames:
@@ -278,11 +321,11 @@ class ChainNames:
         if not m:
             raise ValueError("no PROGRAM_NAMES in program_names.ts")
         end = m.end() + len(braced(names.masked_text, m.end() - 1))
-        self.programs = [s for at, s, plain in names.strings if m.end() <= at < end and plain]
+        self.programs = [s for at, s, plain, _ in names.strings if m.end() <= at < end and plain]
 
         table = self._source("program_table.ts")
         m = re.search(r"\bCREDITS_PROGRAM_ID\s*=\s*", table.masked_text)
-        found = [s for at, s, plain in table.strings if m and at == m.end() and plain]
+        found = [s for at, s, plain, _ in table.strings if m and at == m.end() and plain]
         if not found:
             raise ValueError("no CREDITS_PROGRAM_ID in program_table.ts")
         self.credits = found[0]
@@ -293,69 +336,130 @@ class ChainNames:
         if not m:
             raise ValueError("no FUNCTIONS in function_table.ts")
         entries = braced(text, m.end() - 1)
-        for program, value in re.findall(r"([A-Za-z_]\w*)\s*:\s*([A-Za-z_]\w*|\{[^{}]*\})", entries):
+        seen = set()
+        for program, at in top_level_entries(entries):
             if program not in self.programs:
                 raise ValueError(f"FUNCTIONS names {program}, which is not in PROGRAM_NAMES")
-            if value.startswith("{"):
-                self.functions.update(top_level_keys(value[1:-1]))
+            seen.add(program)
+            if entries[at : at + 1] == "{":
+                self.functions.update(top_level_keys(braced(entries, at)))
                 continue
-            d = re.search(rf"\bconst {value}\s*=\s*\{{", text)
+            ref = re.match(r"[A-Za-z_$][\w$]*", entries[at:])
+            if not ref:
+                raise ValueError(f"the FUNCTIONS entry for {program} is neither an object nor a const")
+            d = re.search(rf"\bconst {re.escape(ref.group(0))}\s*=\s*\{{", text)
             if not d:
-                raise ValueError(f"no const {value} in function_table.ts")
+                raise ValueError(f"no const {ref.group(0)} in function_table.ts")
             self.functions.update(top_level_keys(braced(text, d.end() - 1)))
+        missing = [p for p in self.programs if p not in seen]
+        if missing:
+            raise ValueError(f"FUNCTIONS has no entry this check can read for {', '.join(missing)}")
 
     def strays(self, rel: str, src: Source) -> list[str]:
         """Each program id, .aleo id or function name written out in a file's code."""
-        found: list[str] = []
+        found: list[tuple[int, str]] = []
+
+        def report(at: int, what: str) -> None:
+            found.append((src.line_of(at), what))
+
         for program in self.programs:
-            for m in re.finditer(rf"(?<![\w$]){re.escape(program)}(?![\w$])", src.code_text):
-                found.append(f"line {src.line_of(m.start())}: names the program {program}")
-        if self.credits:
-            for m in re.finditer(re.escape(self.credits), src.code_text):
-                found.append(f"line {src.line_of(m.start())}: writes out {self.credits}")
-        for at, text, plain in src.strings:
+            for m in word(program).finditer(src.code_text):
+                report(m.start(), f"names the program {program}")
+        for m in re.finditer(re.escape(self.credits), src.code_text):
+            report(m.start(), f"writes out {self.credits}")
+        program_ids = [*self.programs, self.credits]
+        long_functions = sorted(f for f in self.functions if "_" in f)
+        for at, raw, plain, end in src.strings:
+            text = unescape(raw)
+            if text != raw:
+                for name in program_ids:
+                    if occurrences(name, text) > occurrences(name, raw):
+                        report(at, f'writes out "{name}" with escapes')
             for m in ALEO_ID.finditer(text):
                 if m.group(0) != self.credits:
-                    found.append(f"line {src.line_of(at)}: writes out the program id {m.group(0)}")
+                    report(at, f"writes out the program id {m.group(0)}")
+            for name in long_functions:
+                if text != name and occurrences(name, text):
+                    report(at, f'writes out "{name}", a function name in chain\'s table, inside a longer string')
             if not (plain and text in self.functions):
                 continue
             before = src.masked_text[max(0, at - 40) : at]
             if rel in CHAIN_BINDINGS and TYPED_CALL.search(before):
                 continue
-            if rel.startswith(OFFLINE) and "_" not in text and not self._as_function(src, at, len(text) + 2):
+            if "_" not in text and not self._as_function(src, at, end):
                 continue
-            found.append(f'line {src.line_of(at)}: writes out "{text}", a function name in chain\'s table')
-        return sorted(found, key=lambda f: int(f.split(":")[0].split()[1]))
+            report(at, f'writes out "{text}", a function name in chain\'s table')
+        for run in self._joined_runs(src):
+            parts = [unescape(raw) for _, raw, _, _ in run]
+            joined = "".join(parts)
+            at, end = run[0][0], run[-1][3]
+            for name in [*program_ids, *long_functions]:
+                if occurrences(name, joined) > sum(occurrences(name, p) for p in parts):
+                    report(at, f'splits "{name}" across strings joined with +')
+            if joined in self.functions and "_" not in joined and self._as_function(src, at, end):
+                report(at, f'splits "{joined}", a function name in chain\'s table, across strings joined with +')
+        return [f"line {line}: {what}" for line, what in sorted(found, key=lambda f: f[0])]
 
     @staticmethod
-    def _as_function(src: Source, at: int, length: int) -> bool:
-        """Whether the string at `at` is used as a function of a call: given to a key named
-        function or fn, or compared with a `.function`."""
+    def _joined_runs(src: Source) -> list[list[tuple[int, str, bool, int]]]:
+        """Runs of two or more plain strings with only a + between each and the next."""
+        runs: list[list[tuple[int, str, bool, int]]] = []
+        run: list[tuple[int, str, bool, int]] = []
+        for s in sorted(src.strings):
+            if run and s[2] and re.fullmatch(r"\s*\+\s*", src.masked_text[run[-1][3] : s[0]]):
+                run.append(s)
+                continue
+            if len(run) > 1:
+                runs.append(run)
+            run = [s] if s[2] else []
+        if len(run) > 1:
+            runs.append(run)
+        return runs
+
+    @staticmethod
+    def _as_function(src: Source, at: int, end: int) -> bool:
+        """Whether the string from `at` to `end` is used as a function of a call: given to a key
+        named function or fn, or compared with a `.function`."""
         before = src.masked_text[max(0, at - 40) : at]
-        after = src.masked_text[at + length : at + length + 60]
+        after = src.masked_text[end : end + 60]
         return bool(FUNCTION_BEFORE.search(before) or FUNCTION_AFTER.match(after))
 
 
 # Samples the K-09 scan must read right, run on every check so a change to the reader that
 # breaks it fails here and not quietly. Each: (file, source, what it must report, by line).
+# Chain's first program name and credits.aleo are added on two lines of their own after each.
 SELF_TEST = (
     (
         "app/src/sample.ts",
-        'const a = "x//y", b = "register"; // "send" in a comment\n'
+        'const a = "x//y", b = { function: "register" }; // "send" in a comment\n'
         "const r = /https?:\\/\\//.test(a) ? \"send_many\" : '//';\n"
-        "/* \"remove\" in a block comment */ const t = `post`;\n"
-        "const w = 'it\\'s \"fine\"'; const u = `${a}//${\"update\"}`;\n",
-        {1: "register", 2: "send_many", 3: "post", 4: "update"},
+        "/* \"remove\" in a block comment */ const t = { fn: `post` };\n"
+        "const w = 'it\\'s \"fine\"'; const u = `${a}//${\"send_page\"}`;\n"
+        'const k = "send_" + "many", q = `${a}/claim_reserved`, e = "assert\\x5fperson";\n'
+        'const plain = ["send", "post", "register", "https://www.aleo.org", "hello@x.aleo.team", "please send it"];\n',
+        {1: "register", 2: "send_many", 3: "post", 4: "send_page", 5: ("send_many", "claim_reserved", "assert_person")},
     ),
     (
         "app/src/sample.tsx",
-        "export const X = () => <p>Don't {\"close\"}</p>;\n",
+        'export const X = () => <p>Don\'t {go({ function: "close" })}</p>;\n'
+        "export const Y = () => <p>Match any path with a/*</p>;\n",
         {1: "close"},
     ),
     (
         "packages/core/src/sample.ts",
         'const a = { action: "send" }, b = { function: "send" };\nconst c = "claim_reserved";\nconst d = x.function === "close";\n',
         {1: "send", 2: "claim_reserved", 3: "close"},
+    ),
+)
+
+# Samples for the layer rules: (file, source, a piece of each problem it must report).
+LAYER_SELF_TEST = (
+    (
+        "packages/core/src/sample.tsx",
+        "export const X = () => <p>Match any path with a/*</p>;\n"
+        'export const Y = () => <a>https://example.org</a>; fetch("/x");\n'
+        'import { z } from "@kalux/wallet";\nlocalStorage.setItem("a", "b");\nindexedDB.open("x");\n',
+        ("reaches the network", "imports @kalux/wallet", "localStorage", "opens IndexedDB"),
     ),
 )
 
@@ -366,19 +470,36 @@ def self_test(chain: "ChainNames") -> list[str]:
     if not chain.programs:
         return problems
     program, credits = chain.programs[0], chain.credits
-    extra = f'const p = "{program}", c = "{credits}"; // {program}\n'
+    escaped = program.replace("_", "\\x5f", 1)
+    split_at = credits.index(".")
+    extra = (
+        f'const p = "{program}", c = "{credits}"; // {program}\n'
+        f'const s = "{program[:3]}" + "{program[3:]}", e = "{escaped}", '
+        f'd = "{credits[:split_at]}" + "{credits[split_at:]}";\n'
+    )
     for rel, text, expected in SELF_TEST:
         lines = text.count("\n")
-        want = {line: [f'"{name}"'] for line, name in expected.items()}
+        want = {line: [f'"{n}"' for n in ((names,) if isinstance(names, str) else names)] for line, names in expected.items()}
         want[lines + 1] = [program, credits]
+        want[lines + 2] = [program, program, credits]
         got: dict[int, list[str]] = {}
         for stray in chain.strays(rel, Source(text + extra)):
             line = int(stray.split(":")[0].split()[1])
             got.setdefault(line, []).append(stray)
         for line in sorted(set(want) | set(got)):
             found = got.get(line, [])
-            if len(found) != len(want.get(line, [])) or not all(any(w in f for f in found) for w in want.get(line, [])):
+            left = list(found)
+            for w in want.get(line, []):
+                match = next((f for f in left if w in f), None)
+                if match is not None:
+                    left.remove(match)
+            if left or len(found) != len(want.get(line, [])):
                 problems.append(f"scripts/check_boundaries.py: the K-09 reader is wrong on {rel} line {line}: {found or 'nothing found'}")
+    for rel, text, pieces in LAYER_SELF_TEST:
+        got_layer = layer_problems(rel, text, Source(text))
+        for piece in pieces:
+            if not any(piece in p for p in got_layer):
+                problems.append(f"scripts/check_boundaries.py: the layer rules miss {piece!r} in {rel}: {got_layer or 'nothing found'}")
     return problems
 
 
@@ -391,7 +512,37 @@ def source_files() -> list[str]:
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "app", "packages"],
         cwd=ROOT, capture_output=True, check=True,
     )
-    return [p for p in out.stdout.decode().split("\0") if p.endswith((".ts", ".tsx", ".mts", ".mjs"))]
+    return [p for p in out.stdout.decode().split("\0") if p.endswith((".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"))]
+
+
+def layer_problems(rel: str, text: str, src: Source) -> list[str]:
+    """The layer, network, storage and Hewn rules for one file."""
+    problems = []
+    is_test = ".test." in rel
+    # The token reader, with a line-based strip of comment lines as a floor beneath it: whatever
+    # either reading sees as code is checked.
+    legacy = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(("//", "*", "/*")))
+    code = src.code_text + "\n" + legacy
+    if rel.startswith(OFFLINE) and not is_test and NETWORK.search(code):
+        problems.append(f"{rel}: reaches the network (crypto, vault and core never do)")
+    for target in dict.fromkeys(IMPORT.findall(code)):
+        if target.startswith("@pnw/") or "/pnw/" in target or "/hewn/" in target:
+            problems.append(f"{rel}: imports from Hewn ({target}); Kalux stands alone")
+        for layer, banned in MAY_NOT_IMPORT.items():
+            if rel.startswith(layer) and any(target == b or target.startswith(b + "/") for b in banned):
+                problems.append(f"{rel}: imports {target}, which is above its layer")
+        if ADAPTER.match(target) and not rel.startswith("packages/wallet/"):
+            problems.append(f"{rel}: imports the wallet adapter ({target}); only packages/wallet may")
+    if STORAGE.search(code) and rel not in ALLOWED_STORAGE and not is_test:
+        problems.append(f"{rel}: uses localStorage or sessionStorage (add it to ALLOWED_STORAGE with what it keeps, or use the vault)")
+    if INDEXED_DB.search(code) and not rel.startswith("packages/vault/") and not is_test:
+        problems.append(f"{rel}: opens IndexedDB; only packages/vault may")
+    return problems
+
+
+# Packages whose own tests must name the programs and functions they test: chain's test its
+# tables against the programs, the wallet's test its checks of a write.
+NAMES_IN_TESTS = ("packages/chain/", "packages/wallet/")
 
 
 def main() -> int:
@@ -405,24 +556,9 @@ def main() -> int:
         if not path.is_file():
             continue
         text = path.read_text("utf-8", "replace")
-        is_test = ".test." in rel
         src = Source(text)
-        code = src.code_text
-        if rel.startswith(OFFLINE) and not is_test and NETWORK.search(code):
-            problems.append(f"{rel}: reaches the network (crypto, vault and core never do)")
-        for target in IMPORT.findall(code):
-            if target.startswith("@pnw/") or "/pnw/" in target or "/hewn/" in target:
-                problems.append(f"{rel}: imports from Hewn ({target}); Kalux stands alone")
-            for layer, banned in MAY_NOT_IMPORT.items():
-                if rel.startswith(layer) and any(target == b or target.startswith(b + "/") for b in banned):
-                    problems.append(f"{rel}: imports {target}, which is above its layer")
-            if ADAPTER.match(target) and not rel.startswith("packages/wallet/"):
-                problems.append(f"{rel}: imports the wallet adapter ({target}); only packages/wallet may")
-        if STORAGE.search(code) and rel not in ALLOWED_STORAGE and not is_test:
-            problems.append(f"{rel}: uses localStorage or sessionStorage (add it to ALLOWED_STORAGE with what it keeps, or use the vault)")
-        if INDEXED_DB.search(code) and not rel.startswith("packages/vault/") and not is_test:
-            problems.append(f"{rel}: opens IndexedDB; only packages/vault may")
-        if rel not in CHAIN_TABLES and not (rel.startswith("packages/") and is_test_code(rel)):
+        problems.extend(layer_problems(rel, text, src))
+        if rel not in CHAIN_TABLES and not (rel.startswith(NAMES_IN_TESTS) and is_test_code(rel)):
             for stray in chain.strays(rel, src):
                 problems.append(f"{rel}: {stray} (K-09: take it from @kalux/chain's exports)")
     if problems:
