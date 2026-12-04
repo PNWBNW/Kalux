@@ -248,7 +248,7 @@ describe("the pages, from real block times and from the fallback", () => {
 describe("the sample blocks", () => {
   it("answer only a block's path, shaped as the explorer's, counting back from the tip", () => {
     expect(sampleBlockAnswer("block/height/latest", 100, NOW_S)).toBeUndefined();
-    expect(sampleBlockAnswer("program/x.aleo", 100, NOW_S)).toBeUndefined();
+    expect(sampleBlockAnswer("transaction/confirmed/at1x", 100, NOW_S)).toBeUndefined();
     expect(sampleBlockAnswer("block/101", 100, NOW_S)).toBeNull();
     expect(sampleBlockAnswer("block/90", 100, NOW_S, new Set([90]))).toBeNull();
     expect(sampleBlockAnswer("block/100", 100, NOW_S)).toMatchObject({ header: { metadata: { network: 1, height: 100, timestamp: NOW_S } } });

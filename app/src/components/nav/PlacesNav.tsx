@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { PLACES } from "./copy";
@@ -116,7 +116,7 @@ function FoldedPlaces({ places, current }: { places: readonly Place[]; current: 
       >
         <span>{here ? here.label : PLACES.more}</span>
         {here ? <span className="sr-only">, {PLACES.moreLabel}</span> : null}
-        <ChevronDown aria-hidden="true" size={16} strokeWidth={1.75} className={`shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
+        {open ? <ChevronUp aria-hidden="true" size={16} strokeWidth={1.75} className="shrink-0" /> : <ChevronDown aria-hidden="true" size={16} strokeWidth={1.75} className="shrink-0" />}
       </button>
       <ul
         ref={panel}

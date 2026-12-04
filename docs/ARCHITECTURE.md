@@ -215,8 +215,11 @@ page. A listing's words are core's listing body
 
 The card is `kalux_cards_v1`'s one public entry per name key: the account that issued it, the
 height and whether it is shown. A profile (`/profile/?name=`) draws it only when it is shown and
-its issuer still holds the name; it shows the name, the kind of account and the block it was
-issued in (not a date: the app does not read block times yet). Issuing, showing and hiding are public and permanent, and the card page says so before
+its issuer still holds the name; it shows the name, the kind of account, the block it was
+issued in and, once that block's own timestamp is read from the explorer (`blockTime`), its date;
+until then an estimate of how long ago from heights, never a date. Posted and listed times come
+from block timestamps the same way (`app/src/components/when/`), each height read once and kept
+for the tab. Issuing, showing and hiding are public and permanent, and the card page says so before
 anything is signed. "Contact" on a listing calls the messages slice's `startConversation`. The
 logic is in `app/src/directory/` (its README has the details).
 
