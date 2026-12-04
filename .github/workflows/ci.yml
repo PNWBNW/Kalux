@@ -43,3 +43,26 @@ jobs:
         run: pnpm build
       - name: No known vulnerability, moderate or worse, in what is installed
         run: pnpm audit --audit-level moderate
+
+  leo:
+    name: Leo programs, tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      LEO_URL: https://github.com/aleo-labs-protocol/leo/releases/download/leo-lang-v4.4.6/leo-lang-v4.4.6-x86_64-unknown-linux-gnu.zip
+      LEO_SHA256: 7888ee2f03554590d9ac9d61ba02a8d0833e37b5b24666f79a735317a0ad8902
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Download Leo 4.4.6 and check it against the pinned SHA-256
+        run: |
+          mkdir -p "$RUNNER_TEMP/leo"
+          cd "$RUNNER_TEMP/leo"
+          curl --fail --silent --show-error --location --retry 3 --output leo.zip "$LEO_URL"
+          echo "$LEO_SHA256  leo.zip" | sha256sum -c -
+          unzip -q leo.zip leo
+          chmod +x leo
+          ./leo --version
+      - name: Leo tests of every program, each with tests that must fail (CLAUDE.md, K-11)
+        run: python3 -I programs/run_tests.py --leo "$RUNNER_TEMP/leo/leo"

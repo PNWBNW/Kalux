@@ -1,0 +1,581 @@
+# programs: Kalux's Leo programs
+
+Three programs, written for Leo 4.4.6, none deployed. Deploying is the owner's alone (CLAUDE.md,
+K-12): it takes his admin key, which is never in a chat, a file or a log.
+
+| Program | Does | Public state |
+|---|---|---|
+| `kalux_names_v1` | Who owns which name, and what kind of account it is | Names, their owners, kinds, fields of work, heights; reservations and releases |
+| `kalux_letters_v1` | The post box: private records carrying sealed bytes | None |
+| `kalux_jobs_v1` | The public job board | Postings, the board's indexes, two settings |
+
+```
+programs/
+  kalux_names_v1/      src/main.leo, program.json, tests/, admin_tests/, signer_tests/, README.md
+  kalux_letters_v1/    src/main.leo, program.json, tests/, signer_tests/, README.md
+  kalux_jobs_v1/       as kalux_names_v1
+  testing/             two programs for the tests only, never deployed (see Tests)
+  run_tests.py         runs every program's tests; CI runs it
+```
+
+Everything below is the contract the chain package's bindings are written from. A program's own
+README says what it is for and what its tests cover.
+
+## Encodings
+
+Shared with `packages/chain`.
+
+- **A name** is lowercase ASCII: `a` to `z`, `0` to `9` and the hyphen; 3 to 31 characters; it
+  starts and ends with a letter or digit; no two hyphens in a row. On chain it is one `field`: the
+  name's bytes read as a little-endian unsigned integer (the first character is the least
+  significant byte). `kalux_names_v1` checks this rule in the circuit of `register` and
+  `reserve`, so no other field can be registered or reserved. The app still checks it on every
+  read.
+- **Packed bytes**: a byte string cut into 31-byte chunks; each chunk is one `field`, its bytes
+  read as a little-endian unsigned integer; the last chunk may be shorter. Unused fields are
+  `0field`. The true length in bytes travels beside the array as a `u16`. To the programs packed
+  bytes are opaque: they check the length against the capacity, nothing else. They do not check
+  that a field holds at most 31 bytes or that fields past the length are zero; the app must, on
+  every read.
+- **A P-256 public key** is 33 bytes (compressed), packed by the same rule into `[field; 2]`
+  (31 bytes, then 2 bytes). `kalux_jobs_v1` checks its shape (below), not that it is a point on the
+  curve.
+- **A lookup id** (32 bytes, `lookupId` in `packages/crypto`) travels as `[field; 2]`, packed by the
+  same rule: the first field holds bytes 0 to 30, the second field byte 31. It must not be all
+  zeros. **Chosen here** over a `u128` pair so that every byte string in the programs uses the one
+  packing rule.
+- **Heights** are `u32` block heights. Wherever a number of days becomes blocks, a day is 28,800
+  blocks, which assumes a block about every 3 seconds. If blocks come more slowly, a period lasts
+  longer in days, never shorter.
+
+## kalux_names_v1
+
+Who owns which name, and what kind of account it is. Free. First come, first served.
+
+Rules it holds:
+
+- **One name per account at a time.** The owner of a name is the caller of `register`: an
+  account signing for itself, or a program calling this one.
+- **An account's kind is for good.** `account_kind` is set by an account's first registration and
+  never cleared, so an account that registered as a business can only ever hold business names,
+  and a person's account only person names, even after a release. This is how "a wallet is a
+  business or a person, never both" holds on chain. A person's account serves both the worker and
+  the customer side of the app; the chain does not tell them apart.
+- **No transfers.** There is no function that moves a name from one account to another. A sold or
+  stolen name is an impersonation tool, so v1 has none.
+- **A released name is held for 365 days** (`RELEASE_HOLD_BLOCKS` = 10,512,000 blocks). Inside
+  the hold only the account that released it may register it again; after it, anyone may.
+  **Chosen here**: a year, so people who used to write to that name have time to learn it changed
+  hands before a newcomer can take it.
+- **Reserved names** cannot be registered by anyone while reserved. The admin can reserve only a
+  name nobody holds and no release hold covers, so a reservation never takes a name from its
+  owner, or a released name from the account that may still take it back. The admin unreserves
+  names, and can register a reserved name to its own account (it stays reserved, so if the admin
+  releases it, nobody else can take it). Like any account, the admin holds one name at a time and
+  its first registration fixes its kind for good: **only one reserved name can ever be used**,
+  and the others are only blocked.
+
+**Open, for the owner, before deploying: are names a public directory?** `register` takes the
+name as a public input, and the name itself is the key of `owner_of`, so anyone can list every
+registered name with its account, kind and height, a person's included. `docs/ARCHITECTURE.md`
+says this program's public state is a name *hash*. The two disagree, and an upgrade can never
+change a function's inputs, so this must be settled before the program is deployed. Either the
+name becomes a private input and only a hash of it is public (a name can then be looked up but
+not listed, though a short or common name can still be found by hashing guesses, and the chain
+package would need the same hash function as the program), or the document changes to say that
+names and the accounts holding them are public and can be listed. The code here does the second
+today.
+
+### Interface
+
+Constants: `KIND_BUSINESS = 1u8`, `KIND_PERSON = 2u8`, `BLOCKS_PER_DAY = 28_800u32`,
+`RELEASE_HOLD_BLOCKS = 365 * BLOCKS_PER_DAY`.
+
+```
+struct NameInfo { kind: u8, field_of_work: u8, registered_at: u32 }
+struct Release  { by: address, height: u32 }
+
+mapping owner_of:     field   => address    // name => its owner
+mapping name_of:      address => field      // owner => its name (removed on release)
+mapping info:         field   => NameInfo   // name => kind, field of work, height (removed on release)
+mapping account_kind: address => u8         // account => its kind, for good
+mapping reserved:     field   => bool       // name => true while reserved
+mapping released:     field   => Release    // name => who released it last, and when
+```
+
+| Function | Inputs (all public) | Output | Who | Fails when |
+|---|---|---|---|---|
+| `register` | `name: field`, `kind: u8`, `field_of_work: u8` | `Final` | Anyone; the caller becomes the owner | The name breaks the rule above; `kind` is not 1 or 2; a business with field of work 0 or a person with any other; the name is reserved, taken, or inside another account's hold; the caller holds a name; the caller's kind is the other one |
+| `release` | none | `Final` | The owner | The caller holds no name |
+| `reserve` | `name: field` | `Final` | The admin, directly | Not a direct call from the admin; the name breaks the rule; someone holds it; it was released less than 365 days ago |
+| `unreserve` | `name: field` | `Final` | The admin, directly | Not a direct call from the admin; the name is not reserved |
+| `claim_reserved` | `name: field`, `kind: u8`, `field_of_work: u8` | `Final` | The admin, directly; the admin's account becomes the owner | Not a direct call from the admin; the name is not reserved; any `register` rule but the reservation (so a second name, or the other kind, fails) |
+| `assert_business` | `name: field`, `account: address` | `Final` | Anyone, mostly other programs | `account` does not own `name`, or it is not a business name |
+| `assert_person` | `name: field`, `account: address` | `Final` | Anyone, mostly other programs | `account` does not own `name`, or it is not a person's name |
+
+Field of work: a business names a code from 1 to 255, its meaning the app's list; a person names 0.
+
+Other programs check names either by calling `assert_business` / `assert_person` in their
+on-chain code (a second program call in the same proof), or by reading `owner_of` and `info`
+directly in their on-chain code, which is not a call. `kalux_jobs_v1` reads, so every Kalux
+function stays a single program call, which is what Shield proves (`docs/ARCHITECTURE.md`).
+
+## kalux_letters_v1
+
+The post box. A letter is a private record owned by its recipient, carrying bytes the app has
+already sealed (`packages/crypto`, `seal`). No mapping, no on-chain code, no public state at all.
+
+### Interface
+
+Constants: `LETTER_BYTES = 992u16` (32 fields), `PAGE_BYTES = 7936u16` (256 fields),
+`MAX_PAGES = 16u8`.
+
+```
+record Letter {            // a whole short message
+    owner: address,
+    lookup: [field; 2],
+    length: u16,           // 1 to 992
+    body: [field; 32],
+}
+
+record Page {              // one page of a longer message
+    owner: address,
+    lookup: [field; 2],    // the same on every page of one message
+    page: u8,              // 0 to pages - 1
+    pages: u8,             // 1 to 16
+    length: u16,           // this page's bytes, 1 to 7,936
+    body: [field; 256],
+}
+```
+
+| Function | Inputs (all private) | Outputs | Fails when |
+|---|---|---|---|
+| `send` | `to: address`, `lookup: [field; 2]`, `length: u16`, `body: [field; 32]` | `(Letter, Letter)`: one owned by `to`, one owned by the signer (the sender's copy) | `to` is the zero address; `lookup` is all zeros; `length` is 0 or above 992 |
+| `send_page` | `to: address`, `lookup: [field; 2]`, `page: u8`, `pages: u8`, `length: u16`, `body: [field; 256]` | `Page` owned by `to` (no copy to the sender) | `to` is the zero address; `lookup` is all zeros; `pages` is 0 or above 16; `page` is not below `pages`; `length` is 0 or above 7,936 |
+| `send_many` | `to: [address; 8]`, `lookup: [field; 2]`, `length: u16`, `body: [field; 32]` | 8 `Letter`s, one owned by each `to[i]`, and a ninth owned by the signer | any `to[i]` is the zero address; `lookup` is all zeros; `length` is 0 or above 992 |
+
+- Nothing in a record's fields names its sender. A reader that needs to know who wrote must learn
+  it from the envelope (only the two parties hold its key) or from what the wallet reports.
+- `send_many` with fewer than eight recipients: the app fills the unused places with the
+  signer's own address. Record owners are encrypted, so nothing on chain shows how many of the
+  eight are real. Eight, not fifteen (16 outputs is the most a function may have): the measured
+  fee of `send_many` is 0.0569 credits, close to eight single `send`s (8 x 0.0067 = 0.0537), so
+  answering a few people costs little more than answering them one by one; fifteen places would
+  make every short fan-out pay for fifteen.
+- A long message: the app cuts the sealed bytes into pages of at most 7,936 bytes, sends each with
+  `send_page` under one lookup id, and the reader joins them by `page` once it holds all `pages`.
+  One page per transaction, one wallet approval each. The number of pages shows the message's
+  size to within 7,936 bytes to anyone who can link the transactions (What is public).
+- The program has no admin function, but it has an admin: the constructor is `@admin`, so the
+  admin can upgrade it during the beta (The admin). An upgrade cannot change a function's inputs
+  or outputs, but it can change what a function does with future letters, for example whom the
+  sender's copy is given to. Letters already sent are records and do not change. The app's
+  pinned-edition check is what notices an upgrade (K-09).
+
+### Capacities, measured
+
+Measured 2026-12-04 by deploying `kalux_letters_v1` to a local `leo devnode` (Leo 4.4.6) and
+executing each function with every field at its largest value (31 bytes of 0xff) and the largest
+lengths. The fee is what the transaction paid; the size is the transaction's execution size in
+bytes, recovered from the fee (`size` up to 5,000 bytes, then `size² / 5000` microcredits; one
+value fits each fee exactly).
+
+| Function | Carries | Execution size | Fee (credits) |
+|---|---|---|---|
+| `send` | 992 bytes, two records | 5,792 bytes | 0.006709 |
+| `send_page` | 7,936 bytes, one record | 21,241 bytes | 0.090236 |
+| `send_many` | 992 bytes, nine records | 16,868 bytes | 0.056905 |
+
+- **One short letter:** 992 bytes of sealed envelope. An envelope adds 29 bytes to the packed
+  message (`packages/crypto`, `ENVELOPE_OVERHEAD`), so a packed message of up to 963 bytes fits.
+- **One page:** 7,936 bytes. **The largest letter:** 16 pages, 126,976 bytes.
+- **packages/crypto's largest message** (64 KiB before compression) seals to at most 65,566 bytes
+  (`MAX_ENVELOPE_BYTES`). At worst (nothing compresses) that needs **9 pages** (8 x 7,936 =
+  63,488 is too few; 9 x 7,936 = 71,424 is enough): 9 transactions, 9 approvals, about 0.81
+  credits at today's fee rule.
+
+### What it cannot do, and what the app must therefore do
+
+There is no public state, so there is nothing on chain to count, rate-limit or moderate. Anyone
+can send any record to any address, under any lookup id, with any bytes. A recipient's app must
+tolerate junk from strangers: records under lookup ids it never made, bodies that do not open,
+lengths that do not match, pages that never complete, the same page twice. It finds the records it
+expects by their lookup id, opens them with the conversation's key, and ignores everything else.
+
+## kalux_jobs_v1
+
+The public job board. Postings are public on purpose. Nothing about an applicant ever touches this
+program: an application is a sealed letter (`kalux_letters_v1`) to the posting's owner, sealed to
+the hiring key the posting carries.
+
+### Interface
+
+Constants: `KIND_BUSINESS = 1u8` (kalux_names_v1's), statuses `OPEN = 1u8`, `CLOSED = 2u8`,
+`REMOVED = 3u8`, `BLOCKS_PER_DAY = 28_800u32`, `MAX_DAYS = 30u8`, `BODY_BYTES = 1488u16`
+(48 fields), settings keys `OPEN_CAP = 0u8` and `POSTING_FEE = 1u8`, `DEFAULT_OPEN_CAP = 25u64`,
+`MAX_OPEN_CAP = 1000u64`.
+
+```
+struct Facts {
+    work_kind: u8,      // 1 full-time, 2 part-time, 3 seasonal, 4 contract, 5 temporary, 6 apprenticeship
+    place: u8,          // 1 on site, 2 remote, 3 hybrid
+    pay_type: u8,       // 0 not shown, 1 an hour, 2 a day, 3 a week, 4 a month, 5 a year, 6 for the whole job
+    pay_min: u64,       // smallest unit of the currency the app shows; 0 when pay_type is 0
+    pay_max: u64,       // at least pay_min and at least 1 when pay_type is not 0; 0 when it is
+    field_of_work: u8,  // 1 to 255
+}
+
+struct Posting {
+    business: field,         // the business name (encoded as above)
+    poster: address,         // the account that posted it
+    work_kind: u8, place: u8, pay_type: u8, pay_min: u64, pay_max: u64, field_of_work: u8,
+    hiring_key: [field; 2],  // P-256 public key for this posting, packed
+    posted_at: u32,
+    updated_at: u32,
+    expires_at: u32,         // expired from this height on
+    status: u8,              // 1 open, 2 closed, 3 removed
+}
+
+struct Body { length: u16, words: [field; 48] }   // title, place and description, packed and compressed by the app
+struct PostingKey { poster: address, id: field }  // a posting's key: its poster's account and the id the app chose
+struct BusinessSlot { poster: address, index: u32 }
+
+mapping postings:       PostingKey   => Posting  // (poster, id) => the posting
+mapping bodies:         PostingKey   => Body     // (poster, id) => its body
+mapping board_count:    u8           => u32      // 0u8 => how many postings were ever made
+mapping board_at:       u32          => PostingKey // i => key of the i-th posting ever made, from 0
+mapping business_count: address      => u32      // business account => how many it ever made
+mapping business_at:    BusinessSlot => field    // (account, i) => id of its i-th posting; its key is (account, id)
+mapping open_count:     address      => u32      // business account => its postings with status open
+mapping settings:       u8           => u64      // OPEN_CAP (unset: 25), POSTING_FEE (unset: 0)
+```
+
+| Function | Inputs (all public) | Output | Who | Fails when |
+|---|---|---|---|---|
+| `post` | `posting_id: field`, `business: field`, `facts: Facts`, `hiring_key: [field; 2]`, `days: u8`, `body: Body` | `Final` | The account that owns the business name in kalux_names_v1 | `posting_id` is 0; a fact out of range; a bad key shape; `days` not 1 to 30; `body.length` not 1 to 1,488; the posting fee setting is not 0; the caller does not own `business`, or it is not a business name (0 is no name); the caller already used the id; the caller already holds the cap of open postings |
+| `update` | `posting_id: field`, `facts: Facts`, `hiring_key: [field; 2]`, `days: u8`, `body: Body` | `Final` | The account that posted it, while it still owns the name | Any input check of `post`; the caller has no posting with that id; it is not open, or has expired; the caller no longer owns the business name |
+| `close` | `posting_id: field` | `Final` | The account that posted it | The caller has no posting with that id; it is not open (an expired open posting can be closed) |
+| `remove` | `poster: address`, `posting_id: field` | `Final` | The admin, directly | Not a direct call from the admin; `poster` has no posting with that id; it is already removed |
+| `set_open_cap` | `cap: u64` | `Final` | The admin, directly | Not a direct call from the admin; `cap` not 1 to 1,000 |
+| `set_posting_fee` | `fee: u64` | `Final` | The admin, directly | Not a direct call from the admin |
+
+- **The id** is chosen by the app (any non-zero field the account has not used yet), and it is the
+  account's own: a posting's key is the poster's account and the id (`PostingKey`), and `update`
+  and `close` build it from their caller. Two accounts may use the same id, and no account can
+  take an id first to make another account's `post` fail. The app knows the key before the
+  transaction lands, for example to work out the application lookup id.
+- **Expiry**: `expires_at = height + days x 28,800`, so at most 30 days ahead. `update` sets it
+  again from the height of the update, so a business keeps a posting up by updating it before it
+  expires. An expired posting keeps status open until its owner closes it, and it **counts
+  against the open-posting cap until then**; the app shows it as expired.
+- **The hiring key's shape**: the first field's lowest byte is 0x02 or 0x03 and nothing is set
+  above its 31 bytes; the second field holds at most 2 bytes.
+- **Reading the board without a server**: read `board_count[0u8]`, then `board_at[n - 1]`,
+  `board_at[n - 2]` and so on for newest first, a page at a time, and `postings[key]` and
+  `bodies[key]` for each key. A business's own postings: `business_count[account]`, then
+  `business_at[{ poster: account, index: i }]` for each id, and the key
+  `{ poster: account, id: id }`. A business is found by name through kalux_names_v1's
+  `owner_of`.
+- **A posting whose name changed hands**: postings stay under the account that made them. If a
+  business releases its name and, after the hold, another account registers it, the old postings
+  still say that name. The app shows a posting only while `owner_of[posting.business]` is
+  `posting.poster`.
+- **The open-posting cap**: 25 by default, **chosen here** as more than a small business holds
+  open at once. The admin can set it from 1 to 1,000. It limits one account, not one person:
+  names and accounts cost nothing in v1, so someone with many business accounts can hold 25 open
+  postings with each (Known limits).
+- **No fee in v1, deliberately.** Fee amounts and where fees go are open (`PLAN.md`, open
+  decisions 1 to 3). The program imports no token program and moves no money. `settings[1u8]`
+  (the posting fee) is 0 until the admin sets it, and `post` refuses to run unless it is 0, so an
+  upgrade can add a paid path without changing `post`'s inputs. Until then, setting it to
+  anything else stops new postings.
+
+### Sizes and fees, measured
+
+Leo's deployment summary for the local devnode deployment of 2026-12-04 (Leo 4.4.6), every
+function's cost worked out by Leo from a run of it. `post` (with a 48-field body: every field is
+stored whole, so the size does not depend on the bytes), `close`, `remove` and `set_open_cap`
+were then executed on the devnode, each accepted with the fee below (The admin):
+
+| Function | Execution cost (credits) | Of which storage | Of which on-chain work | Executed |
+|---|---|---|---|---|
+| `post` | 0.018770 | 0.006470 | 0.012300 | Yes |
+| `update` | 0.014979 | 0.006153 | 0.008826 | No |
+| `close` | 0.003749 | 0.001404 | 0.002345 | Yes |
+| `remove` | 0.003908 | 0.001475 | 0.002433 | Yes |
+| `set_open_cap` | 0.001775 | 0.001319 | 0.000456 | Yes |
+| `set_posting_fee` | 0.001781 | 0.001325 | 0.000456 | No |
+
+A posting's body holds 1,488 bytes after packing and compression.
+
+## Deployment sizes, measured
+
+From the same local devnode deployments:
+
+| Program | Program size | Constraints, all functions | Deployment fee (credits) |
+|---|---|---|---|
+| `kalux_names_v1` | 45.31 KB | 92,568 | 29.61 (storage 28.36) |
+| `kalux_letters_v1` | 3.63 KB | 2,288,642 | 11.18 |
+| `kalux_jobs_v1` | 21.97 KB | 145,483 | 17.10 |
+
+`kalux_names_v1` and `kalux_jobs_v1` were measured again on 2026-12-04 after the admin check and
+the posting keys changed; `kalux_letters_v1`'s compiled program did not change (its unused
+constant was removed from the source only).
+
+`kalux_names_v1` is large because the name check is one long straight-line closure (31 bytes,
+each checked bit by bit). Its executions stay small. Paid on the devnode: `register` 0.004645
+credits, `release` 0.003394 (2026-12-03), `reserve` 0.002277 and `claim_reserved` 0.004657
+(2026-12-04). From Leo's summary: `unreserve` 0.001875, `assert_business` 0.001629,
+`assert_person` 0.001625.
+`kalux_letters_v1`'s constraint count is mostly the 256-field `Page`: 2,288,642 of the
+4,194,304 a deployment allows.
+
+## What is public, and to whom
+
+Everyone can read every public mapping and every public input of every transaction, through any
+explorer, for good. Every transaction also shows the program and function called, the number and
+size of its outputs, and its fee: a public fee names the account that paid it; a private fee or a
+fee paid by a sponsor does not.
+
+### kalux_names_v1
+
+| What | Where | What it reveals | To whom |
+|---|---|---|---|
+| A name and its owner | `owner_of`, `name_of`, `register`'s inputs and the caller in its on-chain call | That this account holds this name, and from when. Anyone can list every name with its account, a person's included | Everyone. Names are public on purpose today; whether they should be is open (kalux_names_v1, "Open, for the owner") |
+| Kind and field of work | `info`, `register`'s inputs | Whether the account is a business or a person; a business's field | Everyone |
+| An account's kind, kept after release | `account_kind` | That an account once held a name of that kind | Everyone |
+| Releases | `released`, `release`'s caller | Who released which name, and when | Everyone |
+| Reservations | `reserved`, `reserve` and `unreserve` inputs | Which names the admin keeps | Everyone |
+| The sequence of a person's registrations and releases | The transactions themselves | When a person's account registered, released or changed its name | Everyone. Each is one event; no mapping keeps a running count |
+
+No mapping counts a person's activity. The only number kept per account is `account_kind`, a
+kind, not a count.
+
+### kalux_letters_v1
+
+| What | Where | What it reveals | To whom |
+|---|---|---|---|
+| That a letter, a page or a fan-out was sent | The function name | Which of the three. `send` means at most 992 bytes; a run of `send_page` transactions shows the message's size to within 7,936 bytes when they can be linked (a public fee names the payer; timing may link them too); `send_many` shows a message to up to 8 people | Everyone |
+| How many records | The transaction's outputs | 2, 1 or 9, fixed by the function | Everyone |
+| Recipient, lookup id, length, page, pages, body | Private inputs and record fields | Nothing: inputs are encrypted for the transaction, records for their owner | The recipient (and the sender for its copy), through their view key |
+| The sender | The fee, when it is a public fee paid by the sender | The sender's account and the time of sending | Everyone. A private fee or a sponsor's fee hides it |
+| Who received a letter | Record owners are encrypted | Nothing | Only the owner's view key finds its records |
+
+There is no mapping, so nothing on chain counts anyone's letters.
+
+### kalux_jobs_v1
+
+| What | Where | What it reveals | To whom |
+|---|---|---|---|
+| A posting: business name, poster account, facts, hiring key, body, heights, status | `postings`, `bodies`, `post` and `update` inputs, the caller in the on-chain call | Everything in the posting | Everyone. Postings are public on purpose |
+| The board's order | `board_count`, `board_at` | How many postings were ever made, in what order | Everyone |
+| A business's postings | `business_count`, `business_at`, `open_count` | How many postings a business made and has open | Everyone. A business's postings are public by nature; no person's activity is counted |
+| Moderation | `remove`'s input, the status | That the admin removed a posting, and when | Everyone |
+| Settings | `settings` | The open-posting cap and the fee setting | Everyone |
+| Applicants | Nowhere | Nothing: applications are letters | Nobody |
+
+## The admin
+
+Each program's constructor is `@admin(address = "...")`, and that annotation is the only place
+the admin address is written. At deployment the constructor checks that the program's owner, the
+account that deploys it, is that address; the admin's functions check `std::ctx::program_owner()`
+in their on-chain code. So the admin is the deploying account, and the two can never disagree.
+
+Until the beta ends, the admin can upgrade each program. An upgrade can add functions, mappings,
+records and imports and change the logic inside any function; it cannot remove anything or change
+a function's inputs or outputs. So whoever holds the admin key decides what every program does
+next, and the protections described here hold for the edition that is deployed. The app's
+pinned-edition check is what notices an upgrade (K-09).
+
+Inside the programs the admin can do exactly this, and nothing else:
+
+| Program | The admin can | The admin cannot |
+|---|---|---|
+| `kalux_names_v1` | Reserve a name nobody holds and no release hold covers, and unreserve it; register a reserved name to its own account (one name at a time, like any account) | Take a name from its owner; reserve a name someone holds, or one inside a release hold; move a name between accounts; register an unreserved name to anyone but itself by the ordinary path; skip a hold set by someone else's release |
+| `kalux_letters_v1` | Nothing (it has no admin function) | Read a letter (the bytes are sealed under a key only the two parties hold); stop or remove one already sent |
+| `kalux_jobs_v1` | Remove a posting; set the open-posting cap; set the posting fee | Edit a posting; post under a business's name; close a posting on its owner's behalf; touch an application |
+
+### Direct calls only
+
+Each admin function reads its caller, `let admin_caller: address = std::ctx::caller();`, and its
+on-chain code checks `assert_eq(admin_caller, std::ctx::program_owner());`. A direct call from the
+owner's account passes. A call made by a program does not, even inside a transaction the admin
+signs, because the caller is then that program's address. So when the admin key signs a
+transaction for some other program, that program cannot reach these functions along the way.
+Everyone else is identified by the caller as well, so no program can register, release, post,
+update or close on a person's behalf. (The admin's own `register` and `post` calls go through the
+same functions as anyone's.)
+
+Both sides are checked:
+
+- **Refused when a program calls, in `leo test` (CI).** In `leo test` the development account
+  signs and deploys, so it is the owner, and every call comes from a test program.
+  `tests/test_kalux_names_v1_admin_check.leo` and `tests/test_kalux_jobs_v1_admin_check.leo`
+  call each admin function from the test program, and `reserve` and `set_posting_fee` also
+  through a program in the middle (`kalux_party_names`, `kalux_party_jobs`); every call must
+  fail. Changing the check to read the signer makes the `reserve`, `remove`, `set_open_cap` and
+  `set_posting_fee` tests fail (tried 2026-12-04). `unreserve` and `claim_reserved` fail there for
+  a second reason too (nothing can be reserved from a test program).
+- **Accepted when the owner calls directly, and refused for anyone else, on a local devnode.**
+  This cannot be done from `leo test`. On 2026-12-04, with Leo 4.4.6, the programs as committed
+  (the development account in `@admin`) were deployed to a local devnode by the development
+  account, and each function below was executed directly as a transaction:
+
+  ```
+  leo devnode start -s ./store -c
+  # In kalux_jobs_v1/ (it deploys kalux_names_v1 first). PRIVATE_KEY is the development account's
+  # key, which Leo prints in its own help; never a real key.
+  export CONSENSUS_VERSION_HEIGHTS=0,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25
+  leo deploy --broadcast -y --endpoint http://localhost:3030 --network testnet
+  leo execute <function> <inputs> --broadcast -y --endpoint http://localhost:3030 --network testnet
+  curl http://localhost:3030/testnet/program/<program>/mapping/<mapping>/<key>
+  ```
+
+  | Signed by | Call | Leo's result | Read afterwards |
+  |---|---|---|---|
+  | Owner | `kalux_names_v1` `reserve(kalux)` | Transaction accepted | `reserved[kalux]` = `true` |
+  | Owner | `kalux_names_v1` `claim_reserved(kalux, 1u8, 1u8)` | Transaction accepted | `owner_of[kalux]` = the owner |
+  | Owner | `kalux_jobs_v1` `post(1field, kalux, ..., 5u8, ...)` | Transaction accepted | `board_at[0u32]` = `{ poster: the owner, id: 1field }` |
+  | Owner | `kalux_jobs_v1` `close(1field)`, one block later | Transaction accepted | the posting: `posted_at` 30, `updated_at` 31, `status` 2 |
+  | Owner | `kalux_jobs_v1` `set_open_cap(5u64)` | Transaction accepted | `settings[0u8]` = `5u64` |
+  | Owner | `kalux_jobs_v1` `remove(the owner, 1field)` | Transaction accepted | the posting's `status` = 3 |
+  | A new account, given credits | `kalux_jobs_v1` `set_open_cap(9u64)` | Transaction rejected | `settings[0u8]` still `5u64` |
+  | The same account | `kalux_names_v1` `reserve(ana)` | Transaction rejected | `reserved[ana]` unset |
+
+  The `close` row also checks what `leo test` cannot: a status change records the height it was
+  made at (`updated_at` 31, not the post's 30).
+
+### How the admin's functions are tested
+
+What the admin's functions do (a reservation blocking `register`, `remove` and the open count,
+the cap, the fee setting) is tested in each program's `admin_tests/`. `run_tests.py` runs those in
+a second pass, against a temporary copy of the program in which the line
+`let admin_caller: address = std::ctx::caller();` reads `std::ctx::signer()` instead, so that
+the development account, the owner, passes the check from a test program. It changes nothing
+else, and fails unless it finds that exact line and the check beside it exactly once in each
+admin function (three in `kalux_names_v1`, three in `kalux_jobs_v1`). So `admin_tests/` covers
+every line of the admin functions except the one that reads the caller, and that line is covered
+by the two checks above.
+
+## Before deploying
+
+1. **Settle whether names are a public directory** (kalux_names_v1, "Open, for the owner"). If
+   names become hashes, `register`'s inputs change, and that can only happen before deploying.
+2. **Choose the admin address** (`PLAN.md`, waiting on the owner). Each program names it once, in
+   its constructor's annotation, which today holds a placeholder: the public address of the
+   development account `leo test` signs with by default
+   (`aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px`). Its private key is
+   printed in Leo's own help, so a program deployed with it could be run by anyone. Replace all
+   three:
+
+   | File | Line | What |
+   |---|---|---|
+   | `kalux_names_v1/src/main.leo` | 213 | `@admin(address = ...)` |
+   | `kalux_letters_v1/src/main.leo` | 103 | `@admin(address = ...)` |
+   | `kalux_jobs_v1/src/main.leo` | 318 | `@admin(address = ...)` |
+
+   Then run `python3 -I programs/run_tests.py --leo <path to leo 4.4.6> --release`. The tests
+   run with the development account's address in its place, in a temporary copy only, so they
+   pass with the real address committed; `--release` also fails while any annotation still names
+   the development account, or while the three disagree. Deploy exactly the committed text.
+3. **Deploy from the admin's account.** The constructor checks that the program's owner (the
+   account that deploys it) is the admin address, and the admin's functions then accept only
+   direct calls from that account.
+4. **Order:** `kalux_names_v1` first, then `kalux_jobs_v1` (it reads kalux_names_v1's mappings,
+   so it imports it); `kalux_letters_v1` stands alone and can go at any time. The two programs in
+   `testing/` are never deployed, and nothing deployed imports them (they are `dev_dependencies`).
+5. **Reserve the names to keep at once.** Until the admin's `reserve` transactions land, anyone
+   can register any valid name, `kalux` included. Send them right after the deployment of
+   kalux_names_v1 is confirmed. The admin can use only one of them for itself, because an
+   account holds one name at a time; the rest are only blocked. If the admin account is to hold
+   `kalux`, claim it as a business with `claim_reserved` before that account registers anything
+   else, since an account's first registration fixes its kind for good. The app keeps a longer
+   list of its own.
+6. **Record what was deployed** (program, edition, transaction) in the chain package's program
+   table, which is what the app reads.
+
+## Tests
+
+`python3 -I programs/run_tests.py --leo <path to leo 4.4.6>` runs every program's tests and fails
+unless every test ran and passed. CI runs it (`.github/workflows/ci.yml`, job `leo`) with the
+release zip of Leo 4.4.6, checked against its pinned SHA-256. `leo test` in a program's folder
+runs `tests/` only.
+
+Each program is tested in two passes (`run_tests.py`): **as deployed**, the committed program
+with `tests/` and `signer_tests/`; and, for `kalux_names_v1` and `kalux_jobs_v1`, **the admin's
+functions**, `admin_tests/` against a copy whose admin check reads the signer (The admin, "How the
+admin's functions are tested").
+
+| Program | Pass | Tests | Must work | Must fail |
+|---|---|---|---|---|
+| `kalux_names_v1` | As deployed | 49 | 11 | 38 |
+| `kalux_names_v1` | Admin functions | 12 | 3 | 9 |
+| `kalux_letters_v1` | As deployed | 27 | 8 | 19 |
+| `kalux_jobs_v1` | As deployed | 58 | 10 | 48 |
+| `kalux_jobs_v1` | Admin functions | 20 | 9 | 11 |
+| All | | 166 | 41 | 125 |
+
+What the test framework can and cannot do, found by trying it:
+
+- **On-chain code runs.** A test function returns `Final` and runs each call's on-chain part in
+  order; a failed check fails the test. The jobs tests also read the mappings at the end, so the
+  board's indexes and counters are checked, not just "it did not fail"; the names tests check
+  their result through `assert_business` and `assert_person`; the letters tests read the fields of
+  the records returned.
+- **Cross-program reads and calls run.** kalux_jobs_v1's reads of kalux_names_v1's mappings are
+  exercised by every posting test.
+- **Every test is one transaction on a fresh ledger.** All its calls see the same block height,
+  and the height cannot be moved. **Not covered by a test, for that reason:** a posting expiring
+  (`update` refused after `expires_at`), a released name becoming free to others (or to a
+  reservation) after the 365-day hold, and the height a status change records (checked once on
+  the devnode instead, The admin). Both are a single comparison against a constant (`height < current.expires_at`;
+  `height - last.height >= RELEASE_HOLD_BLOCKS`); the tests cover the side of each comparison
+  that a single height can reach (an update before expiry works; a release inside the hold keeps
+  others out).
+- **One caller per program per test, and never an account.** The test program is the caller of
+  everything it calls, so it is one account, and a direct call from an account cannot be made:
+  that is why the admin's functions need the second pass and the devnode (The admin). The second account in a test is a program in `testing/` that calls
+  kalux_names_v1 or kalux_jobs_v1 itself (`kalux_party_names`, `kalux_party_jobs`). They are test
+  tools: never deployed, and not imported by anything that is.
+- **One signer per test.** `leo test` signs with its development account unless a test names a
+  private key (`@test(private_key = "...")`). No key may be committed (K-05), so the tests that
+  need a signer other than the admin live in each program's `signer_tests/` with the placeholder
+  `OTHER_SIGNER_PRIVATE_KEY`, and `run_tests.py` makes a new throwaway account for each run and
+  fills the key in, in a temporary copy only.
+- **A must-fail test only says that something failed**, not which check. So each must-fail test
+  makes the same calls as a passing test with one thing changed (one fact out of range, another
+  account, a second call), which keeps an unrelated mistake in the setup from passing it. Each
+  `signer_tests/` file has a passing control test as its first test, run as the same throwaway
+  signer as the refusals.
+
+## Known limits
+
+- **Names can be squatted and sniped.** Registration is free, first come, first served, with no
+  limit across accounts: anyone can claim any number of good names, business or person, from
+  throwaway wallets. `register`'s inputs are public, so anyone watching transactions as they are
+  broadcast sees the name and can try to register it first. Only the admin's reservations hold a
+  name back.
+- **Lookalike names.** `rn` and `m`, `0` and `o`, `1` and `l`, a hyphen or none: the programs
+  treat every valid name as different and promise nothing about names that look alike. The app
+  should warn on a near match before a person writes to or trusts a name.
+- **The board can be flooded.** Posting is free in v1, and the open-posting cap is per account,
+  while business accounts cost nothing; one person with many accounts can post 25 times with
+  each. The app must rank or filter the board, and until a fee path is added the admin's `remove`
+  is the only check on chain.
+- **A program can hold a name.** Ownership follows the caller, so a program that calls `register`
+  owns a name, and what that name does is whatever that program's code allows.
+- **Expired postings count against the cap** until their owner closes them.
+- **The window after deployment** before the reserved names are reserved (Before deploying, 5).
+- **The admin key** can upgrade every program and run the admin's functions (The admin). The
+  admin's functions accept only direct calls from it.
+- **Block time**: every day in these programs is 28,800 blocks (one every 3 seconds). Slower
+  blocks make holds and postings last longer in days.
+- **Packed bytes are opaque** to the programs (Encodings).
+- **Letters cannot be moderated, counted or limited** on chain, and nothing on chain is ever
+  deleted: a letter, once sent, stays a record for good, readable by whoever holds its owner's
+  view key.
+- **A letter's size shows** through the function used and the number of pages (What is public).
+- **`postings`, `bodies`, `board_at`'s values and `business_at` use struct keys or values.** Over
+  the node's REST interface a struct key is passed as a URL-encoded struct literal, for example
+  `{poster: aleo1...,id: 1field}` (checked against the local devnode on 2026-12-04; not yet
+  against a public explorer).

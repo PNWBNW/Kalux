@@ -1,0 +1,15 @@
+{
+  "program": "kalux_names_v1.aleo",
+  "version": "0.1.0",
+  "description": "Who owns which name, and what kind of account it is.",
+  "license": "SEE LICENSE IN LICENSE",
+  "leo": "4.4.6",
+  "dependencies": null,
+  "dev_dependencies": [
+    {
+      "name": "kalux_party_names.aleo",
+      "location": "local",
+      "path": "../testing/kalux_party_names"
+    }
+  ]
+}
