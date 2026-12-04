@@ -147,6 +147,8 @@ describe("with the sample's data", () => {
     expect(t).toContain("2 unread");
     expect(t).toContain("One more thing: is there parking on the street?");
     expect(t).toContain("Not sent");
+    expect(t).toMatch(/river-bakery\s*Waiting for their answer/);
+    expect(t).toMatch(/maya-r\s*Wants to talk/);
   });
 
   it("shows each sending state in words, with the reason for a failure", () => {

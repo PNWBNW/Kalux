@@ -12,6 +12,8 @@ export type ListRow = {
   readonly id: LocalId;
   readonly name: string | null;
   readonly hello: HelloStatus;
+  /** For a hello waiting on one side: whose hello is in. Null otherwise, or when the conversation did not read. */
+  readonly requestedBy: "me" | "them" | null;
   readonly lastAt: number;
   readonly unread: number;
   readonly preview: Preview | null;
@@ -40,6 +42,7 @@ export function listRows(book: Book): ListRow[] {
       id: line.id,
       name: line.them.name,
       hello: line.hello,
+      requestedBy: c && c.hello.status === "requested" ? c.hello.by : null,
       lastAt: line.lastAt,
       unread: line.unread,
       preview: last ? previewOf(last) : null,
@@ -50,7 +53,7 @@ export function listRows(book: Book): ListRow[] {
   return rows.sort((a, b) => b.lastAt - a.lastAt);
 }
 
-export type Action = "say_hello" | "answer_hello" | "decline" | "block" | "unblock" | "send";
+export type Action = "say_hello" | "answer_hello" | "decline" | "block" | "unblock" | "write";
 
 export type Thread = {
   readonly conversation: Conversation;
@@ -73,7 +76,7 @@ export function actionsOf(c: Conversation, pending: readonly OutboxEntry[]): Act
       if (c.hello.by === "me") return ["block"];
       return helloOnItsWay ? ["block"] : ["answer_hello", "decline", "block"];
     case "connected":
-      return c.keys ? ["send", "block"] : ["block"];
+      return c.keys ? ["write", "block"] : ["block"];
   }
 }
 

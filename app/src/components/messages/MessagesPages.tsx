@@ -23,7 +23,8 @@ import { type MessagesModel, useMessages } from "./model";
 const statusKey = (c: Pick<Conversation, "hello">): keyof typeof MESSAGES.hello.status =>
   c.hello.status === "requested" ? (c.hello.by === "me" ? "requested_me" : "requested_them") : c.hello.status;
 
-const rowStatus = (row: ListRow): string => (row.hello === "requested" ? MESSAGES.hello.status.requested_them : MESSAGES.hello.status[row.hello]);
+const rowStatus = (row: ListRow): string =>
+  row.hello === "requested" ? (row.requestedBy === "me" ? MESSAGES.hello.status.requested_me : MESSAGES.hello.status.requested_them) : MESSAGES.hello.status[row.hello];
 
 /** The banners every messages page shows above its content, in order of what matters most. */
 export function Notices({ model, needNames = false }: { model: MessagesModel; needNames?: boolean }) {

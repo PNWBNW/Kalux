@@ -24,7 +24,7 @@ nothing is sent.
 A conversation needs a pair key that only the two accounts hold, and that key needs each side's
 public key. The hello carries it.
 
-**What it is.** A short letter (`send`, so the sender keeps a copy) to the address the names
+**What it is.** A short letter (the program's one-letter function, which gives the sender a copy) to the address the names
 program gives for the name. Its bytes are not sealed (there is no key yet); they are the UTF-8 of
 
 ```
@@ -61,8 +61,8 @@ hello copied to another account is refused there.
 ## Messages
 
 A text message is core's message, sealed with crypto's envelope under the pair key at this side's
-next counter, and sent under that slot's lookup id: one `send` when the envelope fits a letter
-(992 bytes), otherwise `send_page` per page (chain's `messageCalls`). Every send goes through the
+next counter, and sent under that slot's lookup id: one letter when the envelope fits
+(992 bytes), otherwise one page call per page (chain's `messageCalls` picks the function). Every send goes through the
 wallet's one write path, with a private fee.
 
 **The outbox.** The sealed bytes are kept in the vault until every call has landed. Trying again
@@ -120,3 +120,11 @@ Stated plainly on the pages that describe messages:
   fills.
 - There is no reporting or rate limit on chain: the letters program has no public state. Blocking
   is this account's own choice, kept in its vault.
+
+## The sample fixture
+
+`app/src/components/messages/sample.tsx` fills the pages with sample conversations, each page
+labelled "Sample", for screenshots. No route of the app imports it (a test in
+`messages_pages.test.tsx` checks every source file), so the real build leaves it out: a search of
+the real build's `out/` for its names finds nothing. A screenshot run adds three pages of its own
+that import it, builds, copies the output elsewhere, deletes those pages and builds again.

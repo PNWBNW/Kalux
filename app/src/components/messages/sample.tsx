@@ -109,7 +109,7 @@ export function buildBook(): Book {
 
   // A hello this account sent, waiting for their answer.
   let c = must(startWithHello(lid(3), { name: nm("river-bakery"), address: ADDRESS_THEM }));
-  c = must(recordHelloSent(c, hello(301, ME, "person", "Hello, do you still bake to order?"), T0 + 300_000));
+  c = must(recordHelloSent(c, hello(301, ME, "person", "Do you still bake to order?"), T0 + 300_000));
   book = putConversation(book, c, 0, T0);
 
   // A conversation this account blocked.
@@ -146,19 +146,22 @@ const STAGES: readonly UseWriteStage[] = ["idle", "checking", "asking_wallet", "
 
 export function SampleMessages({ children }: { children: ReactNode }) {
   const [stage, setStage] = useState<UseWriteStage>("idle");
+  const [absent, setAbsent] = useState(false);
   useEffect(() => {
-    const asked = new URLSearchParams(window.location.search).get("stage");
-    const found = STAGES.find((s) => s === asked);
+    const query = new URLSearchParams(window.location.search);
+    const found = STAGES.find((s) => s === query.get("stage"));
     if (found) setStage(found);
+    // "?programs=absent": the programs as they are on the real build today.
+    setAbsent(query.get("programs") === "absent");
   }, []);
   const no = async () => ({ ok: false as const, reason: "sample" });
   const model: MessagesModel = {
     sample: true,
     book: buildBook(),
     problem: null,
-    lettersOpen: true,
-    namesOpen: true,
-    connected: true,
+    lettersOpen: !absent,
+    namesOpen: !absent,
+    connected: !absent,
     stage,
     check: { busy: false, report: null, failed: false },
     start: no,
