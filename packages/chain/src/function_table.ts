@@ -132,14 +132,77 @@ const JOBS = {
   set_posting_fee: { inputs: [["fee", "u64"]], visibility: "public", admin: true, touches: [] },
 } as const satisfies Record<string, FunctionSpec>;
 
+const LISTING_BODY = {
+  struct: "Body",
+  members: [
+    ["length", "u16"],
+    ["words", { array: "field", length: 48 }],
+  ],
+} as const satisfies InputShape;
+
+const LISTINGS = {
+  publish: {
+    inputs: [["listing_id", "field"], ["business", "field"], ["taking_clients", "bool"], ["body", LISTING_BODY]],
+    visibility: "public",
+    admin: false,
+    touches: ["kalux_names_v1"],
+  },
+  update: {
+    inputs: [["listing_id", "field"], ["taking_clients", "bool"], ["body", LISTING_BODY]],
+    visibility: "public",
+    admin: false,
+    touches: ["kalux_names_v1"],
+  },
+  withdraw: { inputs: [["listing_id", "field"]], visibility: "public", admin: false, touches: [] },
+  remove: { inputs: [["poster", "address"], ["listing_id", "field"]], visibility: "public", admin: true, touches: [] },
+  set_open_cap: { inputs: [["cap", "u64"]], visibility: "public", admin: true, touches: [] },
+  set_listing_fee: { inputs: [["fee", "u64"]], visibility: "public", admin: true, touches: [] },
+} as const satisfies Record<string, FunctionSpec>;
+
+const REQUEST_BODY = LISTING_BODY;
+
+const ANSWER_KEY = {
+  struct: "AnswerKey",
+  members: [
+    ["length", "u16"],
+    ["words", { array: "field", length: 52 }],
+  ],
+} as const satisfies InputShape;
+
+const REPLY = {
+  struct: "Reply",
+  members: [
+    ["length", "u16"],
+    ["words", { array: "field", length: 96 }],
+  ],
+} as const satisfies InputShape;
+
+const REQUESTS = {
+  post: {
+    inputs: [["secret", "field", "private"], ["field_of_work", "u8"], ["answer_key", ANSWER_KEY], ["days", "u8"], ["body", REQUEST_BODY]],
+    visibility: "public",
+    admin: false,
+    touches: [],
+  },
+  close: { inputs: [["secret", "field"]], visibility: "private", admin: false, touches: [] },
+  answer: { inputs: [["request", "field"], ["reply", REPLY]], visibility: "public", admin: false, touches: ["kalux_names_v1"] },
+  remove: { inputs: [["request", "field"]], visibility: "public", admin: true, touches: [] },
+  set_request_fee: { inputs: [["fee", "u64"]], visibility: "public", admin: true, touches: [] },
+} as const satisfies Record<string, FunctionSpec>;
+
+const CARDS = {
+  issue: { inputs: [["shown", "bool"]], visibility: "public", admin: false, touches: ["kalux_names_v1"] },
+  set_shown: { inputs: [["shown", "bool"]], visibility: "public", admin: false, touches: ["kalux_names_v1"] },
+} as const satisfies Record<string, FunctionSpec>;
+
 /** Every program's functions. A program with none listed cannot be written to. */
 export const FUNCTIONS = {
   kalux_names_v1: NAMES,
   kalux_letters_v1: LETTERS,
   kalux_jobs_v1: JOBS,
-  kalux_listings_v1: {},
-  kalux_requests_v1: {},
-  kalux_cards_v1: {},
+  kalux_listings_v1: LISTINGS,
+  kalux_requests_v1: REQUESTS,
+  kalux_cards_v1: CARDS,
 } as const satisfies Record<ProgramName, Record<string, FunctionSpec>>;
 
 /** A function name of program P. */

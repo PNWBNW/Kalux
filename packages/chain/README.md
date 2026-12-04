@@ -111,8 +111,8 @@ and each binding's builders take their function names from it (`NAMES_FUNCTIONS`
 `function_table.test.ts` reads each `main.leo` and fails unless every entry function is in the
 table with the same inputs, visibility, admin flag (the function checks the program's owner) and
 touched programs, and no other. A function name is written as text in shipped code only in
-`function_table.ts`, or as the name one of the three bindings (`names.ts`, `letters.ts`,
-`jobs.ts`) hands its own call helper, which each declares once with the table's function type, so
+`function_table.ts`, or as the name one of the bindings (`names.ts`, `letters.ts`,
+`jobs.ts`, `listings.ts`, `requests.ts`, `cards.ts`) hands its own call helper, which each declares once with the table's function type, so
 TypeScript checks the name against the table (a test holds both).
 
 These scans cover this package. The app is scanned from the wallet's boundary test, beside the one
@@ -442,6 +442,10 @@ type changed in the Leo fails the test instead of turning every value into a `wr
 | `letters.ts` | The letters program, its records, and joining pages |
 | `posting_body.ts` | A posting's body packed into the jobs program's `Body`, and read back |
 | `jobs.ts` | The jobs program |
+| `packed_struct.ts` | A `{ length: u16, words: [field; N] }` struct of opaque bytes: built within its bounds, read back strictly |
+| `listings.ts` | The listings program |
+| `requests.ts` | The requests program, and a request's id from its secret |
+| `cards.ts` | The cards program |
 
 ### Builders and readers, in general
 
@@ -700,6 +704,92 @@ and `owner_of` at the key of `abc` naming the poster, reads at height 2,000 as `
 `status: "open"`, `businessName: "held"` and the posting's text and facts. At height 865,000 the
 same value reads `status: "expired"`; with `owner_of` naming another account, `businessName:
 "not_held"`. The tests hold each of these.
+
+### kalux_listings_v1
+
+A listing id is any field from 1 to 2^248 - 1 (the app makes it from 31 random bytes, as a posting
+id). A listing's key is `{poster: aleo1...,id: 258field}` (`listingKeyText`); the per-business
+index key `{poster, index}` and the per-field one `{field_of_work, index}`. The body is opaque bytes
+to this package (`packed_struct.ts`): 1 to 1,488 bytes, packed into 48 fields. What the bytes say
+is the app's to encode.
+
+| Builder | Refuses |
+|---|---|
+| `publishListingInputs(listingId, business, takingClients, body)` | `bad_listing_id`, `bad_name`, `body_too_short`, `body_too_long` |
+| `updateListingInputs(listingId, takingClients, body)` | As `publish`, without the name |
+| `withdrawListingInputs(listingId)` | `bad_listing_id` |
+| `removeListingInputs(poster, listingId)` (admin) | `bad_address`, `bad_listing_id` |
+| `setListingCapInputs(cap)` (admin) | `bad_cap` (not 1 to 100) |
+| `setListingFeeInputs(fee)` (admin) | `bad_fee` (not a u64) |
+
+On chain only: a listing fee other than 0, a signer that does not own the name or whose name is
+not a business's, an id the signer already used, the cap of listed listings reached (`publish`);
+no such listing, not listed, the name no longer the signer's or its field of work changed
+(`update`); not listed (`withdraw`). The field of work is not an input: `publish` copies it from
+the name's entry in the names program.
+
+| Reader | Answer |
+|---|---|
+| `readListing(ctx, poster, id)` | One `ChainListing` (the listing, its body bytes, `businessName`), or null. `businessName` is `held` only while `owner_of` names the poster and `info` says the name is a business's in the listing's field of work: a business that moved its name to another field keeps its old listings listed under the old field, and they read as `not_held`. `unchecked` when the names program could not be read |
+| `readListingBoardPage(ctx, { size, ... })` | A page of every listing, newest first |
+| `readFieldListings(ctx, fieldOfWork, { size, ... })` | A page of one field of work's listings |
+| `readBusinessListings(ctx, account, { size, ... })` | A page of one account's listings |
+| `readListingOpenCount(ctx, account)` | How many are listed, 0 when unset |
+| `readListingSettings(ctx)` | `{ openCap, listingFee, publishingAllowed }`; unset means 5 and 0; a cap outside 1 to 100 is `bad_value` |
+
+A listing is `bad_value` (a `bad_item` gap on a page) when its members differ from the program's,
+the business is not a valid name or its key is not that name's key, the poster is not the key's,
+the field of work is 0, the status is not 1 to 3, `updated_at` is before `listed_at`, or the body
+is missing or not exactly as packing makes it (a length outside 1 to 1,488, a field of 2^248 or
+more, a byte set past the length).
+
+### kalux_requests_v1
+
+A request is keyed by its id, `requestId(secret)`: the first 31 bytes of
+SHA3-256(`KALUX::REQUEST_ID::v1` || the secret's 31 bytes, little-endian), read little-endian. The
+secret is a field from 1 to 2^248 - 1 (`requestSecretFrom(31 random bytes)`), kept in the
+customer's vault; `post` and `close` take it as a private input and compute the same id in their
+circuit. The tests hold the program's own vectors (secrets 1 and 2).
+
+| Builder | Refuses |
+|---|---|
+| `postRequestInputs(secret, fieldOfWork, answerKey, days, body)` | `bad_secret`, `bad_field_of_work` (not 1 to 255), `key_too_short`, `key_too_long` (33 to 1,612 bytes), `bad_days` (not 1 to 30), `body_too_short`, `body_too_long` (1 to 1,488 bytes) |
+| `closeRequestInputs(secret)` | `bad_secret` |
+| `answerRequestInputs(request, sealedReply)` | `bad_request_id`, `reply_too_short`, `reply_too_long` (1 to 2,976 bytes) |
+| `removeRequestInputs(request)` (admin) | `bad_request_id` |
+| `setRequestFeeInputs(fee)` (admin) | `bad_fee` |
+
+The answer key's layout and the sealing are the app's; this package checks only the lengths the
+program checks. On chain only: a request fee other than 0, an id already posted (`post`); no such
+request or not open (`close`); no such request, not open, at or past its expiry, a signer with no
+name, a name that is not a business's or is in another field of work, a second answer from the
+same account (`answer`).
+
+| Reader | Answer |
+|---|---|
+| `readRequest(ctx, id)` | One `ChainRequest` (field of work, heights, `stored`, body bytes, answer key bytes), or null |
+| `readRequestBoardPage(ctx, { size, ... })`, `readFieldRequests(ctx, fieldOfWork, { size, ... })` | A page of every request, or of one field's |
+| `readAnswer(ctx, request, business)` | One `ChainAnswer` (the business's account and name key, height, sealed bytes), or null |
+| `readAnswersPage(ctx, request, { size, ... })` | A page of one request's answers |
+| `readRequestSettings(ctx)` | `{ requestFee, postingAllowed }`; unset means 0 |
+| `takesAnswers(request, height)` | Open and below its expiry, as `answer` checks |
+
+A request is `bad_value` when its members differ, the field of work is 0, the status is not 1 to
+3, `updated_at` is before `posted_at`, its expiry is not 1 to 30 whole days of 28,800 blocks after
+`posted_at`, or the body or answer key is missing or not exactly as packing makes it. An answer is
+`bad_value` when its name key is 2^248 or more or its reply is not exactly as packing makes it.
+
+### kalux_cards_v1
+
+`issueCardInputs(shown)` and `setCardShownInputs(shown)` take one bool and refuse anything else
+(`bad_shown`). Neither takes a name: the program reads the signer's own from `name_of`. On chain
+only: a signer with no name, a card for its name it already holds (`issue`); a card that is not
+the signer's, or already as asked (`set_shown`).
+
+`readCard(ctx, name)` and `readCardByKey(ctx, key)` answer `{ holder, issuedAt, shown,
+holderName }` or null; `holderName` is `held` while `owner_of[key]` is the holder. The app draws a
+card only while it is `shown` and `held`. A card with any member other than the three, or of
+another type, is `bad_value`.
 
 ## Limits
 

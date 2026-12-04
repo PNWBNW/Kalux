@@ -64,7 +64,7 @@ ALLOWED_STORAGE = {
 CHAIN_SRC = "packages/chain/src/"
 CHAIN_TABLES = tuple(CHAIN_SRC + f for f in ("program_names.ts", "deployments.ts", "program_table.ts", "function_table.ts"))
 # Chain's bindings, whose typed call helper `call("name", ...)` may name a function of its table.
-CHAIN_BINDINGS = tuple(CHAIN_SRC + "programs/" + f for f in ("names.ts", "letters.ts", "jobs.ts"))
+CHAIN_BINDINGS = tuple(CHAIN_SRC + "programs/" + f for f in ("names.ts", "letters.ts", "jobs.ts", "listings.ts", "requests.ts", "cards.ts"))
 TYPED_CALL = re.compile(r"""\bcall\(\s*$""")
 ALEO_ID = re.compile(r"(?<![\w.-])[A-Za-z0-9_]+\.aleo(?![\w.-])")
 FUNCTION_BEFORE = re.compile(r"(?:\b(?:function|fn)\s*:|\.function\s*[!=]==?)\s*$")

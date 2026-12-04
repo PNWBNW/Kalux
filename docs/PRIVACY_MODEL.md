@@ -25,10 +25,11 @@ does not mean it exists in Kalux: Kalux stands alone and builds each of these it
 | Which business posted it | Public | The business name in the clear; the program checks the poster owns it |
 | An account's name | Public to anyone who knows or guesses it; the chain stores only a hash | Built in `kalux_names_v1` (not deployed): the program keeps a key, a hash of the name, with its owner, kind, a business's field of work and the height. The name itself is in no public mapping, and the chain holds no list of names. But the key is an unsalted hash, public beside its account: anyone can hash every name of up to 6 characters in under an hour on one CPU core, up to 7 in about a day, and longer names with more hardware or from a list of words and people's names. The reserved names are public by their published list, and a business name by any posting that shows it |
 | That an account is a business or a person | Public | Its kind is kept for good, even after a release |
-| A business listing: name, field of work, area, taking clients or not | Public | Designed in Hewn, not built |
-| The card: that an account exists and since when | Public | Built in Hewn for tenure |
-| That a customer request exists, and when | Public | Designed in Hewn |
-| A customer request's words, field and area | Selective | Readable only by businesses in the chosen field (Hewn's design) |
+| A business listing: name, field of work, area, taking clients or not | Public | Built in `kalux_listings_v1` (#24, not deployed); the field comes from the name |
+| The card: that an account exists and since when | Public | Built in `kalux_cards_v1` (#24, not deployed): issue height and shown, nothing counted |
+| That a customer request on the board exists, and when | Public | Built in `kalux_requests_v1` (#24, not deployed) |
+| A request on the board: its words, field and area | Public | Decided by Joshua, 2026-12-04. Names are free in any field, so no key could keep a field's readers to real businesses in it: anyone can read a request on the board. The customer is not named (the request's id is a hash of a secret the vault keeps, and the app pays with a private fee); only an account holding a business name in the field can answer, which sorts answers and keeps nobody out |
+| A private request to chosen businesses | Private | Decided by Joshua, 2026-12-04; being built (slice 11): the customer picks businesses from the directory and sends each one the request as a sealed letter only that business can open. Nothing on the board |
 | A worker's resume | Selective | Sent only with an application (whole facts today). Chosen facts under one root: built (#26), not yet attached to applications |
 | Work history, licences, credentials | Selective | Shown or proven to whoever the holder picks |
 | Reviews | Selective, then public | Only a real customer can write one; public once the job is done (Hewn's design) |

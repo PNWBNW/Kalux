@@ -10,7 +10,7 @@ A static web app, three places data lives, and nothing else:
 | Place | Holds | Who reads it |
 |---|---|---|
 | Public mappings on Aleo | What is public on purpose: postings, listings, cards; for names, only a hash of each, which anyone can match to a name they guess | Anyone, through the explorer |
-| Private records on Aleo | Messages, applications, offers, sealed requests | The record's owner, through Shield |
+| Private records on Aleo | Messages, applications, offers, private requests to chosen businesses | The record's owner, through Shield |
 | The vault (encrypted IndexedDB in the browser) | The working copy of an account: conversations, drafts, keys | Whoever unlocks it |
 
 No server and no database (K-02).
@@ -97,9 +97,27 @@ account only, which is how a well-known business gets its name once the admin ha
 is. Registration is closed when `kalux_names_v1` is deployed and opens when the admin calls
 `open_registration`, so the reserved list goes in before anyone can register a name from it.
 
-Planned, not written: `kalux_listings_v1` (business listings), `kalux_requests_v1` (customers'
-requests sealed to one field of work; public only that a request exists, and when) and
-`kalux_cards_v1` (the card each account gets; public only that the account exists, and since when).
+Written and tested, not deployed (`programs/README.md` has each one's contract):
+
+- `kalux_listings_v1`: business listings, public on purpose. A listing takes its business name in
+  the clear, checked by key against `kalux_names_v1` as a posting is, and copies its field of work
+  from the name's entry (a business that moves its name to another field leaves its old listings
+  under the old field; readers hide them). Indexes for the whole directory, one field and one
+  business; at most 5 listed per account by default (the admin can set 1 to 100).
+- `kalux_requests_v1`: a customer's request, listed under one field of work; only an account
+  holding a business name in that field can answer it, once, before it expires (this sorts
+  answers by field and keeps nobody out: business names are free in any field). The customer's
+  account is never stored: a request's id is the SHA3-256 of a secret the customer's vault keeps
+  (`KALUX::REQUEST_ID::v1`), and `post` and `close` take that secret as a private input; the app
+  must send both with a private fee, since a public fee names the payer. The business's app must
+  seal its answer to a one-time public key the request carries (room for P-256 and ML-KEM-1024;
+  being built, the program stores whatever bytes it is given). A request's words are not sealed:
+  without a server there is no key only a field's businesses could hold, so anyone can read them,
+  and which business answered is public (Joshua, 2026-12-04). For something sensitive the customer
+  sends a private request instead: a sealed letter to each business they pick, never on the board.
+- `kalux_cards_v1`: one entry per name key (holder, issue height, shown), issued and switched only
+  by the account holding the name, read from `name_of`; no name is ever an input and nothing is
+  counted.
 
 The program table in `packages/chain` has one entry per network; a program not deployed on a
 network is simply absent, and the app hides what depends on it.
