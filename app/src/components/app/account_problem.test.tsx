@@ -107,7 +107,12 @@ describe("an account saved by a newer version", () => {
     for (const line of [words.text, words.safe, words.next]) expect(text, line).toContain(line);
     expect(words.text).toMatch(/newer version/);
     expect(words.safe).toMatch(/^Nothing is lost\./);
-    expect(words.next).toMatch(/Open it with the newer version/);
+    // The way on is here: the account lives in this browser for this site alone, so the newer
+    // version that saved it ran here, and there is no other place to open it.
+    expect(words.next).toMatch(/^A newer version of .+ saved this account in this browser, on this site\./);
+    expect(words.next).toMatch(/Reload this page/);
+    expect(words.next).toMatch(/log out and try again later/);
+    expect(words.next).not.toMatch(/where you used|another device|elsewhere/);
     const buttons = [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map((m) => readable(m[1] ?? "").trim());
     expect(buttons).toEqual([ACCOUNT_PROBLEM.actions.reload, ACCOUNT_PROBLEM.actions.log_out]);
     // Not the damaged account's advice: a saved-account file is no way back from a newer version.

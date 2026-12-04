@@ -12,7 +12,9 @@ export const ACCOUNT_PROBLEM = {
     heading: "This account was saved by a newer version",
     text: `Your account opened, but it was last saved by a newer version of ${PRODUCT_NAME} than this page, and this page cannot read it.`,
     safe: "Nothing is lost. This page has changed nothing in your account and will not change anything while it cannot read it.",
-    next: `Open it with the newer version of ${PRODUCT_NAME}. Reloading this page fetches the version this site serves now, which may be the newer one. If it is not, log out and open the account where you used the newer version.`,
+    // An account lives in this browser, for this site alone, so the newer version that saved it
+    // ran here: there is no other place to send the person.
+    next: `A newer version of ${PRODUCT_NAME} saved this account in this browser, on this site. Reload this page to get that version. If this page still cannot read it, this site has gone back to an older version for now: log out and try again later. Your account stays as it is until then.`,
   },
   damaged: {
     heading: "Part of this account could not be read",

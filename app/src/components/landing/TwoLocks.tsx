@@ -1,4 +1,5 @@
 import { KeyRound, Lock, Mail } from "lucide-react";
+import { keepTogether } from "./keep_together";
 
 // The two locks, drawn as boxes inside boxes: the lock on Aleo outside, the key only the two
 // people hold inside it, and the message at the centre. Under each lock, one line says what it
@@ -26,13 +27,13 @@ export function TwoLocks({ caption, outer, outerNote, inner, innerNote, message 
           <Lock aria-hidden="true" size={18} strokeWidth={1.75} className="mt-0.5 shrink-0 text-teal" />
           {outer}
         </p>
-        <p className={NOTE}>{outerNote}</p>
+        <p className={NOTE}>{keepTogether(outerNote)}</p>
         <div className="mt-3 rounded-md border-2 border-primary p-3 sm:p-4">
           <p className={ROW}>
             <KeyRound aria-hidden="true" size={18} strokeWidth={1.75} className="mt-0.5 shrink-0 text-teal" />
             {inner}
           </p>
-          <p className={NOTE}>{innerNote}</p>
+          <p className={NOTE}>{keepTogether(innerNote)}</p>
           <p className="mt-3 flex items-center gap-2.5 rounded-sm bg-sunk px-3 py-3 font-semibold">
             <Mail aria-hidden="true" size={18} strokeWidth={1.75} className="shrink-0" />
             {message}

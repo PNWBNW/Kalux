@@ -35,7 +35,7 @@ Four rules, each held by a test in `app/src/components/landing/landing.test.tsx`
 
 1. **Each sentence says for itself that the thing is not built (rule K-04).** A reader must never
    need to remember a tag from a screen earlier. Every sentence that describes a feature is in the
-   future tense ("Applying will be free."), or says "being built", "planned", "later" or "yet". The
+   future tense ("Posting a job will carry a small fee."), or says "being built", "planned", "later" or "yet". The
    few sentences that are true today as written are listed by name in the test.
 2. **No prices and no word on where fees go.** Neither is decided (`PLAN.md`, open decisions 1 to
    3). The page says only that applying will carry no fee from Kalux, that posting a job or a
@@ -120,7 +120,7 @@ Kalux is being built and is not live yet. The listings on this page are samples.
 - **Three points:**
   - Nothing public will show where you applied, or how many people applied. Shield's proving service, which builds each proof for your wallet, will see which posting you applied to, though not what you wrote.
   - Applying will carry no fee from Kalux, only the Aleo network's own fee.
-  - Interviews, offers and messages will stay between you and the business.
+  - Interviews, offers and messages will be sealed between you and the business.
 - **Shown:** three sample job cards, each marked "Sample", in a list called "Sample job postings".
 
 ## 5. For customers
@@ -129,9 +129,11 @@ Kalux is being built and is not live yet. The listings on this page are samples.
 - **Heading:** Discover local businesses.
 - **Text:** You will be able to look up businesses by the kind of work they do and where they do it. Or you will post what you need on the board, or send it only to the businesses you pick.
 - **Three points** (decision 15: on the board a request is public words with the customer not
-  named; in private it goes sealed to businesses the customer picks, from a signed first message):
-  - On the board, your request will be public words that do not name you. Only businesses in its field will be able to answer, and one will learn who you are when you write back.
-  - For something private, you will send your request sealed to the businesses you pick. Only they will be able to read it, and each will know it came from you.
+  named, though Shield's proving service sees the posting account, and which business answered is
+  public; in private, being built, it goes sealed to businesses the customer picks, after a signed
+  first message):
+  - On the board, your request will be public words that do not name you, though Shield's proving service will see which account posted it. Businesses will answer under the field they list themselves in, and which business answered will be public. One will learn who you are only when you write back.
+  - Sending a request only to businesses you pick is being built. It will go sealed to each one, and each will hold proof that it came from your account.
   - Reviews are planned for later, and only from real customers.
 - **Shown:** a "Sample business listing" and a "Sample request", each marked "Sample".
 
@@ -142,7 +144,7 @@ Kalux is being built and is not live yet. The listings on this page are samples.
 - **Text:** You will be able to list what you do and whether you are taking clients, see requests from customers in your field and answer the ones that fit, and post a job when you need hands.
 - **Three points:**
   - One account will cover hiring and finding customers.
-  - Applicants and customer conversations will be yours alone. No one will sell them back to you.
+  - Applicants and customer conversations will be yours alone. No one will sell them back to you. When you answer a request on the board, that you answered it will be public.
   - Business-to-business postings, under Opportunities, are planned for later.
 - **Shown:** the "Sample request list, as a business will see it", marked "Sample". Each row says
   "Customer not shown until they reply". The list holds nothing that looks like a button. One line
@@ -152,7 +154,7 @@ Kalux is being built and is not live yet. The listings on this page are samples.
 
 - **Eyebrow:** Over time
 - **Heading:** Build lasting commercial relationships.
-- **Text:** Every account will carry a Kalux card. It will be yours alone, never sold or handed on, and it will show how long you have been here. The people you work with will be able to check it, and you will choose whether it is shown. Hiding it will not erase it: when it was issued will stay on Aleo.
+- **Text:** Every account will carry a Kalux card. It will be yours alone, never sold or handed on, and it will show how long you have been here. The people you work with will be able to check it. You will be able to hide it, which asks apps not to draw it; anyone reading Aleo will still be able to see that it was issued, to which account, and when.
 - **Shown:** a "Sample Kalux card", marked "Sample". It carries no date, no count and nothing about
   activity: the name reads "Your name", and "On Kalux since" reads "The day you join".
 
@@ -166,14 +168,14 @@ Kalux is being built and is not live yet. The listings on this page are samples.
 | Public, so you can be found | Yours to show | Private, always |
 |---|---|---|
 | Job postings | Your resume | Your messages |
-| Business listings | Your work history and credentials | Who applied to what |
+| Business listings | Your work history and credentials | Who applied to what (nothing public shows it) |
 | That your account exists, and since when | A request you send to businesses you pick | Offers and agreements |
 | A request on the board, without your name | | |
 
 - **Under it, "Two locks on your messages":** A message will be sealed to the other person's account on Aleo. Inside that, it will be sealed again with a key only the two of you hold. That key will come from two key exchanges together, P-256 and ML-KEM-768, so reading the message will take breaking both, and ML-KEM-768 is built to hold against quantum computers. The outer lock will be Aleo's own, which is not built to hold against them.
 - **The known limits, stated with it** (`ARCHITECTURE.md` requires the first two on any page that
   describes the locks; the rest are the costs of the signed first message, from
-  `app/src/messages/README.md` and `app/src/apply/README.md`): Limits to know about: the key the two of you hold does not change over time yet, and nothing sent to Aleo is ever deleted. The first message, which makes that key, will have only the outer lock, and Shield's proving service will see it as it is sent. That first message and any application you send will be signed in your wallet, so whoever gets them will hold proof that your account sent them.
+  `app/src/messages/README.md` and `app/src/apply/README.md`): Limits to know about: the key the two of you hold does not change over time yet, and nothing sent to Aleo is ever deleted. The first message each of you sends, which makes that key, will have only the outer lock, so it and who writes to whom are not built to hold against quantum computers. Shield's proving service will see each first message as it is sent, and for every message, which account sent it and who it goes to. Those first messages, and any application you send, will be signed in your wallet, so whoever gets them will hold proof that your account sent them.
 - **Drawn beside it:** the message inside two boxes, one for each lock. The post-quantum part is
   inside lock two, not a layer around the others, so there is no third box. The inner box has the
   stronger edge. The labels, from the outside in, each lock with one line under it:
@@ -209,7 +211,7 @@ Marked "Being built" like the sections above it, and written in the same tense.
 |---|---|
 | Is Kalux live? | Not yet. Much of it is written and tested, but none of it runs on the Aleo network yet, so no account can be used for real. This page shows what it will do. |
 | Will I need a wallet? | You will not need one to look around. To create an account you will need the Shield wallet. Your messages and applications will be private records on the Aleo network, and the wallet will sign them and read them back for you. |
-| What will other people see about me? | They will see what you publish, such as a job posting or a business listing, and that your account exists and since when. A request you post on the board will be public words without your name, and one you send privately will be read only by the businesses you pick. Your resume, your messages and where you applied will stay private unless you show them. |
+| What will other people see about me? | They will see what you publish, such as a job posting or a business listing, and that your account exists and since when. A request you post on the board will be public words without your name, and one you send privately will go only to the businesses you pick. Your resume and your messages will stay private unless you show them, and nothing public will show where you applied. |
 | Where will my data be kept? | It will be kept on your own device, encrypted, and as sealed records on the Aleo network that only you and the people you send them to will be able to open. Nothing sent to Aleo is ever deleted. Kalux will have no company server holding it. |
 | What will it cost? | Applying to a job will carry no fee from Kalux. Posting a job or a request for work will carry a small fee. Anything sent on Aleo will also carry the network's own fee, which Shield will show before you approve. Prices are not set yet. |
 | What is Aleo? | A blockchain built for privacy. It lets an app prove something is true without showing the details behind it. |
@@ -267,7 +269,7 @@ be mistaken for a real business. No sample shows a pay figure, a date or a count
 | 4 | Apprentice electrician. An electrical contractor. Yakima, WA. On site. Apprenticeship. |
 | 4 | Bookkeeper. A hardware store. Hood River, OR. Hybrid. Part-time. |
 | 5 | Business listing: A two-bay auto shop. Auto repair. Brakes, tires, oil changes and inspections. Ellensburg, WA and nearby. Taking clients. |
-| 5 | A request for work: "Our fence came down in the wind, about 40 feet of cedar. Looking for someone who can rebuild it this month." Fencing. Near Ellensburg, WA. On the board for anyone to read. Only businesses in Fencing can answer. |
+| 5 | A request for work: "Our fence came down in the wind, about 40 feet of cedar. Looking for someone who can rebuild it this month." Fencing. Near Ellensburg, WA. On the board for anyone to read. Open to answers from businesses listed in Fencing. |
 | 6 | Requests in your field (Fencing): the fence request above; "A new gate for a gravel driveway, 12 feet wide." Near Cle Elum, WA; "Repair a sagging chain-link run behind a shop." Near Yakima, WA. |
 | 7 | Kalux card: Your name. Kind of account: Worker. On Kalux since: The day you join. Cannot be sold or handed on. |
 
@@ -279,7 +281,9 @@ focus; text contrast; script off; no claim on the page that is not true on the d
 `app/src/components/landing/landing.test.tsx` holds the part of this that needs no browser: this
 document and `copy.ts` agree, the four rules under "How the words are written", nothing called free, the lock drawing with
 the post-quantum part inside lock two and not around it, the signed first message's cost beside
-the locks, every link lands on an anchor that exists and the only links off the page go to Hewn, one h1 and headings in order,
+the locks, what Shield's proving service sees, a request's field never drawn as a gate and its
+answers public, the card's hiding only asking apps not to draw it, ML-KEM-768 and P-256 never
+broken across lines, every link lands on an anchor that exists and the only links off the page go to Hewn, one h1 and headings in order,
 "Being built" in each section that describes a feature, "Sample" on every example, nothing drawn
 as a button that is not one, and the known limits beside the two locks.
 `app/src/styles/styles.test.ts` holds the style rules a browser is not needed for: the dark
