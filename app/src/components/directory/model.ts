@@ -22,6 +22,7 @@ export type DirectoryModel = {
   readonly name: string | null;
   /** Whether `linked` and `name` are the made-up sample's. */
   readonly sample: boolean;
+  /** The open account's role; in the sample build with no account, the made-up business's. */
   readonly role: "business" | "worker" | "customer" | null;
 };
 
@@ -39,5 +40,5 @@ export function useDirectoryModel(): DirectoryModel {
   const signer = shield.state.status === "connected" ? shield.state.address : null;
   const { send } = write;
   const deps = useMemo<WriteDeps | null>(() => (source.chain ? { chain: source.chain, send: (r) => send(r), signer } : null), [source.chain, send, signer]);
-  return { source, deps, wallet, linked, name, sample, role: account.session?.role ?? null };
+  return { source, deps, wallet, linked, name, sample, role: account.session?.role ?? (sample ? "business" : null) };
 }

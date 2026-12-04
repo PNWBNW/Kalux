@@ -15,7 +15,6 @@ const wait = (ms: number | undefined) => (ms === undefined ? "" : ` Try again in
 
 export const DIRECTORY = {
   title: (page: string) => `${page} | ${PRODUCT_NAME}`,
-  nav: "Directory",
   tabs: { label: "Directory", all: "Directory", yours: "Your listings", card: "Your card" },
   beingBuilt: "Being built",
   retry: "Try again",

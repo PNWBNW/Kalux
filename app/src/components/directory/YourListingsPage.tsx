@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ChainContext, ListingKey } from "@kalux/chain";
 import { FIELDS_OF_WORK, type ListingField, type Problem } from "@kalux/core";
-import { type ListKind, type ReadListing, type Row, ownRows, readSoFar } from "../../directory/directory";
+import { type ListKind, type ReadListing, type Row, listingIdText, ownRows, readSoFar } from "../../directory/directory";
 import { type ListingDraft, type PublishRoom, draftProblems, publishListing, publishRoom, updateListing, withdrawListing } from "../../directory/publish";
 import type { WriteOutcome } from "../../directory/writes";
 import { PATHS } from "../app/AppShell";
@@ -45,11 +45,17 @@ export type FormProps = {
   readonly blocked: string | null;
   readonly onSubmit: () => void;
   readonly onCancel?: () => void;
+  /** Moves focus to the form's heading when it opens, as Edit does. */
+  readonly focusHeading?: boolean;
 };
 
 /** The listing form: headline, area, description, taking clients, and the public warning before anything is signed. */
-export function ListingForm({ heading, draft, onDraft, field, problems, submit, busyLabel, busy, blocked, onSubmit, onCancel }: FormProps) {
+export function ListingForm({ heading, draft, onDraft, field, problems, submit, busyLabel, busy, blocked, onSubmit, onCancel, focusHeading = false }: FormProps) {
   const id = useId();
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  useEffect(() => {
+    if (focusHeading) headingRef.current?.focus();
+  }, [focusHeading]);
   const descError = problemFor(problems, "description");
   return (
     <form
@@ -61,7 +67,7 @@ export function ListingForm({ heading, draft, onDraft, field, problems, submit, 
         if (!busy) onSubmit();
       }}
     >
-      <h2 id={`${id}-heading`} className="text-step-2 font-bold">
+      <h2 ref={headingRef} id={`${id}-heading`} tabIndex={-1} className="text-step-2 font-bold outline-none">
         {heading}
       </h2>
       {field ? <p className="text-step--1 text-muted">{DIRECTORY.form.field(field)}</p> : null}
@@ -238,6 +244,11 @@ function Yours() {
     [refresh],
   );
 
+  /** After Cancel or No, focus goes to the list the person came from, not to the top of the page. */
+  function backToList() {
+    requestAnimationFrame(() => document.getElementById("own-title")?.focus());
+  }
+
   async function submit() {
     setTried(true);
     if (!deps || draftProblems(draft, fieldKey).length > 0) return;
@@ -290,9 +301,14 @@ function Yours() {
         {room?.state === "open" ? <p className="text-step--1 font-semibold">{DIRECTORY.yours.room(room.listed, room.cap)}</p> : null}
         {outcome ? <OutcomeBanner outcome={outcome.result} done={outcome.done} /> : null}
         {withdrawing ? (
-          <WithdrawConfirm headline={withdrawing.text.headline} busy={busy} onYes={() => void withdraw(withdrawing)} onNo={() => setWithdrawing(null)} />
+          <WithdrawConfirm headline={withdrawing.text.headline} busy={busy} onYes={() => void withdraw(withdrawing)} onNo={() => {
+              setWithdrawing(null);
+              backToList();
+            }} />
         ) : (
           <ListingForm
+            key={editing ? `edit-${listingIdText(editing.key.id)}` : "new"}
+            focusHeading={editing !== null}
             heading={editing ? DIRECTORY.form.editHeading : DIRECTORY.form.newHeading}
             draft={draft}
             onDraft={setDraft}
@@ -309,13 +325,14 @@ function Yours() {
                     setEditing(null);
                     setDraft(EMPTY);
                     setTried(false);
+                    backToList();
                   },
                 }
               : {})}
           />
         )}
         <section aria-labelledby="own-title">
-          <h2 id="own-title" className="mb-3 text-step-3 font-bold">
+          <h2 id="own-title" tabIndex={-1} className="mb-3 text-step-3 font-bold outline-none">
             {DIRECTORY.yours.heading}
           </h2>
           <OwnList
@@ -328,7 +345,6 @@ function Yours() {
               setEditing({ key: item.listing.key, field: FIELDS_OF_WORK.byCode(item.listing.fieldOfWork)?.label ?? "" });
               setDraft({ headline: item.text.headline, area: item.text.area, description: item.text.description, takingClients: item.listing.takingClients });
               setTried(false);
-              window.scrollTo({ top: 0 });
             }}
             onWithdraw={(item) => {
               setEditing(null);

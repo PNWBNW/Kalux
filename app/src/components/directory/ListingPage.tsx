@@ -113,7 +113,7 @@ export function ListingDetail({ item, height, contact, card }: { item: ReadListi
         {item.text.headline}
       </h1>
       <p className="mt-2 text-step-1 text-muted [overflow-wrap:anywhere]">
-        <Link href={profileHref(l.business)} className="font-semibold text-primary underline underline-offset-4">
+        <Link href={profileHref(l.business)} className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
           <bdi>{l.business}</bdi>
         </Link>
       </p>

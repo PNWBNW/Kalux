@@ -29,6 +29,7 @@ import {
   nameMappingKey,
   packBytes,
   parseValue,
+  setCardShownInputs,
 } from "@kalux/chain";
 import { ACCOUNT_KINDS, type AccountKind, FIELDS_OF_WORK, type FieldOfWork } from "@kalux/core";
 import { packListingText } from "../../directory/listing_text";
@@ -44,13 +45,17 @@ type Prog = typeof NAMES_PROGRAM | typeof LISTINGS_PROGRAM | typeof CARDS_PROGRA
 
 const idOf = (table: ProgramTable, program: Prog): string => {
   const entry = table[program];
-  return entry.present ? entry.id : `${program}.aleo`;
+  if (!entry.present) throw new Error("not in the sample table");
+  return entry.id;
 };
 
 const must = <T>(r: { ok: true; value: T } | { ok: false; reason: string }, what: string): T => {
   if (!r.ok) throw new Error(`sample: ${what}: ${r.reason}`);
   return r.value;
 };
+
+/** The cards program's show-or-hide function, by the name chain's table gives it. */
+const SET_SHOWN = must(setCardShownInputs(true), "set shown").function;
 
 const struct = (members: Record<string, string>) => `{\n${Object.entries(members).map(([n, v]) => `  ${n}: ${v}`).join(",\n")}\n}`;
 
@@ -212,7 +217,7 @@ export class FakeDirectory {
         this.cards.set(key, { holder: signer, issuedAt: this.height, shown });
         return { ok: true };
       }
-      if (fn === "set_shown") {
+      if (fn === SET_SHOWN) {
         if (!card || card.holder !== signer) return no("no_card");
         if (card.shown === shown) return no("already_so");
         this.height++;

@@ -12,20 +12,30 @@ import { nextPage } from "./directory";
 import { type ListingDraft, publishListing, publishRoom, updateListing, withdrawListing } from "./publish";
 import { shieldOver, writeDeps } from "./test_support";
 
-const PINS = vi.hoisted(() => ({
-  kalux_names_v1: { edition: 1, sha256: "7095c8ac9def705edaff6f2f4a2b5a06acf419ab355970a1d4dc1eb54871e73c" },
-  kalux_listings_v1: { edition: 0, sha256: "73841e1d241f08cc4adaf2cb2dd09c0e846f9c2ca72a3bb025b99db6a4c7c9e1" },
-  kalux_cards_v1: { edition: 0, sha256: "aa367e0845ed6f6481cbc71cd5a25ebd91a394fd246f1209597791dc772244b4" },
-}));
+// The pins are the SHA-256 of each program's stand-in text below ("program <id>;" and a newline).
+const PINS = await vi.hoisted(async () => {
+  const { CARDS_PROGRAM, LISTINGS_PROGRAM, NAMES_PROGRAM } = await import("../../../packages/chain/src/program_names");
+  return {
+    [NAMES_PROGRAM]: { edition: 1, sha256: "7095c8ac9def705edaff6f2f4a2b5a06acf419ab355970a1d4dc1eb54871e73c" },
+    [LISTINGS_PROGRAM]: { edition: 0, sha256: "73841e1d241f08cc4adaf2cb2dd09c0e846f9c2ca72a3bb025b99db6a4c7c9e1" },
+    [CARDS_PROGRAM]: { edition: 0, sha256: "aa367e0845ed6f6481cbc71cd5a25ebd91a394fd246f1209597791dc772244b4" },
+  };
+});
 vi.mock("../../../packages/chain/src/deployments", () => ({ DEPLOYMENTS: { testnet: PINS, mainnet: {} } }));
 
-const { buildProgramTable } = await import("@kalux/chain");
+const { CARDS_PROGRAM, LISTINGS_PROGRAM, NAMES_PROGRAM, buildProgramTable, setCardShownInputs } = await import("@kalux/chain");
 const TABLE = buildProgramTable("testnet", PINS);
-const PROGRAMS = {
-  "kalux_names_v1.aleo": { text: "program kalux_names_v1.aleo;\n", edition: 1 },
-  "kalux_listings_v1.aleo": { text: "program kalux_listings_v1.aleo;\n", edition: 0 },
-  "kalux_cards_v1.aleo": { text: "program kalux_cards_v1.aleo;\n", edition: 0 },
+const idOf = (program: typeof NAMES_PROGRAM | typeof LISTINGS_PROGRAM | typeof CARDS_PROGRAM): string => {
+  const entry = TABLE[program];
+  if (!entry.present) throw new Error("not in the test table");
+  return entry.id;
 };
+const PROGRAMS = Object.fromEntries(
+  ([NAMES_PROGRAM, LISTINGS_PROGRAM, CARDS_PROGRAM] as const).map((p) => [idOf(p), { text: `program ${idOf(p)};\n`, edition: PINS[p].edition }]),
+);
+const shownCall = setCardShownInputs(true);
+if (!shownCall.ok) throw new Error("no set-shown call");
+const SET_SHOWN = shownCall.value.function;
 
 const [ME, OTHER, THIRD] = SAMPLE_ACCOUNTS;
 const NAME = "sample-cedar-roofing";
@@ -86,7 +96,7 @@ describe("a listing, round trip", () => {
 
     const published = await publishListing(deps, { name: NAME, linked: ME }, DRAFT, random);
     expect(published.state).toBe("done");
-    expect(fake.calls.execute.map((c) => [c.program, c.function])).toEqual([["kalux_listings_v1.aleo", "publish"]]);
+    expect(fake.calls.execute.map((c) => [c.program, c.function])).toEqual([[idOf(LISTINGS_PROGRAM), "publish"]]);
     const key = published.key;
     if (!key) throw new Error("no key");
 
@@ -236,9 +246,9 @@ describe("a card, round trip", () => {
     expect(await setCardShown(deps, me, true)).toEqual({ state: "done" });
     expect((await readProfileCard(chain.context(), NAME, now)).kind).toBe("ok");
     expect(fake.calls.execute.map((c) => [c.program, c.function, c.inputs])).toEqual([
-      ["kalux_cards_v1.aleo", "issue", ["true"]],
-      ["kalux_cards_v1.aleo", "set_shown", ["false"]],
-      ["kalux_cards_v1.aleo", "set_shown", ["true"]],
+      [idOf(CARDS_PROGRAM), "issue", ["true"]],
+      [idOf(CARDS_PROGRAM), SET_SHOWN, ["false"]],
+      [idOf(CARDS_PROGRAM), SET_SHOWN, ["true"]],
     ]);
   });
 

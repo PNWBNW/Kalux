@@ -2,7 +2,7 @@
 // listing whose name hopped field, words that do not read, withdrawn and removed listings, one
 // field of work, one listing by its address, and "Contact" through the messages slice.
 
-import { LISTING_BODY_BYTES, NETWORKS, createExplorer } from "@kalux/chain";
+import { LISTINGS_PROGRAM, LISTING_BODY_BYTES, NETWORKS, createExplorer } from "@kalux/chain";
 import { createAccount } from "@kalux/vault";
 import { describe, expect, it } from "vitest";
 import { PASSPHRASE, memoryVault } from "../account/test_support";
@@ -76,7 +76,7 @@ describe("the directory", () => {
 
   it("one entry that cannot be read is a gap at its place, never a blank page", async () => {
     const chain = await sampleDirectory();
-    const base = chain.base("kalux_listings_v1");
+    const base = chain.base(LISTINGS_PROGRAM);
     chain.overrides.set(`${base}board_at/13u32`, "{ poster: nonsense }");
     chain.statuses.set(`${base}board_at/12u32`, 500);
     const list = await readAll(chain);
@@ -88,7 +88,7 @@ describe("the directory", () => {
   it("a listing whose stored value is malformed is a gap", async () => {
     const chain = await sampleDirectory();
     const [key] = chain.board.slice(-1);
-    chain.overrides.set(`${chain.base("kalux_listings_v1")}listings/${key}`, "{ business: 1field }");
+    chain.overrides.set(`${chain.base(LISTINGS_PROGRAM)}listings/${key}`, "{ business: 1field }");
     const view = directoryView(await readAll(chain), false);
     expect(view.rows[0]).toMatchObject({ kind: "gap", index: 14, reason: "bad_item" });
   });
@@ -118,7 +118,7 @@ describe("the directory", () => {
 
   it("a failed count is a failure to show, with a retry", async () => {
     const chain = await sampleDirectory();
-    chain.statuses.set(`${chain.base("kalux_listings_v1")}board_count/0u8`, 503);
+    chain.statuses.set(`${chain.base(LISTINGS_PROGRAM)}board_count/0u8`, 503);
     const r = await nextPage(chain.context(), { kind: "all" }, null);
     expect(r.kind).toBe("failed");
   });

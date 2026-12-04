@@ -16,6 +16,7 @@ Updated 2026-12-04.
 | 7. Jobs: apply | Built: applying, "Your applications", and applications received on a business's posting; tested over a fake chain and the fake wallet. Nothing is sent until the letters program is deployed | Apply for real once the programs are live; the posting slice (8) keeps the hiring key the business side opens applications with | Joshua: deploying `kalux_letters_v1` and `kalux_jobs_v1` |
 | 9. Messages | In progress this round. Built: the signed hello and its answer, with ML-KEM-768 (a hybrid conversation key, P-256 and ML-KEM-768 together). The hello refuses a call through another program; the answer names the offer it answers and is made again the same on a second device; offers that cross, sent or not, settle on one | Two accounts hold a conversation; history survives a lock and a second device | Joshua: deploying `kalux_letters_v1`, to send for real |
 | 14. Selective disclosure: the resume | Built (#26): "Your resume" in the vault, "Show facts" (pick facts, see what the reader sees and what stays hidden), "Check facts" (a reader checks every shown fact against one root). Not attached to applications yet | Attach a disclosure to an application (`app/src/resume/README.md` says how) | Nothing |
+| 10 and 12. The directory and the card | Built (#29): a business publishes, edits and withdraws a listing; the directory reads the chain's indexes, paged, by field, newest first, hides a listing whose name moved and shows a gap for a bad one; every account issues its card and shows or hides it; a profile shows a card by name; "Contact" opens a conversation. Tested over a sample chain and the fake Shield; every write stops before signing until the programs are deployed | Publish and issue for real once the programs are live | Joshua: deploying `kalux_listings_v1`, `kalux_cards_v1` and `kalux_names_v1` |
 
 ## Slices
 
@@ -32,9 +33,9 @@ Each slice is one pull request (or a few small ones) and ends when its test pass
 | 7 | Jobs: apply | An application reaches the business sealed; the applicant sees it as sent; applying twice is refused |
 | 8 | Jobs: post | A business posts, edits and closes a job |
 | 9 | Messages | Two accounts hold a conversation; history survives a lock and a second device |
-| 10 | Business listings | A business publishes a listing; the directory shows it |
+| 10 | Business listings | A business publishes a listing; the directory shows it. Built (#29) over a sample chain; waits on deploying `kalux_listings_v1` |
 | 11 | Customer requests | A customer posts a request on the board (public words, the customer not named, only its field can answer) or sends it privately to businesses they pick; a business answers |
-| 12 | The card | Each account's card shows on its profile |
+| 12 | The card | Each account's card shows on its profile. Built (#29) over a sample chain; waits on deploying `kalux_cards_v1` |
 | 13 | Programs: listings, requests, cards | Leo tests pass, including inputs that must fail. Written and tested (#24): `kalux_listings_v1`, `kalux_requests_v1`, `kalux_cards_v1` and their chain bindings; 122 Leo tests pass. Not deployed. A request on the board is public (decision 15). The field check sorts answers and keeps nobody out (names are free in any field). For slice 11: the app must send `post` and `close` with a private fee and never fall back to a public one, since a public fee names the customer |
 | 14 | Selective disclosure: the resume | A worker shows chosen facts from a resume and keeps the rest |
 

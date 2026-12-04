@@ -169,3 +169,21 @@ The root stays the same until the worker changes the resume or asks for a new on
 linkability cost, said on the pages: readers who compare roots can tell they saw parts of one
 resume. A disclosure proves a fact belongs to the committed resume, never that it is true. Nothing
 of it goes on chain; attaching it to an application is described in `app/src/resume/README.md`.
+
+## The directory and the card
+
+The directory reads `kalux_listings_v1`'s indexes through chain's readers, a page of 12 at a time,
+newest first: every listing (`board_count`, `board_at`), one field of work (`field_count`,
+`field_at`) or one business (`business_count`, `business_at`). Each listing is checked against
+the names program as it is read: if the account that published it no longer holds the business
+name in that field, the listing is hidden unless the person asks to see it, and marked when shown.
+A listing that cannot be read, or whose body this app could not have written, is a gap at its
+place, so one bad entry never blanks a page. A listing's words are core's listing body
+(`packages/core/src/listing_body.ts`), deflated when that makes it shorter, and it must fit the program's body.
+
+The card is `kalux_cards_v1`'s one public entry per name key: the account that issued it, the
+height and whether it is shown. A profile (`/profile/?name=`) draws it only when it is shown and
+its issuer still holds the name; it shows the name, the kind of account and about when it was
+issued. Issuing, showing and hiding are public and permanent, and the card page says so before
+anything is signed. "Contact" on a listing calls the messages slice's `startConversation`. The
+logic is in `app/src/directory/` (its README has the details).
