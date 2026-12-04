@@ -6,7 +6,8 @@ export { ChainError, type ChainErrorCode, type Fail, type Ok, type Result } from
 // Networks and the program table
 export { DEFAULT_NETWORK, EXPLORER_ORIGINS, NETWORKS, type Network, type NetworkName, pickNetwork } from "./networks";
 export { type Deployment, PROGRAM_NAMES, type ProgramName, isProgramName } from "./program_names";
-export { type ProgramEntry, type ProgramTable, buildProgramTable, deployedProgramId, isDeployed, programEntry, programTable } from "./program_table";
+export { CREDITS_PROGRAM_ID, type ProgramEntry, type ProgramTable, buildProgramTable, deployedProgramId, isDeployed, programEntry, programTable } from "./program_table";
+export { FUNCTIONS, type FunctionName, type FunctionSpec, type InputShape, type InputSpec, functionNames, functionSpec, inputSpecs, leoType } from "./function_table";
 
 // The explorer client
 export { type Clock, systemClock } from "./clock";
@@ -82,8 +83,6 @@ export {
   type BadValue,
   type Call,
   type ChainContext,
-  type FunctionSpec,
-  type InputSpec,
   type MappingSpec,
   type NotDeployed,
   type ReaderFailure,
@@ -164,7 +163,6 @@ export {
   MAX_OPEN_CAP,
   type NameCheck,
   type PostingKey,
-  PAY_CODES,
   POSTING_KEY_STRUCT,
   POSTING_STRUCT,
   type PostingPageOptions,
@@ -179,8 +177,6 @@ export {
   decodePostingKey,
   decodePostingValue,
   fieldToPostingId,
-  payCodeOf,
-  payTypeOfCode,
   postInputs,
   postingIdToField,
   postingKeyText,

@@ -1,0 +1,142 @@
+// The function table: every function of this app's programs that a write may call, with the shape
+// of each input, whether only the admin may run it, and which other programs it reads or calls.
+// With program_names.ts, deployments.ts and program_table.ts, the only place a function is named
+// (rule K-09). The wallet checks every write against it; the bindings in programs/ build their
+// calls from it.
+//
+// It is a copy of the programs' signatures (programs/README.md and each program's src/main.leo):
+// function_table.test.ts reads each main.leo and fails if the two disagree. A planned program that
+// is not written yet has no functions, so nothing can be sent to it.
+
+import type { LiteralType } from "./literal";
+import type { ProgramName } from "./program_names";
+
+/** The shape of one input: a literal type, an array of a fixed length, or a struct's members in order. */
+export type InputShape =
+  | LiteralType
+  | { readonly array: InputShape; readonly length: number }
+  | { readonly struct: string; readonly members: readonly (readonly [string, InputShape])[] };
+
+export type FunctionSpec = {
+  /** Each input's name and shape, in the order the function takes them. */
+  readonly inputs: readonly (readonly [string, InputShape])[];
+  /** Whether the inputs are public or private. In this app's programs a function's inputs are all one or the other. */
+  readonly visibility: "public" | "private";
+  /** Only the program's admin, calling directly, may run it; anyone else's call fails on chain. */
+  readonly admin: boolean;
+  /** Other programs whose state this function reads or calls, so their editions are checked too. */
+  readonly touches: readonly ProgramName[];
+};
+
+/** One input of a function as the program writes it: its name, its Leo type, and whether it is public. */
+export type InputSpec = { readonly name: string; readonly type: string; readonly visibility: "public" | "private" };
+
+const field2 = { array: "field", length: 2 } as const;
+
+const FACTS = {
+  struct: "Facts",
+  members: [
+    ["work_kind", "u8"],
+    ["place", "u8"],
+    ["pay_type", "u8"],
+    ["pay_min", "u64"],
+    ["pay_max", "u64"],
+    ["field_of_work", "u8"],
+  ],
+} as const satisfies InputShape;
+
+const BODY = {
+  struct: "Body",
+  members: [
+    ["length", "u16"],
+    ["words", { array: "field", length: 48 }],
+  ],
+} as const satisfies InputShape;
+
+const NAMES = {
+  register: { inputs: [["name", "field"], ["kind", "u8"], ["field_of_work", "u8"]], visibility: "public", admin: false, touches: [] },
+  release: { inputs: [], visibility: "public", admin: false, touches: [] },
+  reserve: { inputs: [["name", "field"]], visibility: "public", admin: true, touches: [] },
+  unreserve: { inputs: [["name", "field"]], visibility: "public", admin: true, touches: [] },
+  claim_reserved: { inputs: [["name", "field"], ["kind", "u8"], ["field_of_work", "u8"]], visibility: "public", admin: true, touches: [] },
+  assert_business: { inputs: [["name", "field"], ["account", "address"]], visibility: "public", admin: false, touches: [] },
+  assert_person: { inputs: [["name", "field"], ["account", "address"]], visibility: "public", admin: false, touches: [] },
+} as const satisfies Record<string, FunctionSpec>;
+
+const LETTERS = {
+  send: {
+    inputs: [["to", "address"], ["lookup", field2], ["length", "u16"], ["body", { array: "field", length: 32 }]],
+    visibility: "private",
+    admin: false,
+    touches: [],
+  },
+  send_page: {
+    inputs: [["to", "address"], ["lookup", field2], ["page", "u8"], ["pages", "u8"], ["length", "u16"], ["body", { array: "field", length: 256 }]],
+    visibility: "private",
+    admin: false,
+    touches: [],
+  },
+  send_many: {
+    inputs: [["to", { array: "address", length: 8 }], ["lookup", field2], ["length", "u16"], ["body", { array: "field", length: 32 }]],
+    visibility: "private",
+    admin: false,
+    touches: [],
+  },
+} as const satisfies Record<string, FunctionSpec>;
+
+const JOBS = {
+  post: {
+    inputs: [["posting_id", "field"], ["business", "field"], ["facts", FACTS], ["hiring_key", field2], ["days", "u8"], ["body", BODY]],
+    visibility: "public",
+    admin: false,
+    touches: ["kalux_names_v1"],
+  },
+  update: {
+    inputs: [["posting_id", "field"], ["facts", FACTS], ["hiring_key", field2], ["days", "u8"], ["body", BODY]],
+    visibility: "public",
+    admin: false,
+    touches: ["kalux_names_v1"],
+  },
+  close: { inputs: [["posting_id", "field"]], visibility: "public", admin: false, touches: [] },
+  remove: { inputs: [["poster", "address"], ["posting_id", "field"]], visibility: "public", admin: true, touches: [] },
+  set_open_cap: { inputs: [["cap", "u64"]], visibility: "public", admin: true, touches: [] },
+  set_posting_fee: { inputs: [["fee", "u64"]], visibility: "public", admin: true, touches: [] },
+} as const satisfies Record<string, FunctionSpec>;
+
+/** Every program's functions. A program with none listed cannot be written to. */
+export const FUNCTIONS = {
+  kalux_names_v1: NAMES,
+  kalux_letters_v1: LETTERS,
+  kalux_jobs_v1: JOBS,
+  kalux_listings_v1: {},
+  kalux_requests_v1: {},
+  kalux_cards_v1: {},
+} as const satisfies Record<ProgramName, Record<string, FunctionSpec>>;
+
+/** A function name of program P. */
+export type FunctionName<P extends ProgramName> = keyof (typeof FUNCTIONS)[P] & string;
+
+/** The spec of one function, or null when the program has no function of that name. */
+export function functionSpec(program: ProgramName, name: string): FunctionSpec | null {
+  const table = Object.hasOwn(FUNCTIONS, program) ? (FUNCTIONS[program] as Readonly<Record<string, FunctionSpec>>) : undefined;
+  if (!table || typeof name !== "string" || !Object.hasOwn(table, name)) return null;
+  return table[name] ?? null;
+}
+
+/** The function names of a program, in the order listed. */
+export function functionNames(program: ProgramName): readonly string[] {
+  const table = Object.hasOwn(FUNCTIONS, program) ? (FUNCTIONS[program] as Readonly<Record<string, FunctionSpec>>) : undefined;
+  return table ? Object.keys(table) : [];
+}
+
+/** The Leo type a shape stands for, as the program writes it: `field`, `[field; 2]`, `Facts`. */
+export function leoType(shape: InputShape): string {
+  if (typeof shape === "string") return shape;
+  if ("array" in shape) return `[${leoType(shape.array)}; ${shape.length}]`;
+  return shape.struct;
+}
+
+/** A function's inputs as the program writes them: name, Leo type and visibility, in order. */
+export function inputSpecs(spec: FunctionSpec): InputSpec[] {
+  return spec.inputs.map(([name, shape]) => ({ name, type: leoType(shape), visibility: spec.visibility }));
+}

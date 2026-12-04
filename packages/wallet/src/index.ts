@@ -11,7 +11,8 @@ export { type ShieldPort, addressOf, onNetwork, walletNetworkOf } from "./port";
 // The one write path
 export { type CheckOptions, type CheckedRequest, type Refusal, type RefusalReason, type WriteDeps, type WriteOptions, type WriteRequest, type WriteResult, type WriteStage, checkRequest, sendWrite, walletIsAsking, whenWalletAnswers } from "./send";
 export { DEFAULT_FIRST_DELAY_MS, DEFAULT_MAX_DELAY_MS, DEFAULT_TIME_LIMIT_MS, DEFAULT_WALLET_TIMEOUT_MS, type FollowDeps, type FollowOptions, type FollowResult, type UnknownWhy, followTransaction } from "./send_follow";
-export { FUNCTIONS, type FunctionName, type FunctionSpec, type InputShape, functionNames, functionSpec } from "./functions";
+// The function table lives in @kalux/chain (rule K-09); handed on here so a caller of the write path needs one import.
+export { FUNCTIONS, type FunctionName, type FunctionSpec, type InputShape, functionNames, functionSpec } from "@kalux/chain";
 export { type InputCheck, type InputProblem, checkInputs, fitsShape } from "./inputs";
 export { FEE_CHOICES, type FeeChoice, isFeeChoice } from "./fee";
 

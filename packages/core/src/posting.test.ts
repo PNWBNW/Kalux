@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_HOURLY_CENTS, MAX_SALARY_CENTS, payFromCodes, payProblems } from "./pay";
+import { MAX_PAY_CENTS, payFromCodes, payProblems } from "./pay";
 import { type JobPostingInput, POSTING_TEXT_LIMITS, parsePostingFacts, postingFactCodes, validateJobPosting } from "./posting";
 import { type PostingState, postingStatus, takesApplications } from "./posting_status";
 import type { ProblemCode } from "./result";
@@ -65,14 +65,16 @@ describe("validateJobPosting", () => {
     ["a field given as a code", { ...good, fieldOfWork: 3 }, [["fieldOfWork", "not_in_list"]]],
     ["an unknown job kind", { ...good, jobKind: "gig" }, [["jobKind", "not_in_list"]]],
     ["an unknown place", { ...good, placeType: "moon" }, [["placeType", "not_in_list"]]],
-    ["an unknown pay type", { ...good, payType: "daily" }, [["payType", "not_in_list"]]],
+    ["an unknown pay type", { ...good, payType: "salary" }, [["payType", "not_in_list"]]],
+    ["a pay type given as a code", { ...good, payType: 1 }, [["payType", "not_in_list"]]],
     ["no lowest pay", { ...good, payMin: undefined }, [["payMin", "required"]]],
-    ["a lowest pay of 0", { ...good, payMin: 0 }, [["payMin", "out_of_range"]]],
+    ["a lowest pay below 0", { ...good, payMin: -1 }, [["payMin", "out_of_range"]]],
+    ["a highest pay of 0", { ...good, payMin: 0, payMax: 0 }, [["payMax", "out_of_range"]]],
     ["a fraction of a cent", { ...good, payMin: 10.5 }, [["payMin", "out_of_range"]]],
     ["pay as text", { ...good, payMax: "2800" }, [["payMax", "out_of_range"]]],
     ["the lowest above the highest", { ...good, payMin: 3_000 }, [["payMax", "min_above_max"]]],
-    ["hourly over the cap", { ...good, payMax: MAX_HOURLY_CENTS + 1 }, [["payMax", "out_of_range"]]],
-    ["amounts with pay not stated", { ...good, payType: "not-stated" }, [["payMin", "pay_mismatch"]]],
+    ["an amount past the largest safe number", { ...good, payMax: MAX_PAY_CENTS + 1 }, [["payMax", "out_of_range"]]],
+    ["amounts with pay not shown", { ...good, payType: "not-shown" }, [["payMin", "pay_mismatch"]]],
   ])("refuses %s", (_, input, expected) => {
     expect(problemsOf(input)).toEqual(expected);
   });
@@ -88,9 +90,9 @@ describe("validateJobPosting", () => {
     ]);
   });
 
-  it("needs no location for remote work, and no amounts when pay is not stated", () => {
-    const r = validateJobPosting({ ...good, location: "", placeType: "remote", payType: "not-stated", payMin: undefined, payMax: undefined });
-    expect(r.ok && r.value.pay).toEqual({ type: "not-stated", minCents: 0, maxCents: 0 });
+  it("needs no location for remote work, and no amounts when pay is not shown", () => {
+    const r = validateJobPosting({ ...good, location: "", placeType: "remote", payType: "not-shown", payMin: undefined, payMax: undefined });
+    expect(r.ok && r.value.pay).toEqual({ type: "not-shown", minCents: 0, maxCents: 0 });
     expect(r.ok && r.value.location).toBe("");
   });
 
@@ -122,18 +124,29 @@ describe("validateJobPosting", () => {
 });
 
 describe("pay", () => {
-  it("accepts the caps and refuses one cent more", () => {
-    expect(payProblems("hourly", 1, MAX_HOURLY_CENTS)).toEqual([]);
-    expect(payProblems("salary", 1, MAX_SALARY_CENTS)).toEqual([]);
-    expect(payProblems("salary", 1, MAX_SALARY_CENTS + 1)[0]?.code).toBe("out_of_range");
-    expect(payProblems("hourly", 5, 5)).toEqual([]);
+  // The program's rule (kalux_jobs_v1, facts_ok): type 0 has no amounts; any other type needs
+  // max >= min and max >= 1. Every type but 0 follows the same rule.
+  it("follows the program's rule for every type", () => {
+    for (const type of ["hourly", "daily", "weekly", "monthly", "yearly", "whole-job"] as const) {
+      expect(payProblems(type, 0, 1)).toEqual([]);
+      expect(payProblems(type, 5, 5)).toEqual([]);
+      expect(payProblems(type, 1, MAX_PAY_CENTS)).toEqual([]);
+      expect(payProblems(type, 0, 0)[0]).toMatchObject({ field: "payMax", code: "out_of_range" });
+      expect(payProblems(type, 6, 5)[0]).toMatchObject({ field: "payMax", code: "min_above_max" });
+      expect(payProblems(type, 1, MAX_PAY_CENTS + 1)[0]?.code).toBe("out_of_range");
+    }
+    expect(payProblems("not-shown", 0, 0)).toEqual([]);
+    expect(payProblems("not-shown", undefined, undefined)).toEqual([]);
+    expect(payProblems("not-shown", 0, 1)[0]?.code).toBe("pay_mismatch");
   });
 
   it("reads a range from codes, and refuses a bad one without throwing", () => {
     expect(payFromCodes(1, 100, 200)).toEqual({ ok: true, value: { type: "hourly", minCents: 100, maxCents: 200 } });
-    expect(payFromCodes(0, 0, 0)).toEqual({ ok: true, value: { type: "not-stated", minCents: 0, maxCents: 0 } });
+    expect(payFromCodes(0, 0, 0)).toEqual({ ok: true, value: { type: "not-shown", minCents: 0, maxCents: 0 } });
+    expect(payFromCodes(6, 0, 50_000)).toEqual({ ok: true, value: { type: "whole-job", minCents: 0, maxCents: 50_000 } });
+    expect(payFromCodes(5, 5_000_000, 6_000_000)).toEqual({ ok: true, value: { type: "yearly", minCents: 5_000_000, maxCents: 6_000_000 } });
     for (const [t, lo, hi] of [
-      [3, 1, 2],
+      [7, 1, 2],
       [1, 0, 0],
       [1, 200, 100],
       [0, 5, 5],
@@ -160,7 +173,8 @@ describe("posting facts as codes", () => {
     expect(parsePostingFacts({ ...codes, fieldOfWork: 200 })).toEqual({ ok: false, reason: "bad_field_of_work" });
     expect(parsePostingFacts({ ...codes, jobKind: 0 })).toEqual({ ok: false, reason: "bad_job_kind" });
     expect(parsePostingFacts({ ...codes, placeType: 9 })).toEqual({ ok: false, reason: "bad_place_type" });
-    expect(parsePostingFacts({ ...codes, payMaxCents: 1e11 })).toEqual({ ok: false, reason: "bad_pay" });
+    expect(parsePostingFacts({ ...codes, payMaxCents: 2 ** 53 })).toEqual({ ok: false, reason: "bad_pay" });
+    expect(parsePostingFacts({ ...codes, payType: 7 })).toEqual({ ok: false, reason: "bad_pay" });
     expect(parsePostingFacts({ ...codes, payType: 1, payMinCents: 0, payMaxCents: 0 })).toEqual({ ok: false, reason: "bad_pay" });
     for (const v of [null, undefined, 3, "x", [], new Date(0)]) expect(parsePostingFacts(v)).toEqual({ ok: false, reason: "malformed" });
   });
@@ -168,7 +182,7 @@ describe("posting facts as codes", () => {
   it("let a board read good postings past a bad one", () => {
     const rows = [
       { fieldOfWork: 3, jobKind: 1, placeType: 1, payType: 0, payMinCents: 0, payMaxCents: 0 },
-      { fieldOfWork: 3, jobKind: 1, placeType: 1, payType: 1, payMinCents: 0, payMaxCents: 1e15 },
+      { fieldOfWork: 3, jobKind: 1, placeType: 1, payType: 1, payMinCents: 10, payMaxCents: 5 },
       { fieldOfWork: 4, jobKind: 2, placeType: 2, payType: 2, payMinCents: 1, payMaxCents: 2 },
     ];
     expect(rows.map((r) => parsePostingFacts(r).ok)).toEqual([true, false, true]);

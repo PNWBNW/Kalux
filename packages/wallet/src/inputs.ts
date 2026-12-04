@@ -6,8 +6,7 @@
 // refused, so the wallet never proves a call the program would reject for its shape, and no input
 // the app did not build through chain's codecs reaches the wallet.
 
-import { type AleoValue, type ValueFailure, formatValue, parseValue } from "@kalux/chain";
-import type { FunctionSpec, InputShape } from "./functions";
+import { type AleoValue, type FunctionSpec, type InputShape, type ValueFailure, formatValue, parseValue } from "@kalux/chain";
 
 export type InputProblem = ValueFailure | "not_text" | "visibility" | "not_canonical" | "wrong_shape";
 

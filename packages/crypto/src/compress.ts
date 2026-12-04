@@ -11,6 +11,10 @@
 // and dropped the moment it passes the stated length, and it must come to
 // exactly that length in the end. Nothing partial is ever returned.
 //
+// The deflate stream must end at its last byte. Some platforms (Node) ignore
+// bytes after the end of a stream and others (browsers) refuse them, so
+// unpack refuses them itself and a packed value reads the same everywhere.
+//
 // How much a hostile body can make the platform inflate before it is
 // stopped depends on how the body is fed. A browser may inflate everything
 // it is handed in one write before the reader gets a say, so the body is
@@ -107,11 +111,26 @@ export async function unpack(packed: Uint8Array, maxBytes: number): Promise<Resu
   if (packed[0] !== DEFLATED || packed.length < DEFLATED_HEADER) return fail("bad_content");
   const stated = readU32be(packed, 1);
   if (stated > maxBytes) return fail("too_large");
-  const inflated = await through(new DecompressionStream(FORMAT), packed.subarray(DEFLATED_HEADER), stated);
+  const stream = packed.subarray(DEFLATED_HEADER);
+  const inflated = await through(new DecompressionStream(FORMAT), stream, stated);
   if (inflated === null) return fail("bad_content");
   if (inflated.length !== stated) {
     inflated.fill(0);
     return fail("bad_content");
+  }
+  // The last byte of a deflate stream always holds part of its end, so a stream that ends there
+  // fails without it. If the stream still inflates to the stated length and closes without its
+  // last byte, it ended earlier and what follows is extra.
+  if (stream.length > 1) {
+    const shorter = await through(new DecompressionStream(FORMAT), stream.subarray(0, -1), stated);
+    if (shorter !== null) {
+      const ended = shorter.length === stated;
+      shorter.fill(0);
+      if (ended) {
+        inflated.fill(0);
+        return fail("bad_content");
+      }
+    }
   }
   return ok(inflated);
 }

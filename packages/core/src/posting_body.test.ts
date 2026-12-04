@@ -169,7 +169,7 @@ describe("a whole posting read off chain", () => {
     let accepted = 0;
     for (let i = 0; i < 300; i++) {
       const b = { ...body, location: rand() < 0.4 ? "" : "Bend, OR" };
-      const f = { fieldOfWork: intBelow(rand, 44), jobKind: intBelow(rand, 8), placeType: intBelow(rand, 5), payType: intBelow(rand, 4), payMinCents: intBelow(rand, 3_000), payMaxCents: intBelow(rand, 3_000) };
+      const f = { fieldOfWork: intBelow(rand, 44), jobKind: intBelow(rand, 8), placeType: intBelow(rand, 5), payType: intBelow(rand, 9), payMinCents: intBelow(rand, 3_000), payMaxCents: intBelow(rand, 3_000) };
       const r = parsePosting(encode(b), f);
       if (!r.ok) continue;
       accepted++;

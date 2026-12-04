@@ -16,8 +16,7 @@ Layer: above `@kalux/chain`, below the app. Dependencies: `@kalux/chain`, the pi
 | `port.ts` | `ShieldPort`: the part of the adapter this package uses, so the fake can stand in for it |
 | `send.ts` | The one write path: checks, the edition check, asking Shield, following |
 | `send_follow.ts` | Following a transaction to a final status: bounded, with growing waits, cancellable |
-| `functions.ts` | The functions of each program a write may call, with each input's shape |
-| `inputs.ts` | Checks each input is a well-formed Aleo value of the right shape |
+| `inputs.ts` | Checks each input is a well-formed Aleo value of the shape @kalux/chain's function table gives |
 | `fee.ts` | The fee choice: public or private |
 | `sign.ts` | `signMessage` behind a typed result |
 | `records.ts` | Reads the connected account's records of one program |
@@ -50,11 +49,16 @@ only when the relay is turned on), or `none`.
 The connection asks Shield for this app's network, for decryption only when the person agrees each
 time (`upon_request`, unless the app chooses `auto`), and for `credits.aleo` plus every program of
 this app that `@kalux/chain`'s table lists as deployed on the network. Today that is
-`credits.aleo` alone. No caller can pass another table.
+`credits.aleo` alone. No caller can pass another table. The name `credits.aleo` comes from
+`@kalux/chain` (`CREDITS_PROGRAM_ID`); nothing here writes out a program or function name
+(rule K-09; a test holds it). The same test reads the app's shipped files: none writes out a
+program id or a `.aleo` id, or gives a call a function name as text (`function: "register"`). A
+function name used for something else, such as a step called "register" on a page, is allowed.
 
 ## The write path, step by step
 
-`sendWrite(deps, request)`, or `useWrite().send(request)` in a page. A request is:
+`sendWrite(deps, request)`, or `useWrite().send(request)` in a page. A request is (the app builds it from a builder of `@kalux/chain`, such as
+`registerInputs`, rather than writing names out):
 
 ```ts
 { program: "kalux_names_v1", function: "register", inputs: ["1234field", "1u8", "3u8"], fee: "private", touches: [] }
@@ -63,7 +67,7 @@ this app that `@kalux/chain`'s table lists as deployed on the network. Today tha
 1. **The request on its own.** The request is copied once, at the start: each field read once,
    the lists copied and frozen. Only that copy is checked and sent, so a change to the caller's
    object while the checks wait reaches nothing. The program is one of this app's
-   (`ProgramName`). The function is in that program's function table, and is not one only the
+   (`ProgramName`). The function is in `@kalux/chain`'s function table for that program, and is not one only the
    program's admin may run, unless the caller passes `allowAdmin: true` (anyone else's call
    would fail on chain after its fee). Every program the call touches (the program, what the
    table lists for the function, and `touches`) is present in `@kalux/chain`'s program table for
@@ -204,13 +208,7 @@ the write path never disagree about the network. It takes no program table: ever
 
 - No Kalux program is deployed, so today every write is refused as `not_in_table`, and the
   connection asks Shield for `credits.aleo` only.
-- The function table lives in this package (`functions.ts`), and `connection.ts` writes out
-  `credits.aleo`. Rule K-09 says function names come from chain's program table; both move there
-  when chain carries them. A test compares the function table with each program's `main.leo`.
-- `package.json` still declares `@provablehq/aleo-wallet-adapter-react` and
-  `@provablehq/aleo-wallet-adapter-core`, which nothing here imports, and `react` as a dependency
-  rather than a peer dependency. Changing them is left to a pull request that may touch
-  `package.json` and the lockfile.
+- `package.json` declares `react` as a dependency rather than a peer dependency.
 - Shield's errors are sorted by class name and wording, which Shield does not document. An error
   that does not match is `wallet_error` or `failed`, never a false `declined`.
 - A Shield handle may be Shield's own before the transaction is broadcast; the follow asks Shield

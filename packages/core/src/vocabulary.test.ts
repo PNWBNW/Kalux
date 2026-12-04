@@ -66,8 +66,10 @@ describe("the codes are stable", () => {
     expect(table(PLACE_TYPES)).toEqual({ "on-site": 1, remote: 2, hybrid: 3 });
   });
 
+  // Changed on purpose before anything was deployed: the seven codes kalux_jobs_v1 checks.
   it("pay types", () => {
-    expect(table(PAY_TYPES)).toEqual({ "not-stated": 0, hourly: 1, salary: 2 });
+    expect(table(PAY_TYPES)).toEqual({ "not-shown": 0, hourly: 1, daily: 2, weekly: 3, monthly: 4, yearly: 5, "whole-job": 6 });
+    expect(PAY_TYPES.entries.map((e) => e.label)).toEqual(["Not shown", "An hour", "A day", "A week", "A month", "A year", "For the whole job"]);
   });
 
   it("fields of work", () => {

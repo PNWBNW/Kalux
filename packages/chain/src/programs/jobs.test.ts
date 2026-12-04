@@ -1,4 +1,5 @@
 import { type PostingFacts, type PostingId, encodePostingBody, parsePostingId } from "@kalux/core";
+import { pack, toHex } from "@kalux/crypto";
 import { describe, expect, it } from "vitest";
 import { mappingPath } from "../explorer_paths";
 import { buildProgramTable } from "../program_table";
@@ -8,8 +9,6 @@ import {
   closeInputs,
   decodePostingValue,
   fieldToPostingId,
-  payCodeOf,
-  payTypeOfCode,
   postInputs,
   postingIdToField,
   postingKeyText,
@@ -25,7 +24,7 @@ import {
   setPostingFeeInputs,
   updateInputs,
 } from "./jobs";
-import { type ChainBody, packPostingBytes, preparePostingBody, readPostingBody, unpackPostingBytes } from "./posting_body";
+import { type ChainBody, preparePostingBody, readPostingBody, unpackPostingBytes } from "./posting_body";
 import { parseValue } from "../value";
 
 const ANA = "aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px";
@@ -111,7 +110,7 @@ describe("the posting body on chain", () => {
 
   it("unpacking refuses broken packing, and never inflates past the limit", async () => {
     const body = bodyBytes();
-    expect(await unpackPostingBytes(await packPostingBytes(body))).toEqual({ ok: true, value: body });
+    expect(await unpackPostingBytes(await pack(body))).toEqual({ ok: true, value: body });
     expect(await unpackPostingBytes(new Uint8Array(0))).toEqual({ ok: false, reason: "bad_packing" });
     expect(await unpackPostingBytes(Uint8Array.of(2, 1, 2))).toEqual({ ok: false, reason: "bad_packing" });
     expect(await unpackPostingBytes(new Uint8Array(2282))).toEqual({ ok: false, reason: "too_large" });
@@ -125,15 +124,18 @@ describe("the posting body on chain", () => {
     expect(await unpackPostingBytes(bomb)).toEqual({ ok: false, reason: "bad_packing" });
     // Garbage after the marker, and a stated length the output does not reach.
     expect(await unpackPostingBytes(Uint8Array.of(1, 0, 0, 0, 10, 0xff, 0xfe, 0xfd))).toEqual({ ok: false, reason: "bad_packing" });
-    const packed = await packPostingBytes(new Uint8Array(500));
+    const packed = await pack(new Uint8Array(500));
     packed[4] = (packed[4]! + 1) & 0xff;
     expect(await unpackPostingBytes(packed)).toEqual({ ok: false, reason: "bad_packing" });
   });
 
   it("unpacking refuses bytes after the end of the deflate stream, on every platform", async () => {
     const text = { title: "Job", location: "Here", description: "the quick brown fox jumps over the lazy dog ".repeat(14).trim() };
-    const packed = await packPostingBytes(bodyBytes(text));
-    expect(packed[0]).toBe(1);
+    const packed = await pack(bodyBytes(text));
+    // The deflated form, byte for byte, pinned: a change to the packing fails here.
+    expect(toHex(packed)).toBe(
+      "01000002966364ce16bff8e9a18e93fb8f3dcf9e262f71f854ce5cdba8fbda78c1978596ae37661c9ac6c0ec959fc4c0e2915a94ca945e9291aa50589a999cad9054945f9ea790965fa190559a5b50ac905f965aa40092ce49acaa5448c94f5718553baa964cb500",
+    );
     expect(await unpackPostingBytes(packed)).toEqual({ ok: true, value: bodyBytes(text) });
     for (const extra of [Uint8Array.of(0), Uint8Array.of(0xab), new Uint8Array(900).fill(0xab), packed.subarray(5)]) {
       const withExtra = new Uint8Array(packed.length + extra.length);
@@ -148,7 +150,7 @@ describe("the posting body on chain", () => {
     for (let i = 0; i < 40; i++) {
       const description = Array.from({ length: 1 + Math.floor(random() * 1800) }, () => "abcde fghij klmno "[Math.floor(random() * 18)]).join("").trim() || "x";
       const bytes = bodyBytes({ title: "Job", location: "Here", description });
-      expect(await unpackPostingBytes(await packPostingBytes(bytes))).toEqual({ ok: true, value: bytes });
+      expect(await unpackPostingBytes(await pack(bytes))).toEqual({ ok: true, value: bytes });
     }
   });
 });
@@ -156,7 +158,7 @@ describe("the posting body on chain", () => {
 describe("the builders", () => {
   it("post: the id, the business, the facts, the key, the days and the body, exactly", async () => {
     const body = await chainBody();
-    const packed = await packPostingBytes(bodyBytes());
+    const packed = await pack(bodyBytes());
     // The body is short, so deflating it does not pay and it is stored: 0x00 then the body.
     expect(packed[0]).toBe(0);
     const r = postInputs(ID, "abc", FACTS, body, 30);
@@ -173,7 +175,7 @@ describe("the builders", () => {
     if (r.ok) expectConforms(JOBS_FUNCTIONS.post, r.value.inputs, STRUCTS);
   });
 
-  it("pay goes on chain as the program's code for core's type: an hour 1, a year 5, not shown 0", async () => {
+  it("pay goes on chain as core's code, which is the program's: an hour 1, a day 2, a year 5, the whole job 6, not shown 0", async () => {
     const body = await chainBody();
     const factsOf = (pay: PostingFacts["pay"]) => {
       const r = updateInputs(ID, { ...FACTS, pay }, body, 5);
@@ -182,10 +184,10 @@ describe("the builders", () => {
       return r.value.inputs[1];
     };
     expect(factsOf({ type: "hourly", minCents: 2500, maxCents: 3500 })).toBe(FACTS_TEXT);
-    expect(factsOf({ type: "salary", minCents: 5_000_000, maxCents: 6_000_000 })).toBe("{ work_kind: 1u8, place: 1u8, pay_type: 5u8, pay_min: 5000000u64, pay_max: 6000000u64, field_of_work: 4u8 }");
-    expect(factsOf({ type: "not-stated", minCents: 0, maxCents: 0 })).toBe("{ work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 4u8 }");
-    for (const type of ["not-stated", "hourly", "salary"] as const) expect(payTypeOfCode(payCodeOf(type)!)).toBe(type);
-    for (const code of [2, 3, 4, 6, 7]) expect(payTypeOfCode(code)).toBeNull();
+    expect(factsOf({ type: "yearly", minCents: 5_000_000, maxCents: 6_000_000 })).toBe("{ work_kind: 1u8, place: 1u8, pay_type: 5u8, pay_min: 5000000u64, pay_max: 6000000u64, field_of_work: 4u8 }");
+    expect(factsOf({ type: "daily", minCents: 20_000, maxCents: 20_000 })).toBe("{ work_kind: 1u8, place: 1u8, pay_type: 2u8, pay_min: 20000u64, pay_max: 20000u64, field_of_work: 4u8 }");
+    expect(factsOf({ type: "whole-job", minCents: 0, maxCents: 90_000 })).toBe("{ work_kind: 1u8, place: 1u8, pay_type: 6u8, pay_min: 0u64, pay_max: 90000u64, field_of_work: 4u8 }");
+    expect(factsOf({ type: "not-shown", minCents: 0, maxCents: 0 })).toBe("{ work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 4u8 }");
   });
 
   it("update, close and the admin's three", async () => {
@@ -213,8 +215,9 @@ describe("the builders", () => {
     expect(updateInputs(ID, FACTS, body, 31)).toEqual({ ok: false, reason: "bad_days" });
     const badFacts: unknown[] = [
       { ...FACTS, pay: { type: "hourly", minCents: 3500, maxCents: 2500 } },
-      { ...FACTS, pay: { type: "not-stated", minCents: 1, maxCents: 1 } },
+      { ...FACTS, pay: { type: "not-shown", minCents: 1, maxCents: 1 } },
       { ...FACTS, pay: { type: "hourly", minCents: 0, maxCents: 0 } },
+      { ...FACTS, pay: { type: "salary", minCents: 1, maxCents: 2 } },
       { ...FACTS, fieldOfWork: "none" },
       { ...FACTS, jobKind: "gig" },
       { ...FACTS, placeType: "moon" },
@@ -270,7 +273,7 @@ function postingText(over: Partial<PostingFields> = {}, extra = ""): string {
 }
 
 async function bodyText(text = TEXT): Promise<string> {
-  const packed = await packPostingBytes(bodyBytes(text));
+  const packed = await pack(bodyBytes(text));
   return `{\n  length: ${packed.length}u16,\n  words: [\n${handFields(packed, 48).map((f) => `    ${f}`).join(",\n")}\n  ]\n}`;
 }
 
@@ -332,15 +335,15 @@ describe("reading one posting", () => {
     expect(postingStatusAt("open", EXPIRES, 0, true)).toBe("removed");
   });
 
-  it("reads the program's pay codes as core's types: 5 a year is a salary, 0 not shown", async () => {
-    expect(await onePosting({ ...(await stored({ pay_type: "5u8", pay_min: "5000000u64", pay_max: "6000000u64" })), ...held })).toMatchObject({
-      ok: true,
-      value: { posting: { pay: { type: "salary", minCents: 5_000_000, maxCents: 6_000_000 } } },
-    });
-    expect(await onePosting({ ...(await stored({ pay_type: "0u8", pay_min: "0u64", pay_max: "0u64" })), ...held })).toMatchObject({
-      ok: true,
-      value: { posting: { pay: { type: "not-stated", minCents: 0, maxCents: 0 } } },
-    });
+  it("reads every pay code the program allows as core's type of the same code", async () => {
+    const types = ["not-shown", "hourly", "daily", "weekly", "monthly", "yearly", "whole-job"] as const;
+    for (const [code, type] of types.entries()) {
+      const range = code === 0 ? { pay_min: "0u64", pay_max: "0u64" } : { pay_min: "0u64", pay_max: "6000000u64" };
+      expect(await onePosting({ ...(await stored({ pay_type: `${code}u8`, ...range })), ...held })).toMatchObject({
+        ok: true,
+        value: { posting: { pay: { type, minCents: 0, maxCents: code === 0 ? 0 : 6_000_000 } } },
+      });
+    }
   });
 
   it("closed and removed, from the stored status", async () => {
@@ -378,14 +381,10 @@ describe("reading one posting", () => {
       [{ expires_at: `${POSTED + 28_801}u32` }, "bad_heights"],
       [{ hiring_key: `[${k0}, 65536field]` }, "bad_hiring_key"],
       [{ hiring_key: `[1field, 2field]` }, "bad_hiring_key"],
-      // Codes the program allows that core has no pay type for: a day, a week, a month, the whole job.
-      [{ pay_type: "2u8" }, "bad_pay"],
-      [{ pay_type: "3u8" }, "bad_pay"],
-      [{ pay_type: "4u8" }, "bad_pay"],
-      [{ pay_type: "6u8" }, "bad_pay"],
+      // A code the program refuses, and amounts that break its rule for their type.
       [{ pay_type: "7u8" }, "bad_pay"],
       [{ pay_type: "0u8" }, "bad_pay"],
-      [{ pay_min: "0u64" }, "bad_pay"],
+      [{ pay_min: "0u64", pay_max: "0u64" }, "bad_pay"],
       [{ field_of_work: "43u8" }, "bad_field_of_work"],
       [{ pay_min: "4000u64" }, "bad_pay"],
       [{ work_kind: "7u8" }, "bad_job_kind"],
@@ -398,7 +397,7 @@ describe("reading one posting", () => {
     // A body that is missing, or carries another hiring key, or another place.
     expect(await onePosting({ [`postings/${keyOf(ANA, 258n)}`]: json(postingText()), ...held })).toEqual({ ok: false, reason: "bad_value", problem: "body_missing" });
     const otherKey = Uint8Array.from(Buffer.from("026b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296", "hex"));
-    const packed = await packPostingBytes(bodyBytes(TEXT, otherKey));
+    const packed = await pack(bodyBytes(TEXT, otherKey));
     const otherBody = `{ length: ${packed.length}u16, words: [${handFields(packed, 48).join(", ")}] }`;
     expect(await onePosting({ [`postings/${keyOf(ANA, 258n)}`]: json(postingText()), [`bodies/${keyOf(ANA, 258n)}`]: json(otherBody), ...held })).toEqual({ ok: false, reason: "bad_value", problem: "hiring_key_does_not_match_body" });
     const remote = { [`postings/${keyOf(ANA, 258n)}`]: json(postingText()), [`bodies/${keyOf(ANA, 258n)}`]: json(await bodyText({ title: "Job", location: "", description: "Remote." })), ...held };

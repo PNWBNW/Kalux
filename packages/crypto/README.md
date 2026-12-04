@@ -16,7 +16,7 @@ It has not been reviewed by anyone outside the project.
 | `tags.ts` | Every domain tag, and `taggedHash` |
 | `bytes.ts`, `encoding.ts` | Constant-time comparison, random bytes, UTF-8, hex, base64url |
 | `kdf.ts` | HKDF-SHA256 through WebCrypto (internal) |
-| `compress.ts` | Packing a message before it is sealed, with a hard limit on unpacking (internal) |
+| `compress.ts` | `pack` and `unpack`: the packed form of a message before it is sealed, and of a posting's body; a hard limit on unpacking |
 | `lookup.ts` | Lookup ids: where a message of a conversation is found |
 | `envelope.ts` | `seal` and `open` |
 | `point.ts` | P-256 public keys as 33-byte points, and their validation |
@@ -145,6 +145,21 @@ is to store it or merge it:
   and `Object.assign` onto another object then changes that object's prototype.
 
 `seal` tests the JSON text it is about to write, so it never makes an envelope `open` refuses.
+
+### Packing
+
+| Export | For |
+|---|---|
+| `pack(bytes)` | The packed form above: stored with `0x00` in front, or deflated with `0x01` and the length in front, whichever is shorter |
+| `unpack(packed, maxBytes)` | The bytes back. Returns `too_large` or `bad_content`, never throws |
+| `UnpackFailure` | Its reasons |
+
+The envelope packs a message with these, and `@kalux/chain` packs a posting's body with them, so
+the app has one packed form. `unpack` refuses, as `bad_content`: an unknown marker, a header cut
+short, a stream that fails or comes to another length than it states, and any byte after the end
+of the deflate stream. It refuses as `too_large` a stored body longer than `maxBytes` and a
+deflated one that states more, before inflating anything. A bomb is stopped as described above,
+one 1024-byte slice at a time.
 
 ### Key agreement
 
@@ -357,14 +372,16 @@ seal.
 - **A hostile body can make the platform inflate about 1 MB before it is stopped.** The limit on
   unpacking is the stated length plus one 1024-byte slice's worth of output, 1,056,768 bytes at
   most, after which the stream is cancelled and what it held is the platform's to free. It is not
-  the 64 KiB limit on a message. Anyone can cause it once for each parcel sent to a posting, and
+  the 64 KiB limit on a message. A body that passes the first inflate is inflated once more without
+  its last byte (the check for bytes after the end of the stream), under the same limit, so an
+  honest body costs two inflates of its own length. Anyone can cause it once for each parcel sent to a posting, and
   a conversation partner once for each envelope. Measured in headless Chromium 153 on 2026-12-03:
   a 51 KB body of 50 MB of zeros was stopped after 1,042,580 bytes. Firefox and Safari were not
   run.
-- **Bytes after the end of a deflated body are handled differently by platforms.** Node 22
-  ignores them and opens the message; Chromium refuses the body as `bad_content`. Only a holder
-  of the key can make such an envelope, and the extra bytes never reach the result, but the same
-  envelope can open on one platform and not on another. Envelopes this package seals have none.
+- **Bytes after the end of a deflated body are refused here.** Node 22 ignores them and Chromium
+  refuses them, so `unpack` checks for them itself: it inflates the body a second time without
+  its last byte, and if that still comes to the stated length, the stream ended early and the
+  body is `bad_content`. That second pass costs one more inflate, under the same limit.
 - **A message's JSON is read by `JSON.parse`.** A key given twice keeps its last value. Numbers
   are JavaScript numbers. What a message's fields mean is for the caller to check.
 - **Length is not hidden.** An envelope is 29 bytes longer than the packed message, and packing

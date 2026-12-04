@@ -1,10 +1,9 @@
-// The jobs program: the public job board (its section in programs/README.md). Its function
-// table, an input builder per function, and readers of the board, a business's postings, one
-// posting and the settings.
+// The jobs program: the public job board (its section in programs/README.md). Its functions
+// (from the function table), an input builder per function, and readers of the board, a
+// business's postings, one posting and the settings.
 
 import {
   PAY_TYPES,
-  type PayType,
   type PostingFacts,
   type PostingId,
   type PostingStatus,
@@ -22,6 +21,7 @@ import type { Explorer, ReadFailure, ReadOptions } from "../explorer";
 import { structKey } from "../explorer_paths";
 import { CHUNK_LIMIT, FIELD_MODULUS, bigintToBytesLE, bytesToBigintLE } from "../field";
 import { type ListSource, type Page, type PageFailure, readPage } from "../paged_list";
+import { FUNCTIONS } from "../function_table";
 import { JOBS_PROGRAM, NAMES_PROGRAM } from "../program_names";
 import { fieldsToPublicKey, publicKeyToFields } from "../public_key";
 import { type Fail, type Ok, type Result, fail, ok } from "../result";
@@ -30,7 +30,6 @@ import {
   type BadValue,
   type Call,
   type ChainContext,
-  type FunctionSpec,
   type MappingSpec,
   type ReaderFailure,
   type ReaderResult,
@@ -63,17 +62,8 @@ export const SETTING_OPEN_CAP = 0;
 export const SETTING_POSTING_FEE = 1;
 const U64_MAX = (1n << 64n) - 1n;
 
-const pub = (name: string, type: string) => ({ name, type, visibility: "public" }) as const;
-
-/** Every function of the jobs program, with its inputs in order. All are public. */
-export const JOBS_FUNCTIONS = {
-  post: { inputs: [pub("posting_id", "field"), pub("business", "field"), pub("facts", "Facts"), pub("hiring_key", "[field; 2]"), pub("days", "u8"), pub("body", "Body")] },
-  update: { inputs: [pub("posting_id", "field"), pub("facts", "Facts"), pub("hiring_key", "[field; 2]"), pub("days", "u8"), pub("body", "Body")] },
-  close: { inputs: [pub("posting_id", "field")] },
-  remove: { inputs: [pub("poster", "address"), pub("posting_id", "field")] },
-  set_open_cap: { inputs: [pub("cap", "u64")] },
-  set_posting_fee: { inputs: [pub("fee", "u64")] },
-} as const satisfies Record<string, FunctionSpec>;
+/** Every function of the jobs program, from the function table. All take public inputs. */
+export const JOBS_FUNCTIONS = FUNCTIONS[JOBS_PROGRAM];
 
 export type JobsFunction = keyof typeof JOBS_FUNCTIONS;
 export type JobsCall = Call<typeof JOBS_PROGRAM, JobsFunction>;
@@ -119,32 +109,6 @@ const membersOf = <T extends object>(struct: T) => Object.keys(struct) as (keyof
 const POSTING_MEMBERS = membersOf(POSTING_STRUCT);
 const BODY_MEMBERS = membersOf(BODY_STRUCT);
 const POSTING_KEY_MEMBERS = membersOf(POSTING_KEY_STRUCT);
-
-/**
- * How the program numbers pay types (the comment on `Facts.pay_type`), and which of core's pay
- * types each one is. Core has three; the program allows seven. The builders send the program's
- * code for core's type, and the readers turn the program's code back into core's. A code core has
- * no type for (a day, a week, a month, the whole job) is valid on chain and reads as `bad_pay`.
- */
-export const PAY_CODES = [
-  { code: 0, meaning: "not shown", core: "not-stated" },
-  { code: 1, meaning: "an hour", core: "hourly" },
-  { code: 2, meaning: "a day", core: null },
-  { code: 3, meaning: "a week", core: null },
-  { code: 4, meaning: "a month", core: null },
-  { code: 5, meaning: "a year", core: "salary" },
-  { code: 6, meaning: "for the whole job", core: null },
-] as const satisfies readonly { code: number; meaning: string; core: PayType | null }[];
-
-/** The program's pay code for one of core's pay types. */
-export function payCodeOf(type: PayType): number | null {
-  return PAY_CODES.find((p) => p.core === type)?.code ?? null;
-}
-
-/** Core's pay type for the program's pay code, or null for a code core has no type for. */
-export function payTypeOfCode(code: number): PayType | null {
-  return PAY_CODES.find((p) => p.code === code)?.core ?? null;
-}
 
 // Posting ids
 
@@ -203,7 +167,7 @@ function idInput(id: PostingId): Result<string, JobsInputFailure> {
 
 /**
  * The program's own check of facts, beside core's: kinds 1 to 6, places 1 to 3, a field of work,
- * pay that fits its type. Core's pay type goes on chain as the program's code for it (`PAY_CODES`).
+ * pay that fits its type. Core's pay codes are the program's (contract.test.ts checks the two lists).
  */
 function factsInput(facts: PostingFacts, body: ChainBody): Result<string, JobsInputFailure> {
   let codes;
@@ -214,9 +178,7 @@ function factsInput(facts: PostingFacts, body: ChainBody): Result<string, JobsIn
   }
   // Core reads its own codes back, so a range it would refuse on the board is never posted.
   if (!parsePostingFacts(codes).ok) return fail("bad_facts");
-  const { jobKind, placeType, payMinCents, payMaxCents, fieldOfWork } = codes;
-  const payType = payCodeOf(facts.pay.type);
-  if (payType === null) return fail("bad_facts");
+  const { jobKind, placeType, payType, payMinCents, payMaxCents, fieldOfWork } = codes;
   const payOk = payType === 0 ? payMinCents === 0 && payMaxCents === 0 : payType <= 6 && payMaxCents >= payMinCents && payMaxCents >= 1;
   if (!isWhole(jobKind, 1, 6) || !isWhole(placeType, 1, 3) || !isWhole(fieldOfWork, 1, 255) || !payOk) return fail("bad_facts");
   if (!locationFits(facts.placeType, body.decoded.location)) return fail("location_required");
@@ -370,7 +332,7 @@ export function postingStatusAt(stored: ChainPosting["stored"], expiresAt: numbe
 export type PostingParts = {
   readonly business: string;
   readonly poster: string;
-  /** Core's codes, ready for `parsePostingFacts`: the pay type is already turned from the program's code into core's. */
+  /** The codes as stored, ready for core's `parsePostingFacts` (core's codes are the program's). */
   readonly facts: { fieldOfWork: number; jobKind: number; placeType: number; payType: number; payMinCents: number; payMaxCents: number };
   readonly hiringKey: Uint8Array;
   readonly postedAt: number;
@@ -398,9 +360,7 @@ export function decodePostingValue(value: AleoValue): Result<PostingParts, strin
   if (poster === null || jobKind === null || placeType === null || payCode === null || fieldOfWork === null) return fail("wrong_type");
   if (postedAt === null || updatedAt === null || expiresAt === null || status === null || payMin === null || payMax === null || keyFields === null) return fail("wrong_type");
   if (payMin > BigInt(Number.MAX_SAFE_INTEGER) || payMax > BigInt(Number.MAX_SAFE_INTEGER)) return fail("bad_pay");
-  // A pay code the program allows but core has no type for (a day, a week, ...) is one this app cannot show.
-  const payType = payTypeOfCode(payCode);
-  if (payType === null) return fail("bad_pay");
+  if (PAY_TYPES.byCode(payCode) === undefined) return fail("bad_pay");
   const hiringKey = fieldsToPublicKey(keyFields);
   if (!hiringKey.ok) return fail("bad_hiring_key");
   const stored = STORED[status];
@@ -413,7 +373,7 @@ export function decodePostingValue(value: AleoValue): Result<PostingParts, strin
   return ok({
     business: business.value,
     poster,
-    facts: { fieldOfWork, jobKind, placeType, payType: PAY_TYPES.codeOf(payType), payMinCents: Number(payMin), payMaxCents: Number(payMax) },
+    facts: { fieldOfWork, jobKind, placeType, payType: payCode, payMinCents: Number(payMin), payMaxCents: Number(payMax) },
     hiringKey: hiringKey.value,
     postedAt,
     updatedAt,

@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { FUNCTIONS } from "@kalux/chain";
 import * as api from "./index";
 
 const SRC = dirname(fileURLToPath(import.meta.url));
@@ -19,8 +20,12 @@ const isTest = (n: string) => n.endsWith(".test.ts") || n === "test_support.ts";
 const shipped = all.filter((n) => !isTest(n));
 const tests = all.filter(isTest);
 const imports = (text: string) => [...text.matchAll(/(?:from\s+|import\s*\(\s*|^import\s+)["']([^"']+)["']/gm)].map((m) => m[1]!);
-/** The code with its comments taken out, so a comment explaining what is not done does not count. */
-const codeOf = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/[^\n]*/g, "$1");
+/**
+ * The code with its comments taken out, so a comment explaining what is not done does not count.
+ * A line comment counts only at the start of a line or after whitespace, so a `//` inside a
+ * string such as "x//y" does not hide the rest of its line.
+ */
+const codeOf = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/[^\n]*/g, "$1");
 const commentsOf = (text: string) =>
   text
     .split("\n")
@@ -107,6 +112,13 @@ describe("dependencies", () => {
     }
   });
 
+  it("declares only what it imports: no wallet package it does not use", () => {
+    const manifest = JSON.parse(read(join(PACKAGE, "package.json"))) as { dependencies?: Record<string, string> };
+    expect(Object.keys(manifest.dependencies ?? {}).sort()).toEqual(["@kalux/chain", "@provablehq/aleo-types", "@provablehq/aleo-wallet-adapter-shield", "@provablehq/aleo-wallet-standard", "react"]);
+    const used = new Set(shipped.flatMap((name) => imports(read(join(SRC, name)))));
+    for (const dependency of Object.keys(manifest.dependencies ?? {})) expect(used.has(dependency), dependency).toBe(true);
+  });
+
   it("the tests import only the runner, Node, this package and chain", () => {
     for (const name of tests) {
       for (const target of imports(read(join(SRC, name)))) {
@@ -150,18 +162,66 @@ describe("storage, logging and the network", () => {
   });
 });
 
-describe("program names", () => {
-  it("appear in shipped code only in the function table, and ids come from chain's table", () => {
-    for (const name of shipped.filter((n) => n !== "functions.ts" && n !== "fake_wallet.ts")) {
-      expect(/kalux_[a-z]+_v\d+/.test(codeOf(read(join(SRC, name)))), name).toBe(false);
+describe("program and function names (rule K-09: they come from @kalux/chain's tables)", () => {
+  const functionNames = new Set(Object.values(FUNCTIONS).flatMap((table) => Object.keys(table)));
+
+  it("no program is named in shipped code", () => {
+    for (const name of shipped) expect(/kalux_[a-z]+_v\d+/.test(codeOf(read(join(SRC, name)))), name).toBe(false);
+  });
+
+  it("no .aleo id is written out, Aleo's own credits program included", () => {
+    for (const name of shipped) expect([...codeOf(read(join(SRC, name))).matchAll(/["'`]([^"'`\s]*\.aleo)["'`]/g)].map((m) => m[1]), name).toEqual([]);
+  });
+
+  it("no function name is written as text in shipped code", () => {
+    expect(functionNames.size).toBeGreaterThan(10);
+    for (const name of shipped) {
+      const found = [...codeOf(read(join(SRC, name))).matchAll(/["'`]([a-z_]+)["'`]/g)].map((m) => m[1]!).filter((s) => functionNames.has(s));
+      expect(found, name).toEqual([]);
     }
   });
 
-  it("the only .aleo id written out is Aleo's own credits program, for the connect grant", () => {
-    for (const name of shipped) {
-      const found = [...codeOf(read(join(SRC, name))).matchAll(/["'`]([^"'`\s]*\.aleo)["'`]/g)].map((m) => m[1]);
-      expect(found.filter((id) => id !== "credits.aleo"), name).toEqual([]);
-    }
+  it("the function table is not kept here", () => {
+    expect(all).not.toContain("functions.ts");
+  });
+
+  it("the scan does not let a string with // in it hide the rest of its line", () => {
+    const code = codeOf('export const a = "x//y", b = "register"; // "register" in a comment');
+    expect([...code.matchAll(/["'`]([a-z_]+)["'`]/g)].map((m) => m[1]!).filter((s) => functionNames.has(s))).toEqual(["register"]);
+    expect(codeOf("const a = 1; // register")).toBe("const a = 1; ");
+    expect(codeOf('const u = "https://x"; const v = "//y";')).toBe('const u = "https://x"; const v = "//y";');
+  });
+});
+
+describe("program and function names in the app (rule K-09, read from here beside the one write path)", () => {
+  // The app builds every write from @kalux/chain's builders and tables. Its shipped code never
+  // writes out a program id, a .aleo id or a function name as the function of a call. A function
+  // name elsewhere in the app is allowed: "register" can be the name of a step on a page.
+  const functionNames = new Set(Object.values(FUNCTIONS).flatMap((table) => Object.keys(table)));
+  const appShipped = () =>
+    repoSources()
+      .map((path) => relative(ROOT, path))
+      .filter((rel) => rel.startsWith("app/") && !/\.test\.tsx?$/.test(rel) && !rel.endsWith("/test_support.ts"));
+  /** What the scan finds in one file's code, comments taken out. */
+  const strays = (code: string) => [
+    ...[...code.matchAll(/kalux_[a-z]+_v\d+/g)].map((m) => m[0]),
+    ...[...code.matchAll(/["'`]([^"'`\s]*\.aleo)["'`]/g)].map((m) => m[1]!),
+    ...[...code.matchAll(/\bfunction\s*:\s*["'`]([a-z_0-9]+)["'`]/g)].map((m) => m[1]!).filter((s) => functionNames.has(s)),
+  ];
+
+  it("found the app's shipped files", () => {
+    expect(appShipped().length).toBeGreaterThan(5);
+  });
+
+  it("the scan sees each kind of stray name, and not a step called register", () => {
+    const sample = [`const p = "${word("kalux_names", "_v1")}";`, `const c = "${word("credits", ".aleo")}";`, `const r = { function: "register", inputs: [] };`].join("\n");
+    expect(strays(codeOf(sample))).toEqual([word("kalux_names", "_v1"), word("credits", ".aleo"), "register"]);
+    expect(strays(codeOf(`const [step, setStep] = useState<"check" | "register">("check");`))).toEqual([]);
+    expect(strays(codeOf(`// ${word("kalux_names", "_v1")} in a comment`))).toEqual([]);
+  });
+
+  it("no shipped app file names a program, writes a .aleo id or gives a call a function name as text", () => {
+    for (const rel of appShipped()) expect(strays(codeOf(read(join(ROOT, rel)))), rel).toEqual([]);
   });
 });
 

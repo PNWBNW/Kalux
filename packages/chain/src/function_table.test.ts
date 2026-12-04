@@ -1,17 +1,17 @@
 // The function table against the programs themselves: every entry function in each
 // programs/<name>/src/main.leo is in the table with the same inputs, no more and no fewer, the
-// admin flag matches the program's owner check, and every other program the function reads is in
-// its touches.
+// admin flag matches the program's owner check, the visibility matches every input's, and every
+// other program the function reads is in its touches.
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PROGRAM_NAMES, type ProgramName } from "@kalux/chain";
 import { describe, expect, it } from "vitest";
-import { FUNCTIONS, type InputShape, functionNames, functionSpec } from "./functions";
+import { FUNCTIONS, functionNames, functionSpec, leoType } from "./function_table";
+import { PROGRAM_NAMES, type ProgramName } from "./program_names";
 
 const PROGRAMS = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "programs");
 
-type LeoFunction = { name: string; params: [string, string][]; body: string };
+type LeoFunction = { name: string; params: [string, string][]; visibilities: string[]; body: string };
 
 function source(program: ProgramName): string | null {
   const path = join(PROGRAMS, program, "src", "main.leo");
@@ -24,17 +24,18 @@ function entryFunctions(text: string): LeoFunction[] {
   const out: LeoFunction[] = [];
   const re = /^ {4}fn (\w+)\(([^)]*)\)/gm;
   for (let m = re.exec(code); m; m = re.exec(code)) {
-    const params = m[2]!
+    const raw = m[2]!
       .split(",")
       .map((p) => p.trim())
-      .filter(Boolean)
-      .map((p) => {
-        const [lhs, type] = p.split(/:\s*/) as [string, string];
-        return [lhs.replace(/^(public|private|constant)\s+/, "").trim(), type.trim()] as [string, string];
-      });
+      .filter(Boolean);
+    const params = raw.map((p) => {
+      const [lhs, type] = p.split(/:\s*/) as [string, string];
+      return [lhs.replace(/^(public|private|constant)\s+/, "").trim(), type.trim()] as [string, string];
+    });
+    const visibilities = raw.map((p) => (/^public\s/.test(p) ? "public" : "private"));
     const start = m.index;
     const next = code.slice(start + 1).search(/^ {4}(fn |constructor)/m);
-    out.push({ name: m[1]!, params, body: next === -1 ? code.slice(start) : code.slice(start, start + 1 + next) });
+    out.push({ name: m[1]!, params, visibilities, body: next === -1 ? code.slice(start) : code.slice(start, start + 1 + next) });
   }
   return out;
 }
@@ -51,13 +52,6 @@ function structs(text: string): Map<string, [string, string][]> {
     found.set(m[1]!, members);
   }
   return found;
-}
-
-/** The Leo type a shape stands for, as the program writes it. */
-function leoType(shape: InputShape): string {
-  if (typeof shape === "string") return shape;
-  if ("array" in shape) return `[${leoType(shape.array)}; ${shape.length}]`;
-  return shape.struct;
 }
 
 describe("the function table matches the programs", () => {
@@ -87,6 +81,7 @@ describe("the function table matches the programs", () => {
             expect(shape.members.map(([n, s]) => [n, leoType(s)])).toEqual(structMap.get(shape.struct));
           }
         }
+        for (const v of fn.visibilities) expect(v).toBe(spec.visibility);
         expect(spec.admin).toBe(/std::ctx::program_owner\(\)/.test(fn.body));
         const others = PROGRAM_NAMES.filter((p) => p !== program && fn.body.includes(`${p}.aleo`));
         expect([...spec.touches].sort()).toEqual(others.sort());
@@ -101,7 +96,7 @@ describe("the function table matches the programs", () => {
     expect(functionSpec("nope" as ProgramName, "register")).toBeNull();
   });
 
-  it("has an entry for every program chain knows", () => {
+  it("has an entry for every program in the program table", () => {
     expect(Object.keys(FUNCTIONS).sort()).toEqual([...PROGRAM_NAMES].sort());
   });
 });

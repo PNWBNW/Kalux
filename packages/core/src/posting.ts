@@ -76,7 +76,7 @@ export function validateJobPosting(raw: JobPostingInput): Checked<JobPosting, Po
   problems.push(...payProblems(input.payType, input.payMin, input.payMax));
   return checked(problems, () => {
     const type = input.payType as PayRange["type"];
-    const pay: PayRange = type === "not-stated" ? { type, minCents: 0, maxCents: 0 } : { type, minCents: input.payMin as number, maxCents: input.payMax as number };
+    const pay: PayRange = type === "not-shown" ? { type, minCents: 0, maxCents: 0 } : { type, minCents: input.payMin as number, maxCents: input.payMax as number };
     return {
       title: title as string,
       location: location as string,

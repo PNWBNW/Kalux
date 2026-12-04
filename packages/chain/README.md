@@ -18,7 +18,8 @@ nothing in this package has read a Kalux program from the chain.
 | `networks.ts` | Testnet and mainnet: explorer base, wallet network, network id; `pickNetwork` |
 | `program_names.ts` | The six program names and the `Deployment` type |
 | `deployments.ts` | The one data file of what is deployed where (empty today) |
-| `program_table.ts` | The table built from it, checked on load; `isDeployed`, `programEntry`, `deployedProgramId` |
+| `program_table.ts` | The table built from it, checked on load; `isDeployed`, `programEntry`, `deployedProgramId`; `CREDITS_PROGRAM_ID` |
+| `function_table.ts` | The function table: each program's functions, each input's shape, the admin flag, the programs each touches |
 | `explorer.ts` | The explorer client: `createExplorer` and its reads |
 | `explorer_paths.ts` | Building explorer addresses, refusing anything that is not a valid Aleo id or literal |
 | `backoff.ts` | The wait between attempts, and reading Retry-After |
@@ -30,7 +31,7 @@ nothing in this package has read a Kalux program from the chain.
 | `address.ts`, `bech32m.ts`, `field.ts`, `curve.ts` | Addresses and transaction ids; the field's numbers; the curve an address lies on |
 | `name.ts`, `packing.ts`, `public_key.ts`, `lookup_id.ts` | The shared encodings |
 | `result.ts` | `Result` (the same shape as `@kalux/crypto`'s) and `ChainError` |
-| `programs/` | The program bindings: each program's function table, input builders and readers (The program bindings, below) |
+| `programs/` | The program bindings: input builders and readers for each program (The program bindings, below) |
 
 `test_support.ts` holds the tests' virtual clock, scripted fetch and seeded random source, and
 reads the programs' Leo source for the binding tests. Nothing
@@ -82,10 +83,41 @@ text `/program/<id>` returns (the JSON string, decoded). Both are required: the 
 with one missing, and the table is checked again when the module loads (a whole-number edition from
 0 to 65535, exactly 64 lowercase hex characters, a known program name); a bad line throws at once.
 
-Program ids appear in shipped code only in `program_names.ts`, `deployments.ts` and
-`program_table.ts` (rule K-09; a test holds it). The bindings name their program through
-`NAMES_PROGRAM`, `LETTERS_PROGRAM` and `JOBS_PROGRAM` in `program_names.ts`, and each program's
-functions through its table (`NAMES_FUNCTIONS`, `LETTERS_FUNCTIONS`, `JOBS_FUNCTIONS`).
+Program ids appear in shipped code only in `program_names.ts`, `deployments.ts`,
+`program_table.ts` and `function_table.ts` (rule K-09; a test holds it). The bindings name their
+program through `NAMES_PROGRAM`, `LETTERS_PROGRAM` and `JOBS_PROGRAM` in `program_names.ts`.
+
+`CREDITS_PROGRAM_ID` (`credits.aleo`) is Aleo's own program, which pays every fee. It is not one of
+this app's programs and is not in the table; the wallet asks Shield to allow it at connect, beside
+the table's programs. It is written out in `program_table.ts` only.
+
+## The function table
+
+`function_table.ts` lists every function of this app's programs that a write may call: each
+input's name and shape (a literal type, an array of a fixed length, or a struct's members in
+order), whether the inputs are public or private, whether only the program's admin may run it, and
+which other programs it reads or calls, so the wallet checks their editions too. A planned program
+has no functions, so nothing can be sent to it. The wallet checks every write against this table,
+and each binding's builders take their function names from it (`NAMES_FUNCTIONS`,
+`LETTERS_FUNCTIONS` and `JOBS_FUNCTIONS` are its entries for the three written programs).
+
+| Export | For |
+|---|---|
+| `FUNCTIONS`, `FunctionSpec`, `InputShape`, `FunctionName` | The table and its types |
+| `functionSpec(program, name)` | One function's spec, or null (inherited names such as `toString` included) |
+| `functionNames(program)` | A program's function names, in order |
+| `leoType(shape)`, `inputSpecs(spec)` | A shape as the program writes its type; a function's inputs as name, type and visibility |
+
+`function_table.test.ts` reads each `main.leo` and fails unless every entry function is in the
+table with the same inputs, visibility, admin flag (the function checks the program's owner) and
+touched programs, and no other. A function name is written as text in shipped code only in
+`function_table.ts`, or as the name one of the three bindings (`names.ts`, `letters.ts`,
+`jobs.ts`) hands its own call helper, which each declares once with the table's function type, so
+TypeScript checks the name against the table (a test holds both).
+
+These scans cover this package. The app is scanned from the wallet's boundary test, beside the one
+write path: no shipped app file writes out a program id, a `.aleo` id or a function name given to
+a call as its `function`. `scripts/check_boundaries.py` does not hold rule K-09 yet.
 
 ## The explorer client
 
@@ -404,7 +436,7 @@ type changed in the Leo fails the test instead of turning every value into a `wr
 
 | File | What it holds |
 |---|---|
-| `binding.ts` | What the bindings share: `Call`, `FunctionSpec`, `MappingSpec`, `ChainContext`, the readers' answer |
+| `binding.ts` | What the bindings share: `Call`, `MappingSpec`, `ChainContext`, the readers' answer |
 | `name_key.ts` | The one place a name becomes a program's value or a mapping key, and is read back |
 | `names.ts` | The names program |
 | `letters.ts` | The letters program, its records, and joining pages |
@@ -529,27 +561,26 @@ little-endian number (**chosen here**, by the packed-bytes rule): `postingIdToFi
 (`businessSlotText`).
 
 The body: `preparePostingBody(bytes)` (async) takes `@kalux/core`'s `encodePostingBody` bytes,
-packs them smaller and into 48 fields. The packed form, **chosen here**, is the one
-`@kalux/crypto` uses before sealing a message: `0x00 ‖ body` as it is, or
+packs them smaller and into 48 fields. The packed form, **chosen here**, is `@kalux/crypto`'s
+`pack`, the one it uses before sealing a message, and this package has no copy of its own:
+`0x00 ‖ body` as it is, or
 `0x01 ‖ u32be(length) ‖ deflate-raw(body)` when that is shorter. It refuses `bad_body` (bytes core
 does not decode as a body) and `body_too_long` (over 1,488 bytes once packed). The builders take
 only a body it made, frozen, so the fields and the hiring key beside them always come from one
-body. `readPostingBody(words, length)` goes back: unpacked strictly, the stated length at most
+body. `readPostingBody(words, length)` goes back: unpacked strictly by crypto's `unpack`, the stated length at most
 core's largest body (2,280 bytes) before anything is inflated, inflating stopped the moment it
 passes it, the output exactly that length, the deflate stream ending at the last byte (Node
-ignores bytes after it and browsers refuse them, so the check is made here and reads the same
+ignores bytes after it and browsers refuse them, so `unpack` checks it and reads the same
 everywhere; no posting carries hidden bytes), then core's strict decoder. The packed form is not
 unique: a body stored as it is when deflating would have been shorter still reads, since refusing
 it would mean deflating on every read and trusting every platform's deflate to give the same
 length.
 
-**Pay codes.** Core has three pay types; the program's `Facts` comment numbers seven: 0 not shown,
-1 an hour, 2 a day, 3 a week, 4 a month, 5 a year, 6 for the whole job. `PAY_CODES` says which is
-which: core's `not-stated` is 0, `hourly` is 1, `salary` (core's "Salary, a year") is 5. The
-builders send the program's code (`payCodeOf`) and the readers turn it back (`payTypeOfCode`).
-Codes 2, 3, 4 and 6 are valid on chain but this app has no type for them, so a posting carrying
-one reads as `bad_pay`. Whether core gains those types or the program narrows its list is open
-(the pull request that added this table says so); either way only `PAY_CODES` changes here.
+**Pay codes.** Core's `PAY_TYPES` are the program's codes: 0 not shown, 1 an hour, 2 a day, 3 a
+week, 4 a month, 5 a year, 6 for the whole job (the comment on `Facts.pay_type`). The builders send
+core's code as it is and the readers hand the stored code to core. `contract.test.ts` compares
+core's list with the program's comment, code for code and word for word, and checks the program's
+rule for amounts, which core's `payProblems` follows.
 
 | Builder | Refuses |
 |---|---|
@@ -610,7 +641,7 @@ description `Fix pipes.`; the hiring key P-256's base point G,
 |---|---|---|
 | `posting_id` | `258field` | Bytes `02 01 00 ...` little-endian: 2 + 1 x 256 |
 | `business` | `6513249field` | `abc` (A name) |
-| `facts` | `{ work_kind: 1u8, place: 1u8, pay_type: 1u8, pay_min: 2500u64, pay_max: 3500u64, field_of_work: 4u8 }` | core's codes, the pay type as the program numbers it (`PAY_CODES`: hourly is 1); pay in cents |
+| `facts` | `{ work_kind: 1u8, place: 1u8, pay_type: 1u8, pay_min: 2500u64, pay_max: 3500u64, field_of_work: 4u8 }` | core's codes, which are the program's (hourly is 1); pay in cents |
 | `hiring_key` | `[270053397362966495300949915226743512402512341894075368621953994829241740035field, 38594field]` | Bytes 0 to 30 of the key, then `0xc2 + 0x96 x 256` |
 | `days` | `30u8` | |
 | `body` | `{ length: 66u16, words: [122310213324991771625904378220412862814619631123398102531899419714266530048field, 186292812791646289871191300523236817486504639584434965760763486260747737304field, 779314544field, 0field, ... 45 more 0field] }` | The 65-byte body, too short for deflate to pay, stored: `0x00` then the body, 66 bytes in 3 fields; the last field is `pes.` (`0x2e736570`) |
@@ -656,5 +687,5 @@ Retry-After, no retry on 4xx, timeout, abort, shared requests, cache lifetimes a
 the concurrency limit, the client-wide hold and pause, bodies of the wrong shape or size, refused
 addresses, refused settings and networks), the edition check, the values and addresses (with the network's own verdicts on the curve check),
 the encodings with the examples above and their boundaries, the paged reader, the program
-bindings (below), and a scan of the package's own source (no browser storage, no global fetch, program names only in the table, web
-addresses only in `networks.ts`, and the writing rules).
+bindings (below), and a scan of the package's own source (no browser storage, no global fetch, program and function names only in the tables,
+`credits.aleo` only in `program_table.ts`, web addresses only in `networks.ts`, and the writing rules).

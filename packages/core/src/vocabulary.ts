@@ -83,10 +83,17 @@ export const PLACE_TYPES = closedList([
 ] as const);
 export type PlaceType = (typeof PLACE_TYPES.keys)[number];
 
-/** How pay is given. With "not-stated" a posting carries no amounts. */
+/**
+ * How pay is given: the codes, in order, that kalux_jobs_v1 checks (the comment
+ * on `Facts.pay_type`). With "not-shown" a posting carries no amounts.
+ */
 export const PAY_TYPES = closedList([
-  { key: "not-stated", code: 0, label: "Pay not stated" },
-  { key: "hourly", code: 1, label: "Hourly" },
-  { key: "salary", code: 2, label: "Salary, a year" },
+  { key: "not-shown", code: 0, label: "Not shown" },
+  { key: "hourly", code: 1, label: "An hour" },
+  { key: "daily", code: 2, label: "A day" },
+  { key: "weekly", code: 3, label: "A week" },
+  { key: "monthly", code: 4, label: "A month" },
+  { key: "yearly", code: 5, label: "A year" },
+  { key: "whole-job", code: 6, label: "For the whole job" },
 ] as const);
 export type PayType = (typeof PAY_TYPES.keys)[number];

@@ -10,7 +10,8 @@ import { createExplorer, type Explorer, type ExplorerOptions } from "./explorer"
 import { NETWORKS } from "./networks";
 import type { ProgramName } from "./program_names";
 import { buildProgramTable } from "./program_table";
-import type { FunctionSpec, MappingSpec } from "./programs/binding";
+import { type FunctionSpec, inputSpecs } from "./function_table";
+import type { MappingSpec } from "./programs/binding";
 import { type AleoValue, parseValue } from "./value";
 
 /** A clock whose time moves only when a test moves it. */
@@ -237,7 +238,7 @@ export function ofType(value: AleoValue, type: string, structs: Record<string, [
 /** Fails unless the inputs are exactly the function's, in number, order and type. */
 export function expectConforms(spec: FunctionSpec, inputs: readonly string[], structs: Record<string, [string, string][]>) {
   expect(inputs.length).toBe(spec.inputs.length);
-  spec.inputs.forEach((input, i) => {
+  inputSpecs(spec).forEach((input, i) => {
     const v = parseValue(inputs[i]!);
     expect(v.ok, `${input.name}: ${inputs[i]}`).toBe(true);
     if (v.ok) expect(ofType(v.value, input.type, structs), `${input.name} is a ${input.type}: ${inputs[i]}`).toBe(true);

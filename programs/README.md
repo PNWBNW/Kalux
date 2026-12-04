@@ -67,6 +67,13 @@ Rules it holds:
   the hold only the account that released it may register it again; after it, anyone may.
   **Chosen here**: a year, so people who used to write to that name have time to learn it changed
   hands before a newcomer can take it.
+- **`released[name]` survives a later registration.** Each `release` sets it to the releasing
+  account and the height, and nothing removes it: a later registration of the name, by the same
+  account or another, leaves it in place, and only the next release of the name overwrites it.
+  So an entry in `released` does not mean the name is free (whether it is held is `owner_of`); the
+  hold always counts from the name's most recent release, and only matters while nobody holds the
+  name; and the account that last released a name stays public beside the name, even while
+  another account holds it, for as long as the program runs.
 - **Reserved names** cannot be registered by anyone while reserved. The admin can reserve only a
   name nobody holds and no release hold covers, so a reservation never takes a name from its
   owner, or a released name from the account that may still take it back. The admin unreserves
@@ -253,7 +260,7 @@ mapping settings:       u8           => u64      // OPEN_CAP (unset: 25), POSTIN
 | Function | Inputs (all public) | Output | Who | Fails when |
 |---|---|---|---|---|
 | `post` | `posting_id: field`, `business: field`, `facts: Facts`, `hiring_key: [field; 2]`, `days: u8`, `body: Body` | `Final` | The account that owns the business name in kalux_names_v1 | `posting_id` is 0; a fact out of range; a bad key shape; `days` not 1 to 30; `body.length` not 1 to 1,488; the posting fee setting is not 0; the caller does not own `business`, or it is not a business name (0 is no name); the caller already used the id; the caller already holds the cap of open postings |
-| `update` | `posting_id: field`, `facts: Facts`, `hiring_key: [field; 2]`, `days: u8`, `body: Body` | `Final` | The account that posted it, while it still owns the name | Any input check of `post`; the caller has no posting with that id; it is not open, or has expired; the caller no longer owns the business name |
+| `update` | `posting_id: field`, `facts: Facts`, `hiring_key: [field; 2]`, `days: u8`, `body: Body` | `Final` | The account that posted it, while it still owns the name | A fact out of range; a bad key shape; `days` not 1 to 30; `body.length` not 1 to 1,488; the caller has no posting with that id; it is not open, or has expired; the caller no longer owns the business name, or it is no longer a business name. It does not check `posting_id` against 0 (no posting has id 0, since `post` refuses it, so an id of 0 fails as no posting), the posting fee setting or the open-posting cap |
 | `close` | `posting_id: field` | `Final` | The account that posted it | The caller has no posting with that id; it is not open (an expired open posting can be closed) |
 | `remove` | `poster: address`, `posting_id: field` | `Final` | The admin, directly | Not a direct call from the admin; `poster` has no posting with that id; it is already removed |
 | `set_open_cap` | `cap: u64` | `Final` | The admin, directly | Not a direct call from the admin; `cap` not 1 to 1,000 |

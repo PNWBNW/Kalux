@@ -1,9 +1,8 @@
 // The write path against chain's real table, unchanged: no Kalux program is deployed yet, so
 // every write is refused before the explorer or the wallet is reached.
-import { PROGRAM_NAMES, programTable } from "@kalux/chain";
+import { PROGRAM_NAMES, functionNames, programTable } from "@kalux/chain";
 import { describe, expect, it } from "vitest";
 import { createFakeShield } from "./fake_wallet";
-import { functionNames } from "./functions";
 import { type WriteRequest, sendWrite } from "./send";
 import { drive, testExplorer, transactionId } from "./test_support";
 

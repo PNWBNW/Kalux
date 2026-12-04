@@ -1,5 +1,5 @@
 // The names program: who owns which name, and what kind of account it is (programs/README.md,
-// its section). Its function table, an input builder per function, and readers of its six
+// its section). Its functions (from the function table), an input builder per function, and readers of its six
 // mappings.
 
 import { ACCOUNT_KINDS, type AccountKind, FIELDS_OF_WORK, type FieldOfWork } from "@kalux/core";
@@ -9,7 +9,8 @@ import type { NameFailure } from "../name";
 import { NAMES_PROGRAM } from "../program_names";
 import { type Result, fail, ok } from "../result";
 import type { AleoValue } from "../value";
-import { type Call, type ChainContext, type FunctionSpec, type MappingSpec, type ReaderResult, addressIn, exactStruct, lit, readMapping, smallIn } from "./binding";
+import { FUNCTIONS } from "../function_table";
+import { type Call, type ChainContext, type MappingSpec, type ReaderResult, addressIn, exactStruct, lit, readMapping, smallIn } from "./binding";
 import { nameFromValue, nameInput, nameMappingKey } from "./name_key";
 
 export const KIND_BUSINESS = 1;
@@ -19,18 +20,8 @@ export const BLOCKS_PER_DAY = 28_800;
 /** A released name is held for its last owner for 365 days of blocks. */
 export const RELEASE_HOLD_BLOCKS = 365 * BLOCKS_PER_DAY;
 
-const pub = (name: string, type: string) => ({ name, type, visibility: "public" }) as const;
-
-/** Every function of the names program, with its inputs in order. All are public. */
-export const NAMES_FUNCTIONS = {
-  register: { inputs: [pub("name", "field"), pub("kind", "u8"), pub("field_of_work", "u8")] },
-  release: { inputs: [] },
-  reserve: { inputs: [pub("name", "field")] },
-  unreserve: { inputs: [pub("name", "field")] },
-  claim_reserved: { inputs: [pub("name", "field"), pub("kind", "u8"), pub("field_of_work", "u8")] },
-  assert_business: { inputs: [pub("name", "field"), pub("account", "address")] },
-  assert_person: { inputs: [pub("name", "field"), pub("account", "address")] },
-} as const satisfies Record<string, FunctionSpec>;
+/** Every function of the names program, from the function table. All take public inputs. */
+export const NAMES_FUNCTIONS = FUNCTIONS[NAMES_PROGRAM];
 
 export type NamesFunction = keyof typeof NAMES_FUNCTIONS;
 
@@ -118,18 +109,24 @@ export function claimReservedInputs(name: string, kind: AccountKind, fieldOfWork
   return ok(call("claim_reserved", [n.value, ...k.value]));
 }
 
-function assertInputs(fn: "assert_business" | "assert_person", name: string, account: string): Result<NamesCall, NamesInputFailure> {
+function assertArgs(name: string, account: string): Result<string[], NamesInputFailure> {
   const n = nameInput(name);
   if (!n.ok) return n;
   if (!isAddress(account)) return fail("bad_address");
-  return ok(call(fn, [n.value, account]));
+  return ok([n.value, account]);
 }
 
 /** `assert_business(name, account)`. On chain only: fails unless the account owns the name and it is a business name. */
-export const assertBusinessInputs = (name: string, account: string) => assertInputs("assert_business", name, account);
+export function assertBusinessInputs(name: string, account: string): Result<NamesCall, NamesInputFailure> {
+  const a = assertArgs(name, account);
+  return a.ok ? ok(call("assert_business", a.value)) : a;
+}
 
 /** `assert_person(name, account)`. On chain only: fails unless the account owns the name and it is a person's name. */
-export const assertPersonInputs = (name: string, account: string) => assertInputs("assert_person", name, account);
+export function assertPersonInputs(name: string, account: string): Result<NamesCall, NamesInputFailure> {
+  const a = assertArgs(name, account);
+  return a.ok ? ok(call("assert_person", a.value)) : a;
+}
 
 // Readers
 
