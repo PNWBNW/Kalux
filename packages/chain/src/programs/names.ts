@@ -44,6 +44,10 @@ export const NAMES_MAPPINGS = {
   released: { key: "field", value: "Release" },
 } as const satisfies Record<string, MappingSpec>;
 
+/** The program's structs: each member's name and Leo type, in order. The decoders read their types from here. */
+export const NAME_INFO_STRUCT = { kind: "u8", field_of_work: "u8", registered_at: "u32" } as const;
+export const RELEASE_STRUCT = { by: "address", height: "u32" } as const;
+
 export type NamesCall = Call<typeof NAMES_PROGRAM, NamesFunction>;
 
 export type NamesInputFailure = NameFailure | "bad_kind" | "bad_field_of_work" | "kind_and_field_do_not_fit" | "bad_address";
@@ -173,11 +177,12 @@ export function readNameInfo(context: ChainContext, name: string, options?: Read
 }
 
 export function decodeNameInfo(value: AleoValue): Result<NameInfo, string> {
-  const s = exactStruct(value, ["kind", "field_of_work", "registered_at"] as const);
+  const t = NAME_INFO_STRUCT;
+  const s = exactStruct(value, Object.keys(t) as (keyof typeof t)[]);
   if (!s.ok) return s;
-  const kind = kindOf(smallIn(s.value.kind, "u8"));
-  const code = smallIn(s.value.field_of_work, "u8");
-  const registeredAt = smallIn(s.value.registered_at, "u32");
+  const kind = kindOf(smallIn(s.value.kind, t.kind));
+  const code = smallIn(s.value.field_of_work, t.field_of_work);
+  const registeredAt = smallIn(s.value.registered_at, t.registered_at);
   if (kind === null) return fail("bad_kind");
   if (code === null || registeredAt === null) return fail("wrong_type");
   if ((kind === "business") !== code >= 1) return fail("kind_and_field_do_not_fit");
@@ -192,7 +197,7 @@ export function readAccountKind(context: ChainContext, account: string, options?
     "account_kind",
     addressKey(account),
     (v) => {
-      const kind = kindOf(smallIn(v, "u8"));
+      const kind = kindOf(smallIn(v, NAMES_MAPPINGS.account_kind.value));
       return kind === null ? fail("bad_kind") : ok(kind);
     },
     options,
@@ -222,10 +227,11 @@ export function readRelease(context: ChainContext, name: string, options?: ReadO
 }
 
 export function decodeRelease(value: AleoValue): Result<Release, string> {
-  const s = exactStruct(value, ["by", "height"] as const);
+  const t = RELEASE_STRUCT;
+  const s = exactStruct(value, Object.keys(t) as (keyof typeof t)[]);
   if (!s.ok) return s;
   const by = addressIn(s.value.by);
-  const height = smallIn(s.value.height, "u32");
+  const height = smallIn(s.value.height, t.height);
   if (by === null || height === null) return fail("wrong_type");
   return ok({ by, height, holdEndsAt: height + RELEASE_HOLD_BLOCKS });
 }

@@ -8,6 +8,8 @@ import {
   closeInputs,
   decodePostingValue,
   fieldToPostingId,
+  payCodeOf,
+  payTypeOfCode,
   postInputs,
   postingIdToField,
   postingKeyText,
@@ -107,7 +109,7 @@ describe("the posting body on chain", () => {
     expect(await preparePostingBody(bodyBytes({ title: "A".repeat(120), location: "B".repeat(120), description: noisy }))).toEqual({ ok: false, reason: "body_too_long" });
   });
 
-  it("unpacking refuses what packing could not have made, and never inflates past the limit", async () => {
+  it("unpacking refuses broken packing, and never inflates past the limit", async () => {
     const body = bodyBytes();
     expect(await unpackPostingBytes(await packPostingBytes(body))).toEqual({ ok: true, value: body });
     expect(await unpackPostingBytes(new Uint8Array(0))).toEqual({ ok: false, reason: "bad_packing" });
@@ -126,6 +128,28 @@ describe("the posting body on chain", () => {
     const packed = await packPostingBytes(new Uint8Array(500));
     packed[4] = (packed[4]! + 1) & 0xff;
     expect(await unpackPostingBytes(packed)).toEqual({ ok: false, reason: "bad_packing" });
+  });
+
+  it("unpacking refuses bytes after the end of the deflate stream, on every platform", async () => {
+    const text = { title: "Job", location: "Here", description: "the quick brown fox jumps over the lazy dog ".repeat(14).trim() };
+    const packed = await packPostingBytes(bodyBytes(text));
+    expect(packed[0]).toBe(1);
+    expect(await unpackPostingBytes(packed)).toEqual({ ok: true, value: bodyBytes(text) });
+    for (const extra of [Uint8Array.of(0), Uint8Array.of(0xab), new Uint8Array(900).fill(0xab), packed.subarray(5)]) {
+      const withExtra = new Uint8Array(packed.length + extra.length);
+      withExtra.set(packed);
+      withExtra.set(extra, packed.length);
+      expect(await unpackPostingBytes(withExtra), `${extra.length} extra`).toEqual({ ok: false, reason: "bad_packing" });
+    }
+    // A stream cut short by a byte is refused too.
+    expect(await unpackPostingBytes(packed.subarray(0, -1))).toEqual({ ok: false, reason: "bad_packing" });
+    // The bodies preparePostingBody makes all read back, deflated or stored, of every length tried.
+    const random = seeded(17);
+    for (let i = 0; i < 40; i++) {
+      const description = Array.from({ length: 1 + Math.floor(random() * 1800) }, () => "abcde fghij klmno "[Math.floor(random() * 18)]).join("").trim() || "x";
+      const bytes = bodyBytes({ title: "Job", location: "Here", description });
+      expect(await unpackPostingBytes(await packPostingBytes(bytes))).toEqual({ ok: true, value: bytes });
+    }
   });
 });
 
@@ -147,6 +171,21 @@ describe("the builders", () => {
       },
     });
     if (r.ok) expectConforms(JOBS_FUNCTIONS.post, r.value.inputs, STRUCTS);
+  });
+
+  it("pay goes on chain as the program's code for core's type: an hour 1, a year 5, not shown 0", async () => {
+    const body = await chainBody();
+    const factsOf = (pay: PostingFacts["pay"]) => {
+      const r = updateInputs(ID, { ...FACTS, pay }, body, 5);
+      if (!r.ok) throw new Error(r.reason);
+      expectConforms(JOBS_FUNCTIONS.update, r.value.inputs, STRUCTS);
+      return r.value.inputs[1];
+    };
+    expect(factsOf({ type: "hourly", minCents: 2500, maxCents: 3500 })).toBe(FACTS_TEXT);
+    expect(factsOf({ type: "salary", minCents: 5_000_000, maxCents: 6_000_000 })).toBe("{ work_kind: 1u8, place: 1u8, pay_type: 5u8, pay_min: 5000000u64, pay_max: 6000000u64, field_of_work: 4u8 }");
+    expect(factsOf({ type: "not-stated", minCents: 0, maxCents: 0 })).toBe("{ work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 4u8 }");
+    for (const type of ["not-stated", "hourly", "salary"] as const) expect(payTypeOfCode(payCodeOf(type)!)).toBe(type);
+    for (const code of [2, 3, 4, 6, 7]) expect(payTypeOfCode(code)).toBeNull();
   });
 
   it("update, close and the admin's three", async () => {
@@ -293,6 +332,17 @@ describe("reading one posting", () => {
     expect(postingStatusAt("open", EXPIRES, 0, true)).toBe("removed");
   });
 
+  it("reads the program's pay codes as core's types: 5 a year is a salary, 0 not shown", async () => {
+    expect(await onePosting({ ...(await stored({ pay_type: "5u8", pay_min: "5000000u64", pay_max: "6000000u64" })), ...held })).toMatchObject({
+      ok: true,
+      value: { posting: { pay: { type: "salary", minCents: 5_000_000, maxCents: 6_000_000 } } },
+    });
+    expect(await onePosting({ ...(await stored({ pay_type: "0u8", pay_min: "0u64", pay_max: "0u64" })), ...held })).toMatchObject({
+      ok: true,
+      value: { posting: { pay: { type: "not-stated", minCents: 0, maxCents: 0 } } },
+    });
+  });
+
   it("closed and removed, from the stored status", async () => {
     expect(await onePosting({ ...(await stored({ status: "2u8", updated_at: "1500u32" })), ...held })).toMatchObject({ ok: true, value: { stored: "closed", status: "closed", updatedAt: 1500 } });
     expect(await onePosting({ ...(await stored({ status: "3u8", updated_at: "1500u32" })), ...held })).toMatchObject({ ok: true, value: { stored: "removed", status: "removed" } });
@@ -328,7 +378,15 @@ describe("reading one posting", () => {
       [{ expires_at: `${POSTED + 28_801}u32` }, "bad_heights"],
       [{ hiring_key: `[${k0}, 65536field]` }, "bad_hiring_key"],
       [{ hiring_key: `[1field, 2field]` }, "bad_hiring_key"],
-      [{ pay_type: "5u8" }, "bad_pay"],
+      // Codes the program allows that core has no pay type for: a day, a week, a month, the whole job.
+      [{ pay_type: "2u8" }, "bad_pay"],
+      [{ pay_type: "3u8" }, "bad_pay"],
+      [{ pay_type: "4u8" }, "bad_pay"],
+      [{ pay_type: "6u8" }, "bad_pay"],
+      [{ pay_type: "7u8" }, "bad_pay"],
+      [{ pay_type: "0u8" }, "bad_pay"],
+      [{ pay_min: "0u64" }, "bad_pay"],
+      [{ field_of_work: "43u8" }, "bad_field_of_work"],
       [{ pay_min: "4000u64" }, "bad_pay"],
       [{ work_kind: "7u8" }, "bad_job_kind"],
       [{ field_of_work: "0u8" }, "bad_field_of_work"],
@@ -360,10 +418,21 @@ describe("reading one posting", () => {
   });
 
   it("the decoder alone, on a hostile value of every shape", () => {
-    for (const text of ["1u8", "[1u8]", "{ a: 1u8 }", postingText().replace("poster", "posterx")]) {
+    const cases: [string, string][] = [
+      ["1u8", "not_a_struct"],
+      ["[1u8]", "not_a_struct"],
+      ["{ a: 1u8 }", "wrong_members"],
+      [postingText().replace("poster", "posterx"), "wrong_members"],
+      [postingText({ pay_min: "2500u128" }), "wrong_type"],
+      [postingText({ expires_at: `${EXPIRES}u64` }), "wrong_type"],
+    ];
+    for (const [text, reason] of cases) {
       const v = parseValue(text);
-      expect(v.ok && decodePostingValue(v.value).ok, text).toBe(false);
+      expect(v.ok, text).toBe(true);
+      if (v.ok) expect(decodePostingValue(v.value), text).toEqual({ ok: false, reason });
     }
+    const good = parseValue(postingText());
+    expect(good.ok && decodePostingValue(good.value).ok).toBe(true);
   });
 });
 
@@ -402,8 +471,11 @@ describe("pages of postings", () => {
     const empty = chain({});
     expect(await drive(readBoardPage({ explorer: empty.explorer, table: DEPLOYED_TABLE }, { size: 5, height: 5 }), empty.vc)).toEqual({ ok: true, value: { total: 0, entries: [], next: null } });
     expect(await drive(readBoardCount({ explorer: empty.explorer, table: DEPLOYED_TABLE }), empty.vc)).toEqual({ ok: true, value: 0 });
+    // A count the program could not have stored is the page's failure, named as such.
     const bad = chain({ "board_count/0u8": json("3u64") });
-    expect(await drive(readBoardPage({ explorer: bad.explorer, table: DEPLOYED_TABLE }, { size: 5, height: 5 }), bad.vc)).toMatchObject({ ok: false, reason: "bad_body" });
+    expect(await drive(readBoardPage({ explorer: bad.explorer, table: DEPLOYED_TABLE }, { size: 5, height: 5 }), bad.vc)).toEqual({ ok: false, reason: "bad_count" });
+    const badBusiness = chain({ [`business_count/${ANA}`]: json("true") });
+    expect(await drive(readBusinessPostings({ explorer: badBusiness.explorer, table: DEPLOYED_TABLE }, ANA, { size: 5, height: 5 }), badBusiness.vc)).toEqual({ ok: false, reason: "bad_count" });
     expect(await drive(readBoardPage({ explorer: bad.explorer }, { size: 5 }), bad.vc)).toEqual({ ok: false, reason: "not_deployed", program: "kalux_jobs_v1" });
   });
 

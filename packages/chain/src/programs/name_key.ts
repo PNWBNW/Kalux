@@ -3,8 +3,17 @@
 //
 // Today the names program takes the name in the clear: one field, the name's ASCII bytes read as
 // a little-endian number (name.ts), and the same field is the key of its mappings. Whether only a
-// hash of the name should be public is open (PLAN.md, decision 12). If that changes, this file and
-// its tests change; the builders and readers that call it do not.
+// hash of the name should be public is open (PLAN.md, decision 12).
+//
+// If the program takes a hash instead, `nameInput` and `nameMappingKey` change here and their
+// callers do not, as long as the hash needs only the name. If it needs the kind too (a hash for
+// persons' names only), they need the kind, and of their callers only `register`,
+// `claim_reserved`, `assert_business`, `assert_person` and `post` know it; `reserve`,
+// `unreserve` and the readers keyed by a name (`readOwnerOf`, `readNameInfo`, `readReserved`,
+// `readRelease`) would take a kind as well. A hash cannot be read back into a name, so
+// `nameFromValue` would go, and with it the name in what its callers return: `readNameOf`, and a
+// posting's `business` (`decodePostingValue`, `ChainPosting.business`, and the name check that
+// reads `owner_of` with it). Those would need the name from somewhere else.
 
 import { fieldToName, type NameFailure, nameToField } from "../name";
 import { type Result, fail, ok } from "../result";

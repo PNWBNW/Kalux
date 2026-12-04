@@ -395,8 +395,12 @@ and as u128 values
 `src/programs/`: everything the app needs to build the inputs of every function of the three
 written programs and to read their public state and records, written from `programs/README.md`
 and checked against each program's Leo source (`contract.test.ts` reads `main.leo` and compares
-every function's inputs, every mapping's types, every struct's and record's members, and the
-constants).
+every function's inputs, every mapping's types, every struct's and record's members with their
+types in order, the constants, and the codes the comments on `Facts` list against core's lists).
+The decoders and key builders take their types from the same tables the test compares
+(`POSTING_STRUCT`, `FACTS_STRUCT`, `BODY_STRUCT`, `POSTING_KEY_STRUCT`, `BUSINESS_SLOT_STRUCT`,
+`NAME_INFO_STRUCT`, `RELEASE_STRUCT`, `LETTER_RECORD`, `PAGE_RECORD`, and the mapping tables), so a
+type changed in the Leo fails the test instead of turning every value into a `wrong_type`.
 
 | File | What it holds |
 |---|---|
@@ -439,9 +443,17 @@ as the key of its mappings. Whether only a hash of it should be public is open (
 decision 12). `name_key.ts` holds one function per use: `nameInput` (the value a function
 takes), `nameMappingKey` (the key of `owner_of`, `info`, `reserved`, `released`) and
 `nameFromValue` (a name read out of `name_of` or a posting's `business`). Every builder and reader
-goes through them, so a switch to a hash changes that file and its tests. A hash could not be
-read back into a name, so `nameFromValue`'s callers (`readNameOf`, the posting readers) would then
-need the name from elsewhere.
+goes through them. What a switch to a hash would change:
+
+- A hash of the name alone: `nameInput` and `nameMappingKey`, in that file, and nothing that calls
+  them.
+- A hash that depends on the kind (persons' names only, as decision 12 proposes): those two take
+  the kind. `register`, `claim_reserved`, `assert_business`, `assert_person` and `post` (always a
+  business) know it; `reserveInputs`, `unreserveInputs`, `readOwnerOf`, `readNameInfo`,
+  `readReserved` and `readRelease` do not, and would take it as a new argument.
+- Either way, a hash cannot be read back into a name, so `nameFromValue` goes, and with it the
+  name in `readNameOf`'s answer and in a posting (`decodePostingValue`, `ChainPosting.business`,
+  and the `owner_of` check that reads `businessName`). Those would need the name from elsewhere.
 
 ### kalux_names_v1
 
@@ -493,10 +505,20 @@ and refuses a record whose fields lie: `wrong_members` (a member missing, extra 
 `field_out_of_range`, `bad_lookup_id`, `zero_lookup_id`, `bad_pages`, `page_out_of_range`.
 
 `joinPages(pieces)` joins the pages of one message in any order. It refuses `no_pages`,
-`not_a_page`, `different_lookup_ids`, `different_counts`, `missing_page`, `conflicting_page` (the
-same page twice with different bytes) and `short_page` (a page before the last that is not full,
-which `splitPages` never makes). The same page twice with the same bytes counts once: a page sent
-again after a timeout can land twice.
+`not_a_page`, `different_owners`, `different_lookup_ids`, `bad_pages` (a count not 1 to 16),
+`different_counts`, `page_out_of_range` (a page at or past the count), `bad_length` (an empty
+page, or one over 7,936 bytes), `missing_page`, `conflicting_page` (the same page twice with
+different bytes), `short_page` (a page before the last that is not full, which `splitPages`
+never makes) and `fits_a_letter` (one page of 992 bytes or fewer, which `messageCalls` sends as a
+letter). The same page twice with the same bytes counts once: a page sent again after a timeout
+can land twice. Every piece is checked, so pieces made by hand are safe to pass.
+
+**A retry resends the same sealed bytes.** Sealing again makes different bytes (each seal has its
+own nonce), and nothing on chain can be taken back. Once pages of two seals of one message have
+landed under one lookup id, the message can never be joined (`conflicting_page`). The app keeps
+the sealed bytes until every page has landed, resends the same `messageCalls`, and never seals a
+second message under a lookup id it has sent pages under. Pages of two seals that do not overlap
+do join, into bytes that will not open: only opening the seal can tell.
 
 ### kalux_jobs_v1
 
@@ -514,7 +536,20 @@ does not decode as a body) and `body_too_long` (over 1,488 bytes once packed). T
 only a body it made, frozen, so the fields and the hiring key beside them always come from one
 body. `readPostingBody(words, length)` goes back: unpacked strictly, the stated length at most
 core's largest body (2,280 bytes) before anything is inflated, inflating stopped the moment it
-passes it, the output exactly that length, then core's strict decoder.
+passes it, the output exactly that length, the deflate stream ending at the last byte (Node
+ignores bytes after it and browsers refuse them, so the check is made here and reads the same
+everywhere; no posting carries hidden bytes), then core's strict decoder. The packed form is not
+unique: a body stored as it is when deflating would have been shorter still reads, since refusing
+it would mean deflating on every read and trusting every platform's deflate to give the same
+length.
+
+**Pay codes.** Core has three pay types; the program's `Facts` comment numbers seven: 0 not shown,
+1 an hour, 2 a day, 3 a week, 4 a month, 5 a year, 6 for the whole job. `PAY_CODES` says which is
+which: core's `not-stated` is 0, `hourly` is 1, `salary` (core's "Salary, a year") is 5. The
+builders send the program's code (`payCodeOf`) and the readers turn it back (`payTypeOfCode`).
+Codes 2, 3, 4 and 6 are valid on chain but this app has no type for them, so a posting carrying
+one reads as `bad_pay`. Whether core gains those types or the program narrows its list is open
+(the pull request that added this table says so); either way only `PAY_CODES` changes here.
 
 | Builder | Refuses |
 |---|---|
@@ -534,7 +569,7 @@ removed (`remove`).
 | Reader | Answer |
 |---|---|
 | `readPosting(ctx, poster, id, { height? })` | One `ChainPosting`, or null |
-| `readBoardPage(ctx, { size, before?, concurrency?, height? })` | A page of the board, newest first (`readPage`); a bad entry is a gap at its place |
+| `readBoardPage(ctx, { size, before?, concurrency?, height? })` | A page of the board, newest first (`readPage`); a bad entry is a gap at its place; a count of the wrong type is `bad_count` |
 | `readBusinessPostings(ctx, account, { size, ... })` | A page of one account's own postings, through `business_count` and `business_at` |
 | `readBoardCount(ctx)`, `readOpenCount(ctx, account)` | A count, 0 when unset |
 | `readJobSettings(ctx)` | `{ openCap, postingFee, postingAllowed }`; unset means 25 and 0; a cap outside 1 to 1,000 is `bad_value` |
@@ -557,7 +592,12 @@ the curve or differs from the one in the body; the status is not 1 to 3; the hei
 order (`updated_at` before `posted_at`, `expires_at` less than a day after `posted_at`, or an open
 posting whose `expires_at - updated_at` is not 1 to 30 whole days); the body is missing or does
 not unpack and decode; the facts are not ones core reads; a location is missing for on-site or
-hybrid work. A key whose id this app could not have made (0, or 2^248 or more) is a `bad_id` gap.
+hybrid work. "Not ones core reads" includes three postings the program accepts: a pay code core
+has no type for (2, 3, 4, 6), stated pay with a lowest amount of 0 (the program asks only that
+the highest is at least 1), and a field of work from 43 to 255 that is not in this app's list.
+Each is a gap, never shown; an app with a longer list later would show what this one hides.
+(`readNameInfo` differs on purpose: a name's unknown field reads as `fieldOfWork: null`, since the
+name itself is still worth showing.) A key whose id this app could not have made (0, or 2^248 or more) is a `bad_id` gap.
 
 #### Worked example: one posting's inputs
 
@@ -570,7 +610,7 @@ description `Fix pipes.`; the hiring key P-256's base point G,
 |---|---|---|
 | `posting_id` | `258field` | Bytes `02 01 00 ...` little-endian: 2 + 1 x 256 |
 | `business` | `6513249field` | `abc` (A name) |
-| `facts` | `{ work_kind: 1u8, place: 1u8, pay_type: 1u8, pay_min: 2500u64, pay_max: 3500u64, field_of_work: 4u8 }` | core's codes; pay in cents |
+| `facts` | `{ work_kind: 1u8, place: 1u8, pay_type: 1u8, pay_min: 2500u64, pay_max: 3500u64, field_of_work: 4u8 }` | core's codes, the pay type as the program numbers it (`PAY_CODES`: hourly is 1); pay in cents |
 | `hiring_key` | `[270053397362966495300949915226743512402512341894075368621953994829241740035field, 38594field]` | Bytes 0 to 30 of the key, then `0xc2 + 0x96 x 256` |
 | `days` | `30u8` | |
 | `body` | `{ length: 66u16, words: [122310213324991771625904378220412862814619631123398102531899419714266530048field, 186292812791646289871191300523236817486504639584434965760763486260747737304field, 779314544field, 0field, ... 45 more 0field] }` | The 65-byte body, too short for deflate to pay, stored: `0x00` then the body, 66 bytes in 3 fields; the last field is `pes.` (`0x2e736570`) |
@@ -594,7 +634,8 @@ same value reads `status: "expired"`; with `owner_of` naming another account, `b
   report the pinned edition and text while the chain holds another, which the check would not see.
 - The explorer answers `200 null` for a mapping key of the wrong type (a `u8` key read from a
   mapping keyed by `field`), so a key typed wrongly reads as absent. The bindings build each key
-  with the mapping's declared key type, and a test compares those types with the programs' source.
+  with the mapping's declared key type, struct keys from the struct's table, and a test compares
+  those types with the programs' source.
 - A struct key over the node's REST interface was checked on a local devnode in the form this
   package sends (programs/README.md, Known limits); not yet against the public explorer.
 - The retry, timeout, concurrency, hold and pause numbers are not tuned against the explorer's real

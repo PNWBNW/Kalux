@@ -12,7 +12,14 @@
 //
 // Unpacking never trusts the bytes. The stated length must be at most the largest body core allows
 // before anything is inflated, inflating stops the moment the output passes it, and the output must
-// come to exactly that length. Then core decodes the body strictly.
+// come to exactly that length. The deflate stream must end at the last byte: some platforms (Node)
+// ignore bytes after the end of the stream and others (browsers) refuse them, so this file refuses
+// them itself, and no posting can carry hidden bytes after its body. Then core decodes the body
+// strictly.
+//
+// The packed form is not unique: a body stored as it is, when deflating would have been shorter,
+// still reads. Refusing it would mean deflating on every read and trusting every platform's
+// deflate to give the same length, so this file does not.
 
 import { type BodyFailure, MAX_POSTING_BODY_BYTES, type PostingBody, decodePostingBody } from "@kalux/core";
 import { type Packed, packBytes, unpackBytes } from "../packing";
@@ -112,8 +119,16 @@ export async function unpackPostingBytes(packed: Uint8Array): Promise<Result<Uin
   if (packed[0] !== DEFLATED || packed.length <= DEFLATED_HEADER) return fail("bad_packing");
   const stated = new DataView(packed.buffer, packed.byteOffset, packed.byteLength).getUint32(1);
   if (stated > MAX_POSTING_BODY_BYTES) return fail("too_large");
-  const inflated = await through(new DecompressionStream(FORMAT), packed.subarray(DEFLATED_HEADER), stated);
+  const stream = packed.subarray(DEFLATED_HEADER);
+  const inflated = await through(new DecompressionStream(FORMAT), stream, stated);
   if (inflated === null || inflated.length !== stated) return fail("bad_packing");
+  // The last byte of a deflate stream always holds part of its end, so without it a stream that
+  // ends there is cut short and fails. If the stream still inflates to the stated length and closes
+  // without it, the stream ended earlier and what follows is extra.
+  if (stream.length > 1) {
+    const shorter = await through(new DecompressionStream(FORMAT), stream.subarray(0, -1), stated);
+    if (shorter !== null && shorter.length === stated) return fail("bad_packing");
+  }
   return ok(inflated);
 }
 

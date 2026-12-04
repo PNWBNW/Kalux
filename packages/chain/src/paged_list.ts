@@ -31,8 +31,8 @@ export type Page<T> = {
 
 /** Where a list's pieces are. Every read goes through the explorer client, so it is cached and limited there. */
 export type ListSource<T> = {
-  /** The total, or null when it was never set (an empty list). */
-  count(options: ReadOptions): Promise<Ok<number | null> | ReadFailure>;
+  /** The total, or null when it was never set (an empty list). Fails "bad_count" when the value is not a count. */
+  count(options: ReadOptions): Promise<Ok<number | null> | Fail<"bad_count"> | ReadFailure>;
   /** The id at an index, or null when there is none. Fails "bad_id" when the value is not an id. */
   idAt(index: number, options: ReadOptions): Promise<Ok<string | null> | Fail<"bad_id"> | ReadFailure>;
   /** The item for an id, or null when there is none. Fails "bad_item" when it does not parse. */

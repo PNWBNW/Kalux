@@ -3,6 +3,8 @@
 // posting and the settings.
 
 import {
+  PAY_TYPES,
+  type PayType,
   type PostingFacts,
   type PostingId,
   type PostingStatus,
@@ -88,26 +90,61 @@ export const JOBS_MAPPINGS = {
   settings: { key: "u8", value: "u64" },
 } as const satisfies Record<string, MappingSpec>;
 
-/** The members of the program's structs, in the order the program declares them. */
-export const FACTS_MEMBERS = ["work_kind", "place", "pay_type", "pay_min", "pay_max", "field_of_work"] as const;
-export const POSTING_MEMBERS = [
-  "business",
-  "poster",
-  "work_kind",
-  "place",
-  "pay_type",
-  "pay_min",
-  "pay_max",
-  "field_of_work",
-  "hiring_key",
-  "posted_at",
-  "updated_at",
-  "expires_at",
-  "status",
-] as const;
-export const BODY_MEMBERS = ["length", "words"] as const;
-export const POSTING_KEY_MEMBERS = ["poster", "id"] as const;
-export const BUSINESS_SLOT_MEMBERS = ["poster", "index"] as const;
+/**
+ * The program's structs: each member's name and Leo type, in the order the program declares them.
+ * The decoders and key builders take their types from here, and the contract test compares each
+ * table, names and types, with the program's source.
+ */
+export const FACTS_STRUCT = { work_kind: "u8", place: "u8", pay_type: "u8", pay_min: "u64", pay_max: "u64", field_of_work: "u8" } as const;
+export const POSTING_STRUCT = {
+  business: "field",
+  poster: "address",
+  work_kind: "u8",
+  place: "u8",
+  pay_type: "u8",
+  pay_min: "u64",
+  pay_max: "u64",
+  field_of_work: "u8",
+  hiring_key: "[field; 2]",
+  posted_at: "u32",
+  updated_at: "u32",
+  expires_at: "u32",
+  status: "u8",
+} as const;
+export const BODY_STRUCT = { length: "u16", words: `[field; ${BODY_FIELDS}]` } as const;
+export const POSTING_KEY_STRUCT = { poster: "address", id: "field" } as const;
+export const BUSINESS_SLOT_STRUCT = { poster: "address", index: "u32" } as const;
+
+const membersOf = <T extends object>(struct: T) => Object.keys(struct) as (keyof T & string)[];
+const POSTING_MEMBERS = membersOf(POSTING_STRUCT);
+const BODY_MEMBERS = membersOf(BODY_STRUCT);
+const POSTING_KEY_MEMBERS = membersOf(POSTING_KEY_STRUCT);
+
+/**
+ * How the program numbers pay types (the comment on `Facts.pay_type`), and which of core's pay
+ * types each one is. Core has three; the program allows seven. The builders send the program's
+ * code for core's type, and the readers turn the program's code back into core's. A code core has
+ * no type for (a day, a week, a month, the whole job) is valid on chain and reads as `bad_pay`.
+ */
+export const PAY_CODES = [
+  { code: 0, meaning: "not shown", core: "not-stated" },
+  { code: 1, meaning: "an hour", core: "hourly" },
+  { code: 2, meaning: "a day", core: null },
+  { code: 3, meaning: "a week", core: null },
+  { code: 4, meaning: "a month", core: null },
+  { code: 5, meaning: "a year", core: "salary" },
+  { code: 6, meaning: "for the whole job", core: null },
+] as const satisfies readonly { code: number; meaning: string; core: PayType | null }[];
+
+/** The program's pay code for one of core's pay types. */
+export function payCodeOf(type: PayType): number | null {
+  return PAY_CODES.find((p) => p.core === type)?.code ?? null;
+}
+
+/** Core's pay type for the program's pay code, or null for a code core has no type for. */
+export function payTypeOfCode(code: number): PayType | null {
+  return PAY_CODES.find((p) => p.code === code)?.core ?? null;
+}
 
 // Posting ids
 
@@ -130,8 +167,8 @@ export function fieldToPostingId(field: bigint): PostingId | null {
 export function postingKeyText(poster: string, id: bigint): string | null {
   if (!isAddress(poster)) return null;
   return structKey([
-    ["poster", { type: "address", value: poster }],
-    ["id", { type: "field", value: id }],
+    ["poster", { type: POSTING_KEY_STRUCT.poster, value: poster }],
+    ["id", { type: POSTING_KEY_STRUCT.id, value: id }],
   ]);
 }
 
@@ -139,8 +176,8 @@ export function postingKeyText(poster: string, id: bigint): string | null {
 export function businessSlotText(poster: string, index: number): string | null {
   if (!isAddress(poster) || !isWhole(index, 0, 0xffff_ffff)) return null;
   return structKey([
-    ["poster", { type: "address", value: poster }],
-    ["index", { type: "u32", value: BigInt(index) }],
+    ["poster", { type: BUSINESS_SLOT_STRUCT.poster, value: poster }],
+    ["index", { type: BUSINESS_SLOT_STRUCT.index, value: BigInt(index) }],
   ]);
 }
 
@@ -164,7 +201,10 @@ function idInput(id: PostingId): Result<string, JobsInputFailure> {
   return parsePostingId(id).ok ? ok(lit("field", postingIdToField(id))) : fail("bad_posting_id");
 }
 
-/** The program's own check of facts, beside core's: kinds 1 to 6, places 1 to 3, a field of work, pay that fits its type. */
+/**
+ * The program's own check of facts, beside core's: kinds 1 to 6, places 1 to 3, a field of work,
+ * pay that fits its type. Core's pay type goes on chain as the program's code for it (`PAY_CODES`).
+ */
 function factsInput(facts: PostingFacts, body: ChainBody): Result<string, JobsInputFailure> {
   let codes;
   try {
@@ -174,18 +214,20 @@ function factsInput(facts: PostingFacts, body: ChainBody): Result<string, JobsIn
   }
   // Core reads its own codes back, so a range it would refuse on the board is never posted.
   if (!parsePostingFacts(codes).ok) return fail("bad_facts");
-  const { jobKind, placeType, payType, payMinCents, payMaxCents, fieldOfWork } = codes;
+  const { jobKind, placeType, payMinCents, payMaxCents, fieldOfWork } = codes;
+  const payType = payCodeOf(facts.pay.type);
+  if (payType === null) return fail("bad_facts");
   const payOk = payType === 0 ? payMinCents === 0 && payMaxCents === 0 : payType <= 6 && payMaxCents >= payMinCents && payMaxCents >= 1;
   if (!isWhole(jobKind, 1, 6) || !isWhole(placeType, 1, 3) || !isWhole(fieldOfWork, 1, 255) || !payOk) return fail("bad_facts");
   if (!locationFits(facts.placeType, body.decoded.location)) return fail("location_required");
   return ok(
     structInput([
-      ["work_kind", { type: "u8", value: BigInt(jobKind) }],
-      ["place", { type: "u8", value: BigInt(placeType) }],
-      ["pay_type", { type: "u8", value: BigInt(payType) }],
-      ["pay_min", { type: "u64", value: BigInt(payMinCents) }],
-      ["pay_max", { type: "u64", value: BigInt(payMaxCents) }],
-      ["field_of_work", { type: "u8", value: BigInt(fieldOfWork) }],
+      ["work_kind", { type: FACTS_STRUCT.work_kind, value: BigInt(jobKind) }],
+      ["place", { type: FACTS_STRUCT.place, value: BigInt(placeType) }],
+      ["pay_type", { type: FACTS_STRUCT.pay_type, value: BigInt(payType) }],
+      ["pay_min", { type: FACTS_STRUCT.pay_min, value: BigInt(payMinCents) }],
+      ["pay_max", { type: FACTS_STRUCT.pay_max, value: BigInt(payMaxCents) }],
+      ["field_of_work", { type: FACTS_STRUCT.field_of_work, value: BigInt(fieldOfWork) }],
     ]),
   );
 }
@@ -203,7 +245,7 @@ function bodyInputs(body: ChainBody): Result<[string, string], JobsInputFailure>
   const key = publicKeyToFields(hiringKey);
   if (!key.ok) return fail("bad_body");
   const words = structInput([
-    ["length", { type: "u16", value: BigInt(body.length) }],
+    ["length", { type: BODY_STRUCT.length, value: BigInt(body.length) }],
     ["words", body.fields],
   ]);
   return ok([fieldArray(key.value), words]);
@@ -328,6 +370,7 @@ export function postingStatusAt(stored: ChainPosting["stored"], expiresAt: numbe
 export type PostingParts = {
   readonly business: string;
   readonly poster: string;
+  /** Core's codes, ready for `parsePostingFacts`: the pay type is already turned from the program's code into core's. */
   readonly facts: { fieldOfWork: number; jobKind: number; placeType: number; payType: number; payMinCents: number; payMaxCents: number };
   readonly hiringKey: Uint8Array;
   readonly postedAt: number;
@@ -345,16 +388,19 @@ export function decodePostingValue(value: AleoValue): Result<PostingParts, strin
   const m = s.value;
   const business = nameFromValue(m.business);
   if (!business.ok) return fail("bad_business_name");
+  const t = POSTING_STRUCT;
   const poster = addressIn(m.poster);
-  const small = (v: AleoValue, t: "u8" | "u32") => smallIn(v, t);
-  const [jobKind, placeType, payType, fieldOfWork] = [small(m.work_kind, "u8"), small(m.place, "u8"), small(m.pay_type, "u8"), small(m.field_of_work, "u8")];
-  const [postedAt, updatedAt, expiresAt, status] = [small(m.posted_at, "u32"), small(m.updated_at, "u32"), small(m.expires_at, "u32"), small(m.status, "u8")];
-  const payMin = numberIn(m.pay_min, "u64");
-  const payMax = numberIn(m.pay_max, "u64");
+  const [jobKind, placeType, payCode, fieldOfWork] = [smallIn(m.work_kind, t.work_kind), smallIn(m.place, t.place), smallIn(m.pay_type, t.pay_type), smallIn(m.field_of_work, t.field_of_work)];
+  const [postedAt, updatedAt, expiresAt, status] = [smallIn(m.posted_at, t.posted_at), smallIn(m.updated_at, t.updated_at), smallIn(m.expires_at, t.expires_at), smallIn(m.status, t.status)];
+  const payMin = numberIn(m.pay_min, t.pay_min);
+  const payMax = numberIn(m.pay_max, t.pay_max);
   const keyFields = fieldsIn(m.hiring_key, 2);
-  if (poster === null || jobKind === null || placeType === null || payType === null || fieldOfWork === null) return fail("wrong_type");
+  if (poster === null || jobKind === null || placeType === null || payCode === null || fieldOfWork === null) return fail("wrong_type");
   if (postedAt === null || updatedAt === null || expiresAt === null || status === null || payMin === null || payMax === null || keyFields === null) return fail("wrong_type");
   if (payMin > BigInt(Number.MAX_SAFE_INTEGER) || payMax > BigInt(Number.MAX_SAFE_INTEGER)) return fail("bad_pay");
+  // A pay code the program allows but core has no type for (a day, a week, ...) is one this app cannot show.
+  const payType = payTypeOfCode(payCode);
+  if (payType === null) return fail("bad_pay");
   const hiringKey = fieldsToPublicKey(keyFields);
   if (!hiringKey.ok) return fail("bad_hiring_key");
   const stored = STORED[status];
@@ -367,7 +413,7 @@ export function decodePostingValue(value: AleoValue): Result<PostingParts, strin
   return ok({
     business: business.value,
     poster,
-    facts: { fieldOfWork, jobKind, placeType, payType, payMinCents: Number(payMin), payMaxCents: Number(payMax) },
+    facts: { fieldOfWork, jobKind, placeType, payType: PAY_TYPES.codeOf(payType), payMinCents: Number(payMin), payMaxCents: Number(payMax) },
     hiringKey: hiringKey.value,
     postedAt,
     updatedAt,
@@ -380,7 +426,7 @@ export function decodePostingValue(value: AleoValue): Result<PostingParts, strin
 export function decodeBodyValue(value: AleoValue): Result<{ length: number; words: bigint[] }, string> {
   const s = exactStruct(value, BODY_MEMBERS);
   if (!s.ok) return s;
-  const length = smallIn(s.value.length, "u16");
+  const length = smallIn(s.value.length, BODY_STRUCT.length);
   const words = fieldsIn(s.value.words, BODY_FIELDS);
   if (length === null || words === null) return fail("wrong_type");
   if (length < 1 || length > BODY_BYTES) return fail("bad_length");
@@ -392,7 +438,7 @@ export function decodePostingKey(value: AleoValue): Result<PostingKey, string> {
   const s = exactStruct(value, POSTING_KEY_MEMBERS);
   if (!s.ok) return s;
   const poster = addressIn(s.value.poster);
-  const idField = numberIn(s.value.id, "field");
+  const idField = numberIn(s.value.id, POSTING_KEY_STRUCT.id);
   if (poster === null || idField === null) return fail("wrong_type");
   const id = fieldToPostingId(idField);
   return id === null ? fail("bad_posting_id") : ok({ poster, id });
@@ -469,20 +515,22 @@ export async function readPosting(context: ChainContext, poster: string, id: Pos
   return loadPosting(context, jobsId, { poster, id }, height.value, readOptionsOf(options));
 }
 
-const decodeU32 = (v: AleoValue): Result<number, string> => {
-  const n = smallIn(v, "u32");
-  return n === null ? fail("wrong_type") : ok(n);
-};
+const decodeCount =
+  (mapping: "board_count" | "open_count") =>
+  (v: AleoValue): Result<number, string> => {
+    const n = smallIn(v, JOBS_MAPPINGS[mapping].value);
+    return n === null ? fail("wrong_type") : ok(n);
+  };
 
 /** `board_count[0u8]`: how many postings were ever made (0 when never set). */
 export async function readBoardCount(context: ChainContext, options?: ReadOptions): Promise<ReaderResult<number>> {
-  const r = await readMapping(context, JOBS_PROGRAM, "board_count", ok(lit("u8", 0)), decodeU32, options);
+  const r = await readMapping(context, JOBS_PROGRAM, "board_count", ok(lit(JOBS_MAPPINGS.board_count.key, 0)), decodeCount("board_count"), options);
   return r.ok ? ok(r.value ?? 0) : r;
 }
 
 /** `open_count[account]`: how many of the account's postings are open, expired ones included until closed (0 when never set). */
 export async function readOpenCount(context: ChainContext, account: string, options?: ReadOptions): Promise<ReaderResult<number, "bad_address">> {
-  const r = await readMapping(context, JOBS_PROGRAM, "open_count", isAddress(account) ? ok(account) : fail("bad_address" as const), decodeU32, options);
+  const r = await readMapping(context, JOBS_PROGRAM, "open_count", isAddress(account) ? ok(account) : fail("bad_address" as const), decodeCount("open_count"), options);
   return r.ok ? ok(r.value ?? 0) : r;
 }
 
@@ -497,12 +545,12 @@ export type JobSettings = {
 /** `settings`: the open-posting cap (unset: 25; set: 1 to 1,000) and the posting fee (unset: 0). */
 export async function readJobSettings(context: ChainContext, options?: ReadOptions): Promise<ReaderResult<JobSettings>> {
   const u64 = (v: AleoValue): Result<bigint, string> => {
-    const n = numberIn(v, "u64");
+    const n = numberIn(v, JOBS_MAPPINGS.settings.value);
     return n === null ? fail("wrong_type") : ok(n);
   };
   const [cap, fee] = await Promise.all([
-    readMapping(context, JOBS_PROGRAM, "settings", ok(lit("u8", SETTING_OPEN_CAP)), u64, options),
-    readMapping(context, JOBS_PROGRAM, "settings", ok(lit("u8", SETTING_POSTING_FEE)), u64, options),
+    readMapping(context, JOBS_PROGRAM, "settings", ok(lit(JOBS_MAPPINGS.settings.key, SETTING_OPEN_CAP)), u64, options),
+    readMapping(context, JOBS_PROGRAM, "settings", ok(lit(JOBS_MAPPINGS.settings.key, SETTING_POSTING_FEE)), u64, options),
   ]);
   if (!cap.ok) return cap;
   if (!fee.ok) return fee;
@@ -521,7 +569,7 @@ function postingSource(
   context: ChainContext,
   jobsId: string,
   height: number,
-  count: (o: ReadOptions) => Promise<Ok<number | null> | ReadFailure>,
+  count: (o: ReadOptions) => Promise<Ok<number | null> | Fail<"bad_count"> | ReadFailure>,
   keyAt: (index: number, o: ReadOptions) => Promise<Ok<PostingKey | null> | Fail<"bad_id"> | ReadFailure>,
 ): ListSource<ChainPosting> {
   const keys = new Map<string, PostingKey>();
@@ -545,12 +593,13 @@ function postingSource(
   };
 }
 
-async function countOf(context: ChainContext, jobsId: string, mapping: string, key: string, o: ReadOptions): Promise<Ok<number | null> | ReadFailure> {
+/** A count mapping's value; one of the wrong type is `bad_count`, which `readPage` passes on as the page's failure. */
+async function countOf(context: ChainContext, jobsId: string, mapping: "board_count" | "business_count", key: string, o: ReadOptions): Promise<Ok<number | null> | Fail<"bad_count"> | ReadFailure> {
   const r = await context.explorer.mapping(jobsId, mapping, key, o);
   if (!r.ok) return r;
   if (!r.value.present) return ok(null);
-  const n = smallIn(r.value.value, "u32");
-  return n === null ? { ok: false, reason: "bad_body", attempts: 0 } : ok(n);
+  const n = smallIn(r.value.value, JOBS_MAPPINGS[mapping].value);
+  return n === null ? fail("bad_count") : ok(n);
 }
 
 async function pageSetup(context: ChainContext, options: PostingPageOptions): Promise<Ok<{ jobsId: string; height: number }> | ReaderFailure> {
@@ -581,9 +630,9 @@ export async function readBoardPage(context: ChainContext, options: PostingPageO
     context,
     jobsId,
     height,
-    (o) => countOf(context, jobsId, "board_count", lit("u8", 0), o),
+    (o) => countOf(context, jobsId, "board_count", lit(JOBS_MAPPINGS.board_count.key, 0), o),
     async (index, o) => {
-      const r = await context.explorer.mapping(jobsId, "board_at", lit("u32", index), o);
+      const r = await context.explorer.mapping(jobsId, "board_at", lit(JOBS_MAPPINGS.board_at.key, index), o);
       if (!r.ok) return r;
       if (!r.value.present) return ok(null);
       const key = decodePostingKey(r.value.value);
@@ -610,7 +659,7 @@ export async function readBusinessPostings(context: ChainContext, account: strin
       const r = await context.explorer.mapping(jobsId, "business_at", slot, o);
       if (!r.ok) return r;
       if (!r.value.present) return ok(null);
-      const field = numberIn(r.value.value, "field");
+      const field = numberIn(r.value.value, JOBS_MAPPINGS.business_at.value);
       const id = field === null ? null : fieldToPostingId(field);
       return id === null ? { ok: false, reason: "bad_id" } : ok({ poster: account, id });
     },

@@ -200,6 +200,34 @@ describe("joining pages", () => {
     expect(joinPages([a!, decodePage(letterRecord(Uint8Array.of(1)))])).toEqual({ ok: false, reason: "not_a_page" });
   });
 
+  it("a message sealed again under the same lookup id never joins; resending the same pages does", () => {
+    // The first attempt lands pages 0 and 2; the retry seals again (new bytes) and lands 0 and 1.
+    const first = pieces();
+    const resealed = seededBytes(seeded(8), message.length);
+    const pages = splitPages(resealed);
+    if (!pages.ok) throw new Error();
+    const second = pages.value.map((p, i) => decodePage(pageRecord(i, 3, p)));
+    expect(joinPages([first[0]!, first[2]!, second[0]!, second[1]!])).toEqual({ ok: false, reason: "conflicting_page" });
+    // Pages of two seals that never overlap still join, into bytes that will not open: only the seal's own check can tell.
+    expect(joinPages([first[0]!, first[2]!, second[1]!])).toMatchObject({ ok: true });
+    // Resending the first attempt's own pages joins, however many land twice.
+    expect(joinPages([first[0]!, first[2]!, first[0]!, first[1]!, first[2]!])).toEqual({ ok: true, value: message });
+  });
+
+  it("checks pieces made by hand: the owner, the page against the count, the lengths, one page that fits a letter", () => {
+    const [a, b, c] = pieces();
+    expect(joinPages([a!, b!, { ...c!, owner: BEN } as LetterPiece])).toEqual({ ok: false, reason: "different_owners" });
+    expect(joinPages([a!, b!, c!, { ...c!, page: 5 } as LetterPiece])).toEqual({ ok: false, reason: "page_out_of_range" });
+    expect(joinPages([a!, b!, c!, { ...c!, page: -1 } as LetterPiece])).toEqual({ ok: false, reason: "page_out_of_range" });
+    expect(joinPages([a!, b!, { ...c!, bytes: new Uint8Array(0) } as LetterPiece])).toEqual({ ok: false, reason: "bad_length" });
+    expect(joinPages([a!, b!, { ...c!, bytes: new Uint8Array(PAGE_BYTES + 1) } as LetterPiece])).toEqual({ ok: false, reason: "bad_length" });
+    expect(joinPages([{ ...a!, pages: 17 } as LetterPiece])).toEqual({ ok: false, reason: "bad_pages" });
+    const one = (n: number) => decodePage(pageRecord(0, 1, new Uint8Array(n).fill(3)));
+    expect(joinPages([one(5)])).toEqual({ ok: false, reason: "fits_a_letter" });
+    expect(joinPages([one(LETTER_BYTES)])).toEqual({ ok: false, reason: "fits_a_letter" });
+    expect(joinPages([one(LETTER_BYTES + 1)])).toEqual({ ok: true, value: new Uint8Array(LETTER_BYTES + 1).fill(3) });
+  });
+
   it("every message cut, sent and read back is the same message (seeded)", () => {
     const random = seeded(2026);
     for (let i = 0; i < 25; i++) {

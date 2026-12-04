@@ -146,6 +146,12 @@ export function splitPages(sealed: Uint8Array): Result<Uint8Array[], "empty" | "
 /**
  * The calls that carry `sealed` to `to`: one `send` when it fits a letter (and the sender keeps a
  * copy), otherwise one `send_page` per page, each its own transaction and approval.
+ *
+ * A retry must resend these same calls, from the same sealed bytes, until every page has landed.
+ * Sealing again makes different bytes (each seal has its own nonce), and nothing on chain can be
+ * taken back, so pages of two seals under one lookup id can never be joined (`joinPages` refuses
+ * them as `conflicting_page`). The app keeps the sealed bytes until the whole message has landed,
+ * and never seals a second message under a lookup id it has already sent pages under.
  */
 export function messageCalls(to: string, lookupId: Uint8Array, sealed: Uint8Array): Result<LettersCall[], LettersInputFailure> {
   if (sealed instanceof Uint8Array && sealed.length <= LETTER_BYTES) {
@@ -185,8 +191,11 @@ export type RecordFailure =
   | "field_out_of_range";
 
 const PRIVATE = ["private", undefined] as const;
-const LETTER_MEMBERS = ["owner", "lookup", "length", "body"] as const;
-const PAGE_MEMBERS = ["owner", "lookup", "page", "pages", "length", "body"] as const;
+/** The program's two records: each data member's name and Leo type, in order. The decoder reads their shapes from here. */
+export const LETTER_RECORD = { owner: "address", lookup: "[field; 2]", length: "u16", body: `[field; ${LETTER_FIELDS}]` } as const;
+export const PAGE_RECORD = { owner: "address", lookup: "[field; 2]", page: "u8", pages: "u8", length: "u16", body: `[field; ${PAGE_FIELDS}]` } as const;
+const LETTER_MEMBERS = Object.keys(LETTER_RECORD);
+const PAGE_MEMBERS = Object.keys(PAGE_RECORD);
 
 /**
  * A record of the letters program, from its plaintext as the wallet returns it: either the text,
@@ -222,7 +231,7 @@ export function decodeLetterRecord(raw: unknown): Result<LetterPiece, RecordFail
 
   const owner = addressIn(members.get("owner"), PRIVATE);
   const lookupFields = fieldsIn(members.get("lookup"), 2, PRIVATE);
-  const length = smallIn(members.get("length"), "u16", PRIVATE);
+  const length = smallIn(members.get("length"), (isPage ? PAGE_RECORD : LETTER_RECORD).length, PRIVATE);
   const body = fieldsIn(members.get("body"), isPage ? PAGE_FIELDS : LETTER_FIELDS, PRIVATE);
   if (owner === null || lookupFields === null || length === null || body === null) return fail("wrong_type");
   const lookupId = fieldsToLookupId(lookupFields);
@@ -233,8 +242,8 @@ export function decodeLetterRecord(raw: unknown): Result<LetterPiece, RecordFail
   let page = 0;
   let pages = 1;
   if (isPage) {
-    const p = smallIn(members.get("page"), "u8", PRIVATE);
-    const ps = smallIn(members.get("pages"), "u8", PRIVATE);
+    const p = smallIn(members.get("page"), PAGE_RECORD.page, PRIVATE);
+    const ps = smallIn(members.get("pages"), PAGE_RECORD.pages, PRIVATE);
     if (p === null || ps === null) return fail("wrong_type");
     if (ps < 1 || ps > MAX_PAGES) return fail("bad_pages");
     if (p >= ps) return fail("page_out_of_range");
@@ -246,26 +255,49 @@ export function decodeLetterRecord(raw: unknown): Result<LetterPiece, RecordFail
   return ok(isPage ? { kind: "page", owner, lookupId: lookupId.value, page, pages, bytes: bytes.value } : { kind: "letter", owner, lookupId: lookupId.value, bytes: bytes.value });
 }
 
-export type JoinFailure = "no_pages" | "not_a_page" | "different_lookup_ids" | "different_counts" | "conflicting_page" | "missing_page" | "short_page";
+export type JoinFailure =
+  | "no_pages"
+  | "not_a_page"
+  | "different_owners"
+  | "different_lookup_ids"
+  | "bad_pages"
+  | "different_counts"
+  | "page_out_of_range"
+  | "bad_length"
+  | "conflicting_page"
+  | "missing_page"
+  | "short_page"
+  | "fits_a_letter";
 
 const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 /**
- * The sealed bytes of a paged message, from its pages in any order. Every page must carry the same
- * lookup id and the same count, and every page from 0 to the count less one must be there. The same
- * page twice with the same bytes counts once (a page sent again after a timeout can land twice);
- * the same page twice with different bytes is refused. Every page but the last must be full
- * (7,936 bytes), as `splitPages` cuts them, so the join is the one message that was cut.
+ * The sealed bytes of a paged message, from its pages in any order. Every page must be owned by
+ * the same account and carry the same lookup id and the same count (1 to 16), every page must be
+ * below the count, and every page from 0 to the count less one must be there. The same page twice
+ * with the same bytes counts once (a page sent again after a timeout can land twice); the same page
+ * twice with different bytes is refused, and so a message sealed twice under one lookup id can
+ * never be joined (`messageCalls` says why a retry resends the same bytes). Pages of two seals
+ * that happen not to overlap do join, into bytes that will not open; only opening the seal tells.
+ * Every page but the
+ * last must be full (7,936 bytes) and no page empty, as `splitPages` cuts them, and a message of
+ * one page must be longer than a letter, since a shorter one goes as a letter: so the join is the
+ * one message `messageCalls` cut. The pieces need not come from `decodeLetterRecord`; each is
+ * checked here.
  */
 export function joinPages(pieces: readonly LetterPiece[]): Result<Uint8Array, JoinFailure> {
   if (!Array.isArray(pieces) || pieces.length === 0) return fail("no_pages");
   const first = pieces[0]!;
   if (first.kind !== "page") return fail("not_a_page");
+  if (!isWhole(first.pages, 1, MAX_PAGES)) return fail("bad_pages");
   const byPage = new Map<number, Uint8Array>();
   for (const p of pieces) {
     if (p.kind !== "page") return fail("not_a_page");
-    if (!sameBytes(p.lookupId, first.lookupId)) return fail("different_lookup_ids");
+    if (p.owner !== first.owner) return fail("different_owners");
+    if (!(p.lookupId instanceof Uint8Array) || !sameBytes(p.lookupId, first.lookupId)) return fail("different_lookup_ids");
     if (p.pages !== first.pages) return fail("different_counts");
+    if (!isWhole(p.page, 0, p.pages - 1)) return fail("page_out_of_range");
+    if (!(p.bytes instanceof Uint8Array) || p.bytes.length === 0 || p.bytes.length > PAGE_BYTES) return fail("bad_length");
     const seen = byPage.get(p.page);
     if (seen && !sameBytes(seen, p.bytes)) return fail("conflicting_page");
     byPage.set(p.page, p.bytes);
@@ -277,6 +309,7 @@ export function joinPages(pieces: readonly LetterPiece[]): Result<Uint8Array, Jo
     if (i < first.pages - 1 && part.length !== PAGE_BYTES) return fail("short_page");
     parts.push(part);
   }
+  if (first.pages === 1 && parts[0]!.length <= LETTER_BYTES) return fail("fits_a_letter");
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let at = 0;
   for (const p of parts) {
