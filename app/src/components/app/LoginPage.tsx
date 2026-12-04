@@ -18,6 +18,7 @@ import { Button } from "../ui/Button";
 import { AppShell } from "./AppShell";
 import { PassphraseNote } from "./AccountStep";
 import { ACCOUNT_ERRORS, DOORS, LOGIN, STAY } from "./copy";
+import { ACCOUNT_PROBLEM } from "./problem_copy";
 import { Banner, CheckField, FieldError, RadioGroup, TextField } from "./Field";
 import { useAccount } from "./session";
 import { StepHeading } from "./StepFrame";
@@ -221,7 +222,7 @@ function FileForm() {
         setConfirm(false);
         return;
       }
-      setError({ form: LOGIN.file.errors[opened.reason] });
+      setError({ form: opened.reason === "NEWER_VERSION" ? ACCOUNT_PROBLEM.fileNewer : LOGIN.file.errors[opened.reason] });
     } catch {
       setError({ form: LOGIN.unexpected });
     } finally {
