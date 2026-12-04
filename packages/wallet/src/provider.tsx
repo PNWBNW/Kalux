@@ -1,6 +1,6 @@
 "use client";
 
-// The React side: one provider the app mounts once, and the hooks pages use. Every write a page
+// The React side: one provider the app mounts once, and useShield and useWrite for pages. Every write a page
 // makes goes through useWrite, which calls sendWrite (send.ts), the one path.
 
 import type { Explorer, ProgramName, ProgramTable } from "@kalux/chain";
