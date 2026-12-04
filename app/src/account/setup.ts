@@ -30,16 +30,21 @@ export const SETUP_COLLECTION = "setup" satisfies (typeof FIXED_COLLECTIONS)[num
 /** The page setup lives on. The shell keeps an unfinished account here. */
 export const SETUP_PATH = "/start/";
 
+/** Why a stored setup record does not read: damaged, or written by a newer version of this app. */
+export type SetupReadFailure = "damaged" | "newer_version";
+export type SetupRead = { readonly ok: true; readonly value: SetupRecord } | { readonly ok: false; readonly reason: SetupReadFailure };
+
 /**
- * The record read back from the vault through core's schema, or null when it does not read. A
- * linked wallet must also pass chain's full address check (its checksum), which core cannot
- * make from below chain.
+ * The record read back from the vault through core's schema. A linked wallet must also pass
+ * chain's full address check (its checksum), which core cannot make from below chain. A record
+ * written by a newer version is reported as such, so the caller leaves it as it is.
  */
-export function parseSetupRecord(raw: unknown): SetupRecord | null {
+export function readSetupRecord(raw: unknown): SetupRead {
   const read = readCollection(SETUP_COLLECTION, raw);
-  if (!read.ok || read.value.kind !== "setup") return null;
+  if (!read.ok) return { ok: false, reason: read.reason === "newer_version" ? "newer_version" : "damaged" };
+  if (read.value.kind !== "setup") return { ok: false, reason: "damaged" };
   const setup = read.value.value;
-  return setup.wallet === null || isAddress(setup.wallet) ? setup : null;
+  return setup.wallet === null || isAddress(setup.wallet) ? { ok: true, value: setup } : { ok: false, reason: "damaged" };
 }
 
 export type SetupStep = "door" | "account" | "recovery" | "wallet" | "name" | "done";
@@ -91,7 +96,7 @@ export function setupRedirect(step: SetupStep, pathname: string): string | null 
 // The moves. Each takes the record as it is and gives the next one, or a reason it may not move.
 
 export type Move = { readonly ok: true; readonly setup: SetupRecord } | { readonly ok: false; readonly reason: MoveRefusal };
-export type MoveRefusal = "programs_live" | "already_chosen" | "bad_address";
+export type MoveRefusal = "programs_live" | "already_chosen" | "bad_address" | "unreadable";
 
 const moved = (setup: SetupRecord): Move => ({ ok: true, setup: Object.freeze(setup) });
 const refused = (reason: MoveRefusal): Move => ({ ok: false, reason });

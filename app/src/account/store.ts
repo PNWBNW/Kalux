@@ -7,7 +7,7 @@
 import { type FieldOfWork, type Name, type Profile, isName, readCollection } from "@kalux/core";
 import { type CreateResult, type Role, type VaultContext, type VaultSession, createAccount, rememberSession } from "@kalux/vault";
 import { kindOfRole } from "./doors";
-import { type Move, NEW_SETUP, SETUP_COLLECTION, type SetupRecord, parseSetupRecord } from "./setup";
+import { type Move, NEW_SETUP, SETUP_COLLECTION, type SetupRecord, readSetupRecord } from "./setup";
 
 export const PROFILE_COLLECTION = "profile";
 
@@ -52,12 +52,15 @@ export async function makeAccount(
   return { ...made, rememberedUntil };
 }
 
-export type StateRead = { readonly ok: true; readonly state: AccountState } | { readonly ok: false; readonly reason: "damaged" | "wrong_kind" };
+export type StateRead =
+  | { readonly ok: true; readonly state: AccountState }
+  | { readonly ok: false; readonly reason: "damaged" | "newer_version" | "wrong_kind" };
 
 /**
  * The account's profile and setup record. An account with neither (made by another version, or
  * opened from a saved file made before setup existed) starts both afresh. A value that does not
- * read, or a profile of the other kind of account, is reported and never written over.
+ * read (damaged, or written by a newer version of this app), or a profile of the other kind of
+ * account, is reported and never written over.
  */
 export async function readAccountState(session: VaultSession): Promise<StateRead> {
   const rawProfile = await session.read(PROFILE_COLLECTION);
@@ -66,12 +69,14 @@ export async function readAccountState(session: VaultSession): Promise<StateRead
   if (rawProfile === undefined) profile = newProfile(session.role);
   else {
     const read = readCollection(PROFILE_COLLECTION, rawProfile);
-    if (!read.ok || read.value.kind !== "profile") return { ok: false, reason: "damaged" };
+    if (!read.ok) return { ok: false, reason: read.reason === "newer_version" ? "newer_version" : "damaged" };
+    if (read.value.kind !== "profile") return { ok: false, reason: "damaged" };
     profile = read.value.value;
   }
   if (profile.accountKind !== kindOfRole(session.role)) return { ok: false, reason: "wrong_kind" };
-  const setup = rawSetup === undefined ? NEW_SETUP : parseSetupRecord(rawSetup);
-  if (setup === null) return { ok: false, reason: "damaged" };
+  const setupRead = rawSetup === undefined ? ({ ok: true, value: NEW_SETUP } as const) : readSetupRecord(rawSetup);
+  if (!setupRead.ok) return { ok: false, reason: setupRead.reason };
+  const setup = setupRead.value;
   if (rawProfile === undefined || rawSetup === undefined) {
     await session.transaction(async (tx) => {
       if ((await tx.read(PROFILE_COLLECTION)) === undefined) tx.write(PROFILE_COLLECTION, profile);
@@ -81,11 +86,21 @@ export async function readAccountState(session: VaultSession): Promise<StateRead
   return { ok: true, state: { profile, setup } };
 }
 
-/** Applies a setup move to what is stored now, and stores the result. Answers the move's refusal, if any, with nothing written. */
+/**
+ * Applies a setup move to what is stored now, and stores the result. Answers the move's refusal,
+ * if any, with nothing written. A stored record that does not read (damaged, or written by a newer
+ * version of this app) is refused as "unreadable" and left as it is.
+ */
 export async function saveMove(session: VaultSession, move: (setup: SetupRecord) => Move): Promise<Move> {
   let result: Move = { ok: false, reason: "already_chosen" };
   await session.transaction(async (tx) => {
-    const now = parseSetupRecord(await tx.read(SETUP_COLLECTION)) ?? NEW_SETUP;
+    const raw = await tx.read(SETUP_COLLECTION);
+    const read = raw === undefined ? ({ ok: true, value: NEW_SETUP } as const) : readSetupRecord(raw);
+    if (!read.ok) {
+      result = { ok: false, reason: "unreadable" };
+      return;
+    }
+    const now = read.value;
     result = move(now);
     if (result.ok) tx.write(SETUP_COLLECTION, result.setup);
   });

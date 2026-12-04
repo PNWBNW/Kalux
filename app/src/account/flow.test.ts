@@ -5,7 +5,7 @@ import { type WriteResult, createConnection, createFakeShield, sendWrite } from 
 import { describe, expect, it } from "vitest";
 import { linkShield, registerName } from "./flow";
 import { availability, checkTypedName, namesOpen, registerRequest } from "./names";
-import { chooseRecovery, putOffName, putOffWallet, setupStep } from "./setup";
+import { NEW_SETUP, SETUP_COLLECTION, chooseRecovery, putOffName, putOffWallet, setupStep } from "./setup";
 import { makeAccount, readAccountState, saveMove } from "./store";
 import { ADDRESS_A, ADDRESS_B, NAMES_LIVE, PASSPHRASE, memoryVault, namesPath, scriptedExplorer } from "./test_support";
 
@@ -114,6 +114,23 @@ describe("an account made at setup", () => {
     const read = await readAccountState(opened.session);
     expect(read.ok && read.state.setup.recovery).toBe("skipped");
     expect(await importAccount(other, { file, username: "hal", role: "customer", passphrase: PASSPHRASE })).toEqual({ ok: false, reason: "WRONG_ACCOUNT" });
+  });
+});
+
+describe("a stored record that does not read", () => {
+  it("is reported, refuses every move and is never written over", async () => {
+    const made = await makeAccount(memoryVault(), { username: "ivy", role: "worker", passphrase: PASSPHRASE, stayLoggedIn: false });
+    if (!made.ok) throw new Error(made.reason);
+    const newer = { ...NEW_SETUP, v: 2, recovery: "made" };
+    const damaged = { ...NEW_SETUP, recovery: "maybe" };
+    for (const [stored, reason] of [[newer, "newer_version"], [damaged, "damaged"]] as const) {
+      await made.session.transaction(async (tx) => {
+        tx.write(SETUP_COLLECTION, stored);
+      });
+      expect(await readAccountState(made.session)).toEqual({ ok: false, reason });
+      expect(await saveMove(made.session, (s) => chooseRecovery(s, "skipped"))).toEqual({ ok: false, reason: "unreadable" });
+      expect(await made.session.read(SETUP_COLLECTION)).toEqual(stored);
+    }
   });
 });
 

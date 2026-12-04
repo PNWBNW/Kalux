@@ -11,10 +11,10 @@ import {
   chooseRecovery,
   isUnfinished,
   linkWallet,
-  parseSetupRecord,
   placeRedirect,
   putOffName,
   putOffWallet,
+  readSetupRecord,
   resumeSetup,
   setupRedirect,
   setupStep,
@@ -136,8 +136,8 @@ describe("finishing later while the programs are not live", () => {
 describe("the stored record", () => {
   it("reads back exactly what a move writes", () => {
     const s: SetupRecord = { v: 1, recovery: "made", wallet: ADDRESS_A, walletLater: false, nameLater: true };
-    expect(parseSetupRecord(JSON.parse(JSON.stringify(s)))).toEqual(s);
-    expect(parseSetupRecord(NEW_SETUP)).toEqual(NEW_SETUP);
+    expect(readSetupRecord(JSON.parse(JSON.stringify(s)))).toEqual({ ok: true, value: s });
+    expect(readSetupRecord(NEW_SETUP)).toEqual({ ok: true, value: NEW_SETUP });
   });
 
   it("refuses anything else", () => {
@@ -145,14 +145,17 @@ describe("the stored record", () => {
       null,
       [],
       "setup",
-      { ...NEW_SETUP, v: 2 },
       { ...NEW_SETUP, extra: true },
       { v: 1, recovery: null, wallet: null, walletLater: false },
       { ...NEW_SETUP, recovery: "maybe" },
       { ...NEW_SETUP, wallet: "aleo1xyz" },
       { ...NEW_SETUP, walletLater: "yes" },
     ];
-    for (const raw of bad) expect(parseSetupRecord(raw), JSON.stringify(raw)).toBeNull();
+    for (const raw of bad) expect(readSetupRecord(raw), JSON.stringify(raw)).toEqual({ ok: false, reason: "damaged" });
+  });
+
+  it("says when a record was written by a newer version", () => {
+    expect(readSetupRecord({ ...NEW_SETUP, v: 2 })).toEqual({ ok: false, reason: "newer_version" });
   });
 
   it("is core's collection, with chain's checksum on the linked wallet as well", () => {
@@ -160,7 +163,7 @@ describe("the stored record", () => {
     // Core checks an address's form; only chain can check its checksum.
     const misspelt = { ...NEW_SETUP, wallet: ADDRESS_A.replace(/.$/, "q") };
     expect(readCollection(SETUP_COLLECTION, misspelt).ok).toBe(true);
-    expect(parseSetupRecord(misspelt)).toBeNull();
+    expect(readSetupRecord(misspelt)).toEqual({ ok: false, reason: "damaged" });
   });
 });
 
