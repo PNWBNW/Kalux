@@ -2,22 +2,27 @@
 
 import { Check, TriangleAlert, X } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ChainPosting } from "@kalux/chain";
-import { RESUME_FACT_KINDS, RESUME_GROUP_LABELS, RESUME_GROUPS, type ResumeFact, type ResumeGroup, takesApplications } from "@kalux/core";
+import { MAX_NOTE_BYTES, type ResumeFact, checkResumeDisclosure, rootText, takesApplications } from "@kalux/core";
 import { utf8 } from "@kalux/crypto";
-import { MAX_NOTE_BYTES } from "@kalux/core";
-import { type MyApplicationRow, myApplicationRows, receivedOn } from "../../apply/view";
+import { type MyApplicationRow, type Received, myApplicationRows, receivedOn } from "../../apply/view";
 import { draftApplication, toApply } from "../../apply/service";
+import { type Room, factCosts, measureRoom } from "../../apply/room";
+import { EMPTY_KEPT, type Kept, rootOf, showKept } from "../../resume/service";
 import { PATHS } from "../app/AppShell";
 import { EmptyState } from "../app/EmptyState";
-import { Banner, CheckField } from "../app/Field";
+import { Banner } from "../app/Field";
 import { JOBS } from "../jobs/copy";
 import { JOBS_PATHS, logInFor, postingHref } from "../jobs/paths";
 import { threadHref } from "../messages/copy";
 import { Button, buttonClass } from "../ui/Button";
-import { SampleTag, StateTag, StatusTag } from "../ui/Tag";
+import { SampleTag, StateTag, StatusTag, VisibilityTag } from "../ui/Tag";
+import { RESUME } from "../resume/copy";
+import { FactPicker, FactText, ReaderView } from "../resume/parts";
+import { RESUME_PATHS } from "../resume/paths";
 import { APPLY } from "./copy";
+import { APPLY_FACTS } from "./facts_copy";
 import { type ApplyModel, type ApplyResult, useApplyModel } from "./model";
 
 // The application parts of a posting's page and "Your applications": the Apply panel, where one
@@ -29,12 +34,6 @@ const LINK = "mt-2 inline-flex min-h-11 items-center font-semibold text-primary 
 const TEXTAREA =
   "mt-2 block w-full rounded-md border border-line-strong bg-surface px-3 py-2 text-step-0 text-text placeholder:text-muted aria-[invalid=true]:border-danger disabled:opacity-45";
 
-const groupOf = (f: ResumeFact): ResumeGroup => RESUME_FACT_KINDS[f.kind].group as ResumeGroup;
-const factText = (f: ResumeFact) =>
-  Object.values(f.fields)
-    .filter((v) => v !== "")
-    .join(", ");
-
 /** The Sample label, when the model is the sample fixture. */
 export function SampleMark({ model }: { model: ApplyModel | null }) {
   return model?.sample ? (
@@ -43,19 +42,6 @@ export function SampleMark({ model }: { model: ApplyModel | null }) {
       <p className="min-w-0 flex-1 text-step--1 text-muted">{APPLY.sampleNote}</p>
     </div>
   ) : null;
-}
-
-function FactsList({ facts, empty }: { facts: readonly ResumeFact[]; empty: string }) {
-  if (facts.length === 0) return <>{empty}</>;
-  return (
-    <ul className="grid gap-1">
-      {facts.map((f, i) => (
-        <li key={i} dir="auto" className="[overflow-wrap:anywhere]">
-          <span className="font-semibold">{RESUME_GROUP_LABELS[groupOf(f)]}:</span> {factText(f)}
-        </li>
-      ))}
-    </ul>
-  );
 }
 
 function Row({ term, children }: { term: string; children: ReactNode }) {
@@ -167,33 +153,51 @@ function MineHere({ row, model }: { row: MyApplicationRow; model: ApplyModel }) 
 }
 
 function refusalText(r: Extract<ApplyResult, { ok: false }>): string {
-  return (APPLY.panel.refusal as Record<string, string>)[r.reason] ?? APPLY.panel.refusedOther[r.reason] ?? APPLY.panel.refusedGeneric;
+  return (APPLY.panel.refusal as Record<string, string>)[r.reason] ?? APPLY.panel.refusedOther[r.reason] ?? APPLY_FACTS.refusal[r.reason] ?? APPLY.panel.refusedGeneric;
 }
 
-/** The form: a note, the resume parts to include, exactly what will be sent and to whom, and Send. */
-export function ApplyForm({ posting, model }: { posting: ChainPosting; model: ApplyModel }) {
+/** The form: a note, the resume facts to attach, exactly what will be sent and to whom, and Send. */
+export function ApplyForm({ posting, model, initialNote = "", initialChosen = [] }: { posting: ChainPosting; model: ApplyModel; initialNote?: string; initialChosen?: readonly number[] }) {
   const id = useId();
-  const [note, setNote] = useState("");
-  const [groups, setGroups] = useState<ReadonlySet<ResumeGroup>>(new Set());
+  const [note, setNote] = useState(initialNote);
+  const [chosen, setChosen] = useState<ReadonlySet<number>>(() => new Set(initialChosen));
   const [refused, setRefused] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const me = model.me;
-  const resume = model.data?.resume ?? [];
-  const facts = resume.filter((f) => groups.has(groupOf(f)));
-  const counts = new Map<ResumeGroup, number>();
-  for (const f of resume) counts.set(groupOf(f), (counts.get(groupOf(f)) ?? 0) + 1);
+  const kept = model.data?.resume ?? EMPTY_KEPT;
   const target = toApply(posting);
-  const draft = me ? draftApplication(me, target, { note, facts }) : null;
+
+  // A choice is of places in one list: when the list changes (another tab edited it), start again,
+  // and say so when there were picks to clear.
+  const [cleared, setCleared] = useState(false);
+  const listKey = kept.facts.map((f) => JSON.stringify(f)).join("\n");
+  const lastList = useRef(listKey);
+  useEffect(() => {
+    if (lastList.current === listKey) return;
+    lastList.current = listKey;
+    setCleared(chosen.size > 0);
+    setChosen(new Set());
+  }, [listKey]);
+
+  const picked = useMemo(() => [...chosen].filter((i) => i < kept.facts.length).sort((a, b) => a - b), [chosen, kept]);
+  const costs = useMemo(() => factCosts(kept), [kept]);
+  const shown = useMemo(() => (kept.commitment && picked.length > 0 ? showKept(kept, picked) : null), [kept, picked]);
+  // The business's own check, on the very text that will go.
+  const reader = useMemo(() => (shown?.ok ? checkResumeDisclosure(shown.value.text) : null), [shown]);
+  const disclosure = shown?.ok ? shown.value.disclosure : null;
+  const factsReady = picked.length === 0 || disclosure !== null;
+  const draft = me ? draftApplication(me, target, { note, disclosure }) : null;
+  const room = me?.name ? measureRoom(target.postingId, me.name, note, costs, picked) : null;
   const noteBytes = utf8(note).length;
   const over = noteBytes - MAX_NOTE_BYTES;
-  const canSend = model.lettersOpen && model.connected && draft?.ok === true && !busy && model.stage === "idle";
+  const canSend = model.lettersOpen && model.connected && draft?.ok === true && factsReady && !busy && model.stage === "idle";
 
   async function send() {
     if (!canSend) return;
     setBusy(true);
     setRefused(null);
     try {
-      const r = await model.apply(target, { note, facts });
+      const r = await model.apply(target, { note, facts: picked.map((i) => kept.facts[i] as ResumeFact) });
       if (!r.ok && !r.shown) setRefused(refusalText(r));
     } finally {
       setBusy(false);
@@ -251,31 +255,21 @@ export function ApplyForm({ posting, model }: { posting: ChainPosting; model: Ap
         </p>
       </div>
 
-      {resume.length > 0 ? (
-        <fieldset className="mt-5">
-          <legend className="font-semibold text-text">{APPLY.panel.factsLegend}</legend>
-          <p className="mt-1 max-w-text text-step--1 text-muted">{APPLY.panel.factsHint}</p>
-          <div className="mt-3 grid gap-3">
-            {RESUME_GROUPS.filter((g) => counts.has(g)).map((g) => (
-              <CheckField
-                key={g}
-                id={`${id}-group-${g}`}
-                label={RESUME_GROUP_LABELS[g]}
-                hint={APPLY.panel.factsCount(counts.get(g) ?? 0)}
-                checked={groups.has(g)}
-                onChange={(e) => {
-                  const next = new Set(groups);
-                  if (e.target.checked) next.add(g);
-                  else next.delete(g);
-                  setGroups(next);
-                }}
-              />
-            ))}
-          </div>
-        </fieldset>
-      ) : (
-        <p className="mt-5 max-w-text text-step--1 text-muted">{APPLY.panel.noResume}</p>
-      )}
+      <div className="mt-6">
+        <AttachFacts
+          id={id}
+          model={model}
+          kept={kept}
+          chosen={chosen}
+          picked={picked}
+          room={room}
+          cleared={cleared}
+          onChange={(next) => {
+            setCleared(false);
+            setChosen(next);
+          }}
+        />
+      </div>
 
       <section aria-labelledby={`${id}-preview`} className="mt-6 rounded-md border border-line bg-bg p-4">
         <h3 id={`${id}-preview`} className="text-step-1 font-bold">
@@ -304,14 +298,47 @@ export function ApplyForm({ posting, model }: { posting: ChainPosting; model: Ap
               </span>
             )}
           </Row>
-          <Row term={APPLY.panel.previewFacts}>
-            <FactsList facts={facts} empty={APPLY.panel.previewNoFacts} />
-          </Row>
+          <Row term={APPLY_FACTS.preview.facts}>{picked.length === 0 ? APPLY_FACTS.preview.none : APPLY_FACTS.preview.count(picked.length)}</Row>
         </dl>
         {draft?.ok ? <p className="mt-3 max-w-text text-step--1 text-muted">{APPLY.panel.oneLetter}</p> : null}
         <p className="mt-2 max-w-text text-step--1 text-muted">{APPLY.panel.whoReads}</p>
         <p className="mt-2 max-w-text text-step--1 text-muted">{APPLY.panel.prover}</p>
       </section>
+
+      {reader ? (
+        <section aria-labelledby={`${id}-reader`} className="mt-6 rounded-md border border-line bg-bg p-4">
+          <h3 id={`${id}-reader`} className="text-step-1 font-bold">
+            {APPLY_FACTS.preview.readerHeading}
+          </h3>
+          <p className="mt-1 max-w-text text-step--1 text-muted">{APPLY_FACTS.preview.readerText}</p>
+          <div className="mt-4">
+            <ReaderView result={reader} headingLevel={4} />
+          </div>
+        </section>
+      ) : null}
+
+      {kept.facts.length > 0 ? (
+        <section aria-labelledby={`${id}-hidden`} className="mt-6">
+          <div className="flex flex-wrap items-center gap-3">
+            <h3 id={`${id}-hidden`} className="text-step-1 font-bold">
+              {APPLY_FACTS.preview.hiddenHeading}
+            </h3>
+            <VisibilityTag kind="private" label={RESUME.kept} />
+          </div>
+          <p className="mt-2 max-w-text text-step--1 text-muted">{APPLY_FACTS.preview.hidden(kept.facts.length - picked.length)}</p>
+          {picked.length < kept.facts.length ? (
+            <ul className="mt-3 grid gap-2">
+              {kept.facts.flatMap((fact, i) =>
+                chosen.has(i) ? [] : [
+                  <li key={i} className="rounded-md border border-dashed border-line-strong px-4 py-3">
+                    <FactText fact={fact} />
+                  </li>,
+                ],
+              )}
+            </ul>
+          ) : null}
+        </section>
+      ) : null}
 
       {draft && !draft.ok ? (
         <div className="mt-4">
@@ -347,6 +374,144 @@ export function ApplyForm({ posting, model }: { posting: ChainPosting; model: Ap
           ) : null}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * Picking resume facts to attach: the same picker as Show facts, the room left in one signed
+ * record, the resume's root with what it links, and "Make a new root". The resume's root is made
+ * when the first fact is picked, kept in the vault before anything is shown.
+ */
+function AttachFacts({
+  id,
+  model,
+  kept,
+  chosen,
+  picked,
+  room,
+  cleared = false,
+  onChange,
+}: {
+  id: string;
+  model: ApplyModel;
+  kept: Kept;
+  chosen: ReadonlySet<number>;
+  picked: readonly number[];
+  room: Room | null;
+  /** Whether the picks were just cleared because the resume changed in another tab. */
+  cleared?: boolean;
+  onChange: (next: ReadonlySet<number>) => void;
+}) {
+  const [preparing, setPreparing] = useState(false);
+  const [prepareFailed, setPrepareFailed] = useState(false);
+  const [rootSaid, setRootSaid] = useState<string | null>(null);
+  const [renewing, setRenewing] = useState(false);
+
+  if (model.data === null) return null;
+  if (kept.facts.length === 0) {
+    return (
+      <div>
+        <p className="font-semibold text-text">{APPLY_FACTS.legend}</p>
+        <p className="mt-1 max-w-text text-step--1 text-muted">{APPLY_FACTS.noResume}</p>
+        <Link href={RESUME_PATHS.mine} className={LINK}>
+          {APPLY_FACTS.addFacts}
+        </Link>
+      </div>
+    );
+  }
+
+  async function prepare() {
+    setPreparing(true);
+    setPrepareFailed(false);
+    try {
+      const out = await model.prepareResume();
+      // Changed in another tab: the page reads it again and clears the picks, and says so.
+      setPrepareFailed(!out.ok && out.reason !== "changed_elsewhere");
+    } catch {
+      setPrepareFailed(true);
+    } finally {
+      setPreparing(false);
+    }
+  }
+
+  async function renew() {
+    setRenewing(true);
+    setRootSaid(null);
+    try {
+      const out = await model.newRoot();
+      setRootSaid(out.ok ? APPLY_FACTS.root.renewed : out.reason === "changed_elsewhere" ? APPLY_FACTS.root.changedElsewhere : APPLY_FACTS.root.renewFailed);
+    } catch {
+      setRootSaid(APPLY_FACTS.root.renewFailed);
+    } finally {
+      setRenewing(false);
+    }
+  }
+
+  const root = rootOf(kept);
+  return (
+    <div>
+      <FactPicker
+        id={`${id}-facts`}
+        facts={kept.facts}
+        chosen={chosen}
+        legend={APPLY_FACTS.legend}
+        legendClass="font-semibold text-text"
+        hint={APPLY_FACTS.hint}
+        extra={(i) => (room && !chosen.has(i) && room.tooBig.has(i) ? APPLY_FACTS.room.tooBig : null)}
+        onChange={(next) => {
+          onChange(next);
+          if (next.size > 0 && !kept.commitment && !preparing) void prepare();
+        }}
+      />
+
+      {room ? (
+        <div className="mt-4 rounded-md border border-line bg-surface p-4">
+          <p className="font-semibold text-text">{APPLY_FACTS.room.heading}</p>
+          <p className={`mt-1 text-step--1 ${room.left < 0 ? "font-medium text-danger" : "text-text"}`}>
+            {room.left < 0 ? APPLY_FACTS.room.over(-room.left, room.mostFit, picked.length) : `${APPLY_FACTS.room.fits(room.left, room.limit)} ${picked.length === 0 ? APPLY_FACTS.room.none(room.mostFit) : APPLY_FACTS.room.more(room.moreFit)}`}
+          </p>
+          <p className="mt-1 max-w-text text-step--1 text-muted">{APPLY_FACTS.room.why}</p>
+        </div>
+      ) : null}
+
+      <section aria-labelledby={`${id}-root`} className="mt-4 rounded-md border border-line bg-surface p-4">
+        <h3 id={`${id}-root`} className="font-semibold text-text">
+          {APPLY_FACTS.root.heading}
+        </h3>
+        {preparing ? (
+          <p role="status" className="mt-1 text-step--1 text-muted">
+            {APPLY_FACTS.preparing}
+          </p>
+        ) : prepareFailed ? (
+          <div className="mt-2">
+            <Banner kind="warning">
+              <p>{APPLY_FACTS.prepareFailed}</p>
+              <Button variant="secondary" className="mt-3" onClick={() => void prepare()}>
+                {APPLY_FACTS.tryAgain}
+              </Button>
+            </Banner>
+          </div>
+        ) : root ? (
+          <p className="mt-1 max-w-[20ch] font-mono text-step-0 break-words text-text sm:max-w-[40ch]">{rootText(root)}</p>
+        ) : (
+          <p className="mt-1 text-step--1 text-muted">{APPLY_FACTS.root.none}</p>
+        )}
+        <p className="mt-2 max-w-text text-step--1 text-muted">{APPLY_FACTS.root.linked}</p>
+        {root ? (
+          <div className="mt-3">
+            <Button variant="secondary" aria-describedby={`${id}-renew-hint`} disabled={renewing || preparing} onClick={() => void renew()}>
+              {APPLY_FACTS.root.newRoot}
+            </Button>
+            <p id={`${id}-renew-hint`} className="mt-2 max-w-text text-step--1 text-muted">
+              {APPLY_FACTS.root.newRootHint}
+            </p>
+          </div>
+        ) : null}
+        <p role="status" aria-live="polite" className="mt-2 min-h-6 text-step--1 font-medium">
+          {[rootSaid, cleared ? APPLY_FACTS.root.picksCleared : null].filter((t) => t !== null).join(" ")}
+        </p>
+      </section>
     </div>
   );
 }
@@ -536,10 +701,8 @@ export function ReceivedOn({ posting, model }: { posting: ChainPosting; model: A
                     </span>
                   )}
                 </Row>
-                <Row term={APPLY.received.facts}>
-                  <FactsList facts={r.facts} empty={APPLY.received.noFacts} />
-                </Row>
               </dl>
+              <ReceivedFacts row={r} />
               <Link href={threadHref(r.conversationId)} className={LINK}>
                 {APPLY.received.open}
               </Link>
@@ -547,9 +710,61 @@ export function ReceivedOn({ posting, model }: { posting: ChainPosting; model: A
           ))}
         </ul>
       )}
+      <Limits heading={APPLY_FACTS.received.limitsHeading} items={[...RESUME.reader.limits, ...APPLY_FACTS.received.limits]} />
       <Limits heading={APPLY.received.limits.heading} items={APPLY.received.limits.items} />
     </section>
   );
+}
+
+/**
+ * The resume facts attached to one application received, as the reader's check found them: the
+ * facts proven to belong to the resume behind the full root and the rest hidden, or the whole set
+ * shown as failed. The rest of the application reads either way.
+ */
+function ReceivedFacts({ row }: { row: Received }) {
+  const id = useId();
+  return (
+    <section aria-labelledby={`${id}-facts`} className="mt-4">
+      <h3 id={`${id}-facts`} className="text-step-1 font-bold [overflow-wrap:anywhere]">
+        {APPLY_FACTS.received.heading} <bdi>{row.name}</bdi>
+      </h3>
+      {row.attached === null ? (
+        <p className="mt-2 text-muted">{APPLY_FACTS.received.none}</p>
+      ) : (
+        <div className="mt-3">
+          <ReaderView
+            result={row.attached}
+            headingLevel={4}
+            limits={false}
+            rootExtra={<SameRoot row={row} />}
+          />
+          {row.attached.ok ? (
+            <p className="mt-3 max-w-text text-step--1 text-muted">{APPLY_FACTS.received.notTrue(APPLY_FACTS.received.limitsHeading)}</p>
+          ) : (
+            <p className="mt-2 max-w-text text-step--1 text-muted">{APPLY_FACTS.received.failed}</p>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/**
+ * Other applications on this posting under the same root. Under other names it is a warning, next
+ * to the application: one applicant may carry another person's facts, or one person holds both
+ * names. Under this same name it is a plain note.
+ */
+function SameRoot({ row }: { row: Received }) {
+  if (row.otherNames.length > 0) {
+    return (
+      <p className="mt-2 flex max-w-text items-start gap-2 rounded-sm border border-warning px-3 py-2 text-step--1 font-medium text-text [overflow-wrap:anywhere]">
+        <TriangleAlert aria-hidden="true" size={16} strokeWidth={1.75} className="mt-0.5 shrink-0 text-warning" />
+        <span>{APPLY_FACTS.received.otherNames(row.otherNames)}</span>
+      </p>
+    );
+  }
+  if (row.sameName) return <p className="mt-1 max-w-text text-step--1 font-medium text-text">{APPLY_FACTS.received.sameName}</p>;
+  return null;
 }
 
 /** "Your applications": every application of this account, with where each stands. */

@@ -106,7 +106,8 @@ export const RESUME = {
     fileName: "resume-facts.json",
     textLabel: "The facts as text",
     size: (chars: number) => `${n(chars)} characters`,
-    applyNote: "Attaching chosen facts to a job application is being built. When it is done, they will travel inside the sealed application, once the letters program is live on the Aleo network.",
+    applyNote: "To attach facts to a job application, open the posting and choose Apply: you pick the facts there, under the same root as here. They travel inside the sealed application, which this app sends once the letters program is live on the Aleo network.",
+    applyTag: "Applying is not live yet",
     repeated: "Two of the facts you picked are the same fact. Pick one of them.",
   },
 

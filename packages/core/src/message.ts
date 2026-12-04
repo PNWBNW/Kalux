@@ -18,7 +18,6 @@ import { type JsonObject, MAX_MESSAGE_BYTES, PUBLIC_KEY_BYTES, fromBase64Url, is
 import { type MessageId, type PostingId, isMessageId, isPostingId } from "./ids";
 import { type Name, isName } from "./names";
 import { type Result, fail, hasOnlyKeys, isRecord, ok } from "./result";
-import { MAX_RESUME_FACTS, MAX_RESUME_TEXT_BYTES, type ResumeFact, factTextBytes, parseResumeFact } from "./resume";
 import { type TextRule, byteLength, isClean, textProblems } from "./text";
 import { ACCOUNT_KINDS, type AccountKind } from "./vocabulary";
 
@@ -57,7 +56,13 @@ export type ApplicationReply = (typeof APPLICATION_REPLIES)[number];
 
 export type MessageBody = {
   text: { readonly text: string };
-  application: { readonly postingId: PostingId; readonly name: Name; readonly note: string; readonly facts: readonly ResumeFact[] };
+  /**
+   * `disclosure`: resume facts shown under the resume's root (`resume_disclosure.ts`), as the
+   * JSON object a disclosure is, or null when the applicant attached none. Only its outer shape is
+   * checked here: a reader runs `checkResumeDisclosure` on it, so a disclosure that fails that
+   * check is shown as failed and the rest of the application is still read.
+   */
+  application: { readonly postingId: PostingId; readonly name: Name; readonly note: string; readonly disclosure: JsonObject | null };
   application_reply: { readonly postingId: PostingId; readonly reply: ApplicationReply; readonly note: string };
   interview: { readonly postingId: PostingId; readonly when: string; readonly where: string; readonly note: string };
   offer: { readonly postingId: PostingId; readonly terms: string };
@@ -87,23 +92,14 @@ function isPublicKeyText(v: unknown): v is string {
   return bytes !== null && bytes.length === PUBLIC_KEY_BYTES && isPublicKey(bytes);
 }
 
-function isFactList(v: unknown): v is ResumeFact[] {
-  if (!Array.isArray(v) || v.length > MAX_RESUME_FACTS) return false;
-  const facts: ResumeFact[] = [];
-  for (let i = 0; i < v.length; i++) {
-    if (!Object.hasOwn(v, i)) return false;
-    const fact = parseResumeFact(v[i]);
-    if (!fact.ok) return false;
-    facts.push(fact.value);
-  }
-  return factTextBytes(facts) <= MAX_RESUME_TEXT_BYTES;
-}
+/** An attached disclosure's outer shape: null, or one JSON object (never an array). */
+const isAttachment = (v: unknown): boolean => v === null || isRecord(v);
 
 /** The check for each kind's body at version 1. Each takes exactly its own fields and no others. */
 const BODY: { readonly [K in MessageKind]: (b: Record<string, unknown>) => boolean } = {
   text: (b) => hasOnlyKeys(b, ["text"]) && isText(b.text, block(MAX_TEXT_BYTES, true)),
   application: (b) =>
-    hasOnlyKeys(b, ["postingId", "name", "note", "facts"]) && isPostingId(b.postingId) && isName(b.name) && isText(b.note, NOTE) && isFactList(b.facts),
+    hasOnlyKeys(b, ["postingId", "name", "note", "disclosure"]) && isPostingId(b.postingId) && isName(b.name) && isText(b.note, NOTE) && isAttachment(b.disclosure),
   application_reply: (b) =>
     hasOnlyKeys(b, ["postingId", "reply", "note"]) &&
     isPostingId(b.postingId) &&

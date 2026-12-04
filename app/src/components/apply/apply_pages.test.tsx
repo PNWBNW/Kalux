@@ -12,6 +12,11 @@ import { logInFor, postingHref, safeBack } from "../jobs/paths";
 import { programOpen } from "../messages/model";
 import { ApplicationsBody } from "./ApplicationsPage";
 import * as copy from "./copy";
+import * as factsCopy from "./facts_copy";
+import { ApplyForm } from "./ApplyParts";
+import { RESUME } from "../resume/copy";
+import { rootText } from "@kalux/core";
+import { rootOf } from "../../resume/service";
 import { type ApplyModel, ApplyModelProvider } from "./model";
 import { SAMPLE_PICK, type SampleQuery, loadSample, samplePosting } from "./sample";
 
@@ -23,18 +28,26 @@ import { SAMPLE_PICK, type SampleQuery, loadSample, samplePosting } from "./samp
 const { explorer } = scriptedExplorer();
 const realChain = { explorer };
 const A = copy.APPLY;
+const F = factsCopy.APPLY_FACTS;
 
 const render = (node: ReactNode, model: ApplyModel | null) => renderToStaticMarkup(<ApplyModelProvider value={model}>{node}</ApplyModelProvider>);
 
 async function sample(over: Partial<SampleQuery> = {}): Promise<{ model: ApplyModel; posting: ReturnType<typeof samplePosting> }> {
-  return loadSample({ as: "worker", absent: false, stage: "idle", posting: SAMPLE_PICK.form, ...over });
+  return loadSample({ as: "worker", absent: false, stage: "idle", posting: SAMPLE_PICK.form, resume: "sample", ...over });
 }
 
 function copyStrings(value: unknown): string[] {
   if (typeof value === "function") {
-    const out = (value as (...a: unknown[]) => unknown)(2, 2);
-    const named = (value as (...a: unknown[]) => unknown)("Sample", "Sample");
-    return [out, named].filter((s): s is string => typeof s === "string");
+    const f = value as (...a: unknown[]) => unknown;
+    const tries = [[2, 2, 2], ["Sample", "Sample", "Sample"], [["Sample"]], [["Sample", "Sample"]]];
+    return tries.flatMap((args) => {
+      try {
+        const s = f(...args);
+        return typeof s === "string" ? [s] : [];
+      } catch {
+        return [];
+      }
+    });
   }
   if (value && typeof value === "object" && !Array.isArray(value)) return Object.values(value).flatMap(copyStrings);
   return strings(value);
@@ -49,6 +62,8 @@ beforeAll(async () => {
   const businessAbsent = await sample({ as: "business", posting: SAMPLE_PICK.own, absent: true });
   const realAbsent: ApplyModel = { ...workerAbsent.model, sample: false, lettersOpen: programOpen(realChain, LETTERS_PROGRAM), connected: false };
   const unheld = { ...worker.posting, businessName: "not_held" as const };
+  const long = await sample({ resume: "long" });
+  const none = await sample({ resume: "none" });
   const asking = { ...worker.model, stage: "asking_wallet" as const, data: worker.model.data && { ...worker.model.data, applying: { ...worker.model.data.applying, entries: worker.model.data.applying.entries.map((e) => ({ ...e, status: "asking" as const, problem: null })) } } };
 
   Object.assign(html, {
@@ -73,11 +88,16 @@ beforeAll(async () => {
     mineAbsent: render(<ApplicationsBody />, realAbsent),
     mineEmpty: render(<ApplicationsBody />, { ...realAbsent, data: realAbsent.data && { ...realAbsent.data, applying: { v: 1, entries: [], titles: {} }, applications: { v: 1, entries: [], markers: [] } } }),
     mineBusiness: render(<ApplicationsBody />, business.model),
+    formPicked: render(<ApplyForm posting={worker.posting} model={worker.model} initialChosen={[1, 5]} />, worker.model),
+    formAll: render(<ApplyForm posting={worker.posting} model={worker.model} initialChosen={[0, 1, 2, 3, 4, 5, 6, 7]} />, worker.model),
+    formLong: render(<ApplyForm posting={long.posting} model={long.model} initialChosen={Array.from({ length: 24 }, (_, i) => i)} />, long.model),
+    formLongNote: render(<ApplyForm posting={long.posting} model={long.model} initialNote={"x".repeat(2_000)} />, long.model),
+    formNoResume: render(<PostingDetail posting={none.posting} signedIn applyOpen />, none.model),
   });
 }, 60_000);
 
 describe("the application pages' words", () => {
-  const words = copyStrings(copy);
+  const words = [...copyStrings(copy), ...copyStrings(factsCopy)];
   let everything = "";
   beforeAll(() => {
     everything = [...words, ...Object.values(html).flatMap((h) => [readable(h), ...spoken(h)])].join("\n").toLowerCase();
@@ -172,14 +192,20 @@ describe("applying", () => {
     const p = samplePosting(SAMPLE_PICK.form);
     const t = readable(html.form!);
     expect(t).toContain(A.panel.to(p.business));
-    for (const shown of [A.panel.previewTo, A.panel.previewAccount, A.panel.previewPosting, A.panel.previewId, A.panel.previewName, A.panel.previewNote, A.panel.previewFacts]) expect(t, shown).toContain(shown);
+    for (const shown of [A.panel.previewTo, A.panel.previewAccount, A.panel.previewPosting, A.panel.previewId, A.panel.previewName, A.panel.previewNote, F.preview.facts]) expect(t, shown).toContain(shown);
     for (const shown of [p.business, p.key.poster, p.posting.title, p.key.id, "sample-ana", A.panel.previewNoNote, A.panel.oneLetter]) expect(t, shown).toContain(shown);
     expect(t).toContain(A.panel.once);
     expect(html.form).toMatch(new RegExp(`<button[^>]*>${A.panel.send}</button>`));
-    // The resume's groups, each its own checkbox, none ticked: nothing from it is sent unless chosen.
-    expect(t).toContain(A.panel.factsLegend);
-    expect(t).toContain("Work history");
+    // The same picker as Show facts: each fact its own checkbox, by group, none ticked. Nothing from
+    // the resume is sent unless chosen, and attaching nothing is allowed.
+    expect(t).toContain(F.legend);
+    expect(t).toContain("Finish carpentry");
+    expect((html.form!.match(/type="checkbox"/g) ?? []).length).toBe(8);
     expect(html.form).not.toMatch(/<input[^>]*type="checkbox"[^>]*checked/);
+    expect(t).toContain(F.preview.none);
+    expect(t).toContain(F.room.heading);
+    expect(html.form).toMatch(new RegExp(`<button[^>]*>${A.panel.send}</button>`));
+    expect(html.form).not.toMatch(new RegExp(`<button[^>]*aria-disabled="true"[^>]*>${A.panel.send}</button>`));
   });
 
   it("says why Shield is not asked: not connected, or connected to another account", () => {
@@ -229,6 +255,63 @@ describe("applying", () => {
   });
 });
 
+describe("attaching resume facts", () => {
+  it("shows exactly what the business will see, with the business's own check, and what stays hidden", () => {
+    const t = readable(html.formPicked!);
+    expect(t).toContain(F.preview.count(2));
+    expect(t).toContain(F.preview.readerHeading);
+    expect(t).toContain(RESUME.reader.okTitle);
+    expect(t).toContain(RESUME.reader.shownHeading(2));
+    expect(t).toContain("Finish carpentry");
+    expect(t).toContain(F.preview.hiddenHeading);
+    expect(t).toContain(F.preview.hidden(6));
+    expect((html.formPicked!.match(/<input[^>]*type="checkbox"[^>]*checked/g) ?? []).length).toBe(2);
+    expect(html.formPicked).toMatch(new RegExp(`<button[^>]*>${A.panel.send}</button>`));
+    expect(html.formPicked).not.toMatch(new RegExp(`<button[^>]*aria-disabled="true"[^>]*>${A.panel.send}</button>`));
+  });
+
+  it("says how much room is left and how many more facts fit", () => {
+    const t = readable(html.formPicked!);
+    expect(t).toMatch(/[0-9,]+ of 7,936 bytes free\./);
+    expect(t).toMatch(/Room for \d+ facts? more, the shortest first\./);
+    expect(t).toContain(F.room.why);
+    const all = readable(html.formAll!);
+    expect(all).toContain(F.preview.hidden(0));
+  });
+
+  it("refuses too many facts before anything is sealed, with the count that would fit", () => {
+    const t = readable(html.formLong!);
+    const m = /Too long by ([0-9,]+) bytes, so nothing can be sent\. With this note at most (\d+) facts fit, the shortest first, and you picked 24\./.exec(t);
+    expect(m).not.toBeNull();
+    // Said once, in the room box; the warning under the preview gives the short refusal.
+    expect(t.split("Too long by").length - 1).toBe(1);
+    expect(t).toContain(A.panel.refusal.too_long);
+    expect(Number(m![2])).toBeGreaterThan(5);
+    expect(Number(m![2])).toBeLessThan(24);
+    expect(html.formLong).toMatch(new RegExp(`<button[^>]*aria-disabled="true"[^>]*>${A.panel.send}</button>`));
+    // A long note leaves less room: fewer fit beside it.
+    const n = /Up to (\d+) facts fit beside this note/.exec(readable(html.formLongNote!));
+    expect(n).not.toBeNull();
+    expect(Number(n![1])).toBeLessThan(Number(m![2]));
+  });
+
+  it("shows the resume's full root, says it links what each business is shown, and offers a new root", () => {
+    const t = readable(html.form!);
+    expect(t).toContain(F.root.heading);
+    expect(t).toContain(F.root.linked);
+    expect(t).toContain(F.root.newRoot);
+    expect(t).toMatch(/([0-9a-f]{4} ){15}[0-9a-f]{4}/);
+    expect(F.root.linked).toContain("Two businesses who compare roots can tell they were shown parts of the same resume");
+  });
+
+  it("with no resume, sends the name and note and points to Your resume", () => {
+    const t = readable(html.formNoResume!);
+    expect(t).toContain(F.noResume);
+    expect(html.formNoResume).toMatch(/href="\/resume\/?"/);
+    expect(html.formNoResume).not.toContain('type="checkbox"');
+  });
+});
+
 describe("your applications", () => {
   it("lists each with its job, its business and where it stands", () => {
     const t = readable(html.mine!);
@@ -261,10 +344,10 @@ describe("applications received", () => {
   it("shows each application under the name it claims, its note and chosen resume, and its conversation", () => {
     const t = readable(html.received!);
     expect(t).toContain(A.received.heading);
-    for (const name of ["sample-ana", "sample-jon-b", "sample-lee-m"]) expect(t, name).toContain(`${A.received.claimed} ${name}`);
+    for (const name of ["sample-ana", "sample-jon-b", "sample-lee-m", "sample-kim-r", "sample-bo-t"]) expect(t, name).toContain(`${A.received.claimed} ${name}`);
     // Never "Reply to <name>": nothing confirms the name's holder wrote it.
     expect(t).not.toMatch(/Reply to sample/);
-    expect(t.split(A.received.open).length - 1).toBe(4);
+    expect(t.split(A.received.open).length - 1).toBe(6);
     // The second application under a name is listed and marked, once.
     expect(t.split(A.received.second).length - 1).toBe(1);
     expect(t).toContain("Sample: a second application under the same name.");
@@ -275,9 +358,55 @@ describe("applications received", () => {
     expect(t).toContain(A.received.unread(1));
     expect(t).toContain(A.received.found(2));
     expect(t).toContain(A.received.dropped(2));
-    expect((html.received!.match(/href="\/messages\/thread\/?\?id=/g) ?? []).length).toBe(4);
+    expect((html.received!.match(/href="\/messages\/thread\/?\?id=/g) ?? []).length).toBe(6);
     // The business sees its applications, never an Apply button on its own posting.
     expect(html.received).not.toContain(`>${A.panel.open}</button>`);
+  });
+
+  it("checks each application's facts with the reader's check: proven facts and the full root, or failed, or none", () => {
+    const t = readable(html.received!);
+    // Four disclosures check out (two pairs from one resume each), one fails, one application has none.
+    expect(t.split(RESUME.reader.okTitle).length - 1).toBe(4);
+    expect(t.split(RESUME.reader.refusedTitle).length - 1).toBe(1);
+    expect(t).toContain(RESUME.reader.refused.not_in_root);
+    expect(t).toContain(F.received.failed);
+    expect(t).toContain(F.received.none);
+    // The failed one's note still reads.
+    expect(t).toContain("Sample: weekends only until June, then full time.");
+    // The full root, all 64 characters, and the two from one resume say so.
+    expect(t).toMatch(/([0-9a-f]{4} ){15}[0-9a-f]{4}/);
+    // Never that a fact is true: said next to every set of facts that checked out, and in the list below.
+    expect(t.split(F.received.notTrue(F.received.limitsHeading)).length - 1).toBe(4);
+    expect(t).toContain(F.received.limitsHeading);
+    expect(t).toContain(RESUME.reader.limits[0]);
+    expect(t).not.toMatch(/(?<!any )\bfacts? (?:is|are) true\b/i);
+  });
+
+  it("marks applications under one root next to each: a plain note under one name, a warning under two names", () => {
+    const h = html.received!;
+    // Each application, from its name to the next one's.
+    const items = readable(h).split(`${A.received.claimed} `).slice(1);
+    const of = (name: string) => items.filter((t) => t.startsWith(`${name} `));
+    expect(of("sample-ana")).toHaveLength(2);
+    for (const t of of("sample-ana")) {
+      expect(t).toContain(F.received.sameName);
+      expect(t).not.toContain("sample-ana sent facts");
+      expect(t).not.toContain("this same root");
+    }
+    const [jon] = of("sample-jon-b");
+    const [bo] = of("sample-bo-t");
+    expect(jon).toContain(F.received.otherNames(["sample-bo-t"]));
+    expect(bo).toContain(F.received.otherNames(["sample-jon-b"]));
+    expect(jon).not.toContain(F.received.sameName);
+    // The warning is drawn as one, with the warning border.
+    expect((h.match(/border-warning[^>]*>(?:(?!<\/p>).)*sent facts under this same root/g) ?? []).length).toBe(2);
+    // The failed one and the one with none get neither.
+    for (const name of ["sample-lee-m", "sample-kim-r"]) for (const t of of(name)) expect(t).not.toMatch(/same root/);
+  });
+
+  it("names the applicant in each set of facts' heading", () => {
+    const heads = [...html.received!.matchAll(/<h3[^>]*>(.*?)<\/h3>/g)].map((m) => readable(m[1]!).trim());
+    for (const name of ["sample-ana", "sample-jon-b", "sample-lee-m", "sample-kim-r", "sample-bo-t"]) expect(heads, name).toContain(`${F.received.heading} ${name}`);
   });
 
   it("says plainly when the posting's key is not in this account", () => {
@@ -358,7 +487,7 @@ describe("the sample never ships", () => {
     expect(exported.length).toBeGreaterThan(10);
     for (const path of exported) {
       const text = readFileSync(path, "utf8");
-      for (const mark of ["SAMPLE-FIXTURE-APPLY", "sample-ana", "sample-jon-b", "Sample: I can start next Monday"]) expect(text.includes(mark), `${path}: ${mark}`).toBe(false);
+      for (const mark of ["SAMPLE-FIXTURE-APPLY", "sample-ana", "sample-jon-b", "sample-kim-r", "sample-bo-t", "Sample: I can start next Monday", "Sample Pine Builders", "Sample Company 24", "Sample: stair building"]) expect(text.includes(mark), `${path}: ${mark}`).toBe(false);
     }
   });
 });

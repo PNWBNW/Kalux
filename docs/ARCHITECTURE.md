@@ -242,3 +242,6 @@ A private request does not use the requests program. It goes to each chosen busi
 messages flow, unchanged: a signed hello that says only that a request follows, then, once the
 business answers it, the words as a message sealed under the conversation's hybrid key. The
 details are in `app/src/requests/README.md`.
+
+An application carries it as its body's `disclosure` (or null), inside the sealed parcel; the room
+it takes in one hello record is counted before sealing (`app/src/apply/room.ts`).

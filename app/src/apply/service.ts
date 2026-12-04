@@ -3,14 +3,16 @@
 // write. Waiting on Shield happens between transactions, never inside one.
 //
 // The applicant's side. An application is core's `application` message (which posting, the
-// applicant's name, a short note, the resume facts they chose), sealed by crypto's application
+// applicant's name, a short note, and the resume facts they chose as a disclosure under their
+// resume's root, made from the vault by the resume service), sealed by crypto's application
 // exchange to the posting's hybrid hiring key (P-256 and ML-KEM-768; chain's `hiringOffer`), and
 // sent through the letters program's signed `hello` function to the account that posted the job,
 // under the posting's application lookup id. Shield asks the person to sign it, and the program
 // writes their account into the record as its sender. It goes through the messages' letters port,
 // which is the wallet's one write path. Before anything is sealed the app refuses: a posting that
 // is not open, a business name no longer held by the poster, an application too long for one
-// hello record, and a posting this account has applied to before (core's applied marker, kept in
+// hello record (measured with the disclosure inside, so too many facts are refused here, never
+// after Shield signs), and a posting this account has applied to before (core's applied marker, kept in
 // the vault's `applications` collection, written when the application is sealed, before Shield is
 // asked). Nothing is shown as sent until the chain accepted it.
 //
@@ -36,6 +38,7 @@ import {
   type Name,
   type PostingId,
   type PostingStatus,
+  type ResumeDisclosure,
   type ResumeFact,
   type StoredKeyPair,
   admitAndStart,
@@ -80,6 +83,7 @@ import { gather } from "../messages/incoming";
 import type { Me, NameLookup } from "../messages/incoming";
 import type { LettersPort, SendOutcome, SendStage } from "../messages/letters";
 import type { OutboxProblem } from "../messages/outbox";
+import { type Kept, type ShowRefusal, EMPTY_KEPT, disclosureForApplication, readKept } from "../resume/service";
 import { APPLYING_COLLECTION, type Applying, type ApplyingEntry, MAX_APPLYING, entryFor, parseApplying, withEntry, withTitle, withoutEntry, withoutTitle } from "./applying";
 
 export const APPLICATIONS_COLLECTION = "applications";
@@ -126,8 +130,15 @@ export type PostingToApply = {
   readonly businessName: NameCheck;
 };
 
-/** What the applicant chose to send: a short note and resume facts. */
+/**
+ * What the applicant chose to send: a short note and resume facts, named by their words as the
+ * page showed them. The facts go as a disclosure made from the resume in the vault; none chosen,
+ * none attached.
+ */
 export type ApplicationChoice = { readonly note: string; readonly facts: readonly ResumeFact[] };
+
+/** What a draft is made of: the note, and the disclosure of the chosen facts (null for none). */
+export type DraftInput = { readonly note: string; readonly disclosure: ResumeDisclosure | null };
 
 const EMPTY_APPLICATIONS: MyApplications = { v: 1, entries: [], markers: [] };
 
@@ -196,6 +207,15 @@ const DRAFT_ID = newMessageId({ random: () => Uint8Array.from({ length: 16 }, (_
 
 export type DraftRefusal = "not_a_worker" | "no_name" | "own_posting" | "closed" | "expired" | "removed" | "name_not_held" | "name_unchecked" | "too_long" | "bad_note";
 
+/** Why the chosen resume facts could not be attached. Nothing is sealed. */
+export type FactsRefusal =
+  /** A chosen fact is no longer in the resume (another tab changed it): the page reads it again. */
+  | "resume_changed"
+  /** The resume or its keys did not read; nothing was written over them. */
+  | "resume_damaged"
+  /** The resume's root could not be made. */
+  | "resume_unrooted";
+
 export type Draft = {
   readonly body: Message<"application">["body"];
   /** The most bytes the sealed parcel can take (before compression, which may shrink it). At most one hello record. */
@@ -207,18 +227,30 @@ export type Draft = {
 /** The largest parcel an application seals into: the one-time key, the envelope's overhead, the packing's marker and the JSON. */
 export const largestParcel = (message: Message<"application">): number => APPLICATION_OVERHEAD + 1 + utf8(JSON.stringify(message)).length;
 
+/** The body an application carries, cleaned as it will be sent. */
+const bodyOf = (postingId: PostingId, name: Name, input: DraftInput) => ({ postingId, name, note: cleanBlock(input.note), disclosure: input.disclosure === null ? null : { ...input.disclosure } });
+
+/**
+ * The largest parcel an application with this note and disclosure seals into, whether or not it
+ * fits: what the page measures the room with. Null when the body is not one a reader takes.
+ */
+export function applicationSize(postingId: PostingId, name: Name, input: DraftInput): number | null {
+  const made = makeMessage(DRAFT_ID, "application", bodyOf(postingId, name, input));
+  return made.ok ? largestParcel(made.value) : null;
+}
+
 /**
  * Exactly what an application to `posting` would carry, or why it may not be sent. Nothing is
  * sealed or kept. The page shows this before the person asks Shield to send it.
  */
-export function draftApplication(me: Me, posting: PostingToApply, choice: ApplicationChoice): { ok: true; draft: Draft } | { ok: false; reason: DraftRefusal } {
+export function draftApplication(me: Me, posting: PostingToApply, input: DraftInput): { ok: true; draft: Draft } | { ok: false; reason: DraftRefusal } {
   if (me.kind !== "person") return { ok: false, reason: "not_a_worker" };
   if (!me.name) return { ok: false, reason: "no_name" };
   if (posting.poster === me.address) return { ok: false, reason: "own_posting" };
   if (!takesApplications(posting.status)) return { ok: false, reason: posting.status === "open" ? "closed" : posting.status };
   if (posting.businessName === "not_held") return { ok: false, reason: "name_not_held" };
   if (posting.businessName === "unchecked") return { ok: false, reason: "name_unchecked" };
-  const body = { postingId: posting.postingId, name: me.name, note: cleanBlock(choice.note), facts: [...choice.facts] };
+  const body = bodyOf(posting.postingId, me.name, input);
   const made = makeMessage(DRAFT_ID, "application", body);
   if (!made.ok) return { ok: false, reason: made.reason === "too_large" ? "too_long" : "bad_note" };
   const largest = largestParcel(made.value);
@@ -229,7 +261,7 @@ export function draftApplication(me: Me, posting: PostingToApply, choice: Applic
 
 // ---- Applying ---------------------------------------------------------------------------------
 
-export type ApplyRefusal = DraftRefusal | "already_applied" | "bad_hiring_key" | "full" | "posting_unchecked" | "in_progress" | string;
+export type ApplyRefusal = DraftRefusal | FactsRefusal | "already_applied" | "bad_hiring_key" | "full" | "posting_unchecked" | "in_progress" | string;
 
 export type Delivery =
   | { readonly ok: true; readonly outcome: SendOutcome; readonly entry: ApplyingEntry | null }
@@ -276,12 +308,19 @@ async function postingNow(deps: ApplyDeps, shown: PostingToApply): Promise<Posti
  * account has applied to already, an account with no room.
  */
 export async function apply(deps: ApplyDeps, shown: PostingToApply, choice: ApplicationChoice, onStage?: (stage: SendStage) => void): Promise<Delivery> {
-  const first = draftApplication(deps.me, shown, choice);
+  // The posting and the note first, before the resume is touched.
+  const bare = draftApplication(deps.me, shown, { note: choice.note, disclosure: null });
+  if (!bare.ok) return bare;
+  const attached = await attachedFacts(deps, choice.facts);
+  if (!attached.ok) return attached;
+  const input: DraftInput = { note: choice.note, disclosure: attached.disclosure };
+  // Measured with the disclosure inside: too many facts are refused here, before anything is sealed.
+  const first = draftApplication(deps.me, shown, input);
   if (!first.ok) return first;
   // The page may have been open a while: the posting may have closed, ended or changed its key.
   const posting = await postingNow(deps, shown);
   if (posting === null) return { ok: false, reason: "posting_unchecked" };
-  const drafted = draftApplication(deps.me, posting, choice);
+  const drafted = draftApplication(deps.me, posting, input);
   if (!drafted.ok) return drafted;
   const queued = await change<LocalId>(deps.session, async (store) => {
     if (appliedTo(store, posting.postingId)) return { refused: "already_applied" };
@@ -328,6 +367,16 @@ export async function apply(deps: ApplyDeps, shown: PostingToApply, choice: Appl
   });
   if (!queued.ok) return queued;
   return deliverApplication(deps, queued.value, onStage);
+}
+
+const FACTS_REFUSAL: Partial<Record<ShowRefusal, FactsRefusal>> = { damaged: "resume_damaged", no_room: "resume_unrooted", empty: "resume_changed" };
+
+/** The disclosure of the chosen facts, made from the resume in the vault; null when none are chosen. */
+async function attachedFacts(deps: ApplyDeps, facts: readonly ResumeFact[]): Promise<{ ok: true; disclosure: ResumeDisclosure | null } | { ok: false; reason: FactsRefusal }> {
+  if (facts.length === 0) return { ok: true, disclosure: null };
+  const shown = await disclosureForApplication({ session: deps.session, random: deps.random }, facts);
+  if (shown.ok) return { ok: true, disclosure: shown.value.disclosure };
+  return { ok: false, reason: FACTS_REFUSAL[shown.reason] ?? "resume_changed" };
 }
 
 /**
@@ -672,8 +721,8 @@ export type PageData = {
   readonly postings: readonly MyPosting[];
   /** Each posting's applicant list, by posting id. A posting with none received yet has none here. */
   readonly lists: Readonly<Record<string, ApplicantList>>;
-  /** The resume facts this account keeps, to choose from when applying. */
-  readonly resume: readonly ResumeFact[];
+  /** The resume this account keeps, with its commitment (null until first shown), to choose facts from when applying. */
+  readonly resume: Kept;
 };
 
 /** Everything the application pages show, read in one transaction. Nothing is written. */
@@ -690,12 +739,9 @@ export async function loadPageData(session: ApplyDeps["session"]): Promise<{ ok:
       const r = readCollection(applicantsCollection(p.ref), raw);
       if (r.ok && r.value.kind === "applicants" && r.value.value.postingId === p.postingId) lists[p.postingId] = r.value.value;
     }
-    let resume: readonly ResumeFact[] = [];
-    const rawResume = await tx.read("resume");
-    if (rawResume !== undefined) {
-      const r = readCollection("resume", rawResume);
-      if (r.ok && r.value.kind === "resume") resume = r.value.value.facts;
-    }
+    // A resume that does not read is shown as none: applying then attaches no facts.
+    const kept = await readKept(tx);
+    const resume = kept.ok ? kept.kept : EMPTY_KEPT;
     return { ok: true as const, data: { ...read.store, postings, lists, resume } };
   });
 }

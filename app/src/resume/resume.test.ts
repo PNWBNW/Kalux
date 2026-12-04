@@ -77,7 +77,7 @@ describe("keeping a resume", () => {
     const now = await kept(deps);
     const a = showKept(now, [0]);
     const b = showKept(now, [1]);
-    const c = await disclosureForApplication(deps, ["work", "skills"]);
+    const c = await disclosureForApplication(deps, now.facts);
     if (!a.ok || !b.ok || !c.ok) throw new Error("show");
     expect(a.value.disclosure.root).toBe(b.value.disclosure.root);
     expect(c.value.disclosure.root).toBe(a.value.disclosure.root);
@@ -183,6 +183,42 @@ describe("lock and reopen", () => {
   });
 });
 
+describe("the disclosure an application carries", () => {
+  it("shows the facts named by their words, in the resume's order, and nothing else", async () => {
+    const { deps } = await worker();
+    for (const f of [SKILL, JOB, PHONE]) await add(deps, f);
+    const shown = await disclosureForApplication(deps, [PHONE as ResumeFact, SKILL as ResumeFact]);
+    if (!shown.ok) throw new Error(shown.reason);
+    const read = checkResumeDisclosure(shown.value.text);
+    expect(read.ok && read.value.shown.map((s) => s.fact)).toEqual([SKILL, PHONE]);
+    expect(shown.value.text).not.toContain("Cedar");
+  });
+
+  it("makes the root first when the resume has none, and keeps it", async () => {
+    const { deps, session } = await worker();
+    await add(deps, SKILL);
+    await add(deps, JOB);
+    await session.transaction(async (tx) => {
+      const keys = readCollection("keys", await tx.read("keys"));
+      if (!keys.ok || keys.value.kind !== "keys") throw new Error();
+      tx.write("keys", { ...keys.value.value, factSeeds: {} });
+    });
+    expect((await kept(deps)).commitment).toBeNull();
+    const job = (await kept(deps)).facts[1] as ResumeFact;
+    const shown = await disclosureForApplication(deps, [job]);
+    if (!shown.ok) throw new Error(shown.reason);
+    expect(hex(rootOf(await kept(deps)))).toBe(hex(shown.value.root));
+  });
+
+  it("refuses nothing chosen, a fact no longer in the resume, and a fact named twice", async () => {
+    const { deps } = await worker();
+    await add(deps, SKILL);
+    expect(await disclosureForApplication(deps, [])).toEqual({ ok: false, reason: "nothing_chosen" });
+    expect(await disclosureForApplication(deps, [JOB as ResumeFact])).toEqual({ ok: false, reason: "changed_elsewhere" });
+    expect(await disclosureForApplication(deps, [SKILL as ResumeFact, SKILL as ResumeFact])).toEqual({ ok: false, reason: "changed_elsewhere" });
+  });
+});
+
 describe("what the vault already held", () => {
   it("reads a version 1 resume, makes its commitment when first shown, and applying still reads its facts", async () => {
     const { deps, session } = await worker();
@@ -190,10 +226,11 @@ describe("what the vault already held", () => {
     const old = await kept(deps);
     expect(old).toEqual({ facts: [SKILL], commitment: null });
     expect(showKept(old, [0])).toEqual({ ok: false, reason: "no_commitment" });
-    const shown = await disclosureForApplication(deps, ["skills"]);
+    const shown = await disclosureForApplication(deps, [SKILL as ResumeFact]);
     expect(shown.ok && checkResumeDisclosure(shown.value.text).ok).toBe(true);
     const page = await loadPageData(session);
-    expect(page.ok && page.data.resume).toEqual([SKILL]);
+    expect(page.ok && page.data.resume.facts).toEqual([SKILL]);
+    expect(page.ok && page.data.resume.commitment).not.toBeNull();
   });
 
   it("a commitment whose seed is missing counts as none, and is made again", async () => {

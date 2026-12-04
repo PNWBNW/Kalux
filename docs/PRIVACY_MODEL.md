@@ -32,7 +32,7 @@ does not mean it exists in Kalux: Kalux stands alone and builds each of these it
 | A private request to chosen businesses | Private | Decided by Joshua, 2026-12-04; built in the app (slice 11, #31), waiting on deploying `kalux_letters_v1`. The customer picks up to ten businesses, by name or from the directory's listings in a field. Each gets a hello signed from the customer's account, so the business sees which account sent it; the hello says only that a private request follows. Once the business answers the hello, the request's words go in that conversation, sealed under the conversation's key (P-256 and ML-KEM-768) so only that business can read them. Nothing on the board, and the requests program is not used |
 | A business's answer to a request on the board | Private | Built in the app (slice 11, #31), waiting on deploying `kalux_requests_v1`: sealed in the business's browser to the request's own key, P-256 and ML-KEM-768 together, made for that request alone; only the customer's vault holds its private halves. The seal is also bound to the key of the answering business's name, which the program stores beside the answer, so a business that copies another's reply from the chain, or names another business inside its own, gets an answer that does not open. The business cannot open its own answer once sent |
 | Which business answered which request, and when | Public | The requests program stores the answering account, its name's key and the height with every answer. The page says so before a business answers |
-| A worker's resume | Selective | Sent only with an application (whole facts today). Chosen facts under one root: built (#26), not yet attached to applications |
+| A worker's resume | Selective | Sent only with an application, as the facts the worker picks under one root, inside the sealed application (#32); the rest stays in the vault. Chosen facts under one root: built (#26) |
 | Work history, licences, credentials | Selective | Shown or proven to whoever the holder picks |
 | Reviews | Selective, then public | Only a real customer can write one; public once the job is done (Hewn's design) |
 | Who applied to a job, and how many | Private | Nothing on chain says. Built in Hewn |
@@ -78,7 +78,7 @@ blocks and no finished flow where someone proves a fact without showing the data
 | What a user can do | How | State |
 |---|---|---|
 | Show a resume to one business only | Sealed to a per-posting key | Built in Hewn |
-| Reveal chosen facts from a resume and keep the rest | One salted leaf per fact under a single root; show only the leaves you pick | Built in Kalux (#26): 64 places with blanks, a salted leaf per place, a reader's check; one root per resume until it changes (linkable by root); not attached to applications yet |
+| Reveal chosen facts from a resume and keep the rest | One salted leaf per fact under a single root; show only the leaves you pick | Built in Kalux (#26): 64 places with blanks, a salted leaf per place, a reader's check; one root per resume until it changes (linkable by root); attached to applications inside the sealed application (round 7) |
 | Prove a work history entry is real | A credential issued by the employer, held privately, with a public commitment | Issuing is built in Hewn; presenting it to a third party is not |
 | Prove "at least N years' experience" or "holds a current licence" without showing the document | A proof checked in an Aleo program | New |
 | Review only if you were really a customer | A one-use ticket made when the job is paid for | Designed in Hewn, not built |
@@ -107,8 +107,30 @@ worker copies the facts or saves them as a file, and the reader pastes or opens 
   new root. Two readers who compare roots can tell they saw parts of one resume, and a fact shown
   to both has the same salt and place. Every edit, and "Make a new root", draws a new seed and
   new places and deletes the old seed.
-- **Not yet.** Chosen facts are not attached to job applications: that is being built, and the
-  pages say so. Facts a business vouches for are later work.
+- **Not yet.** Facts a business vouches for are later work.
+
+## Resume facts in an application
+
+Built in #32, in `app/src/apply/` and `components/apply`, over the same disclosure.
+
+- **Where they go.** The facts the worker picks travel as a disclosure inside the sealed
+  application, so only the business holding the posting's hiring key reads them. Nothing of them is
+  on chain, and Shield's proving service sees only the sealed text.
+- **What the business learns.** The facts shown, the full root, and that they belong to the resume
+  behind it: the business's page runs the reader's check and says so, never that a fact is true. A
+  disclosure that fails is shown as failed, and the rest of the application still reads.
+- **What the worker sees first.** The Apply panel runs the same check on the very disclosure that
+  will go, shows it as the business will see it, lists what stays hidden, and says how many more
+  facts fit in one signed record. An application that does not fit is refused before sealing.
+- **Linkable by root.** Every application with facts carries the same root until the worker
+  changes the resume or makes a new root. Businesses who compare roots can tell they were shown
+  parts of one resume, and one business sees it across two applications (its page marks them on
+  one posting). The Apply panel says so and offers "Make a new root". A fact sent under both the
+  old and the new root still reads the same, so its words can link the two.
+- **Whose facts.** The facts carry no name. The application is signed by the account that holds
+  the name, but another app could attach facts shown from someone else's resume; the business's
+  page says so, and warns next to applications on one posting under different names that share a
+  root.
 
 ## Job postings
 

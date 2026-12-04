@@ -15,7 +15,6 @@ import {
   type MyPosting,
   type Name,
   type ApplicantList,
-  type ResumeFact,
   admitAndStart,
   emptyApplicantList,
   emptyKeys,
@@ -27,6 +26,7 @@ import {
   type PostingFacts,
   recordApplicationSent,
   startApplication,
+  validateResume,
 } from "@kalux/core";
 import { fromHex, generateKeyPair, hybridOffer } from "@kalux/crypto";
 import type { UseWriteStage } from "@kalux/wallet";
@@ -34,6 +34,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { type Book, EMPTY_BOOK, putConversation } from "../../messages/book";
 import { EMPTY_APPLYING, type Applying, type ApplyingEntry, withEntry, withTitle } from "../../apply/applying";
 import type { PageData } from "../../apply/service";
+import { EMPTY_KEPT, type Kept, editKept, showKept } from "../../resume/service";
 import { AppShell } from "../app/AppShell";
 import { type AccountContext, AccountContextProvider } from "../app/session";
 import { PostingDetail } from "../jobs/PostingPage";
@@ -103,20 +104,47 @@ export function samplePosting(n: number): ChainPosting {
   };
 }
 
-const RESUME: readonly ResumeFact[] = [
+const RESUME_FACTS: readonly unknown[] = [
   { kind: "headline", fields: { text: "Sample: carpenter with six years on decks, stairs and trim." } },
-  { kind: "experience", fields: { role: "Carpenter", employer: "Sample Pine Builders", place: "Redmond, Oregon", from: "2020-04", to: "", summary: "" } },
-  { kind: "experience", fields: { role: "Framing helper", employer: "Sample Ridge Homes", place: "Bend, Oregon", from: "2018-06", to: "2020-03", summary: "" } },
+  { kind: "experience", fields: { role: "Carpenter", employer: "Sample Pine Builders", place: "Redmond, Oregon", from: "2020-04", summary: "Decks, stairs and finish trim on new homes." } },
+  { kind: "experience", fields: { role: "Framing helper", employer: "Sample Ridge Homes", place: "Bend, Oregon", from: "2018-06", to: "2020-03" } },
+  { kind: "education", fields: { course: "Carpentry, first year", school: "Sample Valley College", year: "2018" } },
+  { kind: "licence", fields: { name: "Forklift operator", issuer: "Sample Safety Council", expires: "2027-05" } },
   { kind: "skill", fields: { name: "Finish carpentry" } },
-  { kind: "skill", fields: { name: "Spanish" } },
+  { kind: "language", fields: { name: "Spanish", level: "conversational" } },
+  { kind: "availability", fields: { job_kind: "full-time", from: "2027-01" } },
 ];
 
-const application = (n: number, postingId: ChainPosting["key"]["id"], name: string, note: string, facts: readonly ResumeFact[]) =>
-  must(makeMessage(mid(n), "application", { postingId, name: nm(name), note, facts: [...facts] })) as Message<"application">;
+/** Many long facts, more than one signed record holds: the "too long" case. */
+const LONG_FACTS: readonly unknown[] = Array.from({ length: 24 }, (_, i) => ({
+  kind: "experience",
+  fields: { role: `Sample role ${i + 1}`, employer: `Sample Company ${i + 1}`, place: "Bend, Oregon", from: "2015-01", to: "2016-01", summary: "Sample: framing, decks and stairs on new homes, and repairs on older ones." },
+}));
+
+/** A sample resume under a made-up seed and places, so its root is the same on every run. */
+function sampleKept(facts: readonly unknown[], seedByte: number): Kept {
+  const r = validateResume({ facts });
+  if (!r.ok) throw new Error("sample: resume");
+  const seed = Uint8Array.from({ length: 32 }, (_, i) => (i * 37 + seedByte) & 0xff);
+  const places = Array.from({ length: r.value.facts.length }, (_, i) => (i * 23 + seedByte) % 64);
+  return { facts: r.value.facts, commitment: { seed, places } };
+}
+
+/** The facts at `chosen` shown from `kept`, as an application carries them; `tamper` swaps one fact's words for another's. */
+function sampleDisclosure(kept: Kept, chosen: readonly number[], tamper = false): Record<string, unknown> {
+  const shown = showKept(kept, chosen);
+  if (!shown.ok) throw new Error("sample: disclosure");
+  const d = JSON.parse(shown.value.text) as { facts: { fact: string }[] };
+  if (!tamper) return d;
+  return { ...d, facts: d.facts.map((f, i) => (i === 1 ? { ...f, fact: (d.facts[0] as { fact: string }).fact } : f)) };
+}
+
+const application = (n: number, postingId: ChainPosting["key"]["id"], name: string, note: string, disclosure: Record<string, unknown> | null) =>
+  must(makeMessage(mid(n), "application", { postingId, name: nm(name), note, disclosure })) as Message<"application">;
 
 function sent(n: number, p: ChainPosting, state: "sent" | "interview"): Conversation {
   let c = must(startApplication(lid(n), p.key.id, { name: nm(p.business), address: p.key.poster }));
-  c = must(recordApplicationSent(c, application(n, p.key.id, "sample-ana", "", []), { mySide: "low", pairKeyRef: lid(n) }, T0 + n * 60_000));
+  c = must(recordApplicationSent(c, application(n, p.key.id, "sample-ana", "", null), { mySide: "low", pairKeyRef: lid(n) }, T0 + n * 60_000));
   return c.application ? { ...c, application: { ...c.application, state } } : c;
 }
 
@@ -126,7 +154,7 @@ function pending(n: number, p: ChainPosting, status: ApplyingEntry["status"], pr
     postingId: p.key.id,
     poster: p.key.poster,
     business: nm(p.business),
-    message: application(n, p.key.id, "sample-ana", "Sample note.", []),
+    message: application(n, p.key.id, "sample-ana", "Sample note.", null),
     lookupId: "A".repeat(43),
     sealed: "AQ",
     mySide: "low",
@@ -139,7 +167,7 @@ function pending(n: number, p: ChainPosting, status: ApplyingEntry["status"], pr
 }
 
 /** The worker's side: two applications on chain, one declined in Shield, one Shield gave no answer for. */
-function workerData(byIndex: (i: number) => ChainPosting): PageData {
+function workerData(byIndex: (i: number) => ChainPosting, resume: SampleQuery["resume"]): PageData {
   let book: Book = EMPTY_BOOK;
   let applying: Applying = EMPTY_APPLYING;
   const entries = [];
@@ -160,28 +188,33 @@ function workerData(byIndex: (i: number) => ChainPosting): PageData {
     const p = byIndex(i);
     applying = withTitle(withEntry(applying, pending(n, p, status, problem)), p.key.id, p.posting.title);
   }
-  return { book, applying, applications: { v: 1, entries, markers: [] }, postings: [], lists: {}, resume: RESUME };
+  const kept = resume === "none" ? EMPTY_KEPT : resume === "long" ? sampleKept(LONG_FACTS, 5) : sampleKept(RESUME_FACTS, 11);
+  return { book, applying, applications: { v: 1, entries, markers: [] }, postings: [], lists: {}, resume: kept };
 }
 
-/** The business's side: four applications on one posting (one a second under the same name), and a posting whose key is not in this account. */
+/** The business's side: six applications on one posting (one a second under the same name, so two from one resume under one name; two from another resume under two names; one with facts changed; one with none), and a posting whose key is not in this account. */
 async function businessData(byIndex: (i: number) => ChainPosting): Promise<PageData> {
   const own = byIndex(SAMPLE_PICK.own);
   const noKey = byIndex(SAMPLE_PICK.ownNoKey);
   let book: Book = { ...EMPTY_BOOK, keys: { ...emptyKeys(), hiring: { [own.key.id]: { publicKey: "AQ", scalar: "AQ" } } } };
   let list: ApplicantList = emptyApplicantList(own.key.id);
-  const people: readonly [string, string, readonly ResumeFact[]][] = [
-    ["sample-ana", "Sample: I can start next Monday and have my own tools.", RESUME.slice(0, 4)],
-    ["sample-jon-b", "", RESUME.slice(3, 5)],
-    ["sample-lee-m", "Sample: weekends only until June, then full time.", []],
-    ["sample-ana", "Sample: a second application under the same name.", []],
+  const ana = sampleKept(RESUME_FACTS, 11);
+  const jon = sampleKept([RESUME_FACTS[5], { kind: "skill", fields: { name: "Sample: stair building" } }], 29);
+  const people: readonly [string, string, Record<string, unknown> | null][] = [
+    ["sample-ana", "Sample: I can start next Monday and have my own tools.", sampleDisclosure(ana, [1, 2, 4, 5])],
+    ["sample-jon-b", "", sampleDisclosure(jon, [0, 1])],
+    ["sample-lee-m", "Sample: weekends only until June, then full time.", sampleDisclosure(jon, [0, 1], true)],
+    ["sample-ana", "Sample: a second application under the same name.", sampleDisclosure(ana, [7])],
+    ["sample-kim-r", "Sample: no resume attached.", null],
+    ["sample-bo-t", "Sample: facts from a resume another name also sent.", sampleDisclosure(jon, [1])],
   ];
   let n = 10;
-  for (const [name, note, facts] of people) {
+  for (const [name, note, disclosure] of people) {
     const pair = await generateKeyPair("session");
     const admitted = must(
       admitAndStart(
         list,
-        { application: application(n, own.key.id, name, note, facts), oneTimePublicKey: pair.publicKey },
+        { application: application(n, own.key.id, name, note, disclosure), oneTimePublicKey: pair.publicKey },
         { id: lid(n), openedFor: own.key.id, keys: { mySide: "high", pairKeyRef: lid(n) }, them: { name: nm(name), address: WORKER }, at: T0 + n * 600_000 },
       ),
     );
@@ -192,7 +225,7 @@ async function businessData(byIndex: (i: number) => ChainPosting): Promise<PageD
     n++;
   }
   const postings: MyPosting[] = [own, noKey].map((p, i) => ({ ref: lid(40 + i), postingId: p.key.id, title: p.posting.title, createdAt: T0 }));
-  return { book, applying: EMPTY_APPLYING, applications: { v: 1, entries: [], markers: [] }, postings, lists: { [own.key.id]: list }, resume: [] };
+  return { book, applying: EMPTY_APPLYING, applications: { v: 1, entries: [], markers: [] }, postings, lists: { [own.key.id]: list }, resume: EMPTY_KEPT };
 }
 
 function sampleAccount(kind: "worker" | "business"): AccountContext {
@@ -219,19 +252,20 @@ function sampleAccount(kind: "worker" | "business"): AccountContext {
 
 const STAGES: readonly UseWriteStage[] = ["idle", "checking", "asking_wallet", "following", "wallet_still_open"];
 
-export type SampleQuery = { as: "worker" | "business"; absent: boolean; stage: UseWriteStage; posting: number };
+export type SampleQuery = { as: "worker" | "business"; absent: boolean; stage: UseWriteStage; posting: number; resume: "sample" | "long" | "none" };
 
 function readQuery(): SampleQuery {
   const q = new URLSearchParams(window.location.search);
   const as = q.get("as") === "business" ? "business" : "worker";
   const posting = Number(q.get("posting") ?? (as === "business" ? SAMPLE_PICK.own : SAMPLE_PICK.form));
-  return { as, absent: q.get("programs") === "absent", stage: STAGES.find((s) => s === q.get("stage")) ?? "idle", posting: Number.isSafeInteger(posting) ? posting : SAMPLE_PICK.form };
+  const resume = q.get("resume") === "long" ? "long" : q.get("resume") === "none" ? "none" : "sample";
+  return { as, absent: q.get("programs") === "absent", stage: STAGES.find((s) => s === q.get("stage")) ?? "idle", posting: Number.isSafeInteger(posting) ? posting : SAMPLE_PICK.form, resume };
 }
 
 /** The sample model and the posting it shows, for a query (also used by the pages' tests). */
 export async function loadSample(query: SampleQuery): Promise<{ model: ApplyModel; posting: ChainPosting }> {
   const byIndex = samplePosting;
-  let data = query.as === "business" ? await businessData(byIndex) : workerData(byIndex);
+  let data = query.as === "business" ? await businessData(byIndex) : workerData(byIndex, query.resume);
   // "?stage=…": a send in progress, so the applications on their way show that stage.
   if (query.stage !== "idle") data = { ...data, applying: { ...data.applying, entries: data.applying.entries.map((e) => ({ ...e, status: "asking" as const, problem: null })) } };
   const no = async () => ({ ok: false as const, reason: "sample" });
@@ -249,6 +283,8 @@ export async function loadSample(query: SampleQuery): Promise<{ model: ApplyMode
     retry: no,
     giveUp: no,
     checkApplications: async () => {},
+    prepareResume: async () => ({ ok: false, reason: "unexpected" }),
+    newRoot: async () => ({ ok: false, reason: "unexpected" }),
   };
   return { model, posting: byIndex(query.posting) };
 }
@@ -261,21 +297,30 @@ export function SampleApplyRoute({ view }: { view: "posting" | "applications" })
     void loadSample(query).then((r) => setState({ query, ...r }));
   }, []);
   const as = state?.query.as ?? "worker";
+  // The sample's resume changes in memory, by the same edits the vault service makes; nothing is kept.
+  const rootEdit = (kind: "prepare" | "new_root") => async () => {
+    if (!state?.model.data) return { ok: false as const, reason: "unexpected" as const };
+    const data = state.model.data;
+    const out = editKept(data.resume, data.resume.facts, { kind }, (n) => crypto.getRandomValues(new Uint8Array(n)));
+    if (out.ok) setState({ ...state, model: { ...state.model, data: { ...data, resume: out.kept } } });
+    return out;
+  };
+  const live = state ? { ...state.model, prepareResume: rootEdit("prepare"), newRoot: rootEdit("new_root") } : null;
   let body: ReactNode = null;
-  if (state) {
+  if (state && live) {
     body =
       view === "applications" ? (
         <ApplicationsBody />
       ) : (
         <JobsPage>
-          <SampleMark model={state.model} />
+          <SampleMark model={live} />
           <PostingDetail posting={state.posting} signedIn applyOpen />
         </JobsPage>
       );
   }
   return (
     <AccountContextProvider value={sampleAccount(as)}>
-      <AppShell place="inside">{state ? <ApplyModelProvider value={state.model}>{body}</ApplyModelProvider> : null}</AppShell>
+      <AppShell place="inside">{live ? <ApplyModelProvider value={live}>{body}</ApplyModelProvider> : null}</AppShell>
     </AccountContextProvider>
   );
 }
