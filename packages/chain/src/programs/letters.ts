@@ -1,7 +1,8 @@
 // The letters program: private records carrying bytes the app has already sealed
 // (its section in programs/README.md). Its functions (from the function table), an input builder
 // per function, cutting a long message into pages, reading a record's plaintext as the wallet
-// returns it, and joining pages back into one sealed byte string.
+// returns it, and joining pages back into one sealed byte string. A Hello record also names the
+// account that signed it (`from`), set by the program.
 //
 // The program has no public state, so there is nothing here to read from the explorer. Anyone can
 // send any record to any address under any lookup id with any bytes, so every decoder here is
@@ -28,6 +29,9 @@ export const PAGE_BYTES = PAGE_FIELDS * FIELD_BYTES; // 7,936
 export const MAX_PAGES = 16;
 /** The largest message the pages carry: 126,976 bytes. */
 export const MAX_PAGED_BYTES = MAX_PAGES * PAGE_BYTES;
+/** A hello: the first message of a conversation, or the answer to one. 256 fields, as a page. */
+export const HELLO_FIELDS = 256;
+export const HELLO_BYTES = HELLO_FIELDS * FIELD_BYTES; // 7,936
 /** `send_many` always has eight places. */
 export const SEND_MANY_PLACES = 8;
 /** The zero address. Nobody holds its key; the program refuses it as a recipient. */
@@ -129,6 +133,23 @@ export function sendManyInputs(recipients: readonly string[], signer: string, lo
   return ok(call("send_many", [addressArray(to), l.value, ...b.value]));
 }
 
+/**
+ * `hello(to, lookup, length, body)`: the first message of a conversation, or the answer to one, of
+ * 1 to 7,936 bytes, to `to`, and a copy to the signer. The program sets each record's `from` to the
+ * transaction's signer, so the recipient holds a record naming the account that sent it. Refuses
+ * everything the program refuses (the zero address, an all-zero lookup id, a length of 0 or over
+ * 7,936); the program has no on-chain code.
+ */
+export function helloInputs(to: string, lookupId: Uint8Array, sealed: Uint8Array): Result<LettersCall, LettersInputFailure> {
+  const t = recipient(to);
+  if (!t.ok) return t;
+  const l = lookupInput(lookupId);
+  if (!l.ok) return l;
+  const b = bodyInputs(sealed, HELLO_FIELDS, HELLO_BYTES);
+  if (!b.ok) return b;
+  return ok(call("hello", [t.value, l.value, ...b.value]));
+}
+
 /** A long message cut into pages of at most 7,936 bytes, in order. Refuses an empty message and one over 16 pages. */
 export function splitPages(sealed: Uint8Array): Result<Uint8Array[], "empty" | "too_long"> {
   if (!(sealed instanceof Uint8Array) || sealed.length === 0) return fail("empty");
@@ -166,10 +187,12 @@ export function messageCalls(to: string, lookupId: Uint8Array, sealed: Uint8Arra
 
 // Reading records
 
-/** A whole letter, or one page of a longer message, read from a record. */
+/** A whole letter, one page of a longer message, or a hello, read from a record. */
 export type LetterPiece =
   | { readonly kind: "letter"; readonly owner: string; readonly lookupId: Uint8Array; readonly bytes: Uint8Array }
-  | { readonly kind: "page"; readonly owner: string; readonly lookupId: Uint8Array; readonly page: number; readonly pages: number; readonly bytes: Uint8Array };
+  | { readonly kind: "page"; readonly owner: string; readonly lookupId: Uint8Array; readonly page: number; readonly pages: number; readonly bytes: Uint8Array }
+  /** `from` is the account that signed the transaction that made it: the program sets it, no caller chooses it. */
+  | { readonly kind: "signed_hello"; readonly owner: string; readonly from: string; readonly lookupId: Uint8Array; readonly bytes: Uint8Array };
 
 export type RecordFailure =
   | "not_a_record"
@@ -189,12 +212,16 @@ const PRIVATE = ["private", undefined] as const;
 /** The program's two records: each data member's name and Leo type, in order. The decoder reads their shapes from here. */
 export const LETTER_RECORD = { owner: "address", lookup: "[field; 2]", length: "u16", body: `[field; ${LETTER_FIELDS}]` } as const;
 export const PAGE_RECORD = { owner: "address", lookup: "[field; 2]", page: "u8", pages: "u8", length: "u16", body: `[field; ${PAGE_FIELDS}]` } as const;
+export const HELLO_RECORD = { owner: "address", from: "address", lookup: "[field; 2]", length: "u16", body: `[field; ${HELLO_FIELDS}]` } as const;
 const LETTER_MEMBERS = Object.keys(LETTER_RECORD);
 const PAGE_MEMBERS = Object.keys(PAGE_RECORD);
+const HELLO_MEMBERS = Object.keys(HELLO_RECORD);
 
 /**
  * A record of the letters program, from its plaintext as the wallet returns it: either the text,
- * or an object with `recordName` ("Letter" or "Page") and `recordPlaintext`. Each data member must
+ * or an object with `recordName` ("Letter", "Page" or "Hello") and `recordPlaintext`. Which record
+ * it is follows from its members (a Page has `page`, a Hello has `from`), and a `recordName`
+ * that disagrees is refused. Each data member must
  * be private (or carry no visibility), `_nonce` must be there and public, `_version` may be.
  * Refuses a record whose fields lie: a member missing or extra, a length of 0 or beyond the
  * capacity, bytes past the length or a non-zero field after it, an all-zero lookup id, a page
@@ -206,7 +233,7 @@ export function decodeLetterRecord(raw: unknown): Result<LetterPiece, RecordFail
   if (typeof raw === "object" && raw !== null) {
     name = (raw as { recordName?: unknown }).recordName;
     text = (raw as { recordPlaintext?: unknown }).recordPlaintext;
-    if (name !== "Letter" && name !== "Page") return fail("unknown_record");
+    if (name !== "Letter" && name !== "Page" && name !== "Hello") return fail("unknown_record");
   }
   if (typeof text !== "string") return fail("not_a_record");
   const parsed = parseValue(text);
@@ -220,19 +247,27 @@ export function decodeLetterRecord(raw: unknown): Result<LetterPiece, RecordFail
   members.delete("_version");
   const names = [...members.keys()];
   const isPage = names.includes("page");
-  if (name !== undefined && (name === "Page") !== isPage) return fail("unknown_record");
-  const expected = isPage ? PAGE_MEMBERS : LETTER_MEMBERS;
+  const isHello = names.includes("from");
+  if (isPage && isHello) return fail("wrong_members");
+  const kind = isPage ? "Page" : isHello ? "Hello" : "Letter";
+  if (name !== undefined && name !== kind) return fail("unknown_record");
+  const expected = isPage ? PAGE_MEMBERS : isHello ? HELLO_MEMBERS : LETTER_MEMBERS;
   if (names.length !== expected.length || !expected.every((n, i) => names[i] === n)) return fail("wrong_members");
 
   const owner = addressIn(members.get("owner"), PRIVATE);
   const lookupFields = fieldsIn(members.get("lookup"), 2, PRIVATE);
-  const length = smallIn(members.get("length"), (isPage ? PAGE_RECORD : LETTER_RECORD).length, PRIVATE);
-  const body = fieldsIn(members.get("body"), isPage ? PAGE_FIELDS : LETTER_FIELDS, PRIVATE);
+  const length = smallIn(members.get("length"), (isPage ? PAGE_RECORD : isHello ? HELLO_RECORD : LETTER_RECORD).length, PRIVATE);
+  const body = fieldsIn(members.get("body"), isPage ? PAGE_FIELDS : isHello ? HELLO_FIELDS : LETTER_FIELDS, PRIVATE);
   if (owner === null || lookupFields === null || length === null || body === null) return fail("wrong_type");
+  let from: string | null = null;
+  if (isHello) {
+    from = addressIn(members.get("from"), PRIVATE);
+    if (from === null) return fail("wrong_type");
+  }
   const lookupId = fieldsToLookupId(lookupFields);
   if (!lookupId.ok) return fail("bad_lookup_id");
   if (lookupId.value.every((b) => b === 0)) return fail("zero_lookup_id");
-  const capacity = isPage ? PAGE_BYTES : LETTER_BYTES;
+  const capacity = isPage ? PAGE_BYTES : isHello ? HELLO_BYTES : LETTER_BYTES;
   if (length < 1 || length > capacity) return fail("bad_length");
   let page = 0;
   let pages = 1;
@@ -247,6 +282,7 @@ export function decodeLetterRecord(raw: unknown): Result<LetterPiece, RecordFail
   }
   const bytes = unpackBytes(body, length);
   if (!bytes.ok) return fail(bytes.reason === "bad_length" ? "bad_length" : bytes.reason);
+  if (from !== null) return ok({ kind: "signed_hello", owner, from, lookupId: lookupId.value, bytes: bytes.value });
   return ok(isPage ? { kind: "page", owner, lookupId: lookupId.value, page, pages, bytes: bytes.value } : { kind: "letter", owner, lookupId: lookupId.value, bytes: bytes.value });
 }
 

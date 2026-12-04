@@ -2,10 +2,11 @@
 //
 // A posting is public on purpose: anyone can read it and filter on its facts. Nothing about an
 // applicant ever reaches this program; an application is a sealed letter to the posting's owner,
-// sealed to the P-256 hiring key the posting carries.
+// sealed to the hybrid hiring key the posting carries: a P-256 public key (in the posting) and an
+// ML-KEM encapsulation key (in `hiring_kems`, under the same key as the posting).
 //
 //   post     a new posting under a business name the caller owns
-//   update   replaces an open posting's facts, hiring key, body and expiry (its owner only)
+//   update   replaces an open posting's facts, hiring key (both halves), body and expiry (its owner only)
 //   close    closes a posting for good (its owner only)
 //   remove   the admin's moderation tool: the posting stays on chain, marked removed, and every
 //            honest app hides it
@@ -23,7 +24,8 @@
 // as not held (packages/chain, jobs.ts).
 //
 // The board is read by index without a server: `board_count[0u8]` is how many postings were ever
-// made, `board_at[i]` the key of the i-th, `postings[key]` and `bodies[key]` the posting. A
+// made, `board_at[i]` the key of the i-th, `postings[key]`, `bodies[key]` and `hiring_kems[key]`
+// the posting. A
 // business's own postings are indexed the same way under its account (`business_count`,
 // `business_at`, which hold the ids).
 //
@@ -52,6 +54,12 @@ const MAX_DAYS: u8 = 30u8;
 
 // The body: title, location and description, packed and compressed by the app.
 const BODY_BYTES: u16 = 1488u16; // 48 fields of 31 bytes
+
+// The ML-KEM half of a hiring key. The algorithm ids are the app's (packages/crypto, hybrid.ts):
+// 1 is P-256 with ML-KEM-768, whose encapsulation key is 1,184 bytes, and the only one accepted;
+// 2 is held for ML-KEM-1024 (1,568 bytes), which the struct has room for (51 fields hold 1,581).
+const KEM_ML_KEM_768: u8 = 1u8;
+const KEM_768_BYTES: u16 = 1184u16;
 
 // "KALUX::NAME_KEY::v1" in ASCII: kalux_names_v1's domain tag for a name's key.
 const NAME_KEY_TAG: [u8; 19] = [
@@ -91,6 +99,14 @@ export struct Posting {
     updated_at: u32,
     expires_at: u32,       // the posting is expired from this height on
     status: u8,            // 1 open, 2 closed, 3 removed
+}
+
+// The ML-KEM encapsulation key of a posting's hiring key: its algorithm id, then the key packed
+// as bytes, with its true length.
+export struct HiringKem {
+    alg: u8,
+    length: u16,
+    words: [field; 51],
 }
 
 // The packed body and its true length in bytes.
@@ -171,6 +187,13 @@ fn hiring_key_ok(key: [field; 2]) -> bool {
     return ok;
 }
 
+// The algorithm is one this program accepts and the packed key is exactly its length. The words
+// are opaque here, as a body's are: the app checks them on every read (FIPS 203's modulus check
+// included).
+fn hiring_kem_ok(k: HiringKem) -> bool {
+    return k.alg == KEM_ML_KEM_768 && k.length == KEM_768_BYTES;
+}
+
 fn body_ok(b: Body) -> bool {
     return b.length >= 1u16 && b.length <= BODY_BYTES;
 }
@@ -196,18 +219,22 @@ program kalux_jobs_v1.aleo {
     mapping open_count: address => u32;
     // OPEN_CAP and POSTING_FEE, set by the admin. Unset means the default: 25 and 0.
     mapping settings: u8 => u64;
+    // (poster, posting id) => the ML-KEM half of its hiring key, set with the posting.
+    mapping hiring_kems: PostingKey => HiringKem;
 
     fn post(
         public posting_id: field,
         public business: field,
         public facts: Facts,
         public hiring_key: [field; 2],
+        public hiring_kem: HiringKem,
         public days: u8,
         public body: Body,
     ) -> Final {
         assert_neq(posting_id, 0field);
         assert(facts_ok(facts));
         assert(hiring_key_ok(hiring_key));
+        assert(hiring_kem_ok(hiring_kem));
         assert(days_ok(days));
         assert(body_ok(body));
         let name_key: field = business_key(business);
@@ -239,6 +266,7 @@ program kalux_jobs_v1.aleo {
                 status: OPEN,
             });
             bodies.set(key, body);
+            hiring_kems.set(key, hiring_kem);
             let n: u32 = board_count.get_or_use(0u8, 0u32);
             board_at.set(n, key);
             board_count.set(0u8, n + 1u32);
@@ -249,17 +277,19 @@ program kalux_jobs_v1.aleo {
         };
     }
 
-    // Replaces an open, unexpired posting's facts, hiring key and body, and sets it to expire
+    // Replaces an open, unexpired posting's facts, hiring key (both halves) and body, and sets it to expire
     // `days` from now. Only the account that posted it, while it still owns the business name.
     fn update(
         public posting_id: field,
         public facts: Facts,
         public hiring_key: [field; 2],
+        public hiring_kem: HiringKem,
         public days: u8,
         public body: Body,
     ) -> Final {
         assert(facts_ok(facts));
         assert(hiring_key_ok(hiring_key));
+        assert(hiring_kem_ok(hiring_kem));
         assert(days_ok(days));
         assert(body_ok(body));
         let poster: address = std::ctx::caller();
@@ -290,6 +320,7 @@ program kalux_jobs_v1.aleo {
                 status: OPEN,
             });
             bodies.set(key, body);
+            hiring_kems.set(key, hiring_kem);
         };
     }
 

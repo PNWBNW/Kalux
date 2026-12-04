@@ -1,5 +1,5 @@
 import { type PostingFacts, type PostingId, encodePostingBody, parsePostingId } from "@kalux/core";
-import { pack, toHex } from "@kalux/crypto";
+import { hybridOffer, pack, toHex } from "@kalux/crypto";
 import { describe, expect, it } from "vitest";
 import { mappingPath } from "../explorer_paths";
 import { buildProgramTable } from "../program_table";
@@ -7,6 +7,7 @@ import { BASE, DEPLOYED_TABLE, type Reply, drive, expectConforms, json, leoSourc
 import {
   JOBS_FUNCTIONS,
   closeInputs,
+  decodeHiringKemValue,
   decodePostingValue,
   fieldToPostingId,
   postInputs,
@@ -37,6 +38,9 @@ const ID = parsePostingId(`0201${"00".repeat(29)}`).ok ? (`0201${"00".repeat(29)
 const FACTS: PostingFacts = { fieldOfWork: "plumbing", jobKind: "full-time", placeType: "on-site", pay: { type: "hourly", minCents: 2500, maxCents: 3500 } };
 const FACTS_TEXT = "{ work_kind: 1u8, place: 1u8, pay_type: 1u8, pay_min: 2500u64, pay_max: 3500u64, field_of_work: 4u8 }";
 const TEXT = { title: "Plumber", location: "Portland", description: "Fix pipes." };
+/** The hybrid hiring key: G as its P-256 part, and the ML-KEM-768 key of a fixed seed. */
+const OFFER = hybridOffer(G, new Uint8Array(64).fill(9));
+const EK = OFFER.subarray(34);
 
 const bodyBytes = (text = TEXT, key = G) => {
   const b = encodePostingBody({ hiringKey: key, ...text });
@@ -161,7 +165,7 @@ describe("the builders", () => {
     const packed = await pack(bodyBytes());
     // The body is short, so deflating it does not pay and it is stored: 0x00 then the body.
     expect(packed[0]).toBe(0);
-    const r = postInputs(ID, "abc", FACTS, body, 30);
+    const r = postInputs(ID, "abc", FACTS, body, OFFER, 30);
     const keyFields = handFields(G, 2);
     expect(keyFields[1]).toBe(`${0xc2 + 0x96 * 256}field`);
     expect(r).toEqual({
@@ -169,7 +173,15 @@ describe("the builders", () => {
       value: {
         program: "kalux_jobs_v1",
         function: "post",
-        inputs: ["258field", "6513249field", FACTS_TEXT, `[${keyFields.join(", ")}]`, "30u8", `{ length: ${packed.length}u16, words: [${handFields(packed, 48).join(", ")}] }`],
+        inputs: [
+          "258field",
+          "6513249field",
+          FACTS_TEXT,
+          `[${keyFields.join(", ")}]`,
+          `{ alg: 1u8, length: 1184u16, words: [${handFields(EK, 51).join(", ")}] }`,
+          "30u8",
+          `{ length: ${packed.length}u16, words: [${handFields(packed, 48).join(", ")}] }`,
+        ],
       },
     });
     if (r.ok) expectConforms(JOBS_FUNCTIONS.post, r.value.inputs, STRUCTS);
@@ -178,7 +190,7 @@ describe("the builders", () => {
   it("pay goes on chain as core's code, which is the program's: an hour 1, a day 2, a year 5, the whole job 6, not shown 0", async () => {
     const body = await chainBody();
     const factsOf = (pay: PostingFacts["pay"]) => {
-      const r = updateInputs(ID, { ...FACTS, pay }, body, 5);
+      const r = updateInputs(ID, { ...FACTS, pay }, body, OFFER, 5);
       if (!r.ok) throw new Error(r.reason);
       expectConforms(JOBS_FUNCTIONS.update, r.value.inputs, STRUCTS);
       return r.value.inputs[1];
@@ -192,8 +204,8 @@ describe("the builders", () => {
 
   it("update, close and the admin's three", async () => {
     const body = await chainBody();
-    const u = updateInputs(ID, FACTS, body, 1);
-    expect(u.ok && [u.value.function, u.value.inputs[0], u.value.inputs[1], u.value.inputs[3]]).toEqual(["update", "258field", FACTS_TEXT, "1u8"]);
+    const u = updateInputs(ID, FACTS, body, OFFER, 1);
+    expect(u.ok && [u.value.function, u.value.inputs[0], u.value.inputs[1], u.value.inputs[4]]).toEqual(["update", "258field", FACTS_TEXT, "1u8"]);
     if (u.ok) expectConforms(JOBS_FUNCTIONS.update, u.value.inputs, STRUCTS);
     expect(closeInputs(ID)).toEqual({ ok: true, value: { program: "kalux_jobs_v1", function: "close", inputs: ["258field"] } });
     expect(removeInputs(ANA, ID)).toEqual({ ok: true, value: { program: "kalux_jobs_v1", function: "remove", inputs: [ANA, "258field"] } });
@@ -208,11 +220,11 @@ describe("the builders", () => {
 
   it("refuse what the program refuses before its on-chain code", async () => {
     const body = await chainBody();
-    expect(postInputs(`00${"00".repeat(30)}` as PostingId, "abc", FACTS, body, 5)).toEqual({ ok: false, reason: "bad_posting_id" });
-    expect(postInputs("xyz" as PostingId, "abc", FACTS, body, 5)).toEqual({ ok: false, reason: "bad_posting_id" });
-    expect(postInputs(ID, "ab", FACTS, body, 5)).toEqual({ ok: false, reason: "bad_name" });
-    for (const days of [0, 31, 1.5, -1, Number.NaN]) expect(postInputs(ID, "abc", FACTS, body, days)).toEqual({ ok: false, reason: "bad_days" });
-    expect(updateInputs(ID, FACTS, body, 31)).toEqual({ ok: false, reason: "bad_days" });
+    expect(postInputs(`00${"00".repeat(30)}` as PostingId, "abc", FACTS, body, OFFER, 5)).toEqual({ ok: false, reason: "bad_posting_id" });
+    expect(postInputs("xyz" as PostingId, "abc", FACTS, body, OFFER, 5)).toEqual({ ok: false, reason: "bad_posting_id" });
+    expect(postInputs(ID, "ab", FACTS, body, OFFER, 5)).toEqual({ ok: false, reason: "bad_name" });
+    for (const days of [0, 31, 1.5, -1, Number.NaN]) expect(postInputs(ID, "abc", FACTS, body, OFFER, days)).toEqual({ ok: false, reason: "bad_days" });
+    expect(updateInputs(ID, FACTS, body, OFFER, 31)).toEqual({ ok: false, reason: "bad_days" });
     const badFacts: unknown[] = [
       { ...FACTS, pay: { type: "hourly", minCents: 3500, maxCents: 2500 } },
       { ...FACTS, pay: { type: "not-shown", minCents: 1, maxCents: 1 } },
@@ -222,20 +234,28 @@ describe("the builders", () => {
       { ...FACTS, jobKind: "gig" },
       { ...FACTS, placeType: "moon" },
     ];
-    for (const f of badFacts) expect(postInputs(ID, "abc", f as PostingFacts, body, 5)).toEqual({ ok: false, reason: "bad_facts" });
+    for (const f of badFacts) expect(postInputs(ID, "abc", f as PostingFacts, body, OFFER, 5)).toEqual({ ok: false, reason: "bad_facts" });
     const remote = await chainBody({ title: "Job", location: "", description: "Remote work." });
-    expect(postInputs(ID, "abc", FACTS, remote, 5)).toEqual({ ok: false, reason: "location_required" });
-    expect(postInputs(ID, "abc", { ...FACTS, placeType: "remote" }, remote, 5).ok).toBe(true);
+    expect(postInputs(ID, "abc", FACTS, remote, OFFER, 5)).toEqual({ ok: false, reason: "location_required" });
+    expect(postInputs(ID, "abc", { ...FACTS, placeType: "remote" }, remote, OFFER, 5).ok).toBe(true);
     const fields = [...body.fields];
     fields[47] = 1n;
-    expect(postInputs(ID, "abc", FACTS, { ...body, fields }, 5)).toEqual({ ok: false, reason: "bad_body" });
-    expect(postInputs(ID, "abc", FACTS, { ...body, length: 0 }, 5)).toEqual({ ok: false, reason: "bad_body" });
-    expect(postInputs(ID, "abc", FACTS, { ...body, length: 1489 }, 5)).toEqual({ ok: false, reason: "body_too_long" });
-    expect(postInputs(ID, "abc", FACTS, { ...body, fields: body.fields.slice(1) }, 5)).toEqual({ ok: false, reason: "bad_body" });
+    expect(postInputs(ID, "abc", FACTS, { ...body, fields }, OFFER, 5)).toEqual({ ok: false, reason: "bad_body" });
+    expect(postInputs(ID, "abc", FACTS, { ...body, length: 0 }, OFFER, 5)).toEqual({ ok: false, reason: "bad_body" });
+    expect(postInputs(ID, "abc", FACTS, { ...body, length: 1489 }, OFFER, 5)).toEqual({ ok: false, reason: "body_too_long" });
+    expect(postInputs(ID, "abc", FACTS, { ...body, fields: body.fields.slice(1) }, OFFER, 5)).toEqual({ ok: false, reason: "bad_body" });
     // A body put together by hand, even from a prepared one's parts, is refused: its key and fields could disagree.
-    expect(postInputs(ID, "abc", FACTS, { ...body, decoded: { ...body.decoded, hiringKey: new Uint8Array(33).fill(5) } }, 5)).toEqual({ ok: false, reason: "bad_body" });
-    expect(postInputs(ID, "abc", FACTS, { ...body }, 5)).toEqual({ ok: false, reason: "bad_body" });
+    expect(postInputs(ID, "abc", FACTS, { ...body, decoded: { ...body.decoded, hiringKey: new Uint8Array(33).fill(5) } }, OFFER, 5)).toEqual({ ok: false, reason: "bad_body" });
+    expect(postInputs(ID, "abc", FACTS, { ...body }, OFFER, 5)).toEqual({ ok: false, reason: "bad_body" });
     expect(Object.isFrozen(body) && Object.isFrozen(body.fields)).toBe(true);
+    // The hiring key must be a hybrid offer crypto accepts, whose P-256 part is the body's key.
+    const reserved = OFFER.slice();
+    reserved[0] = 2;
+    const otherP256 = hybridOffer(Uint8Array.from(Buffer.from("026b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296", "hex")), new Uint8Array(64).fill(9));
+    for (const offer of [G, OFFER.subarray(0, 34), OFFER.subarray(0, -1), reserved, otherP256, new Uint8Array(OFFER.length), "x" as never]) {
+      expect(postInputs(ID, "abc", FACTS, body, offer, 5)).toEqual({ ok: false, reason: "bad_hiring_key" });
+      expect(updateInputs(ID, FACTS, body, offer, 5)).toEqual({ ok: false, reason: "bad_hiring_key" });
+    }
     expect(removeInputs("aleo1xyz", ID)).toEqual({ ok: false, reason: "bad_address" });
     expect(removeInputs(ANA, 0n)).toEqual({ ok: false, reason: "bad_posting_id" });
     for (const cap of [0, 1001, 2.5]) expect(setOpenCapInputs(cap)).toEqual({ ok: false, reason: "bad_cap" });
@@ -303,9 +323,12 @@ async function onePosting(values: Record<string, Reply>, options: { height?: num
 }
 
 const held = { "names:owner_of/347245478966234107304975183624799480131000846743421429385827536751456574004field": json(ANA) };
+/** A `HiringKem` as the explorer returns it. */
+const kemText = (alg = 1, length = 1184, words = handFields(EK, 51)) => `{\n  alg: ${alg}u8,\n  length: ${length}u16,\n  words: [\n${words.map((f) => `    ${f}`).join(",\n")}\n  ]\n}`;
 const stored = async (over: Partial<PostingFields> = {}, extra = "") => ({
   [`postings/${keyOf(ANA, 258n)}`]: json(postingText(over, extra)),
   [`bodies/${keyOf(ANA, 258n)}`]: json(await bodyText()),
+  [`hiring_kems/${keyOf(ANA, 258n)}`]: json(kemText()),
 });
 
 describe("reading one posting", () => {
@@ -317,6 +340,7 @@ describe("reading one posting", () => {
         key: { poster: ANA, id: ID },
         business: "abc",
         posting: { hiringKey: G, ...TEXT, ...FACTS },
+        hiringOffer: OFFER,
         postedAt: POSTED,
         updatedAt: POSTED,
         expiresAt: EXPIRES,
@@ -414,6 +438,29 @@ describe("reading one posting", () => {
     expect(await onePosting({ [`postings/${keyOf(ANA, 258n)}`]: json(postingText()), [`bodies/${keyOf(ANA, 258n)}`]: json(padded), ...held })).toEqual({ ok: false, reason: "bad_value", problem: "bad_packing" });
   });
 
+  it("refuses a posting whose ML-KEM half is missing, of another algorithm or length, or not a key", async () => {
+    const base = await stored();
+    const kemKey = `hiring_kems/${keyOf(ANA, 258n)}`;
+    const without = { ...base, ...held };
+    delete (without as Record<string, Reply>)[kemKey];
+    expect(await onePosting(without)).toEqual({ ok: false, reason: "bad_value", problem: "hiring_kem_missing" });
+    const bad: [string, string][] = [
+      [kemText(2, 1184), "bad_hiring_kem_algorithm"],
+      [kemText(0, 1184), "bad_hiring_kem_algorithm"],
+      [kemText(1, 1183), "bad_hiring_kem_length"],
+      [kemText(1, 1568), "bad_hiring_kem_length"],
+      // A non-zero field past the length.
+      [kemText(1, 1184, [...handFields(EK, 39), ...Array.from({ length: 12 }, () => "1field")]), "bad_hiring_kem"],
+      // Every coefficient 0xfff: fails FIPS 203's modulus check.
+      [kemText(1, 1184, handFields(new Uint8Array(1184).fill(0xff), 51)), "bad_hiring_offer_bad_kem_key"],
+      ["{ alg: 1u8, length: 1184u16 }", "wrong_members"],
+      [kemText(1, 1184).replace("1u8", "1u16"), "wrong_type"],
+    ];
+    for (const [text, problem] of bad) expect(await onePosting({ ...base, ...held, [kemKey]: json(text) }), problem).toEqual({ ok: false, reason: "bad_value", problem });
+    const v = parseValue(kemText());
+    expect(v.ok && decodeHiringKemValue(v.value)).toEqual({ ok: true, value: { alg: 1, ek: EK } });
+  });
+
   it("refuses a bad poster or id before any request; not deployed; a failed read is passed on", async () => {
     const { explorer, vc, net } = chain({});
     expect(await drive(readPosting({ explorer, table: DEPLOYED_TABLE }, "aleo1xyz", ID), vc)).toEqual({ ok: false, reason: "bad_input", problem: "bad_address" });
@@ -454,6 +501,7 @@ describe("pages of postings", () => {
       ...(await stored()),
       [`postings/${keyOf(BEN, 7n)}`]: json(postingText({ poster: BEN })),
       [`bodies/${keyOf(BEN, 7n)}`]: json(await bodyText()),
+      [`hiring_kems/${keyOf(BEN, 7n)}`]: json(kemText()),
     };
     const { explorer, vc } = chain(values);
     const page = await drive(readBoardPage({ explorer, table: DEPLOYED_TABLE }, { size: 10, height: 2_000 }), vc);

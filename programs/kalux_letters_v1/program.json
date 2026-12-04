@@ -5,5 +5,11 @@
   "license": "SEE LICENSE IN LICENSE",
   "leo": "4.4.6",
   "dependencies": null,
-  "dev_dependencies": null
+  "dev_dependencies": [
+    {
+      "name": "kalux_party_letters.aleo",
+      "location": "local",
+      "path": "../testing/kalux_party_letters"
+    }
+  ]
 }

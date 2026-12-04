@@ -3,10 +3,12 @@
 // mapping and no on-chain code: it writes nothing public, so there is nothing on chain to count,
 // limit or moderate.
 //
-// Two shapes of record:
+// Three shapes of record:
 //   Letter  a whole short message, up to LETTER_BYTES of sealed bytes.
 //   Page    one page of a longer message, up to PAGE_BYTES each, up to MAX_PAGES pages, all
 //           under the same lookup id and told apart by their page number.
+//   Hello   the first message of a conversation, or the answer to one, up to PAGE_BYTES, and
+//           the account that signed it (`from`).
 //
 // Packed bytes: a byte string cut into 31-byte chunks, each chunk one field (its bytes read as a
 // little-endian unsigned integer), unused fields 0field, the true length beside it. The program
@@ -17,11 +19,16 @@
 // A lookup id is 32 bytes, packed by the same rule into two fields (31 bytes, then 1 byte). It
 // lets the recipient's app find the next message of a conversation without opening the rest.
 //
-// Nothing in a record names its sender.
+// Nothing in a Letter or a Page names its sender. A Hello does: `hello` sets `from` to the
+// transaction's signer (`std::ctx::signer()`), which no input can choose and a program calling
+// `hello` in the middle does not change. So whoever holds a Hello holds a record, made by this
+// program, naming the account that signed it: proof of who sent the first message, which the
+// recipient keeps and could show. That is the point of it, and its cost.
 //
 // The program has no admin function. The constructor's @admin annotation names the account that
-// may upgrade it during the beta; an upgrade could change what `send`, `send_page` and `send_many`
-// do with future letters (for example whom a copy goes to), never their inputs or outputs. The
+// may upgrade it during the beta; an upgrade could change what `send`, `send_page`, `send_many`
+// and `hello` do with future letters (for example whom a copy goes to, or what `from` is set to),
+// never their inputs or outputs. The
 // app's pinned-edition check is what notices an upgrade (programs/README.md, "The admin").
 
 // The zero address. Nobody holds its key, so a letter to it could never be read.
@@ -52,6 +59,17 @@ program kalux_letters_v1.aleo {
         lookup: [field; 2],
         page: u8,
         pages: u8,
+        length: u16,
+        body: [field; 256],
+    }
+
+    // The first message of a conversation, or the answer to one: like a Page, and it names the
+    // account that sent it. `from` is set here, to the transaction's signer; no caller can choose
+    // it, and a program calling `hello` in the middle does not change it.
+    record Hello {
+        owner: address,
+        from: address,
+        lookup: [field; 2],
         length: u16,
         body: [field; 256],
     }
@@ -97,6 +115,19 @@ program kalux_letters_v1.aleo {
             Letter { owner: to[6u32], lookup: lookup, length: length, body: body },
             Letter { owner: to[7u32], lookup: lookup, length: length, body: body },
             Letter { owner: std::ctx::signer(), lookup: lookup, length: length, body: body },
+        );
+    }
+
+    // A signed first message (or answer) to `to`, and the same record to the signer, so the
+    // sender's own history can be read back on any device. Both name the signer as `from`.
+    fn hello(to: address, lookup: [field; 2], length: u16, body: [field; 256]) -> (Hello, Hello) {
+        assert_neq(to, NOBODY);
+        assert(has_lookup(lookup));
+        assert(length >= 1u16 && length <= PAGE_BYTES);
+        let signer: address = std::ctx::signer();
+        return (
+            Hello { owner: to, from: signer, lookup: lookup, length: length, body: body },
+            Hello { owner: signer, from: signer, lookup: lookup, length: length, body: body },
         );
     }
 

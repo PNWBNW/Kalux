@@ -60,6 +60,16 @@ const BODY = {
   ],
 } as const satisfies InputShape;
 
+/** The ML-KEM half of a posting's hiring key: algorithm id, packed length, 51 fields (room for ML-KEM-1024's 1,568 bytes). */
+const HIRING_KEM = {
+  struct: "HiringKem",
+  members: [
+    ["alg", "u8"],
+    ["length", "u16"],
+    ["words", { array: "field", length: 51 }],
+  ],
+} as const satisfies InputShape;
+
 /** How many keys `reserve_many` takes; a zero key is an empty slot. */
 export const RESERVE_BATCH = 16;
 
@@ -95,17 +105,23 @@ const LETTERS = {
     admin: false,
     touches: [],
   },
+  hello: {
+    inputs: [["to", "address"], ["lookup", field2], ["length", "u16"], ["body", { array: "field", length: 256 }]],
+    visibility: "private",
+    admin: false,
+    touches: [],
+  },
 } as const satisfies Record<string, FunctionSpec>;
 
 const JOBS = {
   post: {
-    inputs: [["posting_id", "field"], ["business", "field"], ["facts", FACTS], ["hiring_key", field2], ["days", "u8"], ["body", BODY]],
+    inputs: [["posting_id", "field"], ["business", "field"], ["facts", FACTS], ["hiring_key", field2], ["hiring_kem", HIRING_KEM], ["days", "u8"], ["body", BODY]],
     visibility: "public",
     admin: false,
     touches: ["kalux_names_v1"],
   },
   update: {
-    inputs: [["posting_id", "field"], ["facts", FACTS], ["hiring_key", field2], ["days", "u8"], ["body", BODY]],
+    inputs: [["posting_id", "field"], ["facts", FACTS], ["hiring_key", field2], ["hiring_kem", HIRING_KEM], ["days", "u8"], ["body", BODY]],
     visibility: "public",
     admin: false,
     touches: ["kalux_names_v1"],
