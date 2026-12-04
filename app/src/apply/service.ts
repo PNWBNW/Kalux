@@ -1,0 +1,566 @@
+// Applying to a job, both sides, each as one function over the vault, the letters port and the
+// names program. Every change to what the account keeps is one vault transaction: read, decide,
+// write. Waiting on Shield happens between transactions, never inside one.
+//
+// The applicant's side. An application is core's `application` message (which posting, the
+// applicant's name, a short note, the resume facts they chose), sealed by crypto's application
+// exchange to the posting's hiring key, and sent as a letter of the letters program to the account
+// that posted the job, under the posting's application lookup id. It goes through the messages'
+// letters port, which is the wallet's one write path. Before anything is sealed the app refuses:
+// a posting that is not open, a business name no longer held by the poster, and a posting this
+// account has applied to before (core's applied marker, kept in the vault's `applications`
+// collection, written when the application is sealed, before Shield is asked). Nothing is shown
+// as sent until the chain accepted it.
+//
+// The business's side. Every letter under one of its postings' application lookup ids is opened
+// with that posting's hiring key; the name in it is looked up on the names program (it must be
+// registered to a person's account); core's applicant list then refuses one it already holds. A
+// second application from the same name to the same posting is dropped too, and so is anything
+// that does not open.
+//
+// What the chain does NOT stop (rule K-04): the marker is this app's own check, on this account.
+// A person who makes a second account, or another app, can apply to the same posting again; the
+// letters program takes any letter from anyone. A record does not say who sent it, so the name in
+// an application is what its writer put there: this app checks the name is registered to a
+// person, not that the holder of the name sent it. A reply goes to the name's holder, so a writer
+// using someone else's name never reads it. Because the first application under a name is the one
+// kept, someone who applies first under another person's name keeps that person's own application
+// to the posting out of the list.
+
+import {
+  type ConversationKeys,
+  type LocalId,
+  type Message,
+  type MyApplications,
+  type MyPosting,
+  type Name,
+  type PostingId,
+  type PostingStatus,
+  type ResumeFact,
+  type StoredKeyPair,
+  admitAndStart,
+  admitApplication,
+  applicantsCollection,
+  cleanBlock,
+  emptyApplicantList,
+  hasApplied,
+  isReservedName,
+  localIdFrom,
+  makeMessage,
+  messageIdFrom,
+  parseMessage,
+  postingIdBytes,
+  readCollection,
+  recordApplicationSent,
+  startApplication,
+  takesApplications,
+  type ApplicantList,
+} from "@kalux/core";
+import {
+  APPLICATION_OVERHEAD,
+  MARKER_SECRET_BYTES,
+  applicationLookupId,
+  appliedMarker,
+  fromBase64Url,
+  importKeyPair,
+  openApplication,
+  sealApplication,
+  sideOf,
+  toBase64Url,
+  toHex,
+  utf8,
+} from "@kalux/crypto";
+import { LETTER_BYTES, MAX_PAGED_BYTES, PAGE_BYTES, type NameCheck, messageCalls } from "@kalux/chain";
+import type { VaultSession, VaultTransaction } from "@kalux/vault";
+import { type Book, hasRoom, putConversation, readBook, writeBook } from "../messages/book";
+import { gather } from "../messages/incoming";
+import type { Me, NameLookup } from "../messages/incoming";
+import type { LettersPort, SendOutcome, SendStage } from "../messages/letters";
+import type { OutboxProblem } from "../messages/outbox";
+import { APPLYING_COLLECTION, type Applying, type ApplyingEntry, MAX_APPLYING, entryFor, parseApplying, withEntry, withTitle, withoutEntry, withoutTitle } from "./applying";
+
+export const APPLICATIONS_COLLECTION = "applications";
+export const POSTINGS_COLLECTION = "postings";
+
+export type ApplyDeps = {
+  readonly session: Pick<VaultSession, "transaction">;
+  readonly me: Me;
+  readonly letters: LettersPort;
+  readonly lookup: NameLookup;
+  readonly now: () => number;
+  /** Random bytes from the platform's cryptographic source. */
+  readonly random: (length: number) => Uint8Array;
+};
+
+/** What the applicant's side needs to know of a posting, as chain's reader gave it. */
+export type PostingToApply = {
+  readonly poster: string;
+  readonly postingId: PostingId;
+  readonly business: string;
+  readonly title: string;
+  readonly hiringKey: Uint8Array;
+  /** The posting's status at the height it was read (core's `postingStatus`). */
+  readonly status: PostingStatus;
+  readonly businessName: NameCheck;
+};
+
+/** What the applicant chose to send: a short note and resume facts. */
+export type ApplicationChoice = { readonly note: string; readonly facts: readonly ResumeFact[] };
+
+const EMPTY_APPLICATIONS: MyApplications = { v: 1, entries: [], markers: [] };
+
+// ---- The working copy --------------------------------------------------------------------------
+
+type Store = { readonly book: Book; readonly applying: Applying; readonly applications: MyApplications };
+type StoreRead = { readonly ok: true; readonly store: Store } | { readonly ok: false; readonly reason: string };
+
+async function readStore(tx: Pick<VaultTransaction, "read">): Promise<StoreRead> {
+  const book = await readBook(tx);
+  if (!book.ok) return { ok: false, reason: book.reason };
+  const applying = parseApplying(await tx.read(APPLYING_COLLECTION));
+  if (applying === null) return { ok: false, reason: "applying_damaged" };
+  const raw = await tx.read(APPLICATIONS_COLLECTION);
+  let applications = EMPTY_APPLICATIONS;
+  if (raw !== undefined) {
+    const read = readCollection(APPLICATIONS_COLLECTION, raw);
+    if (!read.ok || read.value.kind !== "applications") return { ok: false, reason: "applications_damaged" };
+    applications = read.value.value;
+  }
+  return { ok: true, store: { book: book.book, applying, applications } };
+}
+
+function writeStore(tx: Pick<VaultTransaction, "write" | "list">, before: Store, after: Store): void {
+  writeBook(tx, before.book, after.book);
+  if (after.applying !== before.applying) tx.write(APPLYING_COLLECTION, after.applying);
+  if (after.applications !== before.applications) tx.write(APPLICATIONS_COLLECTION, after.applications);
+}
+
+type Work<T> = { readonly store: Store; readonly value: T } | { readonly refused: string };
+
+async function change<T>(session: ApplyDeps["session"], fn: (store: Store) => Promise<Work<T>>): Promise<{ ok: true; value: T } | { ok: false; reason: string }> {
+  return session.transaction(async (tx) => {
+    const read = await readStore(tx);
+    if (!read.ok) return { ok: false as const, reason: read.reason };
+    const out = await fn(read.store);
+    if ("refused" in out) return { ok: false as const, reason: out.refused };
+    writeStore(tx, read.store, out.store);
+    return { ok: true as const, value: out.value };
+  });
+}
+
+/** Everything the application pages show, read once. */
+export async function loadApplications(session: ApplyDeps["session"]): Promise<StoreRead> {
+  return session.transaction((tx) => readStore(tx));
+}
+
+const newLocalId = (deps: Pick<ApplyDeps, "random">): LocalId => {
+  for (;;) {
+    const id = localIdFrom(deps.random(16));
+    if (id.ok) return id.value;
+  }
+};
+
+const newMessageId = (deps: Pick<ApplyDeps, "random">) => {
+  for (;;) {
+    const id = messageIdFrom(deps.random(16));
+    if (id.ok) return id.value;
+  }
+};
+
+/** A placeholder id, only for checking a draft: the message sent takes a random one. */
+const DRAFT_ID = newMessageId({ random: () => Uint8Array.from({ length: 16 }, (_, i) => i + 1) });
+
+// ---- What will be sent ------------------------------------------------------------------------
+
+export type DraftRefusal = "not_a_worker" | "no_name" | "own_posting" | "closed" | "expired" | "removed" | "name_not_held" | "name_unchecked" | "too_long" | "bad_note";
+
+export type Draft = {
+  readonly body: Message<"application">["body"];
+  /** The most bytes the sealed parcel can take (before compression, which may shrink it). */
+  readonly largest: number;
+  /** How many calls it may take: 1 when it surely fits one letter, otherwise the pages. */
+  readonly calls: number;
+};
+
+/** The largest parcel an application seals into: the one-time key, the envelope's overhead, the packing's marker and the JSON. */
+export const largestParcel = (message: Message<"application">): number => APPLICATION_OVERHEAD + 1 + utf8(JSON.stringify(message)).length;
+
+/**
+ * Exactly what an application to `posting` would carry, or why it may not be sent. Nothing is
+ * sealed or kept. The page shows this before the person asks Shield to send it.
+ */
+export function draftApplication(me: Me, posting: PostingToApply, choice: ApplicationChoice): { ok: true; draft: Draft } | { ok: false; reason: DraftRefusal } {
+  if (me.kind !== "person") return { ok: false, reason: "not_a_worker" };
+  if (!me.name) return { ok: false, reason: "no_name" };
+  if (posting.poster === me.address) return { ok: false, reason: "own_posting" };
+  if (!takesApplications(posting.status)) return { ok: false, reason: posting.status === "open" ? "closed" : posting.status };
+  if (posting.businessName === "not_held") return { ok: false, reason: "name_not_held" };
+  if (posting.businessName === "unchecked") return { ok: false, reason: "name_unchecked" };
+  const body = { postingId: posting.postingId, name: me.name, note: cleanBlock(choice.note), facts: [...choice.facts] };
+  const made = makeMessage(DRAFT_ID, "application", body);
+  if (!made.ok) return { ok: false, reason: made.reason === "too_large" ? "too_long" : "bad_note" };
+  const largest = largestParcel(made.value);
+  if (largest > MAX_PAGED_BYTES) return { ok: false, reason: "too_long" };
+  const calls = largest <= LETTER_BYTES ? 1 : Math.ceil(largest / PAGE_BYTES);
+  return { ok: true, draft: { body: made.value.body, largest, calls } };
+}
+
+// ---- Applying ---------------------------------------------------------------------------------
+
+export type ApplyRefusal = DraftRefusal | "already_applied" | "bad_hiring_key" | "full" | string;
+
+export type Delivery =
+  | { readonly ok: true; readonly outcome: SendOutcome; readonly entry: ApplyingEntry | null }
+  | { readonly ok: false; readonly reason: ApplyRefusal };
+
+/** The marker for a posting, from this account's marker secret. */
+const markerOf = (secret: string, postingId: PostingId): string | null => {
+  const bytes = fromBase64Url(secret);
+  if (!bytes || bytes.length !== MARKER_SECRET_BYTES) return null;
+  try {
+    return toBase64Url(appliedMarker(bytes, postingIdBytes(postingId)));
+  } finally {
+    bytes.fill(0);
+  }
+};
+
+/** Whether this account has applied to a posting, or has an application to it on its way. */
+export function appliedTo(store: Pick<Store, "book" | "applications" | "applying">, postingId: PostingId): boolean {
+  if (store.applications.entries.some((e) => e.postingId === postingId)) return true;
+  if (store.applying.entries.some((e) => e.postingId === postingId)) return true;
+  const secret = store.book.keys.markerSecret;
+  const marker = secret ? markerOf(secret, postingId) : null;
+  return marker !== null && hasApplied(store.applications, marker);
+}
+
+/**
+ * Seals an application to `posting`, keeps it (and the applied marker) in the vault, then hands
+ * it to Shield. Refused before anything is sealed or asked: a draft refusal, a posting this
+ * account has applied to already, an account with no room.
+ */
+export async function apply(deps: ApplyDeps, posting: PostingToApply, choice: ApplicationChoice, onStage?: (stage: SendStage) => void): Promise<Delivery> {
+  const drafted = draftApplication(deps.me, posting, choice);
+  if (!drafted.ok) return drafted;
+  const queued = await change<LocalId>(deps.session, async (store) => {
+    if (appliedTo(store, posting.postingId)) return { refused: "already_applied" };
+    if (store.applications.entries.length >= 1_000 || store.applications.markers.length >= 1_000) return { refused: "full" };
+    if (store.applying.entries.length >= MAX_APPLYING || !hasRoom(store.book)) return { refused: "full" };
+    let keys = store.book.keys;
+    if (keys.markerSecret === null) keys = { ...keys, markerSecret: toBase64Url(deps.random(MARKER_SECRET_BYTES)) };
+    const marker = markerOf(keys.markerSecret as string, posting.postingId);
+    if (marker === null) return { refused: "keys_damaged" };
+    const message = makeMessage(newMessageId(deps), "application", drafted.draft.body);
+    if (!message.ok) return { refused: "bad_note" };
+    const idBytes = postingIdBytes(posting.postingId);
+    const sealed = await sealApplication({ postingId: idBytes, hiringPublicKey: posting.hiringKey, application: message.value as unknown as Record<string, unknown> });
+    if (!sealed.ok) return { refused: "bad_hiring_key" };
+    const { lookupId, parcel, pairKey, oneTimePublicKey } = sealed.value;
+    try {
+      const calls = messageCalls(posting.poster, lookupId, parcel);
+      if (!calls.ok) return { refused: calls.reason };
+      const conversationId = newLocalId(deps);
+      const entry: ApplyingEntry = {
+        conversationId,
+        postingId: posting.postingId,
+        poster: posting.poster,
+        business: posting.business as Name,
+        message: message.value,
+        lookupId: toBase64Url(lookupId),
+        sealed: toBase64Url(parcel),
+        mySide: sideOf(oneTimePublicKey, posting.hiringKey),
+        done: 0,
+        status: "waiting",
+        problem: null,
+        at: deps.now(),
+      };
+      keys = { ...keys, pairs: { ...keys.pairs, [conversationId]: toBase64Url(pairKey) } };
+      const applying = withTitle(withEntry(store.applying, entry), posting.postingId, posting.title);
+      const applications = { ...store.applications, markers: [...store.applications.markers, marker] };
+      return { store: { book: { ...store.book, keys }, applying, applications }, value: conversationId };
+    } finally {
+      pairKey.fill(0);
+    }
+  });
+  if (!queued.ok) return queued;
+  return deliverApplication(deps, queued.value, onStage);
+}
+
+/**
+ * Hands an application's calls to the letters port, from the first that has not landed, and
+ * records the end. On chain: the conversation is made with the application as its first message,
+ * and the application is listed as sent. Otherwise the entry stays with the reason, and may be
+ * tried again with the same bytes.
+ */
+export async function deliverApplication(deps: ApplyDeps, conversationId: LocalId, onStage?: (stage: SendStage) => void): Promise<Delivery> {
+  const ready = await change<ApplyingEntry>(deps.session, async (store) => {
+    const entry = entryFor(store.applying, conversationId);
+    if (!entry || entry.status === "given_up") return { refused: "no_entry" };
+    const asking: ApplyingEntry = { ...entry, status: "asking", problem: null };
+    return { store: { ...store, applying: withEntry(store.applying, asking) }, value: asking };
+  });
+  if (!ready.ok) return ready;
+  const entry = ready.value;
+  const lookupId = fromBase64Url(entry.lookupId);
+  const sealed = fromBase64Url(entry.sealed);
+  if (!lookupId || !sealed) return { ok: false, reason: "damaged" };
+  const calls = messageCalls(entry.poster, lookupId, sealed);
+  if (!calls.ok) return { ok: false, reason: calls.reason };
+
+  let done = entry.done;
+  let outcome: SendOutcome = { kind: "on_chain" };
+  for (const call of calls.value.slice(done)) {
+    outcome = await deps.letters.send(call, (stage) => {
+      try {
+        onStage?.(stage);
+      } catch {
+        // a display callback cannot stop a send
+      }
+    });
+    if (outcome.kind !== "on_chain") break;
+    done++;
+    if (done < calls.value.length) {
+      const landed = done;
+      await change(deps.session, async (store) => {
+        const now = entryFor(store.applying, conversationId);
+        return { store: now ? { ...store, applying: withEntry(store.applying, { ...now, done: landed }) } : store, value: null };
+      });
+    }
+  }
+  const all = done >= calls.value.length;
+  const finished = await change<ApplyingEntry | null>(deps.session, async (store) => {
+    const now = entryFor(store.applying, conversationId);
+    if (!now) return { store, value: null };
+    if (!all) {
+      const problem: OutboxProblem = outcome.kind === "not_sent" ? outcome.problem : "uncertain";
+      const failed: ApplyingEntry = { ...now, done, status: "failed", problem };
+      return { store: { ...store, applying: withEntry(store.applying, failed) }, value: failed };
+    }
+    return { store: recordLanded(store, now, deps.now()), value: null };
+  });
+  if (!finished.ok) return finished;
+  return { ok: true, outcome, entry: finished.value };
+}
+
+/** A landed application: the conversation, with the application as its first message, and the sent list. */
+function recordLanded(store: Store, entry: ApplyingEntry, now: number): Store {
+  const applying = withoutEntry(store.applying, entry.conversationId);
+  const started = startApplication(entry.conversationId, entry.postingId, { name: entry.business, address: entry.poster });
+  if (!started.ok) return { ...store, applying };
+  const keys: ConversationKeys = { mySide: entry.mySide, pairKeyRef: entry.conversationId };
+  const sent = recordApplicationSent(started.value, entry.message, keys, now);
+  if (!sent.ok) return { ...store, applying };
+  const book = putConversation(store.book, sent.value, 0, now);
+  const entries = store.applications.entries.some((e) => e.postingId === entry.postingId)
+    ? store.applications.entries
+    : [...store.applications.entries, { postingId: entry.postingId, conversationId: entry.conversationId, appliedAt: now }];
+  return { book, applying, applications: { ...store.applications, entries } };
+}
+
+/**
+ * Gives up an application that did not land. One that surely was not sent (Shield declined, or the
+ * app or Shield stopped it before anything landed) is taken away with its marker and pair key, so
+ * the person may apply again. One that may have landed (Shield's answer is unknown, or some pages
+ * are on chain) is kept as given up, with its marker: this app never sends a second one.
+ */
+export async function giveUpApplication(deps: Pick<ApplyDeps, "session">, conversationId: LocalId): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const done = await change(deps.session, async (store) => {
+    const entry = entryFor(store.applying, conversationId);
+    if (!entry) return { store, value: null };
+    const maybe = entry.problem === "uncertain" || entry.status === "asking" || entry.done > 0;
+    if (maybe) return { store: { ...store, applying: withEntry(store.applying, { ...entry, status: "given_up" }) }, value: null };
+    const secret = store.book.keys.markerSecret;
+    const marker = secret ? markerOf(secret, entry.postingId) : null;
+    const pairs = { ...store.book.keys.pairs };
+    delete pairs[conversationId];
+    const applications = { ...store.applications, markers: store.applications.markers.filter((m) => m !== marker) };
+    const applying = withoutTitle(withoutEntry(store.applying, conversationId), entry.postingId);
+    return { store: { book: { ...store.book, keys: { ...store.book.keys, pairs } }, applying, applications }, value: null };
+  });
+  return done.ok ? { ok: true } : done;
+}
+
+// ---- The business's side ------------------------------------------------------------------------
+
+export type ReceiveReport = {
+  /** Applications added to a posting's list. */
+  added: number;
+  /** Letters that are an application already on the list: the same one-time key, handed in again. */
+  duplicates: number;
+  /** A second application under a name already on the posting's list: dropped. */
+  repeats: number;
+  /** Letters under a posting's lookup id that did not open, or opened to something that is not an application for it. */
+  ignored: number;
+  /** Applications under a name nobody holds, a business's name, a reserved name, or this account's own. */
+  refusedNames: number;
+  /** Applications left for a later read: names not looked up this time, or the names program could not be read. */
+  deferred: number;
+  /** Postings this account has no hiring key for on this device. */
+  noKey: number;
+};
+
+export const emptyReceiveReport = (): ReceiveReport => ({ added: 0, duplicates: 0, repeats: 0, ignored: 0, refusedNames: 0, deferred: 0, noKey: 0 });
+
+/** The most names looked up in one read. */
+export const MAX_NAMES_PER_READ = 8;
+
+/**
+ * Parcels already dealt with while this page is open (of no use, or already on the list), by the
+ * SHA-256 of their bytes: not opened again. Kept by the caller in memory for as long as it likes.
+ */
+export type Known = Set<string>;
+
+type Opened = { readonly key: string; readonly posting: MyPosting; readonly name: Name; readonly application: Message<"application">; readonly pairKey: Uint8Array; readonly oneTimePublicKey: Uint8Array; readonly hiringPublic: Uint8Array };
+
+const bytesKey = async (b: Uint8Array): Promise<string> => toHex(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", new Uint8Array(b))));
+
+async function hiringPair(stored: StoredKeyPair | undefined) {
+  if (!stored) return null;
+  const publicKey = fromBase64Url(stored.publicKey);
+  const scalar = fromBase64Url(stored.scalar);
+  if (!publicKey || !scalar) return null;
+  try {
+    const pair = await importKeyPair({ publicKey, scalar });
+    return pair.ok ? pair.value : null;
+  } finally {
+    scalar.fill(0);
+  }
+}
+
+function readPostings(raw: unknown): MyPosting[] | null {
+  if (raw === undefined) return [];
+  const read = readCollection(POSTINGS_COLLECTION, raw);
+  return read.ok && read.value.kind === "postings" ? [...read.value.value.entries] : null;
+}
+
+/**
+ * Reads every letter record the account holds and takes in the applications to its postings.
+ * Opening and the name lookups happen before the transaction (a read of the explorer can take
+ * longer than a transaction may); the lists are checked and written inside it.
+ */
+export async function receiveApplications(deps: ApplyDeps, known: Known = new Set()): Promise<{ ok: true; report: ReceiveReport } | { ok: false; reason: string }> {
+  const report = emptyReceiveReport();
+  if (deps.me.kind !== "business") return { ok: true, report };
+  const read = await deps.letters.records();
+  if (!read.ok) return { ok: false, reason: read.reason };
+  const first = await deps.session.transaction(async (tx) => ({ book: await readBook(tx), postings: readPostings(await tx.read(POSTINGS_COLLECTION)) }));
+  if (!first.book.ok) return { ok: false, reason: first.book.reason };
+  if (first.postings === null) return { ok: false, reason: "postings_damaged" };
+  const gathered = await gather(read.records, deps.me);
+  const opened: Opened[] = [];
+
+  for (const posting of first.postings) {
+    const lid = toHex(applicationLookupId(postingIdBytes(posting.postingId)));
+    const found = gathered.byId.get(lid);
+    if (!found) continue;
+    const hiring = await hiringPair(first.book.book.keys.hiring[posting.postingId]);
+    if (!hiring) {
+      report.noKey++;
+      continue;
+    }
+    for (const cand of found) {
+      const key = await bytesKey(cand.bytes);
+      if (known.has(key)) continue;
+      const o = await openApplication({ postingId: postingIdBytes(posting.postingId), hiring, parcel: cand.bytes });
+      const parsed = o.ok ? parseMessage(o.value.application) : null;
+      if (!o.ok || !parsed || !parsed.ok || parsed.value.kind !== "application" || parsed.value.body.postingId !== posting.postingId) {
+        if (o.ok) o.value.pairKey.fill(0);
+        known.add(key);
+        report.ignored++;
+        continue;
+      }
+      const name = parsed.value.body.name;
+      if (isReservedName(name) || name === deps.me.name) {
+        o.value.pairKey.fill(0);
+        known.add(key);
+        report.refusedNames++;
+        continue;
+      }
+      opened.push({ key, posting, name, application: parsed.value as Message<"application">, pairKey: o.value.pairKey, oneTimePublicKey: o.value.oneTimePublicKey, hiringPublic: hiring.publicKey });
+    }
+  }
+
+  try {
+    // Who holds each name, looked up once each, at most MAX_NAMES_PER_READ in one read.
+    const owners = new Map<string, Awaited<ReturnType<NameLookup>>>();
+    for (const o of opened) {
+      if (owners.has(o.name) || owners.size >= MAX_NAMES_PER_READ) continue;
+      owners.set(o.name, await deps.lookup(o.name));
+    }
+
+    const dealt: string[] = [];
+    const done = await deps.session.transaction(async (tx) => {
+      const before = await readStore(tx);
+      if (!before.ok) return before;
+      let book = before.store.book;
+      const lists = new Map<LocalId, ApplicantList>();
+      const changed = new Set<LocalId>();
+      const now = deps.now();
+      for (const o of opened) {
+        const owner = owners.get(o.name);
+        if (owner === undefined || owner === "unreadable") {
+          report.deferred++;
+          continue;
+        }
+        if (owner === null || owner.kind !== "person" || owner.address === deps.me.address) {
+          report.refusedNames++;
+          continue;
+        }
+        let list = lists.get(o.posting.ref);
+        if (!list) {
+          const raw = await tx.read(applicantsCollection(o.posting.ref));
+          if (raw === undefined) list = emptyApplicantList(o.posting.postingId);
+          else {
+            const r = readCollection(applicantsCollection(o.posting.ref), raw);
+            // A list that does not read is never written over: its applications wait.
+            if (!r.ok || r.value.kind !== "applicants" || r.value.value.postingId !== o.posting.postingId) {
+              report.deferred++;
+              continue;
+            }
+            list = r.value.value;
+          }
+          lists.set(o.posting.ref, list);
+        }
+        const admission = admitApplication(list, o.oneTimePublicKey, o.name);
+        if (admission.kind === "duplicate") {
+          dealt.push(o.key);
+          report.duplicates++;
+          continue;
+        }
+        if (admission.kind === "repeat") {
+          dealt.push(o.key);
+          report.repeats++;
+          continue;
+        }
+        if (admission.kind !== "new" || !hasRoom(book)) {
+          report.deferred++;
+          continue;
+        }
+        const id = newLocalId(deps);
+        const admitted = admitAndStart(
+          list,
+          { application: o.application, oneTimePublicKey: o.oneTimePublicKey },
+          { id, openedFor: o.posting.postingId, keys: { mySide: sideOf(o.hiringPublic, o.oneTimePublicKey), pairKeyRef: id }, them: { name: o.name, address: owner.address }, at: now },
+        );
+        if (!admitted.ok) {
+          report.ignored++;
+          continue;
+        }
+        lists.set(o.posting.ref, admitted.value.list);
+        changed.add(o.posting.ref);
+        book = { ...book, keys: { ...book.keys, pairs: { ...book.keys.pairs, [id]: toBase64Url(o.pairKey) } } };
+        book = putConversation(book, admitted.value.conversation, 1, now);
+        report.added++;
+        dealt.push(o.key);
+      }
+      writeStore(tx, before.store, { ...before.store, book });
+      for (const ref of changed) tx.write(applicantsCollection(ref), lists.get(ref));
+      return { ok: true as const };
+    });
+    if (!done.ok) return done;
+    for (const k of dealt) known.add(k);
+    return { ok: true, report };
+  } finally {
+    for (const o of opened) o.pairKey.fill(0);
+  }
+}
+

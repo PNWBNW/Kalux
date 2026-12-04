@@ -1,0 +1,99 @@
+// What the application pages show, worked out from what the vault keeps: a worker's own
+// applications with where each stands, and the applications a business received on one posting.
+// Codes only; the words are in the components' copy file.
+
+import { type ApplicantList, type ApplicationState, type LocalId, type Message, type MyPosting, type PostingId, type ResumeFact } from "@kalux/core";
+import type { Book } from "../messages/book";
+import type { OutboxProblem } from "../messages/outbox";
+import type { Applying, ApplyingStatus } from "./applying";
+import type { MyApplications } from "@kalux/core";
+
+export type MyApplicationRow =
+  | {
+      /** On chain: the conversation it started, and where the application stands. */
+      readonly kind: "sent";
+      readonly postingId: PostingId;
+      readonly conversationId: LocalId;
+      readonly business: string | null;
+      readonly poster: string | null;
+      readonly title: string | null;
+      readonly state: ApplicationState | null;
+      readonly at: number;
+    }
+  | {
+      /** Sealed and kept, not yet seen on chain. */
+      readonly kind: "pending";
+      readonly postingId: PostingId;
+      readonly conversationId: LocalId;
+      readonly business: string;
+      readonly poster: string;
+      readonly title: string | null;
+      readonly status: ApplyingStatus;
+      readonly problem: OutboxProblem | null;
+      readonly done: number;
+      readonly at: number;
+    };
+
+/** Every application of this account, the newest first: those on their way, then those on chain. */
+export function myApplicationRows(book: Book, applications: MyApplications, applying: Applying): MyApplicationRow[] {
+  const pending: MyApplicationRow[] = applying.entries.map((e) => ({
+    kind: "pending",
+    postingId: e.postingId,
+    conversationId: e.conversationId,
+    business: e.business,
+    poster: e.poster,
+    title: applying.titles[e.postingId] ?? null,
+    status: e.status,
+    problem: e.problem,
+    done: e.done,
+    at: e.at,
+  }));
+  const sent: MyApplicationRow[] = applications.entries.map((e) => {
+    const c = book.conversations.get(e.conversationId);
+    return {
+      kind: "sent",
+      postingId: e.postingId,
+      conversationId: e.conversationId,
+      business: c?.them.name ?? null,
+      poster: c?.them.address ?? null,
+      title: applying.titles[e.postingId] ?? null,
+      state: c?.application?.state ?? null,
+      at: e.appliedAt,
+    };
+  });
+  return [...pending.sort((a, b) => b.at - a.at), ...sent.sort((a, b) => b.at - a.at)];
+}
+
+export type Received = {
+  readonly conversationId: LocalId;
+  readonly name: string;
+  readonly note: string;
+  readonly facts: readonly ResumeFact[];
+  readonly state: ApplicationState | null;
+  readonly at: number;
+  /** Messages in the conversation the business has not read. */
+  readonly unread: number;
+};
+
+/** The applications a business received on one posting, the newest first. */
+export function receivedOn(book: Book, list: ApplicantList): Received[] {
+  const rows: Received[] = [];
+  for (const a of list.applicants) {
+    const c = book.conversations.get(a.conversationId);
+    const first = c?.messages.find((m) => !m.mine && m.message.kind === "application");
+    const body = first ? (first.message as Message<"application">).body : null;
+    rows.push({
+      conversationId: a.conversationId,
+      name: a.name,
+      note: body?.note ?? "",
+      facts: body?.facts ?? [],
+      state: c?.application?.state ?? null,
+      at: first?.at ?? 0,
+      unread: book.index.entries.find((e) => e.id === a.conversationId)?.unread ?? 0,
+    });
+  }
+  return rows.sort((a, b) => b.at - a.at);
+}
+
+/** This business's posting with that id, as its vault keeps it. */
+export const myPosting = (postings: readonly MyPosting[], postingId: PostingId): MyPosting | null => postings.find((p) => p.postingId === postingId) ?? null;
