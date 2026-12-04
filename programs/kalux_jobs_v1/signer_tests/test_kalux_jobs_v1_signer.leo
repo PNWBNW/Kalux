@@ -1,0 +1,52 @@
+// Tests for kalux_jobs_v1 signed by an account that is not the admin. programs/run_tests.py
+// makes a throwaway account for each run and writes its private key in place of
+// OTHER_SIGNER_PRIVATE_KEY in a temporary copy of this file; no key is kept in the repository.
+// Run `leo test` in the program folder directly and this file is not part of it.
+import kalux_names_v1.aleo;
+import kalux_jobs_v1.aleo;
+
+const ACME: field = 146820244811142296272462689field;
+const KEY: [field; 2] = [2field, 0field];
+const DEV: address = aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px;
+
+program test_kalux_jobs_v1_signer.aleo {
+    // The control: this signer is someone else, and posting and closing work for them as for anyone.
+    @test(private_key = "OTHER_SIGNER_PRIVATE_KEY")
+    fn test_other_signer_posts() -> Final {
+        assert_neq(std::ctx::signer(), DEV);
+        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 };
+        let body: kalux_jobs_v1.aleo::Body = kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] };
+        let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
+        let f2: Final = kalux_jobs_v1.aleo::post(1field, ACME, facts, KEY, 5u8, body);
+        let f3: Final = kalux_jobs_v1.aleo::close(1field);
+        return final { f1.run(); f2.run(); f3.run(); };
+    }
+
+    @test(private_key = "OTHER_SIGNER_PRIVATE_KEY")
+    @should_fail
+    fn test_remove_not_admin_fails() -> Final {
+        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 };
+        let body: kalux_jobs_v1.aleo::Body = kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] };
+        let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
+        let f2: Final = kalux_jobs_v1.aleo::post(1field, ACME, facts, KEY, 5u8, body);
+        let f3: Final = kalux_jobs_v1.aleo::remove(1field);
+        return final { f1.run(); f2.run(); f3.run(); };
+    }
+
+    @test(private_key = "OTHER_SIGNER_PRIVATE_KEY")
+    @should_fail
+    fn test_open_cap_not_admin_fails() -> Final {
+        let f1: Final = kalux_jobs_v1.aleo::set_open_cap(5u64);
+        return final { f1.run(); };
+    }
+
+    @test(private_key = "OTHER_SIGNER_PRIVATE_KEY")
+    @should_fail
+    fn test_fee_not_admin_fails() -> Final {
+        let f1: Final = kalux_jobs_v1.aleo::set_posting_fee(0u64);
+        return final { f1.run(); };
+    }
+
+    @noupgrade
+    constructor() {}
+}

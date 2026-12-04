@@ -1,0 +1,307 @@
+// kalux_jobs_v1: the public job board.
+//
+// A posting is public on purpose: anyone can read it and filter on its facts. Nothing about an
+// applicant ever reaches this program; an application is a sealed letter to the posting's owner,
+// sealed to the P-256 hiring key the posting carries.
+//
+//   post     a new posting under a business name the caller owns
+//   update   replaces an open posting's facts, hiring key, body and expiry (its owner only)
+//   close    closes a posting for good (its owner only)
+//   remove   the admin's moderation tool: the posting stays on chain, marked removed, and every
+//            honest app hides it
+//
+// Who may post: the caller must own the business name in kalux_names_v1, read from that
+// program's mappings in this program's on-chain code. Reading a mapping is not a call, so every
+// function here is a single program call.
+//
+// The board is read by index without a server: `board_count[0u8]` is how many postings were ever
+// made, `board_at[i]` the id of the i-th, `postings[id]` and `bodies[id]` the posting. A business's
+// own postings are indexed the same way under its account (`business_count`, `business_at`).
+//
+// No fee in v1: fee amounts and where fees go are not decided. This program imports no token
+// program and moves no money. `settings[POSTING_FEE]` is 0 today and `post` requires it to be 0, so
+// a later upgrade can add a paid path without changing `post`'s inputs.
+
+import kalux_names_v1.aleo;
+
+// The admin. PLACEHOLDER: the public address of the development account that `leo test` signs
+// with by default, so the tests can run the admin's functions. It must be replaced by the address
+// Kalux's owner chooses before this program is deployed (programs/README.md, "Before deploying").
+// The constructor's @admin annotation below carries the same address.
+const ADMIN: address = aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px;
+
+// kalux_names_v1's kind for a business.
+const KIND_BUSINESS: u8 = 1u8;
+
+// A posting's status.
+const OPEN: u8 = 1u8;
+const CLOSED: u8 = 2u8;
+const REMOVED: u8 = 3u8;
+
+// About one block every 3 seconds is 28,800 blocks a day. A posting is open for 1 to 30 of those
+// days. If blocks come more slowly, a posting stays up longer in days, never shorter.
+const BLOCKS_PER_DAY: u32 = 28_800u32;
+const MAX_DAYS: u8 = 30u8;
+
+// The body: title, location and description, packed and compressed by the app.
+const BODY_BYTES: u16 = 1488u16; // 48 fields of 31 bytes
+
+// Keys of `settings`.
+const OPEN_CAP: u8 = 0u8;      // how many open postings one business may hold
+const POSTING_FEE: u8 = 1u8;   // must be 0 for `post` to run
+const DEFAULT_OPEN_CAP: u64 = 25u64;
+const MAX_OPEN_CAP: u64 = 1000u64;
+
+// What anyone filters on.
+export struct Facts {
+    work_kind: u8,     // 1 full-time, 2 part-time, 3 seasonal, 4 contract, 5 temporary, 6 apprenticeship
+    place: u8,         // 1 on site, 2 remote, 3 hybrid
+    pay_type: u8,      // 0 not shown, 1 an hour, 2 a day, 3 a week, 4 a month, 5 a year, 6 for the whole job
+    pay_min: u64,      // in the smallest unit of the currency the app shows; 0 when pay is not shown
+    pay_max: u64,      // at least pay_min, and above 0 when pay is shown
+    field_of_work: u8, // 1 to 255, the meaning the app's list
+}
+
+// The posting as the board holds it.
+export struct Posting {
+    business: field,       // the business name, encoded as in kalux_names_v1
+    poster: address,       // the account that posted it
+    work_kind: u8,
+    place: u8,
+    pay_type: u8,
+    pay_min: u64,
+    pay_max: u64,
+    field_of_work: u8,
+    hiring_key: [field; 2], // the business's P-256 public key for this posting: 33 bytes, packed
+    posted_at: u32,
+    updated_at: u32,
+    expires_at: u32,       // the posting is expired from this height on
+    status: u8,            // 1 open, 2 closed, 3 removed
+}
+
+// The packed body and its true length in bytes.
+export struct Body {
+    length: u16,
+    words: [field; 48],
+}
+
+// A key of the per-business index.
+export struct BusinessSlot {
+    poster: address,
+    index: u32,
+}
+
+fn facts_ok(f: Facts) -> bool {
+    let kind_ok: bool = f.work_kind >= 1u8 && f.work_kind <= 6u8;
+    let place_ok: bool = f.place >= 1u8 && f.place <= 3u8;
+    let field_ok: bool = f.field_of_work >= 1u8;
+    let pay_ok: bool = f.pay_type == 0u8
+        ? (f.pay_min == 0u64 && f.pay_max == 0u64)
+        : (f.pay_type <= 6u8 && f.pay_max >= f.pay_min && f.pay_max >= 1u64);
+    return kind_ok && place_ok && field_ok && pay_ok;
+}
+
+// A compressed P-256 point is 33 bytes: 0x02 or 0x03, then x. Packed, the first field holds the
+// first 31 bytes (its lowest byte is the 0x02 or 0x03) and the second field the last 2 bytes.
+// This checks that shape; it does not check that the point is on the curve (the app does).
+fn hiring_key_ok(key: [field; 2]) -> bool {
+    let first: [bool; 253] = Serialize::to_bits_raw(key[0u32]);
+    let second: [bool; 253] = Serialize::to_bits_raw(key[1u32]);
+    // The lowest byte is 0b0000001x.
+    let ok: bool = first[1u32];
+    for k: u32 in 2u32..8u32 {
+        ok = ok && !first[k];
+    }
+    for k: u32 in 248u32..253u32 {
+        ok = ok && !first[k];
+    }
+    for k: u32 in 16u32..253u32 {
+        ok = ok && !second[k];
+    }
+    return ok;
+}
+
+fn body_ok(b: Body) -> bool {
+    return b.length >= 1u16 && b.length <= BODY_BYTES;
+}
+
+fn days_ok(days: u8) -> bool {
+    return days >= 1u8 && days <= MAX_DAYS;
+}
+
+program kalux_jobs_v1.aleo {
+    // posting id => the posting.
+    mapping postings: field => Posting;
+    // posting id => its body.
+    mapping bodies: field => Body;
+    // 0u8 => how many postings were ever made.
+    mapping board_count: u8 => u32;
+    // i => the id of the i-th posting ever made, counting from 0.
+    mapping board_at: u32 => field;
+    // business account => how many postings it ever made.
+    mapping business_count: address => u32;
+    // (business account, i) => the id of its i-th posting.
+    mapping business_at: BusinessSlot => field;
+    // business account => how many of its postings are open (expired ones count until closed).
+    mapping open_count: address => u32;
+    // OPEN_CAP and POSTING_FEE, set by the admin. Unset means the default: 25 and 0.
+    mapping settings: u8 => u64;
+
+    fn post(
+        public posting_id: field,
+        public business: field,
+        public facts: Facts,
+        public hiring_key: [field; 2],
+        public days: u8,
+        public body: Body,
+    ) -> Final {
+        assert_neq(posting_id, 0field);
+        assert_neq(business, 0field);
+        assert(facts_ok(facts));
+        assert(hiring_key_ok(hiring_key));
+        assert(days_ok(days));
+        assert(body_ok(body));
+        let poster: address = std::ctx::caller();
+        let open_for: u32 = (days as u32) * BLOCKS_PER_DAY;
+        return final {
+            assert_eq(settings.get_or_use(POSTING_FEE, 0u64), 0u64);
+            assert_eq(kalux_names_v1.aleo::owner_of.get(business), poster);
+            assert_eq(kalux_names_v1.aleo::info.get(business).kind, KIND_BUSINESS);
+            assert(!postings.contains(posting_id));
+            let open: u32 = open_count.get_or_use(poster, 0u32);
+            assert((open as u64) < settings.get_or_use(OPEN_CAP, DEFAULT_OPEN_CAP));
+            let height: u32 = std::ctx::block_height();
+            postings.set(posting_id, Posting {
+                business: business,
+                poster: poster,
+                work_kind: facts.work_kind,
+                place: facts.place,
+                pay_type: facts.pay_type,
+                pay_min: facts.pay_min,
+                pay_max: facts.pay_max,
+                field_of_work: facts.field_of_work,
+                hiring_key: hiring_key,
+                posted_at: height,
+                updated_at: height,
+                expires_at: height + open_for,
+                status: OPEN,
+            });
+            bodies.set(posting_id, body);
+            let n: u32 = board_count.get_or_use(0u8, 0u32);
+            board_at.set(n, posting_id);
+            board_count.set(0u8, n + 1u32);
+            let mine: u32 = business_count.get_or_use(poster, 0u32);
+            business_at.set(BusinessSlot { poster: poster, index: mine }, posting_id);
+            business_count.set(poster, mine + 1u32);
+            open_count.set(poster, open + 1u32);
+        };
+    }
+
+    // Replaces an open, unexpired posting's facts, hiring key and body, and sets it to expire
+    // `days` from now. Only the account that posted it, while it still owns the business name.
+    fn update(
+        public posting_id: field,
+        public facts: Facts,
+        public hiring_key: [field; 2],
+        public days: u8,
+        public body: Body,
+    ) -> Final {
+        assert(facts_ok(facts));
+        assert(hiring_key_ok(hiring_key));
+        assert(days_ok(days));
+        assert(body_ok(body));
+        let poster: address = std::ctx::caller();
+        let open_for: u32 = (days as u32) * BLOCKS_PER_DAY;
+        return final {
+            let current: Posting = postings.get(posting_id);
+            let height: u32 = std::ctx::block_height();
+            assert_eq(current.poster, poster);
+            assert_eq(current.status, OPEN);
+            assert(height < current.expires_at);
+            assert_eq(kalux_names_v1.aleo::owner_of.get(current.business), poster);
+            assert_eq(kalux_names_v1.aleo::info.get(current.business).kind, KIND_BUSINESS);
+            postings.set(posting_id, Posting {
+                business: current.business,
+                poster: poster,
+                work_kind: facts.work_kind,
+                place: facts.place,
+                pay_type: facts.pay_type,
+                pay_min: facts.pay_min,
+                pay_max: facts.pay_max,
+                field_of_work: facts.field_of_work,
+                hiring_key: hiring_key,
+                posted_at: current.posted_at,
+                updated_at: height,
+                expires_at: height + open_for,
+                status: OPEN,
+            });
+            bodies.set(posting_id, body);
+        };
+    }
+
+    // Closes an open posting for good, expired or not. Only the account that posted it; it need
+    // not still own the business name, so a business that gave its name up can still close.
+    fn close(public posting_id: field) -> Final {
+        let poster: address = std::ctx::caller();
+        return final {
+            let current: Posting = postings.get(posting_id);
+            assert_eq(current.poster, poster);
+            assert_eq(current.status, OPEN);
+            postings.set(posting_id, with_status(current, CLOSED, std::ctx::block_height()));
+            open_count.set(poster, open_count.get(poster) - 1u32);
+        };
+    }
+
+    // Admin: marks a posting removed, open or closed. Its owner can no longer update or close it.
+    fn remove(public posting_id: field) -> Final {
+        assert_eq(std::ctx::signer(), ADMIN);
+        return final {
+            let current: Posting = postings.get(posting_id);
+            assert_neq(current.status, REMOVED);
+            if current.status == OPEN {
+                open_count.set(current.poster, open_count.get(current.poster) - 1u32);
+            }
+            postings.set(posting_id, with_status(current, REMOVED, std::ctx::block_height()));
+        };
+    }
+
+    // Admin: how many open postings one business may hold, 1 to 1,000. It applies to the next
+    // `post`; postings already open stay open.
+    fn set_open_cap(public cap: u64) -> Final {
+        assert_eq(std::ctx::signer(), ADMIN);
+        assert(cap >= 1u64 && cap <= MAX_OPEN_CAP);
+        return final {
+            settings.set(OPEN_CAP, cap);
+        };
+    }
+
+    // Admin: the posting fee. `post` runs only while it is 0, so any other value stops new
+    // postings until an upgrade adds a paid path.
+    fn set_posting_fee(public fee: u64) -> Final {
+        assert_eq(std::ctx::signer(), ADMIN);
+        return final {
+            settings.set(POSTING_FEE, fee);
+        };
+    }
+
+    final fn with_status(p: Posting, status: u8, height: u32) -> Posting {
+        return Posting {
+            business: p.business,
+            poster: p.poster,
+            work_kind: p.work_kind,
+            place: p.place,
+            pay_type: p.pay_type,
+            pay_min: p.pay_min,
+            pay_max: p.pay_max,
+            field_of_work: p.field_of_work,
+            hiring_key: p.hiring_key,
+            posted_at: p.posted_at,
+            updated_at: height,
+            expires_at: p.expires_at,
+            status: status,
+        };
+    }
+
+    @admin(address = "aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px")
+    constructor() {}
+}

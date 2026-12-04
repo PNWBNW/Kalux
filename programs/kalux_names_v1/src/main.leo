@@ -82,14 +82,14 @@ fn fits_kind(kind: u8, field_of_work: u8) -> bool {
 }
 
 // What is public about a registered name besides its owner.
-struct NameInfo {
+export struct NameInfo {
     kind: u8,          // 1 business, 2 person
     field_of_work: u8, // 1 to 255 for a business, 0 for a person
     registered_at: u32, // block height of the registration
 }
 
 // Who gave a name up, and when.
-struct Release {
+export struct Release {
     by: address,
     height: u32,
 }
