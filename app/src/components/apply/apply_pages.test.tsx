@@ -231,6 +231,8 @@ describe("applying", () => {
   it("an application on chain shows where it stands, with the conversation; no second Apply", () => {
     const t = readable(html.applied!);
     expect(t).toContain(A.panel.applied.title);
+    expect(t).toContain(A.panel.applied.text);
+    expect(A.panel.applied.text).toContain("the conversation your application starts");
     expect(t).toContain(A.stage.onChain);
     expect(t).toContain("Interviewing");
     expect(html.applied).toMatch(/href="\/messages\/thread\/?\?id=/);

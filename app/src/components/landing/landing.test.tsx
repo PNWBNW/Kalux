@@ -340,8 +340,9 @@ describe("honesty (rule K-04)", () => {
     expect(board).toMatch(/Shield's proving service will see which account posted it/);
     expect(board).toMatch(/which business answered will be public/);
     expect(copy.BUSINESS.points.join(" ")).toMatch(/that you answered it will be public/);
-    // The private path is not built yet, and its first message is signed: no "only they can read it".
-    expect(chosen).toMatch(/is being built/);
+    // The private path is built in the app (#31) and not live, and its first message is signed:
+    // future tense, and no "only they can read it".
+    expect(chosen).toMatch(/will also be able to send a request only to the businesses you pick/);
     expect(chosen).toMatch(/hold proof that it came from your account/);
     for (const text of words) expect(text, text).not.toMatch(/only they will be able to read/i);
   });

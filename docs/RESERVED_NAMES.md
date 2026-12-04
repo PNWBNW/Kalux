@@ -8,8 +8,9 @@ chain is deployed yet, so nothing below is enforced on chain today.
 Names on Kalux are free and first come, first served. Without a list, anyone could register
 `paypal`, `chase-support` or `irs-refund` and write to people as that organisation. The admin
 reserves the names of well-known businesses and institutions, so that nobody can register them
-exactly; the app also refuses look-alikes on its name step. Giving a business its name is being
-built (see the last sections).
+exactly; the app also refuses look-alikes on its name step. The names program can keep a name
+for one business's own account (`reserve_for`, #20); how a business asks for it is not set up yet
+(see the last sections).
 
 The list holds real, well-known organisations only. No entry is there for a person; some brands
 are also given names or surnames (`chase`, `tiffany`, `mercedes`, `lincoln`, `hilton`, `dyson`),
@@ -81,8 +82,8 @@ has reserved `paypal`, the program refuses `paypal`; it does not refuse `paypa1`
 `paypal-refunds`. Those look-alikes are refused by the Kalux app, before anything is sent. Someone
 who calls the names program without the app can register a look-alike.
 
-When decision 12 lands, the program keeps a hash of each name rather than the name itself. For
-these names that hides nothing: the list is in this repository.
+Since decision 12 (#20), the program keeps a key, a hash of each name, rather than the name
+itself. For these names that hides nothing: the list is in this repository.
 
 ## The app's look-alike rule
 
@@ -150,33 +151,33 @@ so it cannot be registered here", or that the name reads too close to one.
 ## Reserving the list
 
 The admin reserves the list after deploying the names program, before names open to everyone
-(`../programs/README.md`, "Before deploying", step 5). Until those transactions land, anyone calling
-the program directly could take one of these names first.
+(`../programs/README.md`, "Before deploying", step 5). Registration is closed until the admin opens
+it, so nobody can take one of these names while the list goes in; a name that is not reserved when
+registration opens can be taken by anyone calling the program directly.
 
-Today's program reserves one name per transaction: `reserve` takes a single name. The whole list is
-13,626 transactions, about 31 credits at the 0.002277 credits per `reserve` measured in
-`../programs/README.md`, each signed with the admin key. Sending them takes time, and every name
-not yet reserved can be taken by someone calling the program directly. Reserving many names in one
-transaction needs a `reserve_many` function, which the names slice has not written. PLAN.md
-decision 13 speaks of a short list; a list this long needs Joshua's confirmation, or the impostor
-forms (10,655 of the 13,626) can be left to the app alone.
+The program reserves up to 16 keys a call with `reserve_many` (#20), so the whole list of 13,626
+names is about 852 calls, each signed with the admin key: about 17 credits at the 0.019780 credits
+one call paid on a local devnode (`../programs/README.md`, measured before the registration gate
+was added, so a little different now). Joshua settled on 2026-12-04 to keep all 13,626 (PLAN.md,
+decision 16). Registration stays closed until the admin opens it after the list is in, so nobody
+can take a listed name while the calls go out (`../programs/README.md`, "Registration starts
+closed").
 
 `businessReservationOrder()` gives the order: the forms of the most imitated sectors first, then
 the other sectors, then the impostor forms; within each sector, sorted. `reservationBatches(names,
-size)` cuts it into batches, ready for a program that takes several names at once; 16 is the
-default until one exists. Turning each name into what the program takes (its hash, under decision 12) is
-`packages/chain`'s job, not this list's.
+size)` cuts it into batches of 16 by default, the number `reserve_many` takes. Turning each name
+into what the program takes (its key, a hash, under decision 12) is `packages/chain`'s job
+(`nameKey`, `reserveManyInputs`), not this list's.
 
 ## How a real business gets its name
 
-A reserved name stays reserved until the admin acts. The plan, being built:
+A reserved name stays reserved until the admin acts. The plan:
 
 1. The business asks for its name. There is no contact address for this yet.
 2. The admin checks that it is that business.
 3. The admin gives the name to the business's own Shield account with the names program's
-   `reserve_for`, which the names slice is adding with decision 12. Today's `kalux_names_v1` has no
-   such function: the admin can only unreserve a name, or take it for the admin's own account
-   (`claim_reserved`).
+   `reserve_for` (#20), and that account registers the name itself. Nothing is deployed yet, so
+   none of this has been done on chain.
 
 Later, the claim opens with the verified business mark (`../PLAN.md`, "Later"), which is not built.
 
