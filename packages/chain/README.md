@@ -1,0 +1,416 @@
+# @kalux/chain
+
+The one place Kalux reads the Aleo network from, the program table for each network, and the
+encodings between the app's bytes and Aleo's values.
+
+Layer: above `crypto`, `vault` and `core`, below `wallet` (rule K-08). It imports `@kalux/crypto`
+only. It has no storage of its own: no localStorage, no sessionStorage, no IndexedDB. Its only way
+to the network is the `fetch` the app gives the explorer client, and it reads public data only.
+Everything public is exported from `src/index.ts`.
+
+Nothing is deployed yet, so today every program is absent from the table on both networks, and
+nothing in this package has read a Kalux program from the chain.
+
+## What is here
+
+| File | What it holds |
+|---|---|
+| `networks.ts` | Testnet and mainnet: explorer base, wallet network, network id; `pickNetwork` |
+| `program_names.ts` | The six program names and the `Deployment` type |
+| `deployments.ts` | The one data file of what is deployed where (empty today) |
+| `program_table.ts` | The table built from it, checked on load; `isDeployed`, `programEntry`, `deployedProgramId` |
+| `explorer.ts` | The explorer client: `createExplorer` and its reads |
+| `explorer_paths.ts` | Building explorer addresses, refusing anything that is not a valid Aleo id or literal |
+| `backoff.ts` | The wait between attempts, and reading Retry-After |
+| `limiter.ts`, `read_cache.ts`, `clock.ts` | The concurrency limit, the cache, and the injected clock (internal, except `Clock`) |
+| `edition_check.ts` | `checkEditions`: the pinned-edition check before a write (K-09) |
+| `sha256.ts` | SHA-256 through WebCrypto, as hex |
+| `paged_list.ts` | `readPage` and `mappingListSource`: a public list in mappings, a page at a time |
+| `literal.ts`, `value.ts`, `value_read.ts` | Aleo plaintext values: parse, format, read typed pieces |
+| `address.ts`, `bech32m.ts`, `field.ts`, `curve.ts` | Addresses and transaction ids; the field's numbers; the curve an address lies on |
+| `name.ts`, `packing.ts`, `public_key.ts`, `lookup_id.ts` | The shared encodings |
+| `result.ts` | `Result` (the same shape as `@kalux/crypto`'s) and `ChainError` |
+
+`test_support.ts` holds the tests' virtual clock, scripted fetch and seeded random source. Nothing
+shipped imports it and `index.ts` does not export it.
+
+## Failure
+
+Anything that comes from outside (an explorer answer, a field read from a mapping, a name someone
+typed) is answered with a `Result`: `{ ok: true, value }` or `{ ok: false, reason }`. The explorer
+client's promises never reject. `ChainError` is thrown only for a mistake in the app's own code or
+build settings: a program table filled in half way, an unknown network setting, a network object
+that is not one of `NETWORKS`, a nonsensical client option (a count that is not a whole number of
+at least 1, a time that is not positive).
+
+## Networks
+
+| | `explorerBase` | `walletNetwork` | `networkId` |
+|---|---|---|---|
+| `testnet` | `https://api.explorer.provable.com/v2/testnet` | `testnet` | 1 |
+| `mainnet` | `https://api.explorer.provable.com/v2/mainnet` | `mainnet` | 0 |
+
+`pickNetwork(setting)` reads a build-time setting: unset or empty gives testnet, `"testnet"` or
+`"mainnet"` gives that network, anything else throws rather than quietly reading the wrong network.
+`EXPLORER_ORIGINS` is the list of origins the app's content security policy must allow. No address
+is written anywhere else in the package (a test holds that).
+
+## The program table
+
+Six programs: `kalux_names_v1`, `kalux_letters_v1`, `kalux_jobs_v1`, and the planned
+`kalux_listings_v1`, `kalux_requests_v1`, `kalux_cards_v1`. On each network each is either absent,
+or present with its program id (`<name>.aleo`), its pinned edition and the SHA-256 of its text.
+
+| Export | For |
+|---|---|
+| `isDeployed(network, name)` | False for every program on both networks today |
+| `programEntry(network, name)`, `programTable(network)` | The entry, or the whole frozen table |
+| `deployedProgramId(network, name)` | The id to call, or null |
+| `buildProgramTable(network, deployments)` | Builds and checks a table (used on load, and by the tests) |
+| `PROGRAM_NAMES`, `ProgramName`, `isProgramName` | The names |
+
+To record a deployment, add one line under its network in `src/deployments.ts`:
+
+```ts
+kalux_names_v1: { edition: 0, sha256: "<64 lowercase hex characters>" },
+```
+
+`edition` is what `/program/<id>/latest_edition` returns, and `sha256` is the SHA-256 of the UTF-8
+text `/program/<id>` returns (the JSON string, decoded). Both are required: the type refuses a line
+with one missing, and the table is checked again when the module loads (a whole-number edition from
+0 to 65535, exactly 64 lowercase hex characters, a known program name); a bad line throws at once.
+
+Program ids appear in shipped code only in `program_names.ts`, `deployments.ts` and
+`program_table.ts` (rule K-09; a test holds it). Function names per program are added by a later
+slice, with the program-specific bindings.
+
+## The explorer client
+
+```ts
+const explorer = createExplorer({ network, fetch: globalThis.fetch.bind(globalThis) });
+const count = await explorer.mapping(programId, "item_count", "0u8");
+if (count.ok && count.value.present) use(count.value.value);
+```
+
+Reads, each answering a `ReadResult<T>`:
+
+| Read | Path | Answer |
+|---|---|---|
+| `mapping(programId, mapping, key)` | `program/<id>/mapping/<mapping>/<key>` | `{ present: false }`, or `{ present: true, text, value }` with the value parsed |
+| `programText(programId)` | `program/<id>` | `{ present: false }`, or `{ present: true, text }` |
+| `programEdition(programId)` | `program/<id>/latest_edition` | `{ present: false }`, or `{ present: true, edition }` |
+| `latestHeight()` | `block/height/latest` | a number |
+| `transactionStatus(id)` | `transaction/confirmed/<id>` | `{ present: false }` until it is in a block (and for an aborted or unknown one), then `{ present: true, status: "accepted" or "rejected", type: "execute", "deploy" or "fee" }` |
+
+Each read takes `{ signal, fresh }`. `clearCache()` forgets every answer.
+
+What happens to every request, in order:
+
+1. **The address.** It is built only from a program id (`^[a-z][a-z0-9_]{0,30}\.aleo$`), an
+   identifier (`^[A-Za-z][A-Za-z0-9_]{0,30}$`), a canonical literal (the same strict parser as
+   below) or a checksummed transaction id. Anything else is refused before any request, as
+   `bad_request` with the piece that was wrong. None of these can carry a slash, a percent sign, a
+   question mark or a space, so nothing a caller passes can add a path segment or a query. Only a
+   public mapping's key ever goes into an address.
+2. **The cache.** An answer still within its lifetime is returned at once, without a request.
+   Absent answers are cached too; failures never are. Lifetimes by kind:
+
+   | Kind | Lifetime |
+   |---|---|
+   | block height | 1 s |
+   | transaction status | 3 s |
+   | mapping value | 5 s |
+   | program edition | 30 s |
+   | program text | 10 min |
+
+   Each can be changed (`cacheMs`), and 0 turns caching off for that kind. The cache holds at most
+   500 answers (`maxCacheEntries`); when full the oldest goes first. It lives in memory for as long
+   as the client does, and holds public chain data only.
+3. **Sharing.** A request for the same address already in flight is joined: ten callers asking for
+   one value make one request. A caller that aborts gets `aborted` at once and leaves the others
+   waiting; the request itself is stopped only when every caller waiting on it has aborted.
+4. **`fresh: true`** skips steps 2 and 3: it always makes its own request. Its answer still
+   refreshes the cache. The edition check reads this way. Answers reach the cache in the order
+   their requests started: an older request that lands after a newer one has written leaves the
+   newer answer in place.
+5. **The concurrency limit.** At most 6 requests are in flight at once across the client
+   (`maxConcurrent`); the rest wait in order. A caller that aborts while waiting never sends. The
+   place is held for the request only, not during the wait between attempts.
+6. **The request.** A plain `GET` with `Accept: application/json`, no body, no credentials, no
+   referrer, `cache: "no-store"` and redirects refused. Each attempt has a timeout of 10 s
+   (`timeoutMs`), which also covers reading the body.
+7. **Retries.** A network error (the fetch rejects, or the body cannot be read), a 429 or a 5xx is
+   tried again, up to 4 attempts in all (`maxAttempts`). Before retry n (0 for the first) the
+   ceiling is `min(8000, 500 * 2^n)` ms (`maxDelayMs`, `baseDelayMs`) and the wait is half the
+   ceiling plus a random share of the other half: 250 to 500 ms, then 500 to 1000, then 1000 to
+   2000. A `Retry-After` header (seconds or an HTTP date) raises the wait to what it asks. If it
+   asks for more than 30 s (`maxRetryAfterMs`), the read ends at once with `rate_limited` and
+   `retryAfterMs`, whether the answer was a 429 or a 5xx (`status` says which), so the screen can
+   say when to try again. A timeout is not tried again (an overloaded explorer is not helped by
+   more requests), nor is a 400, 401, 403 or any other 4xx. With the defaults and no Retry-After,
+   a read ends within about 44 s (4 attempts of up to 10 s each, and waits of up to 0.5, 1 and
+   2 s); each Retry-After can add up to 30 s, and time spent waiting for a place under the
+   concurrency limit, or for the client's hold below, comes on top.
+8. **Holding back as a whole client.** Retries are not only counted per read:
+   - A 429, or any answer with a `Retry-After`, sets a time before which no read of the client
+     sends anything: now plus the longer of the Retry-After and the read's backoff. Every other
+     read waits for it before its next request. When what is left of that wait is over 30 s, a
+     read ends at once with `rate_limited` and `retryAfterMs`, without sending.
+   - After 8 failed attempts in a row across every read (`breakerThreshold`; a network error, a
+     timeout or a 5xx; a 429 is left to the hold above), the client pauses for 10 s
+     (`breakerCooldownMs`). A read that would send in that time, a first attempt or a retry, ends
+     at once with `unavailable` and `retryAfterMs` set to what is left of the pause. Once the pause
+     is over, requests go out again; one more failure starts the next pause, and any answer
+     (a value, absent, a 4xx, a body of the wrong shape) ends the run of failures.
+   
+   So an outage costs a handful of requests, not every retry of every read: a page of 100 entries
+   against an explorer answering 503 made 13 requests in the test and ended after 375 ms of
+   virtual time, nearly every entry an `unavailable` gap (the test allows at most 15 requests and
+   2 s). Before this, the same page made 401 requests over about 18 s.
+9. **The answer.** A 200 whose JSON is `null` is absent. A 404 is absent for a program, its
+   edition and a transaction, where the explorer answers 404 when it has none. For a mapping value
+   and the block height a 404 is `http_error`: the explorer answers an unset key, a missing
+   mapping and a missing program with `200 null`, so a 404 on a mapping read means something
+   else (a moved route, an error page from a proxy, a wrong base) and must never read as "not
+   there". A 200 of any other shape than the read expects is `bad_body`: a mapping value must be
+   a string that parses as an Aleo value, an edition a whole number from 0 to 65535, a height a
+   whole number, program text a string starting with `import` or `program`, a transaction an
+   object with `status` and `type` as above. A body must be UTF-8 of at most 4 MiB
+   (`MAX_BODY_BYTES`): a declared `Content-Length` over that is refused before reading, and a body
+   with no length is read in chunks and cancelled once it passes the limit, so it never costs more
+   memory than that. Either is `bad_body`.
+10. **Abort.** The caller's `signal` is passed through to the fetch and to every wait. An abort
+   ends the read with `aborted`, at any step.
+
+Every failure carries `reason`, `attempts`, and where there was one, the HTTP `status` and
+`retryAfterMs`:
+
+| Reason | Meaning |
+|---|---|
+| `bad_request` | The address could not be built; nothing was sent (`path` says why) |
+| `aborted` | The caller's signal aborted |
+| `timeout` | No answer within the timeout |
+| `network` | The request could not be made, after every attempt |
+| `rate_limited` | 429 after every attempt, or the explorer asked for a wait beyond the cap (this read's answer, or the client's hold) |
+| `server_error` | 5xx after every attempt |
+| `unavailable` | The client is pausing after failures in a row; nothing was sent (`retryAfterMs` is what is left) |
+| `http_error` | Another status the read cannot use |
+| `bad_body` | An answer of the wrong shape |
+| `unexpected` | A fault inside the client, reported instead of thrown |
+
+The jitter's randomness (`random`) and the clock (`clock`: `now` and `sleep`) are injected, so the
+tests run on virtual time and repeat exactly.
+
+### What the live explorer returned (2026-12-03 and 04)
+
+A handful of read-only requests by hand, against testnet and mainnet, to confirm the shapes above.
+The tests never touch the network.
+
+| Request | Answer |
+|---|---|
+| `GET /v2/testnet/block/height/latest` | `200`, the JSON number `22182454` |
+| `GET /v2/mainnet/block/height/latest` | `200`, the JSON number `24442916` |
+| `GET .../program/<id>/latest_edition` (a deployed testnet program) | `200`, the JSON number `0` |
+| `GET .../program/credits.aleo/latest_edition` (mainnet) | `200`, `0` |
+| `GET .../program/<id>/latest_edition` (no such program) | `404`, a JSON object with `"message": "Program not found"` |
+| `GET .../program/<id>` | `200`, the program's text as one JSON string; the SHA-256 of that string's UTF-8 matched the hash its owner had recorded for it |
+| `GET .../program/<id>/mapping/<m>/0u8` (a set key) | `200`, a JSON string such as `"1u32"`; a struct comes as one string with line breaks, `"{\n  open: true,\n  ...\n}"` |
+| A key not set, a mapping that does not exist, or a program that does not exist | `200`, JSON `null` (not a 404) |
+| A key that is not a literal of a known type (`0u9`) | `404` |
+| `GET .../transaction/confirmed/<id>` | `200`, an object with `type` (`"deploy"`), `index`, `status` (`"accepted"`), `finalize` and `transaction` |
+| `GET .../transaction/<id>` for an id that does not exist | `404`, `"Transaction ... not found"` |
+
+Every answer carried `access-control-allow-origin: *`; mapping reads also carried
+`cache-control: no-store`. No answer carried a rate-limit header or a `Retry-After`, and none of
+these requests was refused. The explorer's actual rate limits are not documented anywhere this
+project has found; the retry and concurrency settings are guesses to be tuned once real traffic
+shows them.
+
+## The edition check
+
+`checkEditions(explorer, programs, { signal })` runs before every signature (rule K-09; the wallet
+package calls it). For each distinct program in the list it reads, fresh and in parallel, the
+program's latest edition and its text, hashes the text with SHA-256 (WebCrypto), and compares both
+with the table for the explorer's network.
+
+It answers `{ ok: true, value: programs }` only when every program matches. Otherwise
+`{ ok: false, reason: "refused", problems }`, one problem per program that failed, each one of:
+
+| Problem | When |
+|---|---|
+| `not_deployed` | The table lists the program as absent on this network (nothing is asked) |
+| `absent_on_chain` | The explorer does not have the program |
+| `wrong_edition` | Another edition than pinned (`expected`, `found`) |
+| `wrong_text` | The pinned edition, but a text with another hash (`expected`, `found`) |
+| `read_failed` | A read failed after its retries (`failure` holds the read's failure) |
+
+An empty list answers `nothing_to_check`, and a name not in the table `unknown_program`. It never
+throws.
+
+What it protects against, and what not: it trusts the one explorer it reads. An honest explorer's
+report of an upgrade refuses the write. A misreport can make the app refuse. A dishonest explorer
+could also report the pinned edition and text while the chain holds another, and this check would
+not see it: there is no second source yet. Nor can it see an upgrade in the seconds between the
+check and the network taking the transaction.
+
+## Paged lists in mappings
+
+The shape the job board will have: a count, an index-to-id mapping (`at[i]` for i from 0 to
+count - 1), and an item per id.
+
+`mappingListSource(explorer, spec)` describes the three mappings (`countMapping`, `countKey`,
+`countType`, `indexMapping`, `indexType`, `itemMapping`) and two parsers (`parseId`, `parseItem`).
+`readPage(source, { size, before, concurrency, signal })` then reads one page:
+
+- newest first: from index `before - 1` (default: the newest) down, `size` entries (1 to 100);
+- at most `concurrency` entries at once (1 to 16, default 4), and the client's limit on top;
+- answers `{ total, entries, next }`, where `next` is the index to pass as `before` for the next
+  page, or null when this page reached index 0;
+- an entry is `{ kind: "item", index, id, item }` or `{ kind: "gap", index, reason }`, the reason
+  one of `missing_id`, `bad_id`, `missing_item`, `bad_item` (a parser that returned null or threw)
+  or `read_failed` (with the read's failure). One bad entry never blanks the page;
+- only a failure to read the count fails the page as a whole, and the caller's abort: a page
+  aborted part way answers `aborted`, never a page of gaps. A count never set is an empty list.
+
+`ListSource` is the interface `readPage` uses, for lists of any other shape.
+
+## Aleo values
+
+`parseLiteral` and `formatLiteral` handle `field`, `group`, `scalar`, `u8` to `u128`, `i8` to
+`i128`, `bool` and `address`. Every number is a bigint. The text must be canonical: decimal digits,
+no leading zero, no underscore, no plus sign, a minus sign only on a signed integer and never on
+zero, and the value within its type's range (`field` and `group` below the field modulus, `scalar`
+below the scalar modulus). So one value has exactly one text, and the two functions are exact
+inverses. `numberLiteral(type, n)` builds an input such as `12u32`.
+
+An address is accepted when it is `aleo1` and 58 lowercase bech32m characters (BIP-350, written
+here without a dependency) with a valid checksum, zero padding bits, and 32 bytes that read
+little-endian as a number x below the field modulus that is the x coordinate of a point in the
+curve's prime-order subgroup (`curve.ts`). That is the test snarkVM's own address parser applies
+(`Group::from_x_coordinate`, through `subgroup_point_from_x_coordinate`): recover y from
+`y^2 = (a x^2 - 1) / (d x^2 - 1)` with a = -1 and d = 3021, take the smaller root, and accept when
+the quartic character `(((x - i)(1 + y))^2 (1 - d x^2))^((p - 1) / 4)` is 1 or -1, where i is a
+square root of -1. It costs a few modular exponentiations on bigints: about half a millisecond for
+a whole check in Node on the build machine. Checked against snarkVM itself: its WebAssembly build
+(`Address.from_string` in the Provable SDK 0.13.0, run once by hand, not a dependency) and
+`isAddress` agreed on all 406 x values tried (0, 1, 2, i, p - 1, the generator and 400 random ones;
+84 accepted), and on x = 0 to 39; the tests keep the 0 to 39 verdicts and the generator. Passing says
+nothing about whether anyone holds the key to the address. `isTransactionId` checks `at1...` ids for
+checksum, padding and range; a transaction id is a field, not a point, so there is no curve test.
+
+`parseValue` reads arrays and structs too, with line breaks anywhere, and the visibility suffix on
+each literal of a record's plaintext (`100u64.private`, `.public`, `.constant`). It refuses empty
+arrays and structs, a trailing comma, a repeated member, anything after the value, nesting deeper
+than 32, arrays over 2048 elements, structs over 32 members, and text over 1 MiB. `formatValue`
+writes the one-line form (`{ a: 1u8, b: [true, false] }`) the wallet takes;
+`parseValue(formatValue(v))` gives `v` back.
+
+`member`, `numberOf`, `smallIntegerOf`, `boolOf`, `addressOf` and `numbersOf` read typed pieces out
+of a value, each as a `Result` (`wrong_shape` when the type differs: `12u32` read as `u64` fails).
+
+### Where the numbers come from
+
+Read from snarkVM's source at commit `7ce7575c316792d605c6c7baf6fc2647b0f4eef2` (ProvableHQ/snarkVM,
+2026-12-03):
+
+| Constant | File | Value |
+|---|---|---|
+| `FIELD_MODULUS` (Aleo `field`, the base field of the Edwards curve) | `curves/src/bls12_377/fr.rs`, `MODULUS` (253 bits); `curves/src/edwards_bls12/fq.rs` re-exports it as the Edwards base field | `8444461749428370424248824938781546531375899335154063827935233455917409239041` |
+| `SCALAR_MODULUS` (Aleo `scalar`, the subgroup's order r) | `curves/src/edwards_bls12/fr.rs`, `MODULUS` (251 bits) | `2111115437357092606062206234695386632838870926408408195193685246394721360383` |
+| `EDWARDS_D`, a = -1, cofactor 4 | `curves/src/edwards_bls12/parameters.rs` (`EDWARDS_D`, `EDWARDS_A`, `COFACTOR`) | 3021, -1, 4 |
+| `SQRT_MINUS_ONE` | `curves/src/edwards_bls12/parameters.rs` | `880904806456922042258150504921383618666682042621506879489` |
+| The subgroup test | `curves/src/templates/twisted_edwards_extended/affine.rs` (`quartic_character`, `subgroup_point_from_x_coordinate`) | |
+
+A test rebuilds both moduli from the 64-bit limbs written in those files, and checks that i squared
+is -1.
+
+## The encodings
+
+These are shared with the Leo programs, which are written to the same rules.
+
+### Packed bytes
+
+A byte string is cut into chunks of 31 bytes; each chunk is one field, its bytes read as a
+little-endian unsigned integer (the first byte least significant); the last chunk may be shorter.
+The true length in bytes travels beside the array as a u16, so at most 65535 bytes. A Leo array
+has a fixed size, so the fields after the last chunk are `0field`. 31 bytes are 248 bits, always
+below the field modulus.
+
+`packBytes(bytes, fieldCount)` and `unpackBytes(fields, length)`; `packBytes` refuses a
+`fieldCount` over `MAX_PACKED_FIELDS` (2115, enough for 65535 bytes) as `bad_size`. `fieldsFor(n)`
+is the number of fields n bytes take: 1 to 31 bytes take 1, 32 to 62 take 2, 63 take 3 (0 bytes take none, though an
+array always has at least one field).
+
+Example: the bytes `01 02 03` in an array of 2 fields are
+`[0x030201, 0] = [197121field, 0field]` with length `3u16`.
+
+Decoding refuses anything encoding could not have made: a length the array cannot hold, a field of
+2^248 or more, a last chunk with bits beyond the length (`bytes_past_length`), a non-zero field
+after the last chunk (`nonzero_padding`). So for a given array size, two different byte strings can
+never give the same fields and length, and every accepted pair comes from exactly one byte string.
+Trailing zero bytes survive, because the length travels.
+
+### A name
+
+Lowercase ASCII: `a` to `z`, `0` to `9` and the hyphen; 3 to 31 characters; it starts and ends with
+a letter or digit; no two hyphens in a row. On chain a name is one field: its ASCII bytes read as a
+little-endian unsigned integer.
+
+Example: `abc` is `0x61 + 0x62 * 256 + 0x63 * 65536 = 6513249field`. `kalux` is
+`0x78756c616b = 517366112619field`. `a-1` is `3222881field`.
+
+`nameToField(name)` refuses anything that is not a valid name, with the reason (`too_short`,
+`too_long`, `bad_character`, `bad_hyphen`, `not_a_name`); it never changes case or trims.
+`fieldToName(field)` gives the name back only when the field decodes to a valid name; no character
+is a zero byte, so a field holds at most one name, and decoding is the exact inverse of encoding. A
+field that does not decode to a valid name must never be shown or found by search: the app runs
+every name it reads through `fieldToName`.
+
+### A P-256 public key
+
+33 bytes (compressed), packed as two fields by the rule above: bytes 0 to 30, then bytes 31 and 32.
+There is no length beside them: the size never changes. `publicKeyToFields` and `fieldsToPublicKey`
+both refuse bytes that are not a point on the curve (`@kalux/crypto`'s `parsePublicKey`). Example:
+for a key `k`, the second field is `k[31] + k[32] * 256`.
+
+### A lookup id
+
+32 bytes from `@kalux/crypto` (`lookupId`). It travels as two fields by the rule above (bytes 0 to
+30, then byte 31), or as two u128 values (bytes 0 to 15, then 16 to 31, each little-endian). Which
+one a program takes is written in `programs/README.md`; both are here.
+
+Example: the id whose bytes are `00 01 02 ... 1f` is, as fields,
+`[53206320320083115796502214552783413060461247639578808291150702859268522240field, 31field]`,
+and as u128 values
+`[20011376718272490338853433276725592320u128, 41362427191743139026751447860679676176u128]`.
+
+## Limits
+
+- Reads public data only, through one explorer operator. That operator sees which addresses the app
+  asks for, and from which IP address, and could withhold or misreport an answer. There is no
+  second source yet, for plain reads or for the edition check: an honest explorer's report of an
+  upgrade refuses a write, a misreport can make the app refuse, and a dishonest explorer could
+  report the pinned edition and text while the chain holds another, which the check would not see.
+- The explorer answers `200 null` for a mapping key of the wrong type (a `u8` key read from a
+  mapping keyed by `field`), so a key typed wrongly reads as absent. The bindings slice must build
+  each key with the mapping's declared key type.
+- The retry, timeout, concurrency, hold and pause numbers are not tuned against the explorer's real
+  limits, which are not documented.
+- The cache is per client, in memory: a reload starts empty, and two tabs do not share it.
+- `group` literals are range-checked only, not checked to lie on the curve (addresses are).
+- Other Aleo types (`signature`, `identifier`, record ciphertexts, futures) are not parsed: they
+  fail as `not_a_literal`.
+- A transaction that was aborted never appears under `transaction/confirmed/`, so it reads as
+  absent for as long as anyone asks; a caller waiting on one needs its own deadline.
+- None of this has been reviewed by anyone outside the project.
+
+## Tests
+
+`pnpm --filter @kalux/chain test`. They use a scripted fetch, a virtual clock and seeded random
+inputs, and never the network: the client (success, absent, every retry class and its cap,
+Retry-After, no retry on 4xx, timeout, abort, shared requests, cache lifetimes and write order,
+the concurrency limit, the client-wide hold and pause, bodies of the wrong shape or size, refused
+addresses, refused settings and networks), the edition check, the values and addresses (with the network's own verdicts on the curve check),
+the encodings with the examples above and their boundaries, the paged reader, and a scan of the
+package's own source (no browser storage, no global fetch, program names only in the table, web
+addresses only in `networks.ts`, and the writing rules).
