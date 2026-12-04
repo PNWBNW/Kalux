@@ -10,6 +10,8 @@ import { LogoRow } from "../brand/Logo";
 import { SkipLink } from "../layout/SkipLink";
 import { JOBS } from "../jobs/copy";
 import { JOBS_PATHS, safeBack } from "../jobs/paths";
+import { DIRECTORY } from "../directory/copy";
+import { DIRECTORY_PATHS } from "../directory/paths";
 import { MESSAGES, MESSAGES_PATHS } from "../messages/copy";
 import { ThemeSwitch } from "../theme/ThemeSwitch";
 import { StateTag } from "../ui/Tag";
@@ -67,6 +69,7 @@ export function AppShell({ place, children }: { place: Place; children: ReactNod
   const links = [
     { href: PATHS.side, label: APP.links.side },
     { href: JOBS_PATHS.board, label: JOBS.nav },
+    { href: DIRECTORY_PATHS.all, label: DIRECTORY.nav },
     { href: MESSAGES_PATHS.list, label: MESSAGES.link },
     { href: PATHS.account, label: APP.links.account },
   ];
