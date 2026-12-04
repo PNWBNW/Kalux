@@ -31,6 +31,7 @@ given (ids, times, the number of messages) and gives back only a value the vault
 | `listing.ts` | `validateListing`: a person or business offering a service |
 | `request.ts` | `validateRequest`: someone asking for a service |
 | `resume.ts` | Resume facts, their groups for selective disclosure, `validateResume` |
+| `resume_disclosure.ts` | A resume committed as 64 places under one root; `discloseResume` shows chosen facts, `checkResumeDisclosure` is the reader's check (the format and what a reader learns are at the top of the file) |
 | `message.ts` | Message kinds and bodies, `parseMessage`, `makeMessage` |
 | `slots.ts` | Which of the other side's counters to read next, and what was read |
 | `hello.ts` | The hello state machine |
@@ -274,8 +275,10 @@ Split this way, a new message rewrites its own conversation and the index (one c
 lines, up to 1,500 of them), never the keys or the other conversations; the vault also seals its
 head again on every write. Every collection carries `v`. `readCollection(name, raw)` parses strictly and
 answers `damaged`, `unknown_version`, `newer_version` or `unknown_name` rather than throwing. A
-conversation or page kept under another's name reads as damaged. Every collection is at version 1;
-`readWith` runs migrations from older versions when a schema gains them, and never writes back.
+conversation or page kept under another's name reads as damaged. Every collection is at version 1
+but `resume`, at version 2: it gained the commitment (the reference of its seed in `keys.factSeeds`
+and the place of each fact), and a version 1 resume reads as version 2 with none yet. `readWith`
+runs migrations from older versions, and never writes back.
 
 ## Known limits
 

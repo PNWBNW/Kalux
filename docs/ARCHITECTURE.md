@@ -135,3 +135,19 @@ proves one program call at a time, so nothing Kalux does needs two programs in o
 ## Choices still open
 
 They are listed once, in `PLAN.md` under "Waiting on Joshua" and "Open decisions".
+
+## Selective disclosure: the resume
+
+A worker's resume is kept in the vault (`resume`, version 2) with a commitment: a 32-byte seed in
+the vault's `keys` collection and the place each fact sits among 64. Crypto's disclosure code
+gives each place a salt and a leaf from the seed, and one Merkle root over the 64; places with no
+fact hold a blank, so a reader cannot tell how many facts there are. A disclosure is plain JSON
+(`format` `kalux-resume-facts`, `v` 1): the root, and for each shown fact its place, salt, the
+fact's canonical bytes and the six hashes to the root (`packages/core/src/resume_disclosure.ts`).
+The reader's check refuses the whole set if one fact fails, a place or fact repeats, nothing is
+shown, or the root is not the expected one.
+
+The root stays the same until the worker changes the resume or asks for a new one. That is a
+linkability cost, said on the pages: readers who compare roots can tell they saw parts of one
+resume. A disclosure proves a fact belongs to the committed resume, never that it is true. Nothing
+of it goes on chain; attaching it to an application is described in `app/src/resume/README.md`.

@@ -15,6 +15,7 @@ Updated 2026-12-04.
 | 6. Jobs: browse | In progress this round | The board lists postings from the chain, paged, one bad posting not blanking it | Joshua: deploying `kalux_jobs_v1`, to list real postings |
 | 7. Jobs: apply | Built: applying, "Your applications", and applications received on a business's posting; tested over a fake chain and the fake wallet. Nothing is sent until the letters program is deployed | Apply for real once the programs are live; the posting slice (8) keeps the hiring key the business side opens applications with | Joshua: deploying `kalux_letters_v1` and `kalux_jobs_v1` |
 | 9. Messages | In progress this round. Built: the signed hello and its answer, with ML-KEM-768 (a hybrid conversation key, P-256 and ML-KEM-768 together). The hello refuses a call through another program; the answer names the offer it answers and is made again the same on a second device; offers that cross, sent or not, settle on one | Two accounts hold a conversation; history survives a lock and a second device | Joshua: deploying `kalux_letters_v1`, to send for real |
+| 14. Selective disclosure: the resume | Built (#26): "Your resume" in the vault, "Show facts" (pick facts, see what the reader sees and what stays hidden), "Check facts" (a reader checks every shown fact against one root). Not attached to applications yet | Attach a disclosure to an application (`app/src/resume/README.md` says how) | Nothing |
 
 ## Slices
 
