@@ -30,7 +30,7 @@ For each pass it runs `leo test` and reads the summary line ("N tests run: P pas
 A pass fails unless F is 0, P is N, and N is the number of @test functions in the files it ran,
 so a test that silently stops running fails the run too.
 
-It fails unless all three @admin annotations name ADMIN_ADDRESS, the admin address Joshua gave
+It fails unless every @admin annotation names ADMIN_ADDRESS, the admin address Joshua gave
 on 2026-12-04, so a change that puts DEV_ADDRESS (or any other address) back fails CI. --release
 is accepted for the commands already written down; the check runs without it too.
 
@@ -49,6 +49,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 PROGRAMS = ["kalux_names_v1", "kalux_letters_v1", "kalux_jobs_v1"]
+PROGRAMS += ["kalux_listings_v1", "kalux_requests_v1", "kalux_cards_v1"]
 PLACEHOLDER = "OTHER_SIGNER_PRIVATE_KEY"
 # The public address of the development account `leo test` uses by default. Public: it is printed
 # in Leo's own documentation, so it must never administer a deployed program.
@@ -66,6 +67,7 @@ ADMIN_LINE_TEST = "let admin_caller: address = std::ctx::signer();"
 ADMIN_CHECK = "assert_eq(admin_caller, std::ctx::program_owner());"
 # How many admin functions each program has; each holds ADMIN_LINE and ADMIN_CHECK once.
 ADMIN_FUNCTIONS = {"kalux_names_v1": 6, "kalux_letters_v1": 0, "kalux_jobs_v1": 3}
+ADMIN_FUNCTIONS |= {"kalux_listings_v1": 3, "kalux_requests_v1": 2, "kalux_cards_v1": 0}
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 KEYLIKE = re.compile(r"APrivateKey1[1-9A-HJ-NP-Za-km-z]+")
 SUMMARY = re.compile(r"(\d+) tests? run: (\d+) passed, (\d+) failed")
