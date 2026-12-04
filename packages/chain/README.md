@@ -556,15 +556,16 @@ little-endian number (**chosen here**, by the packed-bytes rule): `postingIdToFi
 (`businessSlotText`).
 
 The body: `preparePostingBody(bytes)` (async) takes `@kalux/core`'s `encodePostingBody` bytes,
-packs them smaller and into 48 fields. The packed form, **chosen here**, is the one
-`@kalux/crypto` uses before sealing a message: `0x00 ‖ body` as it is, or
+packs them smaller and into 48 fields. The packed form, **chosen here**, is `@kalux/crypto`'s
+`pack`, the one it uses before sealing a message, and this package has no copy of its own:
+`0x00 ‖ body` as it is, or
 `0x01 ‖ u32be(length) ‖ deflate-raw(body)` when that is shorter. It refuses `bad_body` (bytes core
 does not decode as a body) and `body_too_long` (over 1,488 bytes once packed). The builders take
 only a body it made, frozen, so the fields and the hiring key beside them always come from one
-body. `readPostingBody(words, length)` goes back: unpacked strictly, the stated length at most
+body. `readPostingBody(words, length)` goes back: unpacked strictly by crypto's `unpack`, the stated length at most
 core's largest body (2,280 bytes) before anything is inflated, inflating stopped the moment it
 passes it, the output exactly that length, the deflate stream ending at the last byte (Node
-ignores bytes after it and browsers refuse them, so the check is made here and reads the same
+ignores bytes after it and browsers refuse them, so `unpack` checks it and reads the same
 everywhere; no posting carries hidden bytes), then core's strict decoder. The packed form is not
 unique: a body stored as it is when deflating would have been shorter still reads, since refusing
 it would mean deflating on every read and trusting every platform's deflate to give the same

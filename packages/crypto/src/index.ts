@@ -29,6 +29,9 @@ export {
   seal,
 } from "./envelope";
 
+// Packing: the shorter of stored and deflated, unpacked within a limit
+export { type UnpackFailure, pack, unpack } from "./compress";
+
 // Key agreement
 export { PUBLIC_KEY_BYTES, type PointFailure, isPublicKey, parsePublicKey } from "./point";
 export { type KeyPair, type KeyPairKind, PRIVATE_SCALAR_BYTES, type SavedKeyPair, exportKeyPair, generateKeyPair, importKeyPair } from "./keys";

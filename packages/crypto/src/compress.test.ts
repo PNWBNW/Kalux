@@ -106,15 +106,24 @@ describe("unpack refuses", () => {
     expect(whole.ok && toHex(whole.value)).toBe(toHex(input));
   });
 
-  it("bytes after the end of the stream, or ignores them: platforms differ, and neither lets them into the result", async () => {
-    // Node 22 ignores what follows the end of a deflate stream; Chromium refuses the whole body (README, Known limits).
-    const input = utf8("the same words ".repeat(100));
-    const body = concatBytes(deflated(input), new Uint8Array([0xde, 0xad, 0xbe, 0xef]));
-    const result = await unpack(stating(input.length, body), LIMIT);
-    if (result.ok) expect(toHex(result.value)).toBe(toHex(input));
-    else expect(result.reason).toBe("bad_content");
-    // Stated as four bytes longer, so that the extra bytes would have to count: refused everywhere.
-    expect(await unpack(stating(input.length + 4, body), LIMIT)).toEqual({ ok: false, reason: "bad_content" });
+  it("any byte after the end of the stream, though Node's own stream would ignore it", async () => {
+    for (const input of [utf8("the same words ".repeat(100)), new Uint8Array(0), utf8("a"), randomBytes(3000)]) {
+      const body = deflated(input);
+      expect(await unpack(stating(input.length, body), LIMIT), "the stream alone").toMatchObject({ ok: true });
+      for (const extra of [[0x00], [0xde, 0xad, 0xbe, 0xef], [...body]]) {
+        expect(await unpack(stating(input.length, concatBytes(body, new Uint8Array(extra))), LIMIT)).toEqual({ ok: false, reason: "bad_content" });
+      }
+      // Stated as longer, so that the extra bytes would have to count.
+      expect(await unpack(stating(input.length + 4, concatBytes(body, new Uint8Array(4))), LIMIT)).toEqual({ ok: false, reason: "bad_content" });
+    }
+  });
+
+  it("accepts every stream pack makes, to its last byte", async () => {
+    for (let n = 0; n < 60; n++) {
+      const input = utf8("word ".repeat(n * 7) + "x".repeat(n));
+      const back = await unpack(await pack(input), LIMIT);
+      expect(back.ok && toHex(back.value)).toBe(toHex(input));
+    }
   });
 
   it("an unknown marker, a header cut short, and nothing", async () => {
@@ -206,9 +215,13 @@ describe("how much a hostile body gets inflated, on a stream that inflates like 
       const back = await unpack(packed, LIMIT);
       expect(back.ok && toHex(back.value)).toBe(toHex(input));
     }
-    // Nothing honest is inflated past its own length.
+    // Nothing honest is inflated past its own length, in either pass: the second, without the
+    // stream's last byte, checks that nothing follows the end of the stream.
     const counts = await counted();
-    expect(counts.produced).toBe(inputs.reduce((sum, input) => sum + input.length, 0));
+    const total = inputs.reduce((sum, input) => sum + input.length, 0);
+    expect(counts.streams).toBe(2 * inputs.length);
+    expect(counts.produced).toBeGreaterThan(total);
+    expect(counts.produced).toBeLessThanOrEqual(2 * total);
     expect(counts.writes).toBeGreaterThan(inputs.length + 10);
   });
 
