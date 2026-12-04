@@ -10,7 +10,7 @@ Updated 2026-12-04.
 | Slice | State | Next step | Waiting on |
 |---|---|---|---|
 | 2. Landing page | Done 2026-12-03 (#5) | Somewhere to serve it | Joshua: DNS and a static host |
-| 3. Core packages | `crypto` (#6), `vault` (#7), `chain` (#9) and `core` (#11) done; `wallet` next | Build `wallet`: connect Shield, and the one checked path every write goes through | |
+| 3. Core packages | Done: `crypto` (#6), `vault` (#7), `chain` (#9, #13), `core` (#11) and `wallet` (#14), and the loose ends of their reviews (#15) | Slice 5 | |
 | 4. Programs | Written and tested (#10): `kalux_names_v1`, `kalux_letters_v1`, `kalux_jobs_v1`. Not deployed | Settle the open decision on names (12 below), then deploy | Joshua: decision 12, the admin address, then deploying |
 | 5. Accounts and the three doors | After `wallet` | Create an account, link Shield, pick a door | |
 
