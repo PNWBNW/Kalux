@@ -130,6 +130,7 @@ function pending(n: number, p: ChainPosting, status: ApplyingEntry["status"], pr
     done: 0,
     status,
     problem,
+    mayHaveLanded: problem === "uncertain",
     at: T0 + n * 60_000,
   };
 }
@@ -159,7 +160,7 @@ function workerData(byIndex: (i: number) => ChainPosting): PageData {
   return { book, applying, applications: { v: 1, entries, markers: [] }, postings: [], lists: {}, resume: RESUME };
 }
 
-/** The business's side: three applications on one posting, and a posting whose key is not in this account. */
+/** The business's side: four applications on one posting (one a second under the same name), and a posting whose key is not in this account. */
 async function businessData(byIndex: (i: number) => ChainPosting): Promise<PageData> {
   const own = byIndex(SAMPLE_PICK.own);
   const noKey = byIndex(SAMPLE_PICK.ownNoKey);
@@ -169,6 +170,7 @@ async function businessData(byIndex: (i: number) => ChainPosting): Promise<PageD
     ["sample-ana", "Sample: I can start next Monday and have my own tools.", RESUME.slice(0, 4)],
     ["sample-jon-b", "", RESUME.slice(3, 5)],
     ["sample-lee-m", "Sample: weekends only until June, then full time.", []],
+    ["sample-ana", "Sample: a second application under the same name.", []],
   ];
   let n = 10;
   for (const [name, note, facts] of people) {
@@ -239,7 +241,7 @@ export async function loadSample(query: SampleQuery): Promise<{ model: ApplyMode
     connected: !query.absent,
     otherWallet: false,
     stage: query.stage,
-    received: { busy: false, report: query.as === "business" ? { added: 1, duplicates: 1, repeats: 0, ignored: 1, refusedNames: 0, deferred: 0, noKey: 0 } : null, failed: false },
+    received: { busy: false, report: query.as === "business" ? { added: 2, duplicates: 1, repeats: 1, ignored: 1, refusedNames: 0, deferred: 0, noKey: 0 } : null, failed: false },
     apply: no,
     retry: no,
     giveUp: no,

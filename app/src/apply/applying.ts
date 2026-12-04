@@ -44,6 +44,12 @@ export type ApplyingEntry = {
   readonly done: number;
   readonly status: ApplyingStatus;
   readonly problem: OutboxProblem | null;
+  /**
+   * Set once an attempt may have reached the chain (Shield's answer was unknown, or a page landed),
+   * and never cleared: a later attempt that surely failed does not undo it. While it is set, giving
+   * up keeps the marker, so this app never seals a second application to the posting.
+   */
+  readonly mayHaveLanded: boolean;
   /** When it was sealed, by this device's clock. */
   readonly at: number;
 };
@@ -65,13 +71,13 @@ const isWhole = (v: unknown): v is number => typeof v === "number" && Number.isS
 const isTitle = (v: unknown): v is string => typeof v === "string" && v.length > 0 && new TextEncoder().encode(v).length <= TITLE_BYTES;
 
 function parseEntry(raw: unknown): ApplyingEntry | null {
-  if (!isRecordOf(raw) || !keysAre(raw, "at,business,conversationId,done,lookupId,message,mySide,poster,postingId,problem,sealed,status")) return null;
+  if (!isRecordOf(raw) || !keysAre(raw, "at,business,conversationId,done,lookupId,mayHaveLanded,message,mySide,poster,postingId,problem,sealed,status")) return null;
   if (!isLocalId(raw.conversationId) || !isPostingId(raw.postingId) || typeof raw.poster !== "string" || !ADDRESS.test(raw.poster) || !isName(raw.business)) return null;
   const message = parseMessage(raw.message);
   if (!message.ok || message.value.kind !== "application" || message.value.body.postingId !== raw.postingId) return null;
   if (!isB64(raw.lookupId, 32) || !isB64(raw.sealed) || (raw.mySide !== "low" && raw.mySide !== "high")) return null;
   if (!isWhole(raw.done) || !isWhole(raw.at) || !STATUSES.includes(raw.status as ApplyingStatus)) return null;
-  if (!(raw.problem === null || PROBLEMS.includes(raw.problem as OutboxProblem))) return null;
+  if (!(raw.problem === null || PROBLEMS.includes(raw.problem as OutboxProblem)) || typeof raw.mayHaveLanded !== "boolean") return null;
   return {
     conversationId: raw.conversationId,
     postingId: raw.postingId,
@@ -84,6 +90,7 @@ function parseEntry(raw: unknown): ApplyingEntry | null {
     done: raw.done,
     status: raw.status as ApplyingStatus,
     problem: raw.problem as OutboxProblem | null,
+    mayHaveLanded: raw.mayHaveLanded,
     at: raw.at,
   };
 }

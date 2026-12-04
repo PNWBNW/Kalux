@@ -14,18 +14,18 @@
 //
 // The business's side. Every letter under one of its postings' application lookup ids is opened
 // with that posting's hiring key; the name in it is looked up on the names program (it must be
-// registered to a person's account); core's applicant list then refuses one it already holds. A
-// second application from the same name to the same posting is dropped too, and so is anything
-// that does not open.
+// registered to a person's account); core's applicant list then refuses one it already holds (the
+// same one-time key). A second application under a name already on the list is kept and marked,
+// beside the first. Anything that does not open is set aside.
 //
 // What the chain does NOT stop (rule K-04): the marker is this app's own check, on this account.
 // A person who makes a second account, or another app, can apply to the same posting again; the
 // letters program takes any letter from anyone. A record does not say who sent it, so the name in
 // an application is what its writer put there: this app checks the name is registered to a
-// person, not that the holder of the name sent it. A reply goes to the name's holder, so a writer
-// using someone else's name never reads it. Because the first application under a name is the one
-// kept, someone who applies first under another person's name keeps that person's own application
-// to the posting out of the list.
+// person, not that the holder of the name sent it. Whoever wrote it holds the conversation's key,
+// so it can keep writing in that conversation under the name; the business's side of an
+// application conversation is never shown as confirmed (messages/seen.ts). A reply goes to the
+// name's holder, so a writer using someone else's name never reads it.
 
 import {
   type ConversationKeys,
@@ -82,6 +82,13 @@ import { APPLYING_COLLECTION, type Applying, type ApplyingEntry, MAX_APPLYING, e
 export const APPLICATIONS_COLLECTION = "applications";
 export const POSTINGS_COLLECTION = "postings";
 
+/**
+ * Runs `run` while holding the named lock across this browser's tabs and windows, or answers
+ * `held: false` at once when another tab holds it (the Web Locks API, `ifAvailable`). A lock held by
+ * a tab that closed or crashed is let go by the browser.
+ */
+export type HoldLock = <T>(name: string, run: () => Promise<T>) => Promise<{ readonly held: true; readonly value: T } | { readonly held: false }>;
+
 export type ApplyDeps = {
   readonly session: Pick<VaultSession, "transaction">;
   readonly me: Me;
@@ -90,6 +97,17 @@ export type ApplyDeps = {
   readonly now: () => number;
   /** Random bytes from the platform's cryptographic source. */
   readonly random: (length: number) => Uint8Array;
+  /**
+   * The lock that keeps two tabs from sending, or giving up, the same application at once. Without
+   * one (a browser with no Web Locks, the tests) nothing stops two tabs.
+   */
+  readonly lock?: HoldLock;
+  /**
+   * Reads the posting again from the chain just before an application is sealed: its status, its
+   * business name and its hiring key now. "removed" when it is gone; null when it could not be read.
+   * Without one, what the page read when it opened is used.
+   */
+  readonly recheck?: (poster: string, postingId: PostingId) => Promise<PostingToApply | "removed" | null>;
 };
 
 /** What the applicant's side needs to know of a posting, as chain's reader gave it. */
@@ -207,7 +225,7 @@ export function draftApplication(me: Me, posting: PostingToApply, choice: Applic
 
 // ---- Applying ---------------------------------------------------------------------------------
 
-export type ApplyRefusal = DraftRefusal | "already_applied" | "bad_hiring_key" | "full" | string;
+export type ApplyRefusal = DraftRefusal | "already_applied" | "bad_hiring_key" | "full" | "posting_unchecked" | "in_progress" | string;
 
 export type Delivery =
   | { readonly ok: true; readonly outcome: SendOutcome; readonly entry: ApplyingEntry | null }
@@ -233,12 +251,32 @@ export function appliedTo(store: Pick<Store, "book" | "applications" | "applying
   return marker !== null && hasApplied(store.applications, marker);
 }
 
+/** The posting as the chain has it now, when the deps can read it; the one shown otherwise. */
+async function postingNow(deps: ApplyDeps, shown: PostingToApply): Promise<PostingToApply | null> {
+  if (!deps.recheck) return shown;
+  let read: PostingToApply | "removed" | null;
+  try {
+    read = await deps.recheck(shown.poster, shown.postingId);
+  } catch {
+    read = null;
+  }
+  if (read === null) return null;
+  if (read === "removed") return { ...shown, status: "removed" };
+  if (read.poster !== shown.poster || read.postingId !== shown.postingId) return null;
+  return { ...read, title: shown.title };
+}
+
 /**
  * Seals an application to `posting`, keeps it (and the applied marker) in the vault, then hands
  * it to Shield. Refused before anything is sealed or asked: a draft refusal, a posting this
  * account has applied to already, an account with no room.
  */
-export async function apply(deps: ApplyDeps, posting: PostingToApply, choice: ApplicationChoice, onStage?: (stage: SendStage) => void): Promise<Delivery> {
+export async function apply(deps: ApplyDeps, shown: PostingToApply, choice: ApplicationChoice, onStage?: (stage: SendStage) => void): Promise<Delivery> {
+  const first = draftApplication(deps.me, shown, choice);
+  if (!first.ok) return first;
+  // The page may have been open a while: the posting may have closed, ended or changed its key.
+  const posting = await postingNow(deps, shown);
+  if (posting === null) return { ok: false, reason: "posting_unchecked" };
   const drafted = draftApplication(deps.me, posting, choice);
   if (!drafted.ok) return drafted;
   const queued = await change<LocalId>(deps.session, async (store) => {
@@ -271,6 +309,7 @@ export async function apply(deps: ApplyDeps, posting: PostingToApply, choice: Ap
         done: 0,
         status: "waiting",
         problem: null,
+        mayHaveLanded: false,
         at: deps.now(),
       };
       keys = { ...keys, pairs: { ...keys.pairs, [conversationId]: toBase64Url(pairKey) } };
@@ -292,6 +331,15 @@ export async function apply(deps: ApplyDeps, posting: PostingToApply, choice: Ap
  * tried again with the same bytes.
  */
 export async function deliverApplication(deps: ApplyDeps, conversationId: LocalId, onStage?: (stage: SendStage) => void): Promise<Delivery> {
+  if (!deps.lock) return deliverHeld(deps, conversationId, onStage);
+  const held = await deps.lock(lockName(conversationId), () => deliverHeld(deps, conversationId, onStage));
+  return held.held ? held.value : { ok: false, reason: "in_progress" };
+}
+
+/** The lock an application's sending and giving up hold, named for its conversation. */
+export const lockName = (conversationId: LocalId): string => `kalux-apply-${conversationId}`;
+
+async function deliverHeld(deps: ApplyDeps, conversationId: LocalId, onStage?: (stage: SendStage) => void): Promise<Delivery> {
   const ready = await change<ApplyingEntry>(deps.session, async (store) => {
     const entry = entryFor(store.applying, conversationId);
     if (!entry || entry.status === "given_up") return { refused: "no_entry" };
@@ -322,7 +370,7 @@ export async function deliverApplication(deps: ApplyDeps, conversationId: LocalI
       const landed = done;
       await change(deps.session, async (store) => {
         const now = entryFor(store.applying, conversationId);
-        return { store: now ? { ...store, applying: withEntry(store.applying, { ...now, done: landed }) } : store, value: null };
+        return { store: now ? { ...store, applying: withEntry(store.applying, { ...now, done: Math.max(now.done, landed), mayHaveLanded: true }) } : store, value: null };
       });
     }
   }
@@ -331,8 +379,15 @@ export async function deliverApplication(deps: ApplyDeps, conversationId: LocalI
     const now = entryFor(store.applying, conversationId);
     if (!now) return { store, value: null };
     if (!all) {
+      // Once an attempt may have landed, it stays so: a later attempt that surely failed does not undo it.
+      const mayHaveLanded = now.mayHaveLanded || outcome.kind === "maybe" || done > 0;
+      // Given up meanwhile (another tab, with no lock to stop it): it stays given up.
+      if (now.status === "given_up") {
+        const kept: ApplyingEntry = { ...now, done: Math.max(now.done, done), mayHaveLanded };
+        return { store: { ...store, applying: withEntry(store.applying, kept) }, value: kept };
+      }
       const problem: OutboxProblem = outcome.kind === "not_sent" ? outcome.problem : "uncertain";
-      const failed: ApplyingEntry = { ...now, done, status: "failed", problem };
+      const failed: ApplyingEntry = { ...now, done, status: "failed", problem, mayHaveLanded };
       return { store: { ...store, applying: withEntry(store.applying, failed) }, value: failed };
     }
     return { store: recordLanded(store, now, deps.now()), value: null };
@@ -344,16 +399,17 @@ export async function deliverApplication(deps: ApplyDeps, conversationId: LocalI
 /** A landed application: the conversation, with the application as its first message, and the sent list. */
 function recordLanded(store: Store, entry: ApplyingEntry, now: number): Store {
   const applying = withoutEntry(store.applying, entry.conversationId);
-  const started = startApplication(entry.conversationId, entry.postingId, { name: entry.business, address: entry.poster });
-  if (!started.ok) return { ...store, applying };
-  const keys: ConversationKeys = { mySide: entry.mySide, pairKeyRef: entry.conversationId };
-  const sent = recordApplicationSent(started.value, entry.message, keys, now);
-  if (!sent.ok) return { ...store, applying };
-  const book = putConversation(store.book, sent.value, 0, now);
+  // It is on chain, so it is listed as sent even if its conversation cannot be made.
   const entries = store.applications.entries.some((e) => e.postingId === entry.postingId)
     ? store.applications.entries
     : [...store.applications.entries, { postingId: entry.postingId, conversationId: entry.conversationId, appliedAt: now }];
-  return { book, applying, applications: { ...store.applications, entries } };
+  const listed: Store = { ...store, applying, applications: { ...store.applications, entries } };
+  const started = startApplication(entry.conversationId, entry.postingId, { name: entry.business, address: entry.poster });
+  if (!started.ok) return listed;
+  const keys: ConversationKeys = { mySide: entry.mySide, pairKeyRef: entry.conversationId };
+  const sent = recordApplicationSent(started.value, entry.message, keys, now);
+  if (!sent.ok) return listed;
+  return { ...listed, book: putConversation(store.book, sent.value, 0, now) };
 }
 
 /**
@@ -362,11 +418,17 @@ function recordLanded(store: Store, entry: ApplyingEntry, now: number): Store {
  * the person may apply again. One that may have landed (Shield's answer is unknown, or some pages
  * are on chain) is kept as given up, with its marker: this app never sends a second one.
  */
-export async function giveUpApplication(deps: Pick<ApplyDeps, "session">, conversationId: LocalId): Promise<{ ok: true } | { ok: false; reason: string }> {
+export async function giveUpApplication(deps: Pick<ApplyDeps, "session" | "lock">, conversationId: LocalId): Promise<{ ok: true } | { ok: false; reason: string }> {
+  if (!deps.lock) return giveUpHeld(deps, conversationId);
+  const held = await deps.lock(lockName(conversationId), () => giveUpHeld(deps, conversationId));
+  return held.held ? held.value : { ok: false, reason: "in_progress" };
+}
+
+async function giveUpHeld(deps: Pick<ApplyDeps, "session">, conversationId: LocalId): Promise<{ ok: true } | { ok: false; reason: string }> {
   const done = await change(deps.session, async (store) => {
     const entry = entryFor(store.applying, conversationId);
     if (!entry) return { store, value: null };
-    const maybe = entry.problem === "uncertain" || entry.status === "asking" || entry.done > 0;
+    const maybe = entry.mayHaveLanded || entry.problem === "uncertain" || entry.status === "asking" || entry.done > 0;
     if (maybe) return { store: { ...store, applying: withEntry(store.applying, { ...entry, status: "given_up" }) }, value: null };
     const secret = store.book.keys.markerSecret;
     const marker = secret ? markerOf(secret, entry.postingId) : null;
@@ -386,7 +448,7 @@ export type ReceiveReport = {
   added: number;
   /** Letters that are an application already on the list: the same one-time key, handed in again. */
   duplicates: number;
-  /** A second application under a name already on the posting's list: dropped. */
+  /** Of those added, applications under a name already on the posting's list: kept and marked, beside the first. */
   repeats: number;
   /** Letters under a posting's lookup id that did not open, or opened to something that is not an application for it. */
   ignored: number;
@@ -404,10 +466,14 @@ export const emptyReceiveReport = (): ReceiveReport => ({ added: 0, duplicates: 
 export const MAX_NAMES_PER_READ = 8;
 
 /**
- * Parcels already dealt with while this page is open (of no use, or already on the list), by the
- * SHA-256 of their bytes: not opened again. Kept by the caller in memory for as long as it likes.
+ * What a business's page has dealt with while it is open, kept by the caller in memory for as long
+ * as it likes. Parcels (of no use, refused, or already on the list), by the SHA-256 of their bytes,
+ * are not opened again. Names found held by nobody, by a business or by this account are not
+ * looked up again, and a letter under one does not count toward MAX_NAMES_PER_READ.
  */
-export type Known = Set<string>;
+export type Known = { readonly parcels: Set<string>; readonly refusedNames: Set<string> };
+
+export const newKnown = (): Known => ({ parcels: new Set(), refusedNames: new Set() });
 
 type Opened = { readonly key: string; readonly posting: MyPosting; readonly name: Name; readonly application: Message<"application">; readonly pairKey: Uint8Array; readonly oneTimePublicKey: Uint8Array; readonly hiringPublic: Uint8Array };
 
@@ -437,7 +503,7 @@ function readPostings(raw: unknown): MyPosting[] | null {
  * Opening and the name lookups happen before the transaction (a read of the explorer can take
  * longer than a transaction may); the lists are checked and written inside it.
  */
-export async function receiveApplications(deps: ApplyDeps, known: Known = new Set()): Promise<{ ok: true; report: ReceiveReport } | { ok: false; reason: string }> {
+export async function receiveApplications(deps: ApplyDeps, known: Known = newKnown()): Promise<{ ok: true; report: ReceiveReport } | { ok: false; reason: string }> {
   const report = emptyReceiveReport();
   if (deps.me.kind !== "business") return { ok: true, report };
   const read = await deps.letters.records();
@@ -459,19 +525,19 @@ export async function receiveApplications(deps: ApplyDeps, known: Known = new Se
     }
     for (const cand of found) {
       const key = await bytesKey(cand.bytes);
-      if (known.has(key)) continue;
+      if (known.parcels.has(key)) continue;
       const o = await openApplication({ postingId: postingIdBytes(posting.postingId), hiring, parcel: cand.bytes });
       const parsed = o.ok ? parseMessage(o.value.application) : null;
       if (!o.ok || !parsed || !parsed.ok || parsed.value.kind !== "application" || parsed.value.body.postingId !== posting.postingId) {
         if (o.ok) o.value.pairKey.fill(0);
-        known.add(key);
+        known.parcels.add(key);
         report.ignored++;
         continue;
       }
       const name = parsed.value.body.name;
-      if (isReservedName(name) || name === deps.me.name) {
+      if (isReservedName(name) || name === deps.me.name || known.refusedNames.has(name)) {
         o.value.pairKey.fill(0);
-        known.add(key);
+        known.parcels.add(key);
         report.refusedNames++;
         continue;
       }
@@ -480,7 +546,9 @@ export async function receiveApplications(deps: ApplyDeps, known: Known = new Se
   }
 
   try {
-    // Who holds each name, looked up once each, at most MAX_NAMES_PER_READ in one read.
+    // Who holds each name, looked up once each, at most MAX_NAMES_PER_READ in one read, in the
+    // order the records came. A name refused before is not here (above), so a run of letters under
+    // names nobody holds is dealt with once and cannot keep later applications waiting.
     const owners = new Map<string, Awaited<ReturnType<NameLookup>>>();
     for (const o of opened) {
       if (owners.has(o.name) || owners.size >= MAX_NAMES_PER_READ) continue;
@@ -488,6 +556,7 @@ export async function receiveApplications(deps: ApplyDeps, known: Known = new Se
     }
 
     const dealt: string[] = [];
+    const refused: string[] = [];
     const done = await deps.session.transaction(async (tx) => {
       const before = await readStore(tx);
       if (!before.ok) return before;
@@ -503,6 +572,8 @@ export async function receiveApplications(deps: ApplyDeps, known: Known = new Se
         }
         if (owner === null || owner.kind !== "person" || owner.address === deps.me.address) {
           report.refusedNames++;
+          dealt.push(o.key);
+          refused.push(o.name);
           continue;
         }
         let list = lists.get(o.posting.ref);
@@ -526,12 +597,9 @@ export async function receiveApplications(deps: ApplyDeps, known: Known = new Se
           report.duplicates++;
           continue;
         }
-        if (admission.kind === "repeat") {
-          dealt.push(o.key);
-          report.repeats++;
-          continue;
-        }
-        if (admission.kind !== "new" || !hasRoom(book)) {
+        // A repeat (a second application under a name already on the list) is kept, marked, beside
+        // the first: either may be from someone using the name.
+        if ((admission.kind !== "new" && admission.kind !== "repeat") || !hasRoom(book)) {
           report.deferred++;
           continue;
         }
@@ -550,6 +618,7 @@ export async function receiveApplications(deps: ApplyDeps, known: Known = new Se
         book = { ...book, keys: { ...book.keys, pairs: { ...book.keys.pairs, [id]: toBase64Url(o.pairKey) } } };
         book = putConversation(book, admitted.value.conversation, 1, now);
         report.added++;
+        if (admitted.value.repeatOf !== null) report.repeats++;
         dealt.push(o.key);
       }
       writeStore(tx, before.store, { ...before.store, book });
@@ -557,7 +626,8 @@ export async function receiveApplications(deps: ApplyDeps, known: Known = new Se
       return { ok: true as const };
     });
     if (!done.ok) return done;
-    for (const k of dealt) known.add(k);
+    for (const k of dealt) known.parcels.add(k);
+    for (const n of refused) known.refusedNames.add(n);
     return { ok: true, report };
   } finally {
     for (const o of opened) o.pairKey.fill(0);

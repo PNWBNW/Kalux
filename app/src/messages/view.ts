@@ -17,6 +17,8 @@ export type ListRow = {
   readonly requestedBy: "me" | "them" | null;
   /** Whether the other side is confirmed (seen.ts). False when the conversation did not read. */
   readonly confirmed: boolean;
+  /** Whether the conversation started with an application rather than a hello. */
+  readonly application: boolean;
   readonly lastAt: number;
   readonly unread: number;
   readonly preview: Preview | null;
@@ -47,6 +49,7 @@ export function listRows(book: Book): ListRow[] {
       hello: line.hello,
       requestedBy: c && c.hello.status === "requested" ? c.hello.by : null,
       confirmed: c ? isConfirmed(c, book.seen) : false,
+      application: c?.link === "application",
       lastAt: line.lastAt,
       unread: line.unread,
       preview: last ? previewOf(last) : null,

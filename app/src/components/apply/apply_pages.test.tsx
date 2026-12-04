@@ -106,8 +106,21 @@ describe("the application pages' words", () => {
     expect(limits).toContain("a second account could apply again");
     expect(limits).toContain("A letter does not say who sent it");
     const theirs = A.received.limits.items.join(" ");
-    expect(theirs).toContain("not that the holder of the name sent it");
-    expect(theirs).toContain("that person's own application to this posting is set aside too");
+    expect(theirs).toContain("not that the holder of the name wrote it");
+    // A forger holds the conversation's key: it can keep writing under the name, so replying waits.
+    expect(theirs).toContain("can keep writing in its conversation under that name");
+    expect(theirs).toContain("replying to applications is being built");
+    // A second application under a name is kept and marked, never set aside unseen.
+    expect(theirs).toContain("kept and marked, beside the first");
+    expect(theirs).toContain("The chain delivers letters to closed and ended postings too");
+    // Who can tell that someone applied (rule K-04): never "nobody".
+    expect(theirs).toContain("Shield's proving service");
+    expect(limits).toContain("Shield's proving service sees which account sent an application");
+    expect(limits).toContain("anyone who can read your letters can tell which postings you applied to");
+    expect(A.panel.prover).toContain("it can tell you applied to this job");
+    expect(readable(html.form!)).toContain(A.panel.prover);
+    // A closed posting is this app's refusal, not the chain's.
+    expect(A.panel.refusal.closed).toBe("This posting is closed. This app sends no applications to it.");
     expect(readable(html.mine!)).toContain(A.limits.heading);
     expect(readable(html.received!)).toContain(A.received.limits.heading);
   });
@@ -231,26 +244,38 @@ describe("your applications", () => {
     expect(readable(html.mine!)).toContain(A.sample);
   });
 
+  it("has one live region for the send in progress, not one per row", () => {
+    expect((html.mine!.match(/<li/g) ?? []).length).toBeGreaterThan(2);
+    expect((html.mine!.match(/aria-live/g) ?? []).length).toBe(1);
+    // The page with one pending application keeps its row's words live.
+    expect((html.failed!.match(/aria-live/g) ?? []).length).toBe(1);
+    expect(A.panel.refusedOther.in_progress).toContain("another tab or window");
+  });
+
   it("a business is pointed to its postings instead", () => {
     expect(readable(html.mineBusiness!)).toContain(A.mine.notPerson.title);
   });
 });
 
 describe("applications received", () => {
-  it("shows each applicant's name, note and chosen resume, with a reply through messages", () => {
+  it("shows each application under the name it claims, its note and chosen resume, and its conversation", () => {
     const t = readable(html.received!);
     expect(t).toContain(A.received.heading);
-    for (const name of ["sample-ana", "sample-jon-b", "sample-lee-m"]) {
-      expect(t, name).toContain(name);
-      expect(t, name).toContain(A.received.reply(name));
-    }
+    for (const name of ["sample-ana", "sample-jon-b", "sample-lee-m"]) expect(t, name).toContain(`${A.received.claimed} ${name}`);
+    // Never "Reply to <name>": nothing confirms the name's holder wrote it.
+    expect(t).not.toMatch(/Reply to sample/);
+    expect(t.split(A.received.open).length - 1).toBe(4);
+    // The second application under a name is listed and marked, once.
+    expect(t.split(A.received.second).length - 1).toBe(1);
+    expect(t).toContain("Sample: a second application under the same name.");
+    expect(t).toContain(A.received.repeats(1));
     expect(t).toContain("Sample: I can start next Monday and have my own tools.");
     expect(t).toContain(A.received.noNote);
     expect(t).toContain("Finish carpentry");
     expect(t).toContain(A.received.unread(1));
-    expect(t).toContain(A.received.found(1));
+    expect(t).toContain(A.received.found(2));
     expect(t).toContain(A.received.dropped(2));
-    expect((html.received!.match(/href="\/messages\/thread\/?\?id=/g) ?? []).length).toBe(3);
+    expect((html.received!.match(/href="\/messages\/thread\/?\?id=/g) ?? []).length).toBe(4);
     // The business sees its applications, never an Apply button on its own posting.
     expect(html.received).not.toContain(`>${A.panel.open}</button>`);
   });

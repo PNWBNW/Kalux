@@ -18,6 +18,8 @@ export type MyApplicationRow =
       readonly poster: string | null;
       readonly title: string | null;
       readonly state: ApplicationState | null;
+      /** Whether its conversation is in this account (it always is, unless making it failed). */
+      readonly hasConversation: boolean;
       readonly at: number;
     }
   | {
@@ -58,6 +60,7 @@ export function myApplicationRows(book: Book, applications: MyApplications, appl
       poster: c?.them.address ?? null,
       title: applying.titles[e.postingId] ?? null,
       state: c?.application?.state ?? null,
+      hasConversation: c !== undefined,
       at: e.appliedAt,
     };
   });
@@ -70,6 +73,8 @@ export type Received = {
   readonly note: string;
   readonly facts: readonly ResumeFact[];
   readonly state: ApplicationState | null;
+  /** A second (or later) application under a name already on the list: kept beside the first, marked. */
+  readonly second: boolean;
   readonly at: number;
   /** Messages in the conversation the business has not read. */
   readonly unread: number;
@@ -78,7 +83,10 @@ export type Received = {
 /** The applications a business received on one posting, the newest first. */
 export function receivedOn(book: Book, list: ApplicantList): Received[] {
   const rows: Received[] = [];
+  const names = new Set<string>();
   for (const a of list.applicants) {
+    const second = names.has(a.name);
+    names.add(a.name);
     const c = book.conversations.get(a.conversationId);
     const first = c?.messages.find((m) => !m.mine && m.message.kind === "application");
     const body = first ? (first.message as Message<"application">).body : null;
@@ -88,6 +96,7 @@ export function receivedOn(book: Book, list: ApplicantList): Received[] {
       note: body?.note ?? "",
       facts: body?.facts ?? [],
       state: c?.application?.state ?? null,
+      second,
       at: first?.at ?? 0,
       unread: book.index.entries.find((e) => e.id === a.conversationId)?.unread ?? 0,
     });

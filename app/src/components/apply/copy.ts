@@ -68,6 +68,8 @@ export const APPLY = {
       `It is long enough that it may go as up to ${n(count)} pages. Each page is its own approval in Shield, with its own fee, and a page leaves no copy for its sender.`,
     whoReads:
       "The business opens it in its browser with a key made for this posting. Anyone can see that a transaction called the letters program, which function it called, and its fee.",
+    prover:
+      "Shield's proving service sees which account sends it, and that it goes to this posting's account under this posting's application id, so it can tell you applied to this job. It sees only the sealed text, never what you wrote.",
 
     send: "Send application",
     sending: "Sending",
@@ -77,9 +79,9 @@ export const APPLY = {
       not_a_worker: "Only a person's account can apply.",
       no_name: "This account has no registered name yet. Finish setup to apply.",
       own_posting: "This is your own posting.",
-      closed: "This posting is closed and takes no applications.",
-      expired: "This posting has ended and takes no applications.",
-      removed: "This posting was removed.",
+      closed: "This posting is closed. This app sends no applications to it.",
+      expired: "This posting has ended. This app sends no applications to it.",
+      removed: "This posting was removed. This app sends no applications to it.",
       name_not_held: "The business name on this posting is no longer held by the account that posted it, so nothing is sent.",
       name_unchecked: "The business name on this posting could not be checked. Try again in a moment.",
       too_long: "This application is too long to send. Shorten the note or tick fewer parts of your resume.",
@@ -91,12 +93,14 @@ export const APPLY = {
       bad_hiring_key: "This posting's key does not read, so nothing can be sent to it.",
       closed: "Applying is not open yet. Nothing was sent.",
       not_ready: "Your account is still opening. Try again in a moment.",
+      posting_unchecked: "The posting could not be read again just before sending, so nothing was sent. Try again in a moment.",
+      in_progress: "This application is being sent, or given up, from another tab or window. Nothing more was done here.",
     } as Record<string, string>,
     refusedGeneric: "That did not work. Nothing was sent.",
 
     applied: {
       title: "You applied to this posting",
-      text: "It is on chain. The business reads it when it next checks its applications. Replies come to your messages.",
+      text: "It is on chain. The business reads it when it next checks its applications. Replying to applications is being built; until then the business can say hello to your name in messages.",
       state: "Where it stands",
       thread: "Open the conversation",
       all: "All your applications",
@@ -110,7 +114,7 @@ export const APPLY = {
     asking: "Shield is asking you to approve",
     following: "Sent, waiting for the chain",
     stillOpen: "Shield has not answered. Its prompt may still be open.",
-    unfinished: "Not finished. This page stopped before Shield answered.",
+    unfinished: "Not finished here. It may still be sending from another tab or window, or this page stopped before Shield answered.",
     onChain: "On chain",
     failed: "Not sent",
     givenUp: "Given up",
@@ -154,7 +158,7 @@ export const APPLY = {
 
   received: {
     heading: "Applications received",
-    text: "Each one is opened here, in your browser, with this posting's key. The name in it is checked as registered to a person's account.",
+    text: "Each one is opened here, in your browser, with this posting's key. The name in it is checked as registered to a person's account, not as written by that account.",
     check: "Check for applications",
     checking: "Checking",
     none: "No applications yet.",
@@ -167,7 +171,13 @@ export const APPLY = {
       line: "Applications to a posting open only with the key made when it was posted. Open the account on the device that posted it, or one with a saved copy of it.",
     },
     noKey: "This posting's key is not in this account, so its applications cannot be opened here.",
-    dropped: (count: number) => (count === 1 ? "1 letter was set aside: a second copy, a second application under the same name, or one that did not open." : `${n(count)} letters were set aside: second copies, second applications under the same name, or ones that did not open.`),
+    dropped: (count: number) =>
+      count === 1
+        ? "1 letter was set aside: a second copy, one that did not open, or one under a name this app does not take."
+        : `${n(count)} letters were set aside: second copies, ones that did not open, or ones under names this app does not take.`,
+    repeats: (count: number) => (count === 1 ? "1 of them is under a name already on this list. It is marked." : `${n(count)} of them are under names already on this list. They are marked.`),
+    claimed: "An application that says it is from",
+    second: "A second application under this name",
     from: "From",
     note: "Note",
     noNote: "No note",
@@ -175,12 +185,15 @@ export const APPLY = {
     noFacts: "None",
     state: "Where it stands",
     unread: (count: number) => (count === 1 ? "1 unread" : `${n(count)} unread`),
-    reply: (name: string) => `Reply to ${name}`,
+    open: "Open the conversation",
     limits: {
       heading: "What this app does not stop",
       items: [
-        "The name in an application is the one its writer put there. A letter does not say who sent it, so this app checks the name is registered to a person, not that the holder of the name sent it. Your reply goes to the account that holds the name.",
-        "A second application under a name already on this list is set aside. So if someone applies first under another person's name, that person's own application to this posting is set aside too.",
+        "The name in an application is the one its writer put there. A letter does not say who sent it, so this app checks the name is registered to a person, not that the holder of the name wrote it.",
+        "Whoever wrote an application can keep writing in its conversation under that name; nothing confirms the name's holder wrote it. So replying to applications is being built: it opens once the name's own account can confirm an application.",
+        "A second application under a name already on this list is kept and marked, beside the first. Either may be from someone using the name.",
+        "The chain delivers letters to closed and ended postings too. This list shows them.",
+        "Anyone can work out a posting's application id from the posting. Shield's proving service, and anyone who can read this account's letters, can count the letters that came under it.",
         "Each account can apply once from this app. Someone with a second account, or another app, can apply again.",
       ],
     },
@@ -192,6 +205,9 @@ export const APPLY = {
       "Applying once is this app's own rule, kept in your account. The chain takes any letter, so a second account could apply again.",
       "A letter does not say who sent it. The business checks that your name is registered to a person, and its reply goes to the account that holds your name.",
       "Anyone can see that a transaction called the letters program, and its fee.",
+      "Shield's proving service sees which account sent an application and that it went to a posting's account under that posting's application id, so it can tell which jobs you applied to. It never sees what you wrote.",
+      "Your own copy of a one-letter application carries the posting's application id, so anyone who can read your letters can tell which postings you applied to.",
+      "Closing a posting is the business's step on the job board. This app sends nothing to a closed posting, but the chain would deliver a letter to one.",
     ],
   },
 } as const;

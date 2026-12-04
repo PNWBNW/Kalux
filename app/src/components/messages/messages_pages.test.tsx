@@ -12,7 +12,7 @@ import * as copy from "./copy";
 import { Composer, ConversationList, MessagesList, Notices, Privacy, StartConversation, ThreadView } from "./MessagesPages";
 import { listRows } from "../../messages/view";
 import { type MessagesModel, MessagesModelProvider, programOpen, walletFor } from "./model";
-import { type LocalId, type MessageId, type Name, makeMessage, receiveHello, recordHelloSent, setKeys, startWithHello } from "@kalux/core";
+import { type LocalId, type MessageId, type Name, type PostingId, makeMessage, receiveHello, recordHelloSent, setKeys, startFromApplication, startWithHello } from "@kalux/core";
 import { ADDRESS_A } from "../../account/test_support";
 import { ADDRESS_C } from "../../messages/test_support";
 import { putConversation } from "../../messages/book";
@@ -216,6 +216,27 @@ describe("a hello nobody has confirmed", () => {
     expect(t).toContain(copy.MESSAGES.composer.notConfirmed);
     expect(h).toMatch(/<textarea[^>]*disabled/);
     expect(readable(renderToStaticMarkup(<ConversationList rows={listRows(b)} />))).toMatch(/ana-k\s*Waiting for their first message/);
+  });
+});
+
+describe("the business's side of an application", () => {
+  it("never shows the name as the writer, says why, and offers no reply yet", () => {
+    const posting = "1".repeat(62) as PostingId;
+    const application = makeMessage("3".repeat(32) as MessageId, "application", { postingId: posting, name: "ana-k" as Name, note: "Hi", facts: [] });
+    if (!application.ok) throw new Error();
+    const started = startFromApplication({ id: TEST_ID, application: application.value, openedFor: posting, keys: { mySide: "high", pairKeyRef: TEST_ID }, them: { name: "ana-k" as Name, address: ADDRESS_A }, at: 1 });
+    if (!started.ok) throw new Error(started.reason);
+    const b = putConversation(EMPTY_BOOK, started.value, 1, 2);
+    const m = model({ book: b, lettersOpen: true, namesOpen: true, connected: true });
+    const h = render(<ThreadView id={TEST_ID} />, m);
+    const t = readable(h);
+    expect(t).toContain(copy.MESSAGES.application.heading("ana-k"));
+    expect(t).toContain(copy.MESSAGES.application.text("ana-k"));
+    expect(t).toContain(copy.MESSAGES.thread.saysFrom("ana-k"));
+    expect(t).toContain(copy.MESSAGES.composer.notConfirmedApplication);
+    expect(t).not.toContain(copy.MESSAGES.hello.firstHeading);
+    expect(h).toMatch(/<textarea[^>]*disabled/);
+    expect(readable(renderToStaticMarkup(<ConversationList rows={listRows(b)} />))).toContain(copy.MESSAGES.hello.status.application_unconfirmed);
   });
 });
 

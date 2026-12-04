@@ -78,27 +78,47 @@ function stageWords(row: Extract<MyApplicationRow, { kind: "pending" }>, stage: 
   return APPLY.stage.unfinished;
 }
 
-/** Where an application on its way stands, with Try again and Give up once it has stopped. */
-export function PendingControls({ row, model }: { row: Extract<MyApplicationRow, { kind: "pending" }>; model: ApplyModel }) {
+/** What the send running in this tab is doing. */
+function runningWords(stage: ApplyModel["stage"]): string {
+  if (stage === "asking_wallet") return APPLY.stage.asking;
+  if (stage === "following") return APPLY.stage.following;
+  if (stage === "wallet_still_open") return APPLY.stage.stillOpen;
+  return APPLY.stage.checking;
+}
+
+/**
+ * Where an application on its way stands, with Try again and Give up once it has stopped in this
+ * tab. Another tab sending the same application holds its lock, so a press here is refused and says
+ * so. `live`: this row's words are the page's one live region (a page with one row); a list keeps
+ * one region of its own, so rows do not each speak.
+ */
+export function PendingControls({ row, model, live = false }: { row: Extract<MyApplicationRow, { kind: "pending" }>; model: ApplyModel; live?: boolean }) {
+  const [said, setSaid] = useState<string | null>(null);
   const running = model.stage !== "idle";
   const stopped = row.status === "failed" || ((row.status === "asking" || row.status === "waiting") && !running);
+  async function act(run: () => Promise<ApplyResult>) {
+    setSaid(null);
+    const r = await run();
+    if (!r.ok && !r.shown) setSaid(refusalText(r));
+  }
   return (
     <div>
-      <p className="font-medium" role="status" aria-live="polite">
+      <p className="font-medium" {...(live ? { role: "status", "aria-live": "polite" as const } : {})}>
         {stageWords(row, model.stage)}
       </p>
       {stopped ? (
         <div className="mt-3 flex flex-wrap gap-2">
           {model.lettersOpen && model.connected ? (
-            <Button variant="secondary" disabled={running} onClick={() => void model.retry(row.conversationId)}>
+            <Button variant="secondary" disabled={running} onClick={() => void act(() => model.retry(row.conversationId))}>
               {APPLY.stage.retry}
             </Button>
           ) : null}
-          <Button variant="quiet" disabled={running} onClick={() => void model.giveUp(row.conversationId)}>
+          <Button variant="quiet" disabled={running} onClick={() => void act(() => model.giveUp(row.conversationId))}>
             {APPLY.stage.giveUp}
           </Button>
         </div>
       ) : null}
+      <div role="alert">{said ? <p className="mt-2 text-step--1 font-medium text-danger">{said}</p> : null}</div>
     </div>
   );
 }
@@ -117,7 +137,7 @@ function MineHere({ row, model }: { row: MyApplicationRow; model: ApplyModel }) 
           {APPLY.panel.pendingTitle}
         </h2>
         <div className="mt-3">
-          <PendingControls row={row} model={model} />
+          <PendingControls row={row} model={model} live />
         </div>
       </section>
     );
@@ -290,6 +310,7 @@ export function ApplyForm({ posting, model }: { posting: ChainPosting; model: Ap
         </dl>
         {draft?.ok ? <p className="mt-3 max-w-text text-step--1 text-muted">{draft.draft.calls === 1 ? APPLY.panel.oneLetter : APPLY.panel.pages(draft.draft.calls)}</p> : null}
         <p className="mt-2 max-w-text text-step--1 text-muted">{APPLY.panel.whoReads}</p>
+        <p className="mt-2 max-w-text text-step--1 text-muted">{APPLY.panel.prover}</p>
       </section>
 
       {draft && !draft.ok ? (
@@ -321,15 +342,7 @@ export function ApplyForm({ posting, model }: { posting: ChainPosting; model: Ap
           </Button>
           {busy ? (
             <p className="mt-3 font-medium" role="status" aria-live="polite">
-              {model.stage === "checking"
-                ? APPLY.stage.checking
-                : model.stage === "asking_wallet"
-                  ? APPLY.stage.asking
-                  : model.stage === "following"
-                    ? APPLY.stage.following
-                    : model.stage === "wallet_still_open"
-                      ? APPLY.stage.stillOpen
-                      : APPLY.stage.checking}
+              {runningWords(model.stage)}
             </p>
           ) : null}
         </div>
@@ -454,7 +467,7 @@ export function ReceivedOn({ posting, model }: { posting: ChainPosting; model: A
   const list = data?.lists[posting.key.id] ?? null;
   const rows = data && list ? receivedOn(data.book, list) : [];
   const report = model.received.report;
-  const dropped = report ? report.duplicates + report.repeats + report.ignored + report.refusedNames : 0;
+  const dropped = report ? report.duplicates + report.ignored + report.refusedNames : 0;
   return (
     <section aria-labelledby="received-title">
       <h2 id="received-title" className="text-step-3 font-bold">
@@ -484,6 +497,7 @@ export function ReceivedOn({ posting, model }: { posting: ChainPosting; model: A
           <div role="status" aria-live="polite" className="mt-2 text-step--1">
             {model.received.failed ? <p className="font-medium text-danger">{APPLY.received.failed}</p> : null}
             {report ? <p>{report.added > 0 ? APPLY.received.found(report.added) : APPLY.received.none}</p> : null}
+            {report && report.repeats > 0 ? <p>{APPLY.received.repeats(report.repeats)}</p> : null}
             {dropped > 0 ? <p className="text-muted">{APPLY.received.dropped(dropped)}</p> : null}
           </div>
         </div>
@@ -501,8 +515,14 @@ export function ReceivedOn({ posting, model }: { posting: ChainPosting; model: A
             <li key={r.conversationId} className="min-w-0 rounded-md border border-line-strong bg-surface p-5">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-step-1 font-bold [overflow-wrap:anywhere]">
-                  <bdi>{r.name}</bdi>
+                  {APPLY.received.claimed} <bdi>{r.name}</bdi>
                 </p>
+                {r.second ? (
+                  <span className="inline-flex min-h-6 items-center gap-1.5 rounded-sm border border-warning px-2 text-step--1 font-medium">
+                    <TriangleAlert aria-hidden="true" size={14} strokeWidth={1.75} className="shrink-0 text-warning" />
+                    {APPLY.received.second}
+                  </span>
+                ) : null}
                 {r.unread > 0 ? <span className="rounded-sm bg-sunk px-2 text-step--1 font-semibold">{APPLY.received.unread(r.unread)}</span> : null}
               </div>
               <dl className="mt-3 border-b border-line">
@@ -521,7 +541,7 @@ export function ReceivedOn({ posting, model }: { posting: ChainPosting; model: A
                 </Row>
               </dl>
               <Link href={threadHref(r.conversationId)} className={LINK}>
-                {APPLY.received.reply(r.name)}
+                {APPLY.received.open}
               </Link>
             </li>
           ))}
@@ -553,6 +573,9 @@ export function MyApplications({ model }: { model: ApplyModel | null }) {
           </Banner>
         </div>
       ) : null}
+      <p role="status" aria-live="polite" className="sr-only">
+        {model && model.stage !== "idle" ? runningWords(model.stage) : ""}
+      </p>
       {data === null ? (
         <p role="status" className="text-muted" aria-busy="true">
           {APPLY.stage.waiting}
@@ -582,7 +605,7 @@ export function MyApplications({ model }: { model: ApplyModel | null }) {
               <p className="mt-1 text-muted [overflow-wrap:anywhere]">{APPLY.mine.at(r.business)}</p>
               {r.kind === "pending" && model ? (
                 <div className="mt-3">
-                  <PendingControls row={r} model={model} />
+                  <PendingControls row={r} model={model} live={false} />
                 </div>
               ) : null}
               <div className="mt-2 flex flex-wrap gap-x-6">
@@ -591,7 +614,7 @@ export function MyApplications({ model }: { model: ApplyModel | null }) {
                     {APPLY.mine.posting}
                   </Link>
                 ) : null}
-                {r.kind === "sent" ? (
+                {r.kind === "sent" && r.hasConversation ? (
                   <Link href={threadHref(r.conversationId)} className={LINK}>
                     {APPLY.mine.thread}
                   </Link>

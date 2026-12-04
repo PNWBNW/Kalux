@@ -113,11 +113,15 @@ export function withHandled(seen: Seen, lids: readonly string[]): Seen {
 }
 
 /**
- * Whether the other side of a conversation is confirmed (see the top of this file). A
- * conversation that did not start with a hello (an application) is: its keys came from the
- * exchange itself.
+ * Whether the other side of a conversation is confirmed (see the top of this file). An
+ * application's conversation: on the applicant's side it is, since it was sealed to the posting's
+ * hiring key, which only the business holds. On the business's side it never is: anyone can apply
+ * under any registered name, and whoever wrote the application holds the conversation's key, so a
+ * message under it proves nothing about who holds the name. A check by the name's own account is
+ * not built yet.
  */
 export function isConfirmed(c: Conversation, seen: Seen): boolean {
+  if (c.link === "application") return c.application?.role !== "business";
   if (c.link !== "hello") return true;
   if (seenOf(seen, c.id).confirmed) return true;
   return c.messages.some((m) => !m.mine && m.counter !== null);

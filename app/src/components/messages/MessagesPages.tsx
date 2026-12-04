@@ -20,11 +20,15 @@ import { type MessagesModel, useMessages } from "./model";
 // conversation with its hello, its messages, what is on its way and the composer. Every page
 // renders while the programs are absent, and then says what opens when they are live.
 
-const statusKey = (c: Pick<Conversation, "hello">, confirmed: boolean): keyof typeof MESSAGES.hello.status =>
-  c.hello.status === "requested" ? (c.hello.by === "me" ? "requested_me" : "requested_them") : c.hello.status === "connected" && !confirmed ? "waiting_first" : c.hello.status;
+const statusKey = (c: Pick<Conversation, "hello" | "link">, confirmed: boolean): keyof typeof MESSAGES.hello.status =>
+  c.link === "application" && !confirmed
+    ? "application_unconfirmed"
+    : c.hello.status === "requested" ? (c.hello.by === "me" ? "requested_me" : "requested_them") : c.hello.status === "connected" && !confirmed ? "waiting_first" : c.hello.status;
 
 const rowStatus = (row: ListRow): string =>
-  row.hello === "requested"
+  row.application && !row.confirmed
+    ? MESSAGES.hello.status.application_unconfirmed
+    : row.hello === "requested"
     ? row.requestedBy === "me"
       ? MESSAGES.hello.status.requested_me
       : MESSAGES.hello.status.requested_them
@@ -314,7 +318,7 @@ export function PendingList({ pending, model }: { pending: readonly OutboxEntry[
   );
 }
 
-export function Composer({ id, model, blocked, confirmed = true }: { id: LocalId; model: MessagesModel; blocked: boolean; confirmed?: boolean }) {
+export function Composer({ id, model, blocked, confirmed = true, application = false }: { id: LocalId; model: MessagesModel; blocked: boolean; confirmed?: boolean; application?: boolean }) {
   const fieldId = useId();
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -327,7 +331,9 @@ export function Composer({ id, model, blocked, confirmed = true }: { id: LocalId
       : !model.connected
         ? MESSAGES.composer.notConnected
         : !confirmed
-          ? MESSAGES.composer.notConfirmed
+          ? application
+            ? MESSAGES.composer.notConfirmedApplication
+            : MESSAGES.composer.notConfirmed
           : null;
 
   async function submit(e: FormEvent) {
@@ -403,6 +409,16 @@ function HelloPanel({ thread, model }: { thread: Thread; model: MessagesModel })
   }
 
   if (status === "connected") return null;
+  if (status === "application_unconfirmed") {
+    return (
+      <section aria-labelledby={`${fieldId}-h`} className="mt-6 rounded-md border border-line bg-surface p-5">
+        <h2 id={`${fieldId}-h`} className="font-semibold [overflow-wrap:anywhere]">
+          {MESSAGES.application.heading(name)}
+        </h2>
+        <p className="mt-1 max-w-text text-step--1 text-muted">{MESSAGES.application.text(name)}</p>
+      </section>
+    );
+  }
   if (status === "blocked") {
     return (
       <section aria-labelledby={`${fieldId}-h`} className="mt-6 rounded-md border border-line bg-surface p-5">
@@ -545,11 +561,11 @@ export function ThreadView({ id }: { id: LocalId | null }) {
         {thread.messages.length === 0 && thread.pending.length === 0 ? <p className="mt-6 text-muted">{MESSAGES.thread.empty}</p> : null}
         <ol aria-label={MESSAGES.thread.messages} className="mt-6 grid gap-3">
           {thread.messages.map((m) => (
-            <MessageItem key={m.message.id} item={m} them={name} confirmed={thread.confirmed} />
+            <MessageItem key={m.message.id} item={m} them={c.link === "application" && !thread.confirmed ? MESSAGES.thread.saysFrom(name) : name} confirmed={thread.confirmed} />
           ))}
         </ol>
         <PendingList pending={thread.pending} model={model} />
-        {c.hello.status === "connected" || blocked ? <Composer id={c.id} model={model} blocked={blocked} confirmed={thread.confirmed} /> : null}
+        {c.hello.status === "connected" || blocked ? <Composer id={c.id} model={model} blocked={blocked} confirmed={thread.confirmed} application={c.link === "application"} /> : null}
       </section>
       <Privacy />
     </div>

@@ -74,9 +74,10 @@ export const MESSAGES = {
       requested_me: "Waiting for their answer",
       requested_them: "Hello received, not confirmed",
       waiting_first: "Waiting for their first message",
+      application_unconfirmed: "Application, not confirmed",
       connected: "Connected",
       blocked: "Blocked",
-    } satisfies Record<Exclude<HelloStatus, "requested"> | "requested_me" | "requested_them" | "waiting_first", string>,
+    } satisfies Record<Exclude<HelloStatus, "requested"> | "requested_me" | "requested_them" | "waiting_first" | "application_unconfirmed", string>,
     sayHeading: "Say hello",
     sayText: (name: string) => `A hello tells ${name} your name and gives them a key made for this conversation alone. Once they answer, you can write to each other.`,
     lineLabel: "A line to go with it (optional)",
@@ -102,6 +103,12 @@ export const MESSAGES = {
     blockedText: "While blocked, nothing from them is kept and you cannot write to them. Blocking is kept in your account only; they are not told.",
   },
 
+  application: {
+    heading: (name: string) => `An application that says it is from ${name}`,
+    text: (name: string) =>
+      `Anyone can apply under any registered name. Whoever wrote this application holds this conversation's key, so it can keep writing here under that name. Nothing yet confirms that the account holding ${name} wrote it. Replying is being built: it opens once the name's own account can confirm an application.`,
+  },
+
   actions: {
     block: "Block",
     unblock: "Unblock",
@@ -116,6 +123,7 @@ export const MESSAGES = {
     onChain: "On chain",
     helloMessage: "Hello",
     helloUnconfirmed: "Hello, not confirmed",
+    saysFrom: (name: string) => `Says it is from ${name}`,
     empty: "No messages yet.",
     unknownKind: "A message this page cannot show yet.",
     crossed: "Crossed with one of yours",
@@ -132,6 +140,7 @@ export const MESSAGES = {
     notConnected: "Connect Shield on your profile page to send.",
     blocked: "Unblock to write.",
     notConfirmed: "You can write once they have written to you.",
+    notConfirmedApplication: "Replying to an application is being built. Nothing is sent from here yet.",
   },
 
   sending: {

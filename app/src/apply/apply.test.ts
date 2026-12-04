@@ -1,8 +1,9 @@
 // Applying to a job through the messages' fake chain, and once through the wallet's real write
 // path with fake Shield: an application reaching the business sealed, the applicant's sent state,
-// a second application refused before anything is sealed, a duplicate letter and a second
-// application under the same name dropped on the business's side, closed and expired postings
-// refused, junk ignored, lock and reopen, giving up.
+// a second application refused before anything is sealed, a duplicate letter dropped and a second
+// application under the same name kept and marked on the business's side, closed and expired
+// postings refused (also when they close while the page is open), junk ignored, names nobody holds
+// dealt with once, the business's side never confirmed, lock and reopen, giving up, two tabs.
 
 import { describe, expect, it } from "vitest";
 import { type LocalId, type ResumeFact, applicantsCollection, makeMessage, messageIdFrom, readCollection } from "@kalux/core";
@@ -12,11 +13,12 @@ import { createFakeShield, readRecords, sendWrite } from "@kalux/wallet";
 import { unlockAccount } from "@kalux/vault";
 import { ADDRESS_A, ADDRESS_B, PASSPHRASE, scriptedExplorer } from "../account/test_support";
 import { refresh, sendText } from "../messages/service";
+import { isConfirmed } from "../messages/seen";
 import { LETTERS } from "../messages/letters";
 import { lettersPort } from "../messages/wallet_port";
 import { ADDRESS_C, fakeChain, namesTable, randomBytes, recordText } from "../messages/test_support";
 import { parseApplying } from "./applying";
-import { apply, appliedTo, deliverApplication, draftApplication, giveUpApplication, loadApplications, receiveApplications } from "./service";
+import { type HoldLock, apply, appliedTo, deliverApplication, draftApplication, giveUpApplication, loadApplications, newKnown, receiveApplications } from "./service";
 import { keepPosting, newPostingId, party } from "./test_support";
 import { myApplicationRows, receivedOn } from "./view";
 import { postingIdBytes } from "@kalux/core";
@@ -89,19 +91,21 @@ describe("an application", () => {
     expect(theirs.book.keys.pairs[c.id]).toBeDefined();
   });
 
-  it("starts a conversation both sides can write in through messages", async () => {
+  it("starts a conversation in messages: the applicant can write in it; the business reads it and its reply waits for a check of the name", async () => {
     const { ana, cedar, posting } = await setup();
     await apply(ana.deps, posting, { note: "", facts: [] });
     await receiveApplications(cedar.deps);
     const list = await listOf(cedar);
     const id = list.applicants[0]!.conversationId;
-    const reply = await sendText({ ...cedar.deps, refused: new Set() }, id, "Thanks. Can you start Monday?");
-    expect(reply.ok && reply.outcome).toEqual({ kind: "on_chain" });
-    const back = await refresh({ ...ana.deps, refused: new Set() });
-    expect(back.ok && back.report.added).toBe(1);
     const mine = await store(ana.session);
-    const conv = [...mine.book.conversations.values()][0]!;
-    expect(conv.messages.map((m) => m.message.kind)).toEqual(["application", "text"]);
+    const myId = [...mine.book.conversations.keys()][0]!;
+    const more = await sendText({ ...ana.deps, refused: new Set() }, myId, "I can start Monday.");
+    expect(more.ok && more.outcome).toEqual({ kind: "on_chain" });
+    const back = await refresh({ ...cedar.deps, refused: new Set() });
+    expect(back.ok && back.report.added).toBe(1);
+    const theirs = await store(cedar.session);
+    expect(theirs.book.conversations.get(id)!.messages.map((m) => m.message.kind)).toEqual(["application", "text"]);
+    expect(await sendText({ ...cedar.deps, refused: new Set() }, id, "Thanks. Can you start Monday?")).toEqual({ ok: false, reason: "not_confirmed" });
   });
 
   it("is refused a second time before anything is sealed or asked", async () => {
@@ -170,24 +174,53 @@ describe("the business's side", () => {
     const first = await receiveApplications(cedar.deps);
     expect(first.ok && first.report.added).toBe(1);
     // A later page reads the same letter again: on the list already.
-    const later = await receiveApplications(cedar.deps, new Set());
+    const later = await receiveApplications(cedar.deps, newKnown());
     expect(later.ok && later.report).toMatchObject({ added: 0, duplicates: 1 });
     expect((await listOf(cedar)).applicants).toHaveLength(1);
   });
 
-  it("drops a second application under the same name to the same posting, from another account", async () => {
+  it("keeps a second application under the same name, from another account, beside the first and marked", async () => {
     const { chain, ana, cedar, posting } = await setup();
+    // Someone else (ivy's account) applies first under ana-k's name.
+    const forger = await party(chain, ADDRESS_C, "ana-k", "person", NAMES);
+    const first = await apply(forger.deps, posting, { note: "From somewhere else", facts: [] });
+    expect(first.ok && first.outcome).toEqual({ kind: "on_chain" });
+    const one = await receiveApplications(cedar.deps);
+    expect(one.ok && one.report).toMatchObject({ added: 1, repeats: 0 });
+    // The real ana-k applies afterwards: not set aside unseen, but kept and marked.
     await apply(ana.deps, posting, { note: "From my phone", facts: [] });
-    // A second account (another vault) writing under the same name.
-    const other = await party(chain, ADDRESS_C, "ana-k", "person", NAMES);
-    const second = await apply(other.deps, posting, { note: "From somewhere else", facts: [] });
-    expect(second.ok && second.outcome).toEqual({ kind: "on_chain" });
-    const got = await receiveApplications(cedar.deps);
-    expect(got.ok && got.report).toMatchObject({ added: 1, repeats: 1 });
+    const two = await receiveApplications(cedar.deps);
+    expect(two.ok && two.report).toMatchObject({ added: 1, repeats: 1 });
     const list = await listOf(cedar);
-    expect(list.applicants).toHaveLength(1);
-    const theirs = await store(cedar.session);
-    expect(receivedOn(theirs.book, list)[0]!.note).toBe("From my phone");
+    expect(list.applicants.map((a) => a.name)).toEqual(["ana-k", "ana-k"]);
+    const rows = receivedOn((await store(cedar.session)).book, list);
+    expect(rows.map((r) => [r.note, r.second])).toEqual([
+      ["From my phone", true],
+      ["From somewhere else", false],
+    ]);
+  });
+
+  it("never shows the business's side of an application as confirmed: whoever wrote it can keep writing under the name", async () => {
+    const { chain, cedar, posting } = await setup();
+    const forger = await party(chain, ADDRESS_C, "ana-k", "person", NAMES);
+    await apply(forger.deps, posting, { note: "I am Ana", facts: [] });
+    await receiveApplications(cedar.deps);
+    // The writer holds the pair key, so it can send more under it, and the business reads it.
+    const fs = await store(forger.session);
+    const theirId = [...fs.book.conversations.keys()][0]!;
+    expect(isConfirmed(fs.book.conversations.get(theirId)!, fs.book.seen)).toBe(true);
+    const follow = await sendText({ ...forger.deps, refused: new Set() }, theirId, "Send the offer to another account");
+    expect(follow.ok && follow.outcome).toEqual({ kind: "on_chain" });
+    const back = await refresh({ ...cedar.deps, refused: new Set() });
+    expect(back.ok && back.report.added).toBe(1);
+    const cs = await store(cedar.session);
+    const c = [...cs.book.conversations.values()][0]!;
+    expect(c.them.name).toBe("ana-k");
+    expect(c.messages.map((m) => m.message.kind)).toEqual(["application", "text"]);
+    // A message under the pair key proves nothing about who holds the name.
+    expect(isConfirmed(c, cs.book.seen)).toBe(false);
+    // And the business's reply waits for a check by the name's own account.
+    expect(await sendText({ ...cedar.deps, refused: new Set() }, c.id, "Thanks")).toEqual({ ok: false, reason: "not_confirmed" });
   });
 
   it("ignores junk under the posting's lookup id, a letter sealed for another posting, and names it cannot take", async () => {
@@ -282,6 +315,40 @@ describe("lock, reopen and giving up", () => {
     expect(await apply(ana.deps, other, { note: "", facts: [] })).toEqual({ ok: false, reason: "already_applied" });
   });
 
+  it("keeps 'may have landed' once an attempt may have: a later declined retry does not let the person seal a second one", async () => {
+    const { chain, ana, cedar, posting } = await setup();
+    // The first attempt lands, but Shield's answer is lost; the retry is declined.
+    const base = ana.deps.letters;
+    let tries = 0;
+    const letters = {
+      ...base,
+      send: async (call: Parameters<typeof base.send>[0], stage?: Parameters<typeof base.send>[1]) => {
+        tries++;
+        if (tries === 1) {
+          await base.send(call, stage);
+          return { kind: "maybe" as const, detail: "timeout" };
+        }
+        if (tries === 2) return { kind: "not_sent" as const, problem: "declined" as const, detail: "declined" };
+        return base.send(call, stage);
+      },
+    };
+    const deps = { ...ana.deps, letters };
+    await apply(deps, posting, { note: "First", facts: [] });
+    const id = (await store(ana.session)).applying.entries[0]!.conversationId;
+    await deliverApplication(deps, id);
+    const failed = (await store(ana.session)).applying.entries[0]!;
+    expect(failed).toMatchObject({ status: "failed", problem: "declined", mayHaveLanded: true });
+    await giveUpApplication(deps, id);
+    const mine = await store(ana.session);
+    expect(mine.applying.entries[0]).toMatchObject({ status: "given_up" });
+    expect(mine.book.keys.pairs[id]).toBeDefined();
+    expect(await apply(deps, posting, { note: "Second", facts: [] })).toEqual({ ok: false, reason: "already_applied" });
+    expect(tries).toBe(2);
+    // The business holds the first, the only one, and its replies stay readable to ana.
+    const got = await receiveApplications(cedar.deps);
+    expect(got.ok && got.report).toMatchObject({ added: 1, repeats: 0 });
+  });
+
   it("reads the applying collection strictly", () => {
     expect(parseApplying(undefined)).toEqual({ v: 1, entries: [], titles: {} });
     expect(parseApplying({ v: 1, entries: [], titles: {}, extra: 1 })).toBeNull();
@@ -289,6 +356,120 @@ describe("lock, reopen and giving up", () => {
     expect(parseApplying({ v: 1, entries: [{}], titles: {} })).toBeNull();
     expect(parseApplying({ v: 1, entries: [], titles: { nope: "x" } })).toBeNull();
     expect(parseApplying({ v: 1, entries: [], titles: { [newPostingId()]: "x".repeat(121) } })).toBeNull();
+  });
+});
+
+/** A lock like the browser's Web Locks with `ifAvailable`, over one memory, for two "tabs". */
+function memoryLock(): HoldLock {
+  const held = new Set<string>();
+  return async (name, run) => {
+    if (held.has(name)) return { held: false };
+    held.add(name);
+    try {
+      return { held: true, value: await run() };
+    } finally {
+      held.delete(name);
+    }
+  };
+}
+
+/** A letters port whose sends wait until `release` is called. */
+function gated(base: ReturnType<ReturnType<typeof fakeChain>["port"]>) {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  let calls = 0;
+  const letters = { ...base, send: async (...a: Parameters<typeof base.send>) => (calls++, await gate, base.send(...a)) };
+  return { letters, release: () => release(), calls: () => calls };
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 20));
+
+describe("two tabs", () => {
+  it("with the browser's lock: a second tab's Try again or Give up is refused while the first sends, and Shield is asked once", async () => {
+    const { chain, ana, cedar, posting } = await setup();
+    chain.failNext(ADDRESS_A, { kind: "maybe", detail: "timeout" });
+    await apply(ana.deps, posting, { note: "", facts: [] });
+    const id = (await store(ana.session)).applying.entries[0]!.conversationId;
+    const lock = memoryLock();
+    const port = gated(ana.deps.letters as ReturnType<typeof chain.port>);
+    const tabA = deliverApplication({ ...ana.deps, letters: port.letters, lock }, id);
+    await tick();
+    expect((await store(ana.session)).applying.entries[0]!.status).toBe("asking");
+    expect(await deliverApplication({ ...ana.deps, letters: port.letters, lock }, id)).toEqual({ ok: false, reason: "in_progress" });
+    expect(await giveUpApplication({ ...ana.deps, lock }, id)).toEqual({ ok: false, reason: "in_progress" });
+    port.release();
+    const a = await tabA;
+    expect(a.ok && a.outcome).toEqual({ kind: "on_chain" });
+    expect(port.calls()).toBe(1);
+    const got = await receiveApplications(cedar.deps);
+    expect(got.ok && got.report).toMatchObject({ added: 1, duplicates: 0 });
+  });
+
+  it("without a lock: a Give up made meanwhile in another tab stays given up when the first tab's send fails", async () => {
+    const { chain, ana, posting } = await setup();
+    chain.failNext(ADDRESS_A, { kind: "maybe", detail: "timeout" }, { kind: "not_sent", problem: "declined", detail: "declined" });
+    await apply(ana.deps, posting, { note: "", facts: [] });
+    const id = (await store(ana.session)).applying.entries[0]!.conversationId;
+    const port = gated(ana.deps.letters as ReturnType<typeof chain.port>);
+    const tabA = deliverApplication({ ...ana.deps, letters: port.letters }, id);
+    await tick();
+    await giveUpApplication(ana.deps, id);
+    port.release();
+    await tabA;
+    const e = (await store(ana.session)).applying.entries[0]!;
+    expect(e).toMatchObject({ status: "given_up", mayHaveLanded: true });
+    expect(await apply(ana.deps, posting, { note: "", facts: [] })).toEqual({ ok: false, reason: "already_applied" });
+  });
+});
+
+describe("names nobody holds", () => {
+  it("are dealt with once: eight of them first cannot keep a real application out", async () => {
+    const chain = fakeChain();
+    const names = namesTable({ "ana-k": { address: ADDRESS_A, kind: "person" }, "cedar-roofing": { address: ADDRESS_B, kind: "business" } });
+    const cedar = await party(chain, ADDRESS_B, "cedar-roofing", "business", names);
+    const posting = await keepPosting(cedar, "Roofer");
+    for (let i = 1; i <= 8; i++) {
+      const ghost = await party(chain, ADDRESS_C, `ghost-${i}`, "person", names);
+      await apply(ghost.deps, posting, { note: "", facts: [] });
+    }
+    // A second letter under a name already found held by nobody costs no lookup.
+    const again = await party(chain, ADDRESS_C, "ghost-1", "person", names);
+    const ana = await party(chain, ADDRESS_A, "ana-k", "person", names);
+    await apply(ana.deps, posting, { note: "real", facts: [] });
+    await apply(again.deps, posting, { note: "", facts: [] });
+    const known = newKnown();
+    const first = await receiveApplications(cedar.deps, known);
+    // Eight names looked up and refused (the second ghost-1 letter with them); ana-k waits.
+    expect(first.ok && first.report).toMatchObject({ added: 0, refusedNames: 9, deferred: 1 });
+    expect(names.asked).toHaveLength(8);
+    const second = await receiveApplications(cedar.deps, known);
+    expect(second.ok && second.report).toMatchObject({ added: 1, refusedNames: 0, deferred: 0 });
+    expect(names.asked).toHaveLength(9);
+    const third = await receiveApplications(cedar.deps, known);
+    expect(third.ok && third.report).toMatchObject({ added: 0, refusedNames: 0, deferred: 0 });
+    expect(names.asked).toHaveLength(9);
+  });
+});
+
+describe("a posting that changed while the page was open", () => {
+  it("is read again just before sealing: closed, ended, removed or unreadable is refused before anything is kept", async () => {
+    const { chain, ana, posting } = await setup();
+    for (const [now, reason] of [
+      [{ ...posting, status: "closed" as const }, "closed"],
+      [{ ...posting, status: "expired" as const }, "expired"],
+      ["removed" as const, "removed"],
+      [null, "posting_unchecked"],
+    ] as const) {
+      const out = await apply({ ...ana.deps, recheck: async () => now }, posting, { note: "", facts: [] });
+      expect(out, reason).toEqual({ ok: false, reason });
+    }
+    const mine = await store(ana.session);
+    expect(mine.applying.entries).toEqual([]);
+    expect(mine.applications.markers).toEqual([]);
+    expect(chain.log).toEqual([]);
+    // Still open: it goes, sealed to the hiring key the chain has now.
+    const out = await apply({ ...ana.deps, recheck: async () => posting }, posting, { note: "", facts: [] });
+    expect(out.ok && out.outcome).toEqual({ kind: "on_chain" });
   });
 });
 

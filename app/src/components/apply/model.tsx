@@ -5,11 +5,27 @@
 // by pages added for screenshots, never by a route of the app) builds it from scripted data. The
 // pages never know which.
 
-import { LETTERS_PROGRAM } from "@kalux/chain";
+import { LETTERS_PROGRAM, readPosting } from "@kalux/chain";
 import type { LocalId } from "@kalux/core";
 import { type UseWriteStage, useShield, useWrite } from "@kalux/wallet";
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { type ApplicationChoice, type ApplyDeps, type Delivery, type Known, type PageData, type PostingToApply, type ReceiveReport, apply, deliverApplication, giveUpApplication, loadPageData, receiveApplications } from "../../apply/service";
+import {
+  type ApplicationChoice,
+  type ApplyDeps,
+  type Delivery,
+  type HoldLock,
+  type Known,
+  type PageData,
+  type PostingToApply,
+  type ReceiveReport,
+  apply,
+  deliverApplication,
+  giveUpApplication,
+  loadPageData,
+  newKnown,
+  receiveApplications,
+  toApply,
+} from "../../apply/service";
 import type { Me } from "../../messages/incoming";
 import { chainLookup } from "../../messages/names_lookup";
 import { lettersPort } from "../../messages/wallet_port";
@@ -51,6 +67,19 @@ export const useApplyModel = (): ApplyModel | null => useContext(Context);
 
 const randomBytes = (length: number) => crypto.getRandomValues(new Uint8Array(length));
 
+/** The browser's Web Locks, held across tabs and windows; undefined where the browser has none. */
+function webLock(): HoldLock | undefined {
+  const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+  if (!locks) return undefined;
+  return async <T,>(name: string, run: () => Promise<T>) => {
+    let out: { held: true; value: T } | { held: false } = { held: false };
+    await locks.request(name, { ifAvailable: true }, async (lock) => {
+      if (lock !== null) out = { held: true, value: await run() };
+    });
+    return out;
+  };
+}
+
 const fromDelivery = (d: Delivery): ApplyResult =>
   !d.ok ? d : d.outcome.kind === "on_chain" ? { ok: true } : { ok: false, reason: d.outcome.kind === "not_sent" ? d.outcome.problem : "uncertain", shown: true };
 
@@ -63,7 +92,7 @@ export function LiveApply({ children }: { children: ReactNode }) {
   const [data, setData] = useState<PageData | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [received, setReceived] = useState<ReceiveState>({ busy: false, report: null, failed: false });
-  const known = useRef<Known>(new Set());
+  const known = useRef<Known>(newKnown());
   const checkedOnce = useRef(false);
 
   const lettersOpen = programOpen(chain, LETTERS_PROGRAM);
@@ -87,6 +116,12 @@ export function LiveApply({ children }: { children: ReactNode }) {
       lookup: chainLookup(chain),
       now: () => Date.now(),
       random: randomBytes,
+      lock: webLock(),
+      recheck: async (poster, postingId) => {
+        const read = await readPosting(chain, poster, postingId);
+        if (!read.ok) return null;
+        return read.value === null ? "removed" : toApply(read.value);
+      },
     };
   }, [session, me, chain, writeSend, readRecords]);
 
