@@ -6,7 +6,7 @@
 //
 // The values were also computed outside this package, from the README's
 // description alone, with other implementations (the reference BLAKE3, and
-// OpenSSL for P-256, HKDF and AES-GCM), and they agree. The envelopes and
+// OpenSSL for P-256, HKDF and AES-GCM, kyber-py for ML-KEM-768), and they agree. The envelopes and
 // the parcel below were sealed by that other code, so opening them shows
 // the written construction is the one the code follows.
 //
@@ -14,11 +14,13 @@
 // says how to run it; with --check it derives every value again and looks
 // for each one in this file.
 //
-// The key pairs are test keys: their scalars are the byte runs 1..32,
+// The key pairs are test keys: their ML-KEM seeds are the byte runs
+// 120..183 and 190..253, and their scalars are the byte runs 1..32,
 // 33..64 and 101..132, and the two ends of the range, 1 and n - 1. They
 // protect nothing.
 // ---------------------------------------------------------------------------
 
+import { sha256 } from "@noble/hashes/sha2.js";
 import { describe, expect, it } from "vitest";
 import { derivePairKey } from "./agreement";
 import { applicationLookupId, appliedMarker, openApplication } from "./application";
@@ -27,6 +29,7 @@ import { type FactRecord, encodeRecord } from "./canonical";
 import { commitFacts, discloseFacts } from "./disclosure";
 import { fromHex, toHex } from "./encoding";
 import { open } from "./envelope";
+import { answerWith, completeOffer, hybridOffer } from "./hybrid";
 import { importKeyPair } from "./keys";
 import { lookupId } from "./lookup";
 import { merkleRoot } from "./merkle";
@@ -127,17 +130,60 @@ describe("known answers: the application exchange", () => {
     expect(toHex(appliedMarker(run(64, 32), postingId))).toBe("3c59bc5aec2187ce27d4473c07d3badfae046816d8b807d51ebd715eb81e6c6b");
   });
 
-  it("opens a parcel sealed outside this package, to the same pair key", async () => {
+  it("opens a hybrid parcel sealed outside this package, to the same pair key", async () => {
     const hiring = await testKey(PUBLIC_HIRING, 33);
+    const kemSeed = run(190, 64);
+    expect(toHex(sha256(hybridOffer(hiring.publicKey, kemSeed)))).toBe("127b8127beee92cb0f41f6a71d1a74e0f5e992da7f6e37bf1fbd6f29e70c2c69");
     const parcel = hex(
-      "026f164ae27af5f3d2610d3e972fc62a8a3f6897f200bbc67fd014cddd86da5e5c015a5b5c5d5e5f6061626364655866892d5894b60277feba7868cb5b0a66adbb74a4dd6c7156d6e9f2932b3a6dc89fa6e5672937e5f259f14dde35a67e04a31b0196487813ead19628c8acfc237e6b4a6612d6881d3139a366e2",
+      `
+      01026f164ae27af5f3d2610d3e972fc62a8a3f6897f200bbc67fd014cddd86da5e5caffa9c1228496df77044f59f665f308816a4ec3469e03715944e
+      4bf095331e6ca7b3e33979cc0a0649555db4a78ef75a4ae166c77e2d4353df937c315bba69d65ac728ada4f5ea3262b9b11c4cec8b349fa9ee75fcda
+      1cae14843f167cb41b58c665ee9faff2287d7e527417148ed5eebddb5f7ed05654b53370108ef9dc2f6116bef5627f1fcfc326b963efa36b8b23cfe5
+      af9607c2eea6d9fe311e59e92a52a0f99bdca943f19d16a6cbb0287ecddb784f580d6a7400f7bee4cd8e397a314dcd957d8bc2490263c1fa71704fcb
+      c61f01d7cb5f4ea1fa088e3515c346e634f51bbea5ab9d9d1b745264e922b84fb31ff4e5fd3dccebd483f7f7d424c803eabed96d3dffadf4703000a3
+      345fffd6f04048b4f41f079473d9619f95435b12497fd7c1a91a1c79e96d46fa8296806271e005d2b782868e1521e800f7caaa714d2ef45679207a25
+      0e4b879d65df60404aee5fbc853ded5165b542405f1a8e722a6f0b4f50cd17597ba16ad95fe99041c80db3869275b659d4c85d90de98c8048270c66d
+      2e4ef7f723a107ebe870f5cbdb754964ed0ba72a119257b97edd2460d92e7c405ef25d9a98204801d046626f4d6d5f995425cc4860429b13d28d213b
+      ce660e42c60cad0079ac741339e566c446c485080e9492a0716bf8e319954cb77a0f90cd9b917e8150939dfe769ae931ba184005498bff273e7383a5
+      b8bb96f0e04de340776790097cc684b7f06ea7d5a1c8b44fd7253507e8fb548ca45f2623ee748a3b230b5eb0b8de0be3a7a8f561988e780ae7f12710
+      6c7481d0033e2200e0338e151a46d0b62b47f0844deb4e13580d7f169d91302d9950d65362a595263ba47f0dcb384f2ef3094b6159b4870b14445eaa
+      8b33ad0abc579e4748bc649b60767b23abab8a52ac4558d2c4d5d3ff2e30178a4c44fa877f9cc901251b12a0143218127e5da04ac2d416597757eeae
+      d079c0d1d57a441b18441fb0020c45bd3239915bb06aaeaf69297a022047f7ef8bf80b81431fcdf9775095dacfb6da328a3151244772869b15860b10
+      c1264040f9d1a5fbe73f37fb74f698a073f62335b058c78662d39f35531c94a5ffcaabac07290eb0195cda1d17a310f5909566a0e864b65fd73a729c
+      c7772259b12a9b496f233df74696dd2ffa4d2e6b19727f7d7c51decd6bf370e7ca041946685047a36f975761458ccb897b942bab73205eb87d8cf1c4
+      82821fa5f7c9a8728a5b9960ff1a88deb1dbec34b74498a3b9f0845905b343ea293e20e0b584b3d35c6042756ffba7d47119a07b5396e347827e817c
+      7900a908bd050aec29cff9d95fc19a75e9c856e5666c63a7baf1c31ffa69cfb7e9c955417e7e02e13d766d92a3a3af1c89a1dcc71fb45d831432719e
+      f1475f3e95e411e630484794575dfe7946bdd2efd1c6485ab88eb4691e86794929d36a0b1c80066bafaf2c25eb23e00ed29e76d65ceac394a185a1ec
+      1669a19aed32c9b39a2d28dd19ee63b5241c83ba2e61583ed49963d2a4d9b83d8fb39b9a187f080d965b015a5b5c5d5e5f60616263646596be14f21e
+      ea07d4867838b3fcb51a20ed63d87d31f51fd17c5110f6210876e05c5829d93887a5df028b883f109d353ed8543dfdeecb7f177076c8a6ed8de028e9
+      9c6aa0d62b8090264f6567a9
+      `.replace(/\s/g, ""),
     );
-    const opened = await openApplication({ postingId, hiring, parcel });
+    const opened = await openApplication({ postingId, hiring, kemSeed, parcel });
     expect(opened.ok).toBe(true);
     if (!opened.ok) return;
     expect(opened.value.application).toEqual({ name: "Sample Applicant", note: "Sealed outside the app." });
-    expect(toHex(opened.value.pairKey)).toBe("b736e0fac2ab68f23dce83049e1e242e26f2807d3708bcb1b451b7aae7f5ba08");
+    expect(toHex(opened.value.pairKey)).toBe("beb4013a1f3ea91a49335e4e347f878381c30eeb3b47a92f302c47b671b35f2a");
     expect(toHex(opened.value.oneTimePublicKey)).toBe("026f164ae27af5f3d2610d3e972fc62a8a3f6897f200bbc67fd014cddd86da5e5c");
+    // The same parcel under the old construction's posting id, or with another ML-KEM seed, does not open.
+    expect((await openApplication({ postingId: utf8("posting-0002"), hiring, kemSeed, parcel })).ok).toBe(false);
+    expect((await openApplication({ postingId, hiring, kemSeed: run(191, 64), parcel })).ok).toBe(false);
+  });
+});
+
+describe("known answers: the hybrid pair key", () => {
+  it("agrees with ML-KEM-768 and P-256 computed outside this package, from fixed seeds", async () => {
+    const a = await testKey(PUBLIC_A, 1);
+    const b = await testKey(PUBLIC_B, 101);
+    const kemSeed = run(120, 64);
+    const offer = hybridOffer(a.publicKey, kemSeed);
+    expect(toHex(sha256(offer))).toBe("1efb302ae8059334a49bffab3b6caaf60373035c0974d3c27c229bbdc92ee197");
+    const answered = await answerWith({ mine: b, offer, purpose: "conversation" }, run(60, 32));
+    if (!answered.ok) throw new Error(answered.reason);
+    expect(toHex(sha256(answered.value.answer))).toBe("d1c8a2cec10c4dd82599aeccd8d28fc860b45840d1c7a661d962714faa0b4817");
+    expect(toHex(answered.value.pairKey)).toBe("636cde84dfda2e869b8c36403a5421f0e5b5d8808766c40f619e27b841cb7c4b");
+    const completed = await completeOffer({ mine: a, kemSeed, answer: answered.value.answer, purpose: "conversation" });
+    expect(completed.ok && toHex(completed.value)).toBe("636cde84dfda2e869b8c36403a5421f0e5b5d8808766c40f619e27b841cb7c4b");
   });
 });
 

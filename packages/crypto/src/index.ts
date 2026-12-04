@@ -40,9 +40,34 @@ export { PUBLIC_KEY_BYTES, type PointFailure, isPublicKey, parsePublicKey } from
 export { type KeyPair, type KeyPairKind, PRIVATE_SCALAR_BYTES, type SavedKeyPair, exportKeyPair, generateKeyPair, importKeyPair } from "./keys";
 export { type AgreementFailure, MAX_CONTEXT_BYTES, type PairPurpose, derivePairKey, sideOf } from "./agreement";
 
+// The hybrid pair key: P-256 and ML-KEM together
+export {
+  HYBRID_ALG,
+  HYBRID_ANSWER_BYTES,
+  HYBRID_DEFAULT_ALG,
+  HYBRID_OFFER_BYTES,
+  type AnsweredOffer,
+  type HybridAlg,
+  type HybridFailure,
+  type HybridPurpose,
+  KEM_SEED_BYTES,
+  MAX_HYBRID_BYTES,
+  MAX_HYBRID_CONTEXT_BYTES,
+  type ParsedAnswer,
+  type ParsedOffer,
+  answerOffer,
+  completeOffer,
+  hybridOffer,
+  hybridOfferBytes,
+  newKemSeed,
+  parseAnswer,
+  parseOffer,
+} from "./hybrid";
+
 // The application exchange
 export {
   APPLICATION_OVERHEAD,
+  MAX_APPLICATION_OVERHEAD,
   MARKER_SECRET_BYTES,
   MAX_POSTING_ID_BYTES,
   type OpenApplicationFailure,

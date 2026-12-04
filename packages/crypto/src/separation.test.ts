@@ -22,6 +22,7 @@ import { commitFacts, discloseFacts, verifyDisclosure } from "./disclosure";
 import { toHex } from "./encoding";
 import { open } from "./envelope";
 import { CryptoError } from "./errors";
+import { newKemSeed } from "./hybrid";
 import { generateKeyPair } from "./keys";
 import { lookupId } from "./lookup";
 import { merkleRoot, verifyMerkleProof } from "./merkle";
@@ -145,8 +146,10 @@ describe("an application sealed by Hewn", () => {
     // As Hewn lays it out (the 65-byte key in front), and re-laid the way this app would expect (the 33-byte key in front).
     const asSent = concatBytes(fullOneTime.value, envelope);
     const relaid = concatBytes(oneTime.publicKey, envelope);
-    expect((await openApplication({ postingId, hiring, parcel: asSent })).ok).toBe(false);
-    expect(await openApplication({ postingId, hiring, parcel: relaid })).toEqual({ ok: false, reason: "not_authentic" });
+    // Hewn's has no algorithm byte and no ML-KEM part, so neither is even read as an answer here.
+    const kemSeed = newKemSeed();
+    expect((await openApplication({ postingId, hiring, kemSeed, parcel: asSent })).ok).toBe(false);
+    expect((await openApplication({ postingId, hiring, kemSeed, parcel: relaid })).ok).toBe(false);
   });
 
   it("is addressed to a lookup that isn't this app's for the same posting id", () => {

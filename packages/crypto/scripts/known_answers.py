@@ -2,14 +2,15 @@
 """Derive the known answers of @kalux/crypto without using the package.
 
 Every construction here is written from packages/crypto/README.md alone, on
-other implementations: the Rust reference BLAKE3 (through its Python binding)
-and OpenSSL (through `cryptography`) for P-256, HKDF-SHA256 and AES-256-GCM.
+other implementations: the Rust reference BLAKE3 (through its Python binding),
+OpenSSL (through `cryptography`) for P-256, HKDF-SHA256 and AES-256-GCM, and
+kyber-py (a pure-Python ML-KEM written from FIPS 203) for ML-KEM-768.
 src/known_answers.test.ts holds the values this prints, and opens the
 envelopes and the parcel sealed here.
 
-It needs two Python packages that are not dependencies of this project:
+It needs three Python packages that are not dependencies of this project:
 
-    python3 -m venv /tmp/known-answers && /tmp/known-answers/bin/pip install blake3 cryptography
+    python3 -m venv /tmp/known-answers && /tmp/known-answers/bin/pip install blake3 cryptography kyber-py
     /tmp/known-answers/bin/python packages/crypto/scripts/known_answers.py           # print every value
     /tmp/known-answers/bin/python packages/crypto/scripts/known_answers.py --check   # compare with the test file
 
@@ -18,8 +19,10 @@ run this, and copy the new values into the test. `--check` exits 1 and names
 each value the test file does not hold.
 
 The key pairs are test keys: their scalars are the byte runs 1..32, 33..64,
-101..132 and 150..181. They protect nothing.
+101..132 and 150..181, and the ML-KEM seeds the runs 120..183 and 190..253.
+They protect nothing.
 """
+import hashlib
 import json
 import struct
 import sys
@@ -31,6 +34,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from kyber_py.ml_kem import ML_KEM_768
 
 TEST_FILE = Path(__file__).resolve().parent.parent / "src" / "known_answers.test.ts"
 # The order of P-256's group (FIPS 186-4, D.1.2.3).
@@ -85,6 +89,20 @@ def seal(key, lookup, message, nonce, deflate):
     else:
         packed = b"\x00" + message
     return b"\x01" + nonce + AESGCM(key).encrypt(nonce, packed, aad)
+
+
+def hybrid(purpose, context, initiator_private, initiator_public, kem_seed, responder_private, responder_public, randomness):
+    """The hybrid pair key (README, "The hybrid pair key"): both sides, checked to agree."""
+    ek, dk = ML_KEM_768.key_derive(kem_seed)
+    offer = b"\x01" + initiator_public + ek
+    kem_shared, ct = ML_KEM_768._encaps_internal(ek, randomness)
+    answer = b"\x01" + responder_public + ct
+    assert ML_KEM_768.decaps(dk, ct) == kem_shared
+    ecdh_shared = ecdh(responder_private, initiator_public)
+    assert ecdh_shared == ecdh(initiator_private, responder_public)
+    ikm = b"\x01" + u32(32) + ecdh_shared + b"\x02" + u32(32) + kem_shared
+    info = b"\x01" + u32(len(context)) + context + initiator_public + responder_public + hashlib.sha256(ek).digest() + hashlib.sha256(ct).digest()
+    return offer, answer, hkdf(ikm, purpose, info)
 
 
 def record(kind, fields):
@@ -147,20 +165,28 @@ def derive():
     posting = b"posting-0001"
     out["application lookup id of posting-0001"] = tagged_hash("APPLICATION_LOOKUP", posting)
     out["applied marker (secret 64..95, posting-0001)"] = tagged_hash("APPLIED_MARKER", run(64, 32), posting)
-    _, public_hiring = key_pair(run(33, 32))
+    private_hiring, public_hiring = key_pair(run(33, 32))
     private_one_time, public_one_time = key_pair(run(150, 32))
     out["hiring public key (scalar 33..64)"] = public_hiring
     out["one-time public key (scalar 150..181)"] = public_one_time
-    application_pair = hkdf(ecdh(private_one_time, public_hiring), "APPLICATION_PAIR", u32(len(posting)) + posting + public_one_time + public_hiring)
+    hiring_offer, application_answer, application_pair = hybrid(
+        "HYBRID_APPLICATION_PAIR", posting, private_hiring, public_hiring, run(190, 64), private_one_time, public_one_time, run(30, 32)
+    )
+    out["hiring key (offer), SHA-256"] = hashlib.sha256(hiring_offer).digest()
     out["application pair key"] = application_pair
     application_key = hkdf(application_pair, "APPLICATION_KEY", b"")
-    out["parcel"] = public_one_time + seal(
+    out["parcel"] = application_answer + seal(
         application_key,
         tagged_hash("APPLICATION_LOOKUP", posting),
         compact({"name": "Sample Applicant", "note": "Sealed outside the app."}),
         run(90, 12),
         False,
     )
+
+    offer, answer, conversation_pair = hybrid("HYBRID_CONVERSATION_PAIR", b"", private_a, public_a, run(120, 64), private_b, public_b, run(60, 32))
+    out["hybrid offer of A (seed 120..183), SHA-256"] = hashlib.sha256(offer).digest()
+    out["hybrid answer of B (randomness 60..91), SHA-256"] = hashlib.sha256(answer).digest()
+    out["hybrid conversation pair key of A and B"] = conversation_pair
 
     facts = [
         record("job", {"employer": (1, b"Sample Bakery"), "title": (1, b"Baker"), "years": (2, struct.pack(">q", 4))}),
