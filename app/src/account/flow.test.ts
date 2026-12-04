@@ -1,11 +1,11 @@
-import { NAMES_PROGRAM, NETWORKS, nameMappingKey } from "@kalux/chain";
+import { NAMES_FUNCTIONS, NAMES_PROGRAM, NETWORKS, nameMappingKey, registerInputs } from "@kalux/chain";
 import type { Name } from "@kalux/core";
 import { addRecoveryKey, exportAccount, importAccount, logOut, resetWithRecoveryKey, resumeSession, unlockAll, vaultContext, MemoryStore } from "@kalux/vault";
 import { type WriteResult, createConnection, createFakeShield, sendWrite } from "@kalux/wallet";
 import { describe, expect, it } from "vitest";
 import { linkShield, registerName } from "./flow";
 import { availability, checkTypedName, namesOpen, registerRequest } from "./names";
-import { chooseRecovery, putOffName, putOffWallet, setupStep } from "./setup";
+import { NEW_SETUP, SETUP_COLLECTION, chooseRecovery, putOffName, putOffWallet, setupStep } from "./setup";
 import { makeAccount, readAccountState, saveMove } from "./store";
 import { ADDRESS_A, ADDRESS_B, NAMES_LIVE, PASSPHRASE, memoryVault, namesPath, scriptedExplorer } from "./test_support";
 
@@ -117,6 +117,23 @@ describe("an account made at setup", () => {
   });
 });
 
+describe("a stored record that does not read", () => {
+  it("is reported, refuses every move and is never written over", async () => {
+    const made = await makeAccount(memoryVault(), { username: "ivy", role: "worker", passphrase: PASSPHRASE, stayLoggedIn: false });
+    if (!made.ok) throw new Error(made.reason);
+    const newer = { ...NEW_SETUP, v: 2, recovery: "made" };
+    const damaged = { ...NEW_SETUP, recovery: "maybe" };
+    for (const [stored, reason] of [[newer, "newer_version"], [damaged, "damaged"]] as const) {
+      await made.session.transaction(async (tx) => {
+        tx.write(SETUP_COLLECTION, stored);
+      });
+      expect(await readAccountState(made.session)).toEqual({ ok: false, reason });
+      expect(await saveMove(made.session, (s) => chooseRecovery(s, "skipped"))).toEqual({ ok: false, reason: "unreadable" });
+      expect(await made.session.read(SETUP_COLLECTION)).toEqual(stored);
+    }
+  });
+});
+
 describe("linking Shield", () => {
   it("links the fake wallet while the names program is not live, reading nothing from the explorer", async () => {
     const ctx = memoryVault();
@@ -199,7 +216,11 @@ describe("registering a name", () => {
 
   it("builds the register request from core's codes", () => {
     const built = registerRequest(NAME, "business", "plumbing");
-    expect(built.ok && built.request).toMatchObject({ program: NAMES_PROGRAM, function: "register", fee: "public", touches: [] });
+    // The function's name comes from chain's builder, as the app's does: never written out here (K-09).
+    const fromChain = registerInputs(NAME, "business", "plumbing");
+    if (!fromChain.ok) throw new Error(fromChain.reason);
+    expect(Object.keys(NAMES_FUNCTIONS)).toContain(fromChain.value.function);
+    expect(built.ok && built.request).toMatchObject({ program: NAMES_PROGRAM, function: fromChain.value.function, fee: "public", touches: [] });
     expect(built.ok && built.request.inputs.slice(1)).toEqual(["1u8", "4u8"]);
     const person = registerRequest(NAME, "customer", "plumbing");
     expect(person.ok && person.request.inputs.slice(1)).toEqual(["2u8", "0u8"]);

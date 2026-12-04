@@ -2,10 +2,12 @@ import { generateKeyPair, toBase64Url } from "@kalux/crypto";
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_SETTINGS,
+  FIXED_COLLECTIONS,
   MAX_CONVERSATIONS,
   MAX_MY_POSTINGS,
   MAX_PAGES,
   MAX_TOTAL_PAGES,
+  NEW_SETUP,
   SCHEMAS,
   VAULT_COLLECTION_LIMIT,
   applicantsCollection,
@@ -24,6 +26,7 @@ import { type Schema, firstVersion, readWith } from "./schema";
 import { fail, isRecord, ok } from "./result";
 import { localId, messageId, postingId } from "./test_support";
 
+const WALLET = "aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px";
 const b64 = (n: number, fill = 7) => toBase64Url(new Uint8Array(n).fill(fill));
 const json = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 
@@ -60,6 +63,7 @@ async function samples(): Promise<Record<string, unknown>> {
     settings: { ...DEFAULT_SETTINGS, defaultArea: "Yakima" },
     hidden: { v: 1, names: ["spam-co"] },
     resume: { v: 1, facts: [{ kind: "skill", fields: { name: "Roofing" } }] },
+    setup: { v: 1, recovery: "made", wallet: WALLET, walletLater: false, nameLater: true },
   };
 }
 
@@ -108,6 +112,11 @@ describe("every collection", () => {
     ["drafts of an unknown kind", { v: 1, entries: [{ id: localId(), kind: "invoice", updatedAt: 1, fields: {} }] }],
     ["hidden with a name twice", { v: 1, names: ["spam-co", "spam-co"] }],
     ["settings with a word for a switch", { ...DEFAULT_SETTINGS, lookAlikeWarnings: "yes" }],
+    ["setup with an unknown recovery choice", { ...NEW_SETUP, recovery: "maybe" }],
+    ["setup with a wallet that is not an address", { ...NEW_SETUP, wallet: "aleo1xyz" }],
+    ["setup with an upper-case address", { ...NEW_SETUP, wallet: WALLET.toUpperCase() }],
+    ["setup with a word for a switch", { ...NEW_SETUP, walletLater: "yes" }],
+    ["setup with a member missing", { v: 1, recovery: null, wallet: null, walletLater: false }],
   ])("refuses %s", (label, raw) => {
     const name = label.split(" ")[0] as string;
     expect(readCollection(name, raw)).toEqual({ ok: false, reason: "damaged" });
@@ -174,8 +183,18 @@ describe("names", () => {
   });
 
   it("the most collections this app makes fit the vault's limit", () => {
-    expect(MAX_TOTAL_PAGES).toBe(339);
-    expect(9 + MAX_CONVERSATIONS + MAX_MY_POSTINGS + MAX_TOTAL_PAGES).toBe(VAULT_COLLECTION_LIMIT);
+    expect(MAX_TOTAL_PAGES).toBe(338);
+    expect(FIXED_COLLECTIONS.length + MAX_CONVERSATIONS + MAX_MY_POSTINGS + MAX_TOTAL_PAGES).toBe(VAULT_COLLECTION_LIMIT);
+  });
+
+  it("every fixed collection has a schema and is routed by its name", () => {
+    for (const name of FIXED_COLLECTIONS) {
+      expect(collectionKind(name), name).toBe(name);
+      expect(Object.keys(SCHEMAS), name).toContain(name);
+    }
+    expect(NEW_SETUP).toEqual({ v: 1, recovery: null, wallet: null, walletLater: false, nameLater: false });
+    expect(Object.isFrozen(NEW_SETUP)).toBe(true);
+    expect(readCollection("setup", NEW_SETUP)).toEqual({ ok: true, value: { kind: "setup", value: NEW_SETUP }, migrated: false });
   });
 });
 

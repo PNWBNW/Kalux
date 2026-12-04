@@ -92,7 +92,7 @@ export function NameStep() {
   const [nameError, setNameError] = useState<string | null>(null);
   const [free, setFree] = useState<{ name: string; result: Availability } | null>(null);
   const [outcome, setOutcome] = useState<RegisterOutcome | null>(null);
-  const [busy, setBusy] = useState<"check" | "register" | "later" | null>(null);
+  const [busy, setBusy] = useState<"check" | "registering" | "later" | null>(null);
   const wallet = account.state?.setup.wallet ?? null;
   const check = checkTypedName(typed);
   const note = typedNameNote(check);
@@ -136,7 +136,7 @@ export function NameStep() {
     if (check.state !== "ok" && check.state !== "look_alike") return setNameError(note?.text ?? NAME_STEP.nameHint);
     setNameError(null);
     if (!wallet || shield.state.status !== "connected" || shield.state.address !== wallet) return setOutcome({ state: "wallet", why: "not_connected" });
-    setBusy("register");
+    setBusy("registering");
     try {
       const done = await registerName({ chain: account.chain, send: (r) => write.send(r) }, session, { name: check.name, fieldOfWork: isBusiness && field !== "" ? field : "none", address: wallet });
       setOutcome(done);
@@ -218,7 +218,7 @@ export function NameStep() {
             {!wallet ? <Banner kind="warning">{NAME_STEP.needWallet}</Banner> : null}
             {freeNote ? <Banner kind={freeNote.kind}>{freeNote.text}</Banner> : null}
             {result ? <Banner kind={result.kind}>{result.text}</Banner> : null}
-            {busy === "register" ? <Banner>{NAME_STEP.registering}</Banner> : null}
+            {busy === "registering" ? <Banner>{NAME_STEP.registering}</Banner> : null}
             <div className="flex flex-wrap gap-3">
               <Button variant="secondary" disabled={busy !== null} onClick={checkFree}>
                 {busy === "check" ? NAME_STEP.checking : NAME_STEP.check}

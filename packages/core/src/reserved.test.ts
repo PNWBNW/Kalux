@@ -214,6 +214,16 @@ describe("the reserved list", () => {
     expect(reservedMatch("alaska-kalux")).toBe("kalux");
   });
 
+  // A doubled v reads as w when pairs are merged first ("vverify" as "werify"); with repeats kept
+  // once first it reads as the word itself.
+  it("refuses a claim word with a doubled letter that folds into a pair", () => {
+    expect(reservedMatch("vverify")).toBe("verify");
+    expect(reservedMatch("vverify-pro")).not.toBeNull();
+    expect(reservedMatch("vverify-shop")).not.toBeNull();
+    expect(reservedMatch("savvy-tools")).toBeNull();
+    expect(reservedMatch("savvy-verify")).toBe("verify");
+  });
+
   it("every filler word is a valid name part and is free on its own", () => {
     for (const word of FILLER_WORDS) {
       expect(/^[a-z]+$/.test(word), word).toBe(true);
@@ -223,6 +233,48 @@ describe("the reserved list", () => {
 });
 
 describe("look-alikes", () => {
+  // Each kind of change, made to either name: the answer is the same both ways round.
+  it.each([
+    ["doubled letter", "river-works", "rivver-works"],
+    ["doubled letter", "acme-plumbing", "acme-plumbbing"],
+    ["doubled letter", "savvy-tools", "savy-tools"],
+    ["doubled letter", "summit-roofing", "summmit-roofing"],
+    ["dropped letter", "acme-plumbing", "acme-pumbing"],
+    ["dropped letter", "river-works", "rivr-works"],
+    ["swapped neighbours", "acme-plumbing", "acme-pulmbing"],
+    ["swapped neighbours", "river-works", "rievr-works"],
+    ["digit for a letter", "acme-plumbing", "acme-p1umbing"],
+    ["digit for a letter", "river-works", "r1ver-works"],
+    ["digit for a letter", "joes-roofing", "j0es-r00fing"],
+    ["added hyphen", "river-works", "riverworks"],
+    ["added hyphen", "acme-plumbing", "ac-me-plumbing"],
+    ["digits added at the end", "river-works", "river-works123"],
+    ["digits added at the start", "joes-roofing", "2024joes-roofing"],
+    ["digits added at the end", "acme-plumbing", "acme-plumbingx1"],
+  ])("%s: %s and %s look alike, both ways", (_kind, a, b) => {
+    expect(isLookAlike(b, a)).toBe(true);
+    expect(isLookAlike(a, b)).toBe(true);
+  });
+
+  it.each([
+    ["river-works", "rover-works"],
+    ["river-works", "silver-works"],
+    ["river-works", "works-river"],
+    ["river-works", "river-wares"],
+    ["savvy-tools", "sassy-tools"],
+    ["acme-plumbing", "acme-heating"],
+    ["acme-plumbing", "best-plumbing"],
+    ["joes-roofing", "joes-painting"],
+    ["bob", "bobs"],
+    ["team", "tram"],
+    // A letter added to a word of four is not near, whichever name is the shorter.
+    ["team", "steam"],
+    ["team-a", "eam-a"],
+  ])("%s and %s do not, either way", (a, b) => {
+    expect(isLookAlike(b, a)).toBe(false);
+    expect(isLookAlike(a, b)).toBe(false);
+  });
+
   it.each([
     ["acme-plumbing", "acme-p1umbing"],
     ["acme-plumbing", "acmeplumbing"],
@@ -251,6 +303,23 @@ describe("look-alikes", () => {
     ["joes-roofing", "joes-roofimg"],
   ])("%s and %s do not", (trusted, name) => {
     expect(isLookAlike(name, trusted)).toBe(false);
+  });
+
+  it("gives the same answer whichever name was changed", () => {
+    const bases = ["river-works", "joes-roofing", "acme-plumbing", "team-a", "savvy-tools", "oak-mill", "bike-shop", "summit"];
+    const changes = (n: string): string[] => [
+      `${n}123`,
+      `2024${n}`,
+      `${n}x1`,
+      `${n.slice(0, 2)}${n[1]}${n.slice(2)}`,
+      n.slice(1),
+      `${n.slice(0, 2)}${n.slice(3)}`,
+      `${n[1]}${n[0]}${n.slice(2)}`,
+      n.replaceAll("-", ""),
+      n.replace("l", "1").replace("o", "0"),
+    ];
+    const names = bases.flatMap((b) => [b, ...changes(b)]);
+    for (const a of names) for (const b of names) expect(isLookAlike(a, b), `${a} / ${b}`).toBe(isLookAlike(b, a));
   });
 
   it("finds which trusted name is mimicked", () => {

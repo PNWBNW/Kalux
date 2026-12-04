@@ -17,42 +17,34 @@
 // setup until it is finished.
 
 import { isAddress } from "@kalux/chain";
-import { FIELDS_OF_WORK, type FieldOfWork, type Name, isName } from "@kalux/core";
+import { type FIXED_COLLECTIONS, FIELDS_OF_WORK, type FieldOfWork, type Name, NEW_SETUP, type RecoveryChoice, type SetupRecord, isName, readCollection } from "@kalux/core";
 import type { Role } from "@kalux/vault";
 
+// The setup record's shape, its first value and its check on the way out of the vault are core's
+// (collections.ts), with every other collection's.
+export { NEW_SETUP, type RecoveryChoice, type SetupRecord };
+
 /** The vault collection that holds this record. */
-export const SETUP_COLLECTION = "setup";
+export const SETUP_COLLECTION = "setup" satisfies (typeof FIXED_COLLECTIONS)[number];
 
 /** The page setup lives on. The shell keeps an unfinished account here. */
 export const SETUP_PATH = "/start/";
 
-export type RecoveryChoice = "made" | "skipped";
+/** Why a stored setup record does not read: damaged, or written by a newer version of this app. */
+export type SetupReadFailure = "damaged" | "newer_version";
+export type SetupRead = { readonly ok: true; readonly value: SetupRecord } | { readonly ok: false; readonly reason: SetupReadFailure };
 
-/** What setup keeps in the vault beside the profile. */
-export type SetupRecord = {
-  readonly v: 1;
-  /** Whether a recovery key was made and saved, or skipped knowingly; null before the step. */
-  readonly recovery: RecoveryChoice | null;
-  /** The Shield account linked to this account, or null. A public address. */
-  readonly wallet: string | null;
-  /** The person chose to link Shield later, while the programs are not live. */
-  readonly walletLater: boolean;
-  /** The person chose to register a name later, while the programs are not live. */
-  readonly nameLater: boolean;
-};
-
-export const NEW_SETUP: SetupRecord = Object.freeze({ v: 1, recovery: null, wallet: null, walletLater: false, nameLater: false });
-
-/** The record read back from the vault: exactly these members, each of its type, or null. */
-export function parseSetupRecord(raw: unknown): SetupRecord | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
-  const r = raw as Record<string, unknown>;
-  const keys = Object.keys(r).sort().join(",");
-  if (keys !== "nameLater,recovery,v,wallet,walletLater" || r.v !== 1) return null;
-  if (!(r.recovery === null || r.recovery === "made" || r.recovery === "skipped")) return null;
-  if (!(r.wallet === null || (typeof r.wallet === "string" && isAddress(r.wallet)))) return null;
-  if (typeof r.walletLater !== "boolean" || typeof r.nameLater !== "boolean") return null;
-  return { v: 1, recovery: r.recovery, wallet: r.wallet as string | null, walletLater: r.walletLater, nameLater: r.nameLater };
+/**
+ * The record read back from the vault through core's schema. A linked wallet must also pass
+ * chain's full address check (its checksum), which core cannot make from below chain. A record
+ * written by a newer version is reported as such, so the caller leaves it as it is.
+ */
+export function readSetupRecord(raw: unknown): SetupRead {
+  const read = readCollection(SETUP_COLLECTION, raw);
+  if (!read.ok) return { ok: false, reason: read.reason === "newer_version" ? "newer_version" : "damaged" };
+  if (read.value.kind !== "setup") return { ok: false, reason: "damaged" };
+  const setup = read.value.value;
+  return setup.wallet === null || isAddress(setup.wallet) ? { ok: true, value: setup } : { ok: false, reason: "damaged" };
 }
 
 export type SetupStep = "door" | "account" | "recovery" | "wallet" | "name" | "done";
@@ -104,7 +96,7 @@ export function setupRedirect(step: SetupStep, pathname: string): string | null 
 // The moves. Each takes the record as it is and gives the next one, or a reason it may not move.
 
 export type Move = { readonly ok: true; readonly setup: SetupRecord } | { readonly ok: false; readonly reason: MoveRefusal };
-export type MoveRefusal = "programs_live" | "already_chosen" | "bad_address";
+export type MoveRefusal = "programs_live" | "already_chosen" | "bad_address" | "unreadable";
 
 const moved = (setup: SetupRecord): Move => ({ ok: true, setup: Object.freeze(setup) });
 const refused = (reason: MoveRefusal): Move => ({ ok: false, reason });
