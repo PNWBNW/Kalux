@@ -20,10 +20,13 @@
 // lets the recipient's app find the next message of a conversation without opening the rest.
 //
 // Nothing in a Letter or a Page names its sender. A Hello does: `hello` sets `from` to the
-// transaction's signer (`std::ctx::signer()`), which no input can choose and a program calling
-// `hello` in the middle does not change. So whoever holds a Hello holds a record, made by this
-// program, naming the account that signed it: proof of who sent the first message, which the
-// recipient keeps and could show. That is the point of it, and its cost.
+// transaction's signer (`std::ctx::signer()`), which no input can choose, and `hello` refuses any
+// caller but the signer: a program in the middle is refused. Without that, any program could call
+// `hello` from inside one of its own functions, with a recipient and bytes its author chose, and
+// the record would name whoever signed that transaction, though they never wrote the hello. So
+// whoever holds a Hello holds a record, made by this program, naming the account that signed it
+// and called `hello` directly: proof of who sent the first message, which the recipient keeps and
+// could show. That is the point of it, and its cost.
 //
 // The program has no admin function. The constructor's @admin annotation names the account that
 // may upgrade it during the beta; an upgrade could change what `send`, `send_page`, `send_many`
@@ -65,7 +68,7 @@ program kalux_letters_v1.aleo {
 
     // The first message of a conversation, or the answer to one: like a Page, and it names the
     // account that sent it. `from` is set here, to the transaction's signer; no caller can choose
-    // it, and a program calling `hello` in the middle does not change it.
+    // it, and `hello` refuses any caller but the signer: a program in the middle is refused.
     record Hello {
         owner: address,
         from: address,
@@ -119,12 +122,15 @@ program kalux_letters_v1.aleo {
     }
 
     // A signed first message (or answer) to `to`, and the same record to the signer, so the
-    // sender's own history can be read back on any device. Both name the signer as `from`.
+    // sender's own history can be read back on any device. Both name the signer as `from`. Only a
+    // direct call from the signing account works: a program in the middle is refused, so no
+    // program can make a hello in the name of whoever signs a transaction of its own.
     fn hello(to: address, lookup: [field; 2], length: u16, body: [field; 256]) -> (Hello, Hello) {
         assert_neq(to, NOBODY);
         assert(has_lookup(lookup));
         assert(length >= 1u16 && length <= PAGE_BYTES);
         let signer: address = std::ctx::signer();
+        assert_eq(std::ctx::caller(), signer);
         return (
             Hello { owner: to, from: signer, lookup: lookup, length: length, body: body },
             Hello { owner: signer, from: signer, lookup: lookup, length: length, body: body },

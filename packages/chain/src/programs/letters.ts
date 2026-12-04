@@ -136,9 +136,10 @@ export function sendManyInputs(recipients: readonly string[], signer: string, lo
 /**
  * `hello(to, lookup, length, body)`: the first message of a conversation, or the answer to one, of
  * 1 to 7,936 bytes, to `to`, and a copy to the signer. The program sets each record's `from` to the
- * transaction's signer, so the recipient holds a record naming the account that sent it. Refuses
- * everything the program refuses (the zero address, an all-zero lookup id, a length of 0 or over
- * 7,936); the program has no on-chain code.
+ * transaction's signer, and refuses any caller but the signer (a program in the middle), so the
+ * recipient holds a record naming the account that sent it and called `hello` directly. Refuses
+ * everything the program refuses that a builder can know (the zero address, an all-zero lookup id,
+ * a length of 0 or over 7,936); the program has no on-chain code.
  */
 export function helloInputs(to: string, lookupId: Uint8Array, sealed: Uint8Array): Result<LettersCall, LettersInputFailure> {
   const t = recipient(to);
@@ -191,7 +192,7 @@ export function messageCalls(to: string, lookupId: Uint8Array, sealed: Uint8Arra
 export type LetterPiece =
   | { readonly kind: "letter"; readonly owner: string; readonly lookupId: Uint8Array; readonly bytes: Uint8Array }
   | { readonly kind: "page"; readonly owner: string; readonly lookupId: Uint8Array; readonly page: number; readonly pages: number; readonly bytes: Uint8Array }
-  /** `from` is the account that signed the transaction that made it: the program sets it, no caller chooses it. */
+  /** `from` is the account that signed the transaction that made it and called `hello` directly: the program sets it, no caller chooses it. */
   | { readonly kind: "signed_hello"; readonly owner: string; readonly from: string; readonly lookupId: Uint8Array; readonly bytes: Uint8Array };
 
 export type RecordFailure =

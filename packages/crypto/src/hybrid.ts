@@ -52,9 +52,26 @@
 // The pair key comes back as bytes, as `derivePairKey`'s does, because the
 // vault stores it. Nothing here logs.
 //
-// This agreement authenticates nobody, as `derivePairKey` does not. Who sent
-// an offer or an answer is for the caller to establish (Kalux's signed
-// hello record names its sender's account).
+// This agreement authenticates nobody. Who sent an offer or an answer is for
+// the caller to establish (Kalux's signed hello record names its sender's
+// account).
+//
+// A responder that keeps its P-256 scalar (a conversation's key pair, kept in
+// the vault) can answer with `answerOfferDerived`: the encapsulation's 32
+// random bytes are then derived, not drawn,
+//
+//   m = HKDF-SHA256(ikm = the responder's P-256 scalar(32),
+//                   salt = utf8(TAGS.HYBRID_ENCAPS), info = SHA-256(offer))
+//
+// so the same scalar and the same offer always give the same answer and the
+// same pair key. A second device holding the scalar and the offer can make the
+// pair key again. m stays secret while the scalar does: HKDF under a secret
+// key is a pseudorandom function, and the tag keeps it apart from every other
+// use of the scalar.
+//
+// An answer can say which offer it answers by `offerTag(offer)`, the first 16
+// bytes of SHA-256 of the offer, so the initiator can tell an answer to
+// another offer (made on another device) from one to its own.
 // ---------------------------------------------------------------------------
 
 import { sha256 } from "@noble/hashes/sha2.js";
@@ -63,7 +80,7 @@ import { sharedSecret } from "./agreement";
 import { type Bytes, concatBytes, copyBytes, equalBytes, isBytes, randomBytes, u32be } from "./bytes";
 import { CryptoError, type Result, fail, ok } from "./errors";
 import { hkdfBytes } from "./kdf";
-import { type KeyPair, checkKeyPair } from "./keys";
+import { type KeyPair, PRIVATE_SCALAR_BYTES, type SavedKeyPair, checkKeyPair, importKeyPair } from "./keys";
 import { PUBLIC_KEY_BYTES, parsePublicKey } from "./point";
 import { TAGS, type Tag } from "./tags";
 
@@ -275,8 +292,8 @@ export async function answerOffer(input: AnswerInput): Promise<Result<AnsweredOf
 }
 
 /**
- * As `answerOffer`, with the encapsulation's 32 random bytes given. For the known-answer tests
- * only: not exported from the package, and never used by the app.
+ * As `answerOffer`, with the encapsulation's 32 random bytes given. Not exported from the package:
+ * `answerOfferDerived` and the known-answer tests use it; the app never gives randomness itself.
  */
 export async function answerWith(input: AnswerInput, randomness: Uint8Array | undefined): Promise<Result<AnsweredOffer, HybridFailure>> {
   const mine = checkKeyPair(input.mine);
@@ -310,6 +327,41 @@ export async function answerWith(input: AnswerInput, randomness: Uint8Array | un
   } finally {
     ecdh.value.fill(0);
     enc?.sharedSecret.fill(0);
+  }
+}
+
+/** The bytes `offerTag` gives: the first 16 bytes of SHA-256 of an offer. */
+export const OFFER_TAG_BYTES = 16;
+
+/** What an answer names to say which offer it answers: the first 16 bytes of SHA-256 of the offer's bytes. */
+export function offerTag(offer: Uint8Array): Bytes {
+  if (!isBytes(offer) || offer.length === 0) throw new CryptoError("bad_key", "An offer is bytes");
+  return sha256(offer).slice(0, OFFER_TAG_BYTES);
+}
+
+/**
+ * As `answerOffer`, with the encapsulation's randomness derived from the responder's saved P-256
+ * pair and the offer (the top of this file), never given by the caller: the same pair and offer
+ * always make the same answer and pair key. Throws a CryptoError for a saved pair that does not
+ * import; fails as `answerOffer` does otherwise.
+ */
+export async function answerOfferDerived(input: {
+  mine: SavedKeyPair;
+  offer: unknown;
+  purpose: HybridPurpose;
+  context?: Uint8Array;
+}): Promise<Result<AnsweredOffer, HybridFailure>> {
+  const saved = input.mine;
+  if (!saved || !isBytes(saved.scalar) || saved.scalar.length !== PRIVATE_SCALAR_BYTES) throw new CryptoError("bad_key", "A saved key pair's scalar is 32 bytes");
+  const pair = await importKeyPair(saved);
+  if (!pair.ok) throw new CryptoError("bad_key", "That saved key pair does not import");
+  const offer = parseOffer(input.offer);
+  if (!offer.ok) return offer;
+  const randomness = await hkdfBytes(saved.scalar, TAGS.HYBRID_ENCAPS, sha256(input.offer as Uint8Array));
+  try {
+    return await answerWith({ ...input, mine: pair.value }, randomness);
+  } finally {
+    randomness.fill(0);
   }
 }
 

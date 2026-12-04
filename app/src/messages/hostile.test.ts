@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { type AccountKind, type LocalId, type MessageId, makeMessage, messageIdFrom } from "@kalux/core";
 import { decodeLetterRecord, helloInputs, sendInputs } from "@kalux/chain";
-import { type KeyPair, answerOffer, compareBytes, fromBase64Url, generateKeyPair, hybridOffer, otherSide, seal, toBase64Url } from "@kalux/crypto";
+import { type KeyPair, answerOffer, compareBytes, fromBase64Url, generateKeyPair, hybridOffer, offerTag, otherSide, seal, toBase64Url, utf8 } from "@kalux/crypto";
 import { type VaultSession, createAccount } from "@kalux/vault";
 import { ADDRESS_A, ADDRESS_B, PASSPHRASE, memoryVault } from "../account/test_support";
 import type { Book } from "./book";
@@ -164,9 +164,10 @@ describe("a hello under a name that is not the writer's", () => {
     const anaId = await hello(ana, "ben-works", "hello ben");
     // Another account answers Ana's real offer (anyone who sees it could), and offers too, both under ben-works.
     const stray = await freshOffer();
-    const answered = await answerOffer({ mine: stray.pair, offer: offerOn(chain, ADDRESS_B, ADDRESS_A), purpose: "conversation", context: helloContext(name("ana-k"), name("ben-works")) });
+    const anaOffer = offerOn(chain, ADDRESS_B, ADDRESS_A);
+    const answered = await answerOffer({ mine: stray.pair, offer: anaOffer, purpose: "conversation", context: helloContext(name("ana-k"), name("ben-works")) });
     if (!answered.ok) throw new Error(answered.reason);
-    plantSigned(chain, ADDRESS_A, ADDRESS_C, helloBytes("ana-k", "ben-works", "business", stray.key, { kind: "answer", bytes: answered.value.answer }, "Ben here. New wallet."));
+    plantSigned(chain, ADDRESS_A, ADDRESS_C, helloBytes("ana-k", "ben-works", "business", stray.key, { kind: "answer", bytes: answered.value.answer, re: offerTag(anaOffer) }, "Ben here. New wallet."));
     await plantHello(chain, ADDRESS_A, "ana-k", "ben-works", "business", "Ben again.");
     const r = await refresh(ana.deps);
     expect(r.ok && [r.report.hellos, r.report.wrongSender]).toEqual([0, 2]);
@@ -220,7 +221,7 @@ describe("a hello under a name that is not the writer's", () => {
     const other = await freshOffer();
     const answered = await answerOffer({ mine: ben.pair, offer: other.offer, purpose: "conversation" });
     if (!answered.ok) throw new Error(answered.reason);
-    plantSigned(chain, ADDRESS_A, ADDRESS_B, helloBytes("ana-k", "ben-works", "business", ben.key, { kind: "answer", bytes: answered.value.answer }, "an answer"));
+    plantSigned(chain, ADDRESS_A, ADDRESS_B, helloBytes("ana-k", "ben-works", "business", ben.key, { kind: "answer", bytes: answered.value.answer, re: offerTag(other.offer) }, "an answer"));
     const r = await refresh(ana.deps);
     expect(r.ok && [r.report.hellos, r.report.ignored]).toEqual([0, 1]);
     expect(threadOf(await book(ana), started.id)!.conversation.hello.status).toBe("stranger");
@@ -282,7 +283,198 @@ describe("two hellos that cross", () => {
   });
 });
 
+/** Both connected on the same pair key, and a text goes each way. */
+async function expectTalking(x: Party, xId: LocalId, y: Party, yId: LocalId) {
+  const bx = await book(x);
+  const by = await book(y);
+  const cx = bx.conversations.get(xId)!;
+  const cy = by.conversations.get(yId)!;
+  expect([cx.hello.status, cy.hello.status]).toEqual(["connected", "connected"]);
+  const kx = pairKeyOf(bx.keys, cx);
+  const ky = pairKeyOf(by.keys, cy);
+  expect(kx !== null && ky !== null && toBase64Url(kx) === toBase64Url(ky)).toBe(true);
+  await sendText(x.deps, xId, "from x");
+  await sendText(y.deps, yId, "from y");
+  await refresh(x.deps);
+  await refresh(y.deps);
+  expect(await texts(x, xId)).toEqual([">from x", "<from y"]);
+  expect(await texts(y, yId)).toEqual([">from y", "<from x"]);
+}
+
+const keyOf = async (p: Party, id: LocalId) => fromBase64Url((await book(p)).keys.hello[id]!.publicKey)!;
+
+describe("an answer to another device's offer", () => {
+  it("is not taken: the device whose offer was not answered keeps waiting, with no pair key, and the other connects", async () => {
+    const chain = fakeChain();
+    // Two devices of Ana's account, each with a vault of its own, each says hello to ben-works.
+    const ana1 = await party(chain, ADDRESS_A, "ana-k", "person", NAMES);
+    const ana2 = await party(chain, ADDRESS_A, "ana-k", "person", NAMES);
+    const ben = await party(chain, ADDRESS_B, "ben-works", "business", NAMES);
+    const id1 = await hello(ana1, "ben-works", "from device one");
+    const id2 = await hello(ana2, "ben-works", "from device two");
+    await refresh(ben.deps);
+    const benId = await idOf(ben, "ana-k");
+    // Ben takes the newest offer, device two's, and answers it.
+    const theirs = (await book(ben)).conversations.get(benId)!.messages.filter((m) => !m.mine);
+    expect(theirs.map((m) => (m.message.body as { line: string }).line)).toEqual(["from device two"]);
+    await sayHello(ben.deps, benId, "hi");
+    await refresh(ana1.deps);
+    await refresh(ana2.deps);
+    const one = threadOf(await book(ana1), id1)!;
+    expect([one.conversation.hello, one.conversation.keys, one.actions]).toEqual([{ status: "requested", by: "me" }, null, ["block"]]);
+    expect((await book(ana1)).keys.pairs[id1]).toBeUndefined();
+    await expectTalking(ana2, id2, ben, benId);
+    expect(await texts(ana1, id1)).toEqual([]);
+  });
+});
+
+describe("this side's offer not on chain yet when their offer arrives", () => {
+  const declined = { kind: "not_sent", problem: "declined", detail: "declined" } as const;
+
+  it("after this side's offer failed: the lower key's offer stands either way, and both connect on one key", async () => {
+    const seen = new Set<boolean>();
+    for (let attempt = 0; attempt < 24 && seen.size < 2; attempt++) {
+      const chain = fakeChain();
+      const ana = await party(chain, ADDRESS_A, "ana-k", "person", NAMES);
+      const ben = await party(chain, ADDRESS_B, "ben-works", "business", NAMES);
+      const s = await startConversation(ben.deps, "ana-k");
+      if (!s.ok) throw new Error(s.reason);
+      const benId = s.id;
+      chain.failNext(ADDRESS_B, declined);
+      const failed = await sayHello(ben.deps, benId, "from ben");
+      expect(failed.ok && failed.outcome.kind).toBe("not_sent");
+      const stale = (await book(ben)).outbox.entries[0]!.id;
+      const anaId = await hello(ana, "ben-works", "from ana");
+      await refresh(ben.deps);
+      const benLower = compareBytes(await keyOf(ben, benId), await keyOf(ana, anaId)) < 0;
+      seen.add(benLower);
+      const t = threadOf(await book(ben), benId)!;
+      if (benLower) {
+        // Ben's offer stands: Ana's waits, not taken, and Ben's is tried again as it is.
+        expect([t.conversation.hello, t.pending.length]).toEqual([{ status: "stranger" }, 1]);
+        const again = await sayHello(ben.deps, benId, "");
+        expect(again.ok && again.outcome.kind).toBe("on_chain");
+        expect(threadOf(await book(ben), benId)!.conversation.hello).toEqual({ status: "requested", by: "me" });
+        await refresh(ana.deps);
+        expect(threadOf(await book(ana), anaId)!.conversation.hello).toEqual({ status: "requested", by: "them" });
+        await sayHello(ana.deps, anaId, "");
+        await refresh(ben.deps);
+      } else {
+        // Ana's offer stands: Ben takes it, drops his seed and his unsent offer, and can answer.
+        expect([t.conversation.hello, t.pending.length, t.actions]).toEqual([{ status: "requested", by: "them" }, 0, ["answer_hello", "decline", "block"]]);
+        expect((await book(ben)).keys.kemHello[benId]).toBeUndefined();
+        const retry = await deliver(ben.deps, stale);
+        expect(retry.ok).toBe(false);
+        await sayHello(ben.deps, benId, "");
+        const sent = ben.deps.letters as unknown as { sent: { inputs: string[] }[] };
+        expect(sent.sent.length).toBe(1);
+        await refresh(ana.deps);
+      }
+      await expectTalking(ana, anaId, ben, benId);
+    }
+    expect(seen.size).toBe(2);
+  }, 120_000);
+
+  it("while this side's offer is being proved: the lower key's offer stands either way, and both connect on one key", async () => {
+    const seen = new Set<boolean>();
+    for (let attempt = 0; attempt < 24 && seen.size < 2; attempt++) {
+      const chain = fakeChain();
+      const ana = await party(chain, ADDRESS_A, "ana-k", "person", NAMES);
+      const ben = await party(chain, ADDRESS_B, "ben-works", "business", NAMES);
+      const anaId = await hello(ana, "ben-works", "from ana");
+      const s = await startConversation(ben.deps, "ana-k");
+      if (!s.ok) throw new Error(s.reason);
+      const benId = s.id;
+      // Ben's page reads the chain while Shield is still proving his hello.
+      const port = ben.deps.letters;
+      let raced = false;
+      const racing = {
+        ...port,
+        send: async (call: Parameters<typeof port.send>[0], onStage?: Parameters<typeof port.send>[1]) => {
+          if (!raced) {
+            raced = true;
+            await refresh(ben.deps);
+          }
+          return port.send(call, onStage);
+        },
+      };
+      const sent = await sayHello({ ...ben.deps, letters: racing }, benId, "from ben");
+      expect(raced && sent.ok && sent.outcome.kind).toBe("on_chain");
+      const benLower = compareBytes(await keyOf(ben, benId), await keyOf(ana, anaId)) < 0;
+      seen.add(benLower);
+      const t = threadOf(await book(ben), benId)!;
+      // Never connected without a key: Ben waits on the side whose offer stands.
+      expect(t.conversation.keys).toBeNull();
+      await refresh(ana.deps);
+      if (benLower) {
+        expect(t.conversation.hello).toEqual({ status: "requested", by: "me" });
+        expect(threadOf(await book(ana), anaId)!.conversation.hello).toEqual({ status: "requested", by: "them" });
+        await sayHello(ana.deps, anaId, "");
+        await refresh(ben.deps);
+      } else {
+        expect([t.conversation.hello, t.pending.length, t.actions]).toEqual([{ status: "requested", by: "them" }, 0, ["answer_hello", "decline", "block"]]);
+        expect(threadOf(await book(ana), anaId)!.conversation.hello).toEqual({ status: "requested", by: "me" });
+        await sayHello(ben.deps, benId, "");
+        await refresh(ana.deps);
+      }
+      await expectTalking(ana, anaId, ben, benId);
+    }
+    expect(seen.size).toBe(2);
+  }, 120_000);
+});
+
+describe("a name released and registered again by another account", () => {
+  it("an answer from its old holder does not connect: before the two are connected the name is looked up again", async () => {
+    const chain = fakeChain();
+    const entries: Record<string, { address: string; kind: AccountKind }> = { "ana-k": { address: ADDRESS_A, kind: "person" }, "ben-works": { address: ADDRESS_B, kind: "business" } };
+    const names = namesTable(entries);
+    const ana = await party(chain, ADDRESS_A, "ana-k", "person", names);
+    const ben = await party(chain, ADDRESS_B, "ben-works", "business", names);
+    const anaId = await hello(ana, "ben-works", "hi");
+    await refresh(ben.deps);
+    // ben-works changes hands before Ben's answer is read.
+    entries["ben-works"] = { address: ADDRESS_C, kind: "business" };
+    await sayHello(ben.deps, await idOf(ben, "ana-k"), "hi back");
+    const before = names.asked.filter((n) => n === "ben-works").length;
+    const r = await refresh(ana.deps);
+    expect(names.asked.filter((n) => n === "ben-works").length).toBe(before + 1);
+    expect(r.ok && [r.report.hellos, r.report.wrongSender]).toEqual([0, 1]);
+    expect(threadOf(await book(ana), anaId)!.conversation.hello).toEqual({ status: "requested", by: "me" });
+  });
+
+  it("once connected, the stored address is trusted and the names program is not asked again", async () => {
+    const { ana, ben, benId } = await connected();
+    const asked = NAMES.asked.length;
+    await sendText(ben.deps, benId, "still here");
+    await refresh(ana.deps);
+    expect(NAMES.asked.length).toBe(asked);
+  });
+});
+
 describe("a flood of letters", () => {
+  it("hello records dealt with are not decoded again: timed over a flood of junk hellos", async () => {
+    const chain = fakeChain();
+    const ben = await party(chain, ADDRESS_B, "ben-works", "business", NAMES);
+    // Junk the size of a real hello, in hello records signed by a third account.
+    const N = 1_200;
+    for (let i = 0; i < N; i++) plantSigned(chain, ADDRESS_B, ADDRESS_C, utf8(`{${String(i).padStart(1_845, "x")}`));
+    const times: number[] = [];
+    const dealt: number[] = [];
+    for (let read = 0; read < 10; read++) {
+      const started = performance.now();
+      const r = await refresh(ben.deps);
+      times.push(performance.now() - started);
+      if (!r.ok) throw new Error(r.reason);
+      dealt.push(r.report.ignored);
+      if (r.report.ignored === 0 && r.report.deferred === 0) break;
+    }
+    // 256 dealt with per read, then a quiet read that decodes none of them.
+    expect(dealt).toEqual([256, 256, 256, 256, 176, 0]);
+    const [first, quiet] = [times[0]!, times.at(-1)!];
+    expect(quiet).toBeLessThan(first / 4);
+    expect(quiet).toBeLessThan(1_500);
+  }, 120_000);
+
   it("is looked at once, a bounded number per read, and does not stop a real hello", async () => {
     const { chain, ana, ben, anaId, benId } = await connected();
     const lookup = namesTable({ "ana-k": { address: ADDRESS_A, kind: "person" }, "ben-works": { address: ADDRESS_B, kind: "business" }, "dana-p": { address: ADDRESS_C, kind: "person" } });

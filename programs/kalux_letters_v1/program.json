@@ -10,6 +10,11 @@
       "name": "kalux_party_letters.aleo",
       "location": "local",
       "path": "../testing/kalux_party_letters"
+    },
+    {
+      "name": "kalux_party_claim.aleo",
+      "location": "local",
+      "path": "../testing/kalux_party_claim"
     }
   ]
 }

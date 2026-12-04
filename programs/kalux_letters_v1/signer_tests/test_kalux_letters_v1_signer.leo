@@ -18,17 +18,12 @@ program test_kalux_letters_v1_signer.aleo {
         assert_neq(copy.owner, DEV);
     }
 
-    // A hello names whoever signs, called directly or through a program in the middle.
+    // A hello through a program in the middle is refused whoever signs (as deployed, a hello from
+    // this test program is refused too; hello_tests/ has the direct call as another signer).
     @test(private_key = "OTHER_SIGNER_PRIVATE_KEY")
-    fn test_hello_follows_signer() {
-        let (hello, copy) = kalux_letters_v1.aleo::hello(ANA, [1field, 0field], 10u16, [1field; 256]);
-        assert_eq(hello.from, std::ctx::signer());
-        assert_neq(hello.from, DEV);
-        assert_eq(copy.owner, std::ctx::signer());
+    @should_fail
+    fn test_hello_relayed_fails() {
         let (relayed, relayed_copy) = kalux_party_letters.aleo::hello(ANA, [1field, 0field], 10u16, [1field; 256]);
-        assert_eq(relayed.from, std::ctx::signer());
-        assert_neq(relayed.from, DEV);
-        assert_eq(relayed_copy.from, std::ctx::signer());
     }
 
     @noupgrade

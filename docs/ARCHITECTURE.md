@@ -117,7 +117,9 @@ takes breaking both; there is no form without ML-KEM. ML-KEM-1024 is held as a s
 refused today. The first message (the hello, carrying the offer) and the answer go through the
 letters program's `hello` function: the sender signs them in Shield and the program writes the
 signer into the record as its sender, and a hello is taken as from a name only when that sender
-holds the name. The cost: the recipient holds a record proving which account sent the first
+holds the name. `hello` refuses any caller but the signer: a program in the middle is refused. The
+answer names the offer it answers (`re`, a 16-byte tag of the offer) and its ML-KEM randomness is
+derived from the responder's key, so a second device can make the same answer again. The cost: the recipient holds a record proving which account sent the first
 message, so it is not deniable. Applications go the same way, answering the posting's hybrid
 hiring key (`kalux_jobs_v1`'s `hiring_kems`). The details are in `app/src/messages/README.md`.
 

@@ -10,9 +10,14 @@
 //                 the ciphertext and the two names (initiator's, then responder's)
 //
 // The side that answers knows the pair key as soon as it makes the answer, and keeps it then,
-// before the answer is sent: the ciphertext comes from fresh randomness, so the key cannot be made
-// again later. The side that offered makes it from its seed when the answer arrives, and then
-// forgets the seed.
+// before the answer is sent. Its ML-KEM encapsulation takes no fresh randomness: crypto's
+// `answerOfferDerived` derives it from this side's P-256 scalar for the conversation and the offer,
+// so the same key pair and the same offer always make the same answer and the same pair key. A
+// second device that holds the key pair (from the saved-account file) and their offer can make
+// them again, and takes the pair key only when the answer it makes is the one on chain. The side
+// that offered makes the pair key from its seed when the answer arrives, and then forgets the
+// seed. An answer names the offer it answers (`re`, crypto's `offerTag`), so an answer to an
+// offer this device did not make is not taken.
 //
 // A fresh pair for every conversation, never one key for the account: with one key per account,
 // anyone who had ever talked to this account would know it already, and two conversations would
@@ -28,7 +33,7 @@
 // the pair key.
 
 import { type Conversation, type ConversationKeys, type Keys, type LocalId, type Message, type MessageId, type Name, messageIdFrom, parseMessage, setKeys, theirHello } from "@kalux/core";
-import { KEM_SEED_BYTES, answerOffer, completeOffer, concatBytes, exportKeyPair, fromBase64Url, generateKeyPair, hybridOffer, importKeyPair, sideOf, toBase64Url, utf8 } from "@kalux/crypto";
+import { KEM_SEED_BYTES, answerOfferDerived, compareBytes, completeOffer, concatBytes, equalBytes, exportKeyPair, fromBase64Url, generateKeyPair, hybridOffer, importKeyPair, offerTag, sideOf, toBase64Url, utf8 } from "@kalux/crypto";
 
 /** A new key pair for a conversation's hello, kept in the keys collection under the conversation's id. Its public key, as base64url. */
 export async function newHelloKey(keys: Keys, id: LocalId): Promise<{ keys: Keys; publicKey: string }> {
@@ -44,6 +49,25 @@ export async function newHelloKey(keys: Keys, id: LocalId): Promise<{ keys: Keys
 
 /** The public key of this side's hello for a conversation, or null when it has none. */
 export const myHelloKey = (keys: Keys, id: LocalId): string | null => keys.hello[id]?.publicKey ?? null;
+
+/**
+ * When both sides offered: whether this side's offer stands, because its P-256 key is the lower of
+ * the two. Both sides compare the same two keys, so both choose the same offer. Null when either
+ * key is missing.
+ */
+export function myOfferStands(keys: Keys, id: LocalId, theirKey: string): boolean | null {
+  const mine = fromBase64Url(myHelloKey(keys, id));
+  const theirs = fromBase64Url(theirKey);
+  return mine && theirs ? compareBytes(mine, theirs) < 0 : null;
+}
+
+/** The keys without this side's ML-KEM seed for a conversation: its offer was set aside, or is done with. */
+export function withoutKemSeed(keys: Keys, id: LocalId): Keys {
+  if (!Object.hasOwn(keys.kemHello, id)) return keys;
+  const kemHello = { ...keys.kemHello };
+  delete kemHello[id];
+  return { ...keys, kemHello };
+}
 
 /**
  * What the pair key is bound to besides the keys: the initiator's name, a zero byte, the
@@ -88,17 +112,52 @@ export function myOffer(keys: Keys, id: LocalId, random: (length: number) => Uin
 }
 
 /**
- * This side's answer to their offer, and the pair key kept under the conversation's id. Null when
- * there is no hello key or the offer is refused.
+ * The tag of this side's offer for a conversation (crypto's `offerTag`), made again from its kept
+ * hello key and ML-KEM seed, or null when it has no seed for the conversation. Makes no seed.
+ */
+export function myOfferTag(keys: Keys, id: LocalId): Uint8Array | null {
+  const publicKey = fromBase64Url(keys.hello[id]?.publicKey);
+  const seed = fromBase64Url(keys.kemHello[id]);
+  if (!publicKey || !seed || seed.length !== KEM_SEED_BYTES) return null;
+  try {
+    return offerTag(hybridOffer(publicKey, seed));
+  } catch {
+    return null;
+  } finally {
+    seed.fill(0);
+  }
+}
+
+/**
+ * This side's answer to their offer, and the pair key kept under the conversation's id. The same
+ * key pair and offer always make the same answer and key (the top of this file). Null when there is
+ * no hello key or the offer is refused.
  */
 export async function makeAnswer(keys: Keys, id: LocalId, offer: Uint8Array, context: Uint8Array): Promise<{ keys: Keys; answer: Uint8Array } | null> {
-  const pair = await myPair(keys, id);
-  if (!pair) return null;
-  const made = await answerOffer({ mine: pair, offer, purpose: "conversation", context });
-  if (!made.ok) return null;
-  const text = toBase64Url(made.value.pairKey);
-  made.value.pairKey.fill(0);
-  return { keys: { ...keys, pairs: { ...keys.pairs, [id]: text } }, answer: made.value.answer };
+  const mine = keys.hello[id];
+  const publicKey = mine ? fromBase64Url(mine.publicKey) : null;
+  const scalar = mine ? fromBase64Url(mine.scalar) : null;
+  if (!publicKey || !scalar) return null;
+  try {
+    const made = await answerOfferDerived({ mine: { publicKey, scalar }, offer, purpose: "conversation", context });
+    if (!made.ok) return null;
+    const text = toBase64Url(made.value.pairKey);
+    made.value.pairKey.fill(0);
+    return { keys: { ...keys, pairs: { ...keys.pairs, [id]: text } }, answer: made.value.answer };
+  } catch {
+    return null;
+  } finally {
+    scalar.fill(0);
+  }
+}
+
+/**
+ * On a device that holds this side's key pair but not the pair key: the pair key made again from
+ * their offer, kept only when the answer it makes is exactly `sent`, the answer on chain. Null otherwise.
+ */
+export async function remakeAnswer(keys: Keys, id: LocalId, offer: Uint8Array, context: Uint8Array, sent: Uint8Array): Promise<Keys | null> {
+  const made = await makeAnswer(keys, id, offer, context);
+  return made && equalBytes(made.answer, sent) ? made.keys : null;
 }
 
 /**

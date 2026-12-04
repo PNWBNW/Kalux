@@ -29,7 +29,7 @@ import { type FactRecord, encodeRecord } from "./canonical";
 import { commitFacts, discloseFacts } from "./disclosure";
 import { fromHex, toHex } from "./encoding";
 import { open } from "./envelope";
-import { answerWith, completeOffer, hybridOffer } from "./hybrid";
+import { answerOfferDerived, answerWith, completeOffer, hybridOffer, offerTag } from "./hybrid";
 import { importKeyPair } from "./keys";
 import { lookupId } from "./lookup";
 import { merkleRoot } from "./merkle";
@@ -184,6 +184,29 @@ describe("known answers: the hybrid pair key", () => {
     expect(toHex(answered.value.pairKey)).toBe("636cde84dfda2e869b8c36403a5421f0e5b5d8808766c40f619e27b841cb7c4b");
     const completed = await completeOffer({ mine: a, kemSeed, answer: answered.value.answer, purpose: "conversation" });
     expect(completed.ok && toHex(completed.value)).toBe("636cde84dfda2e869b8c36403a5421f0e5b5d8808766c40f619e27b841cb7c4b");
+  });
+});
+
+describe("known answers: the derived encapsulation", () => {
+  it("makes the randomness, the answer and the pair key computed outside this package, and makes them again", async () => {
+    const a = await testKey(PUBLIC_A, 1);
+    const kemSeed = run(120, 64);
+    const offer = hybridOffer(a.publicKey, kemSeed);
+    expect(toHex(offerTag(offer))).toBe("1efb302ae8059334a49bffab3b6caaf6");
+    const savedB = { publicKey: hex(PUBLIC_B), scalar: run(101, 32) };
+    // m = HKDF(B's scalar, HYBRID_ENCAPS, SHA-256(offer)), given to the plain path, gives the same answer.
+    const m = hex("df1feadad2935c37e3f0adc7265725186c4a084d2a92201ae58091966854b4cd");
+    const given = await answerWith({ mine: await testKey(PUBLIC_B, 101), offer, purpose: "conversation" }, m);
+    for (let i = 0; i < 2; i++) {
+      const derived = await answerOfferDerived({ mine: savedB, offer, purpose: "conversation" });
+      if (!derived.ok || !given.ok) throw new Error("refused");
+      expect(toHex(sha256(derived.value.answer))).toBe("670fd51a3da5810c75edb102e8bd9e84dbea9337413cc9d089148307c115d85f");
+      expect(toHex(derived.value.pairKey)).toBe("588406b74bfe1e980eba4d51a7828b3fe7ca512670d98b6b24f2670ef93c15af");
+      expect(toHex(derived.value.answer)).toBe(toHex(given.value.answer));
+    }
+    const answer = await answerOfferDerived({ mine: savedB, offer, purpose: "conversation" });
+    const completed = answer.ok && (await completeOffer({ mine: a, kemSeed, answer: answer.value.answer, purpose: "conversation" }));
+    expect(completed && completed.ok && toHex(completed.value)).toBe("588406b74bfe1e980eba4d51a7828b3fe7ca512670d98b6b24f2670ef93c15af");
   });
 });
 

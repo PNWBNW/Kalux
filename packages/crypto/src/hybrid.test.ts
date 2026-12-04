@@ -11,17 +11,20 @@ import {
   HYBRID_OFFER_BYTES,
   KEM_SEED_BYTES,
   MAX_HYBRID_BYTES,
+  OFFER_TAG_BYTES,
   type HybridPurpose,
   answerOffer,
+  answerOfferDerived,
   answerWith,
   completeOffer,
   hybridOffer,
   hybridOfferBytes,
   newKemSeed,
+  offerTag,
   parseAnswer,
   parseOffer,
 } from "./hybrid";
-import { type KeyPair, generateKeyPair } from "./keys";
+import { type KeyPair, exportKeyPair, generateKeyPair } from "./keys";
 import { TAGS } from "./tags";
 
 type Side = { pair: KeyPair; kemSeed: Uint8Array; offer: Uint8Array };
@@ -266,5 +269,65 @@ describe("what is refused", () => {
     await expect(answerOffer({ mine: run.b, offer: run.a.offer, purpose: "conversation", context: new Uint8Array(129) })).rejects.toThrow();
     await expect(answerOffer({ mine: run.b, offer: run.a.offer, purpose: "other" as never })).rejects.toThrow();
     await expect(completeOffer({ mine: run.a.pair, kemSeed: new Uint8Array(63), answer: run.answer, purpose: "conversation" })).rejects.toThrow();
+  });
+});
+
+describe("the derived answer", () => {
+  it("is the same answer and pair key every time for one saved pair and one offer, and completes to the same key", async () => {
+    const a = await initiator();
+    const b = await exportKeyPair(await generateKeyPair("storable"));
+    const one = await answerOfferDerived({ mine: b, offer: a.offer, purpose: "conversation", context: utf8("ana\u0000ben") });
+    const two = await answerOfferDerived({ mine: b, offer: a.offer, purpose: "conversation", context: utf8("ana\u0000ben") });
+    if (!one.ok || !two.ok) throw new Error("refused");
+    expect(toHex(two.value.answer)).toBe(toHex(one.value.answer));
+    expect(toHex(two.value.pairKey)).toBe(toHex(one.value.pairKey));
+    const completed = await completeOffer({ mine: a.pair, kemSeed: a.kemSeed, answer: one.value.answer, purpose: "conversation", context: utf8("ana\u0000ben") });
+    expect(completed.ok && toHex(completed.value)).toBe(toHex(one.value.pairKey));
+  });
+
+  it("uses m = HKDF(scalar, HYBRID_ENCAPS, SHA-256(offer)) as the encapsulation's randomness", async () => {
+    const a = await initiator();
+    const pair = await generateKeyPair("storable");
+    const b = await exportKeyPair(pair);
+    const m = hkdf(sha256, b.scalar, utf8(TAGS.HYBRID_ENCAPS), sha256(a.offer), 32);
+    const derived = await answerOfferDerived({ mine: b, offer: a.offer, purpose: "application" });
+    const given = await answerWith({ mine: pair, offer: a.offer, purpose: "application" }, m);
+    expect(derived.ok && given.ok && toHex(derived.value.answer) === toHex(given.value.answer)).toBe(true);
+  });
+
+  it("differs for another offer or another responder, and the randomness is not the plain one", async () => {
+    const a = await initiator();
+    const other = await initiator();
+    const b = await exportKeyPair(await generateKeyPair("storable"));
+    const c = await exportKeyPair(await generateKeyPair("storable"));
+    const ab = await answerOfferDerived({ mine: b, offer: a.offer, purpose: "conversation" });
+    const ob = await answerOfferDerived({ mine: b, offer: other.offer, purpose: "conversation" });
+    const ac = await answerOfferDerived({ mine: c, offer: a.offer, purpose: "conversation" });
+    if (!ab.ok || !ob.ok || !ac.ok) throw new Error("refused");
+    const cts = [ab, ob, ac].map((x) => toHex(x.value.answer.subarray(34)));
+    expect(new Set(cts).size).toBe(3);
+  });
+
+  it("refuses what answerOffer refuses, and throws for a saved pair that is not one", async () => {
+    const a = await initiator();
+    const b = await exportKeyPair(await generateKeyPair("storable"));
+    expect(await answerOfferDerived({ mine: b, offer: a.offer.subarray(0, 34), purpose: "conversation" })).toEqual({ ok: false, reason: "bad_length" });
+    expect(await answerOfferDerived({ mine: b, offer: "offer", purpose: "conversation" })).toEqual({ ok: false, reason: "malformed" });
+    const own = hybridOffer(b.publicKey, newKemSeed());
+    expect(await answerOfferDerived({ mine: b, offer: own, purpose: "conversation" })).toEqual({ ok: false, reason: "own_key" });
+    await expect(answerOfferDerived({ mine: { publicKey: b.publicKey, scalar: b.scalar.subarray(0, 31) }, offer: a.offer, purpose: "conversation" })).rejects.toThrow();
+    const wrong = { publicKey: a.pair.publicKey, scalar: b.scalar };
+    await expect(answerOfferDerived({ mine: wrong, offer: a.offer, purpose: "conversation" })).rejects.toThrow();
+  });
+});
+
+describe("the offer tag", () => {
+  it("is the first 16 bytes of SHA-256 of the offer, and differs between offers", async () => {
+    const a = await initiator();
+    const b = await initiator();
+    expect(OFFER_TAG_BYTES).toBe(16);
+    expect(toHex(offerTag(a.offer))).toBe(toHex(sha256(a.offer).slice(0, 16)));
+    expect(toHex(offerTag(a.offer))).not.toBe(toHex(offerTag(b.offer)));
+    expect(() => offerTag(new Uint8Array(0))).toThrow();
   });
 });

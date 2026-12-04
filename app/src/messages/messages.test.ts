@@ -530,6 +530,42 @@ describe("the side that answered, on a second device", () => {
   });
 });
 
+describe("the side that answered, on a second device opened from a file saved before it answered", () => {
+  it("makes the same answer again from the key pair and their offer in the file, takes the pair key, and reads and writes", async () => {
+    const chain = fakeChain();
+    const ana = await party(chain, ADDRESS_A, "ana-k", "person", NAMES);
+    const ben = await party(chain, ADDRESS_B, "ben-works", "business", NAMES);
+    const s = await startConversation(ana.deps, "ben-works");
+    if (!s.ok) throw new Error();
+    await sayHello(ana.deps, s.id, "hi");
+    await refresh(ben.deps);
+    const benId = await only(ben);
+    // Saved while Ana's hello waits: the file has her offer and Ben's key pair for the conversation
+    // (made when her hello was taken), and no pair key.
+    const saved = await book(ben);
+    expect([saved.keys.hello[benId] !== undefined, saved.keys.pairs[benId], Object.keys(saved.seen.offers)]).toEqual([true, undefined, [benId]]);
+    const file = await exportAccount(ben.ctx, ben.session);
+    await sayHello(ben.deps, benId, "hello");
+    await refresh(ana.deps);
+    await send(ana, s.id, "for both of Ben's devices");
+    const other = vaultContext({ store: new MemoryStore() });
+    const opened = await importAccount(other, { file, username: ben.username, role: ben.role, passphrase: PASSPHRASE });
+    if (!opened.ok) throw new Error(opened.reason);
+    const deps: Deps = { ...ben.deps, session: opened.session };
+    const second: Party = { ...ben, ctx: other, session: opened.session, deps };
+    const r = await refresh(deps);
+    expect(r.ok && [r.report.recovered, r.report.added]).toEqual([1, 1]);
+    const ka = pairKeyOf((await book(ana)).keys, (await book(ana)).conversations.get(s.id)!);
+    const kb = pairKeyOf((await book(second)).keys, (await book(second)).conversations.get(benId)!);
+    expect(ka && kb && toBase64Url(ka) === toBase64Url(kb)).toBe(true);
+    expect(threadOf(await book(second), benId)!.actions).toEqual(["write", "block"]);
+    expect(await texts(second, benId)).toEqual(["<for both of Ben's devices"]);
+    await send(second, benId, "from Ben's second device");
+    await refresh(ana.deps);
+    expect((await texts(ana, s.id)).at(-1)).toBe("<from Ben's second device");
+  });
+});
+
 describe("the composer's count", () => {
   it("counts UTF-8 bytes of the text as it will be kept, at the boundary", () => {
     expect(countText("a".repeat(MAX_TEXT_BYTES))).toMatchObject({ bytes: MAX_TEXT_BYTES, left: 0, over: false });

@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { HELLO_BYTES, LETTER_BYTES, nameMappingKey } from "@kalux/chain";
 import { makeMessage, messageIdFrom } from "@kalux/core";
-import { answerOffer, fromHex, generateKeyPair, hybridOffer, toBase64Url, utf8 } from "@kalux/crypto";
+import { answerOffer, fromHex, generateKeyPair, hybridOffer, offerTag, toBase64Url, utf8 } from "@kalux/crypto";
 import { createFakeShield, readRecords, sendWrite } from "@kalux/wallet";
 import { ADDRESS_A, ADDRESS_B, NAMES_LIVE, namesPath, scriptedExplorer } from "../account/test_support";
 import { chainLookup } from "./names_lookup";
@@ -45,8 +45,20 @@ describe("the hello letter", () => {
     expect(decodeHelloLetter(e.bytes)).toEqual({ to: "ben-works", hello: h, half: { kind: "offer", bytes: OFFER } });
     const { answer, key } = await anAnswer();
     const a = hello("", key);
-    const ae = encodeHelloLetter(name("ben-works"), a, { kind: "answer", bytes: answer });
-    expect(ae.ok && decodeHelloLetter(ae.bytes)).toEqual({ to: "ben-works", hello: a, half: { kind: "answer", bytes: answer } });
+    const re = offerTag(OFFER);
+    const ae = encodeHelloLetter(name("ben-works"), a, { kind: "answer", bytes: answer, re });
+    expect(ae.ok && decodeHelloLetter(ae.bytes)).toEqual({ to: "ben-works", hello: a, half: { kind: "answer", bytes: answer, re } });
+    // The answer names the offer it answers: "re", 22 base64url characters for 16 bytes, required.
+    const raw = ae.ok ? (JSON.parse(new TextDecoder().decode(ae.bytes)) as Record<string, unknown>) : {};
+    expect(raw.re).toBe(toBase64Url(re));
+    const without = { ...raw };
+    delete without.re;
+    expect(decodeHelloLetter(utf8(JSON.stringify(without)))).toBeNull();
+    for (const bad of ["", toBase64Url(re.subarray(0, 15)), toBase64Url(randomBytes(17)), `${toBase64Url(re).slice(0, 21)}B`, 7, null]) {
+      expect(decodeHelloLetter(utf8(JSON.stringify({ ...raw, re: bad })))).toBeNull();
+    }
+    expect(decodeHelloLetter(utf8(JSON.stringify({ ...raw, offer: raw.answer })))).toBeNull();
+    expect(encodeHelloLetter(name("ben-works"), a, { kind: "answer", bytes: answer, re: re.subarray(0, 15) }).ok).toBe(false);
     // The largest: the longest names and a line of characters JSON escapes.
     const id = messageIdFrom(randomBytes(16));
     if (!id.ok) throw new Error();

@@ -188,6 +188,15 @@ def derive():
     out["hybrid answer of B (randomness 60..91), SHA-256"] = hashlib.sha256(answer).digest()
     out["hybrid conversation pair key of A and B"] = conversation_pair
 
+    # The derived encapsulation (README, "The hybrid pair key"): B answers A's offer with
+    # m = HKDF(B's scalar, HYBRID_ENCAPS, SHA-256(offer)) as the randomness.
+    derived = hkdf(run(101, 32), "HYBRID_ENCAPS", hashlib.sha256(offer).digest())
+    out["derived encapsulation randomness of B for A's offer"] = derived
+    _, derived_answer, derived_pair = hybrid("HYBRID_CONVERSATION_PAIR", b"", private_a, public_a, run(120, 64), private_b, public_b, derived)
+    out["derived hybrid answer of B, SHA-256"] = hashlib.sha256(derived_answer).digest()
+    out["derived hybrid conversation pair key of A and B"] = derived_pair
+    out["offer tag of A's offer"] = hashlib.sha256(offer).digest()[:16]
+
     facts = [
         record("job", {"employer": (1, b"Sample Bakery"), "title": (1, b"Baker"), "years": (2, struct.pack(">q", 4))}),
         record("licence", {"current": (3, b"\x01"), "name": (1, b"Food handler")}),

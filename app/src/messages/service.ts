@@ -28,12 +28,12 @@ import {
   startWithHello,
   theirHello,
 } from "@kalux/core";
-import { fromBase64Url, seal, toBase64Url } from "@kalux/crypto";
+import { fromBase64Url, offerTag, seal, toBase64Url } from "@kalux/crypto";
 import { type LettersCall, type LettersInputFailure, helloInputs, messageCalls } from "@kalux/chain";
 import type { VaultSession, VaultTransaction } from "@kalux/vault";
 import { type Book, type BookRead, hasRoom, markRead as markBookRead, putConversation, readBook, writeBook } from "./book";
-import { type Half, encodeHelloLetter } from "./hello_letter";
-import { type Applied, type Me, type NameLookup, type Remembered, type ScanReport, applyRecords, gather, namesToLookUp } from "./incoming";
+import { type Half, encodeHelloLetter, halfKindOf } from "./hello_letter";
+import { type Applied, type Me, type NameLookup, type Remembered, type ScanReport, applyRecords, gather, namesToLookUp, settleOwnOffer } from "./incoming";
 import { connectKeys, helloContext, makeAnswer, myHelloKey, myOffer, newHelloKey, ownMessageId, pairKeyOf } from "./keys";
 import { answerOf, offerOf, withAnswer, withoutHalves } from "./seen";
 import type { LettersPort, SendOutcome, SendStage } from "./letters";
@@ -143,6 +143,15 @@ function callsOf(entry: OutboxEntry, lookupId: Uint8Array, sealed: Uint8Array): 
  * goes; otherwise the entry stays with the reason, and may be tried again with the same bytes.
  */
 export async function deliver(deps: Deps, entryId: string, onStage?: (stage: SendStage) => void): Promise<Delivery> {
+  const stale = await change<boolean>(deps.session, async (book) => {
+    const entry = book.outbox.entries.find((e) => e.id === entryId);
+    const c = entry ? book.conversations.get(entry.conversationId) : undefined;
+    if (!entry || entry.kind !== "hello" || (c && helloFits(c, halfKindOf(entry.sealed)))) return { book, value: false };
+    // A hello made for another state (an offer made while the two were strangers, now that their
+    // offer waits, or the reverse): it is not sent, and goes. sayHello makes the half that fits.
+    return { book: { ...book, outbox: withoutEntry(book.outbox, entry.id) }, value: true };
+  });
+  if (stale.ok && stale.value) return { ok: false, reason: "stale_hello" };
   const ready = await change<OutboxEntry>(deps.session, async (book) => {
     const entry = book.outbox.entries.find((e) => e.id === entryId);
     if (!entry || entry.status === "given_up") return { refused: "no_entry" };
@@ -195,9 +204,17 @@ export async function deliver(deps: Deps, entryId: string, onStage?: (stage: Sen
   return { ok: true, outcome, entry: finished.value };
 }
 
+/** Whether a hello carrying `half` may go out now: an offer while the two are strangers, an answer while their offer waits. */
+function helloFits(c: Conversation, half: Half["kind"] | null): boolean {
+  if (half === "offer") return c.hello.status === "stranger";
+  return half === "answer" && c.hello.status === "requested" && c.hello.by === "them";
+}
+
 /** A landed entry's message in its conversation. A copy the read already recorded is left as it is. */
 async function recordLanded(book: Book, c: Conversation, entry: OutboxEntry, now: number): Promise<Book> {
   if (entry.kind === "hello") {
+    // This side's offer landed after their offer was taken: the two crossed (incoming.ts).
+    if (halfKindOf(entry.sealed) === "offer" && c.hello.status === "requested" && c.hello.by === "them") return settleOwnOffer(book, c, entry.message as Message<"hello">, now);
     const sent = recordHelloSent(c, entry.message, now);
     if (!sent.ok) return book;
     let next = putConversation(book, sent.value, 0, now);
@@ -220,19 +237,22 @@ export type HelloRefusal = "no_conversation" | "not_now" | "line_too_long" | "fu
  * making the conversation's P-256 key pair if it has none, and hands it to Shield, which signs the
  * letters program's hello function. Allowed while the two are strangers (the hello is an offer,
  * and this side's ML-KEM seed is made and kept with it) and while their offer waits (the hello is
- * the answer: the pair key is made and kept now, before the answer is sent, and an answer sent
- * again is the same answer). It goes to the name's owner, as the names program gave it.
+ * the answer, naming their offer: the pair key is made and kept now, before the answer is sent,
+ * and an answer sent again is the same answer). It goes to the name's owner, as the names program gave it.
  */
 export async function sayHello(deps: Deps, id: LocalId, typedLine = "", onStage?: (stage: SendStage) => void): Promise<Delivery> {
   const line = cleanLine(typedLine);
   const queued = await change<string>(deps.session, async (book) => {
     const c = book.conversations.get(id);
     if (!c || c.them.name === null || c.them.address === null) return { refused: "no_conversation" };
-    const waiting = book.outbox.entries.find((e) => e.conversationId === id && e.kind === "hello");
-    if (waiting) return { book, value: waiting.id };
     const status = c.hello;
     const offering = status.status === "stranger";
     const answering = status.status === "requested" && status.by === "them";
+    const waiting = book.outbox.entries.find((e) => e.conversationId === id && e.kind === "hello");
+    // A hello still waiting is sent again as it is when it fits; one made for another state (an
+    // offer made while the two were strangers, now that their offer waits) is replaced.
+    if (waiting && helloFits(c, halfKindOf(waiting.sealed))) return { book, value: waiting.id };
+    if (waiting) book = { ...book, outbox: withoutEntry(book.outbox, waiting.id) };
     if (!offering && !answering) return { refused: "not_now" };
     if (book.outbox.entries.length >= MAX_OUTBOX) return { refused: "full" };
     let keys = book.keys;
@@ -250,15 +270,18 @@ export async function sayHello(deps: Deps, id: LocalId, typedLine = "", onStage?
       keys = made.keys;
       half = { kind: "offer", bytes: made.offer };
     } else {
+      // The answer names the offer it answers (`re`), so the other side takes it only for that offer.
+      const offer = offerOf(seen, id);
+      if (!offer) return { refused: "bad_offer" };
+      const re = offerTag(offer);
       const kept = answerOf(seen, id);
-      if (kept && keys.pairs[id] !== undefined) half = { kind: "answer", bytes: kept };
+      if (kept && keys.pairs[id] !== undefined) half = { kind: "answer", bytes: kept, re };
       else {
-        const offer = offerOf(seen, id);
-        const made = offer ? await makeAnswer(keys, id, offer, helloContext(c.them.name, deps.me.name)) : null;
+        const made = await makeAnswer(keys, id, offer, helloContext(c.them.name, deps.me.name));
         if (!made) return { refused: "bad_offer" };
         keys = made.keys;
         seen = withAnswer(seen, id, toBase64Url(made.answer));
-        half = { kind: "answer", bytes: made.answer };
+        half = { kind: "answer", bytes: made.answer, re };
       }
     }
     const message = makeMessage(newMessageId(deps), "hello", { name: deps.me.name, accountKind: deps.me.kind, publicKey, line });

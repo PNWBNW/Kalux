@@ -563,8 +563,8 @@ and refuses a record whose fields lie: `wrong_members` (a member missing, extra 
 A `Hello` record (`HELLO_RECORD`: `owner`, `from`, `lookup`, `length`, `body` of 256 fields) reads
 as `{ kind: "signed_hello", owner, from, lookupId, bytes }`. Which record it is follows from its
 members (a Page has `page`, a Hello has `from`), and a `recordName` that disagrees is refused.
-`from` must be a private address; the program sets it to the transaction's signer, so it says
-which account sent the hello. A record with both `page` and `from` is `wrong_members`.
+`from` must be a private address; the program sets it to the transaction's signer and refuses
+any caller but the signer (a program in the middle), so it says which account sent the hello. A record with both `page` and `from` is `wrong_members`.
 
 `joinPages(pieces)` joins the pages of one message in any order. It refuses `no_pages`,
 `not_a_page`, `different_owners`, `different_lookup_ids`, `bad_pages` (a count not 1 to 16),

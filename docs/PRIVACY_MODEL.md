@@ -57,8 +57,10 @@ ML-KEM-1024 is reserved for later; the sizes leave room for it.
 **The first message is signed.** The hello that starts a conversation, and the answer to it, are
 signed by the sender's wallet in Shield, and the letters program writes the signing account into
 the record as its sender. The app takes a hello as from a name only when that account holds the
-name, so nobody can start a conversation under someone else's name. An application to a job is
-signed the same way. The cost: the recipient holds a record proving which account sent the first
+name, so nobody can start a conversation under someone else's name. The program refuses a hello
+that comes through another program: only a direct call from the signer's own transaction makes
+one, so a program the signer calls for something else cannot make a hello in the signer's name.
+An application to a job is signed the same way. The cost: the recipient holds a record proving which account sent the first
 message (or the application), so it is not deniable. Messages after the hello do not name their
 sender.
 

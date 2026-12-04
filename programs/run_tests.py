@@ -26,6 +26,19 @@ until `open_registration` runs. The runner fails unless it finds GATE_LINE exact
      owner, and only admin_tests/ runs. The runner fails unless it finds that exact line, and
      the check that uses it, exactly ADMIN_FUNCTIONS[program] times.
 
+  3. A hello called directly, if the program has hello_tests/ (kalux_letters_v1): `hello`
+     refuses any caller but the signer (`assert_eq(std::ctx::caller(), signer);`, HELLO_LINE), and
+     every call in `leo test` comes from a test program, so as deployed every hello is refused
+     (tests/ checks that, through programs in the middle too). In this pass the copy lets the test
+     programs in hello_tests/ call as well (HELLO_STAND_IN), so they stand in for the signing
+     account, and only hello_tests/ runs; any other program in the middle is still refused. A
+     file there with OTHER_SIGNER_PRIVATE_KEY gets a throwaway key, as in pass 1. The runner
+     fails unless it finds HELLO_LINE exactly once.
+  4. Run directly, for kalux_letters_v1: `leo run` (no proof, no network) on the committed program,
+     with no line changed: `hello` called directly must give two records naming the development
+     account, which signs, as `from`; and kalux_party_claim's `claim`, a third-party program that
+     calls `hello` with bytes of its own, must be refused by the caller check.
+
 For each pass it runs `leo test` and reads the summary line ("N tests run: P passed, F failed").
 A pass fails unless F is 0, P is N, and N is the number of @test functions in the files it ran,
 so a test that silently stops running fails the run too.
@@ -66,6 +79,16 @@ ADMIN_LINE_TEST = "let admin_caller: address = std::ctx::signer();"
 ADMIN_CHECK = "assert_eq(admin_caller, std::ctx::program_owner());"
 # How many admin functions each program has; each holds ADMIN_LINE and ADMIN_CHECK once.
 ADMIN_FUNCTIONS = {"kalux_names_v1": 6, "kalux_letters_v1": 0, "kalux_jobs_v1": 3}
+# kalux_letters_v1's `hello` takes only a direct call from the signer; in pass 3 the copy also
+# lets the test programs of hello_tests/ call (each `{program}` below is one of them).
+HELLO_PROGRAM = "kalux_letters_v1"
+HELLO_LINE = "assert_eq(std::ctx::caller(), signer);"
+HELLO_STAND_IN = "assert(std::ctx::caller() == signer{programs});"
+TEST_PROGRAM = re.compile(r"^program (test_[a-z0-9_]+)\.aleo \{", re.M)
+# Pass 4: who `leo run` signs as (the development account), and what it must print.
+HELLO_RUN_TO = "aleo1ncruukxn5w0rk5hk657y8pheajyhzz2e757p08sc9cn2ygts0yzqjzs37e"
+# The instruction the caller check compiles to; pass 4 requires the refusal to name it.
+HELLO_REFUSED = "assert.eq self.caller self.signer"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 KEYLIKE = re.compile(r"APrivateKey1[1-9A-HJ-NP-Za-km-z]+")
 SUMMARY = re.compile(r"(\d+) tests? run: (\d+) passed, (\d+) failed")
@@ -160,6 +183,8 @@ def run_deployed(leo: str, name: str) -> bool:
         program = copy_programs(tmp_path) / name
         if not check_admin_lines(name, (program / "src" / "main.leo").read_text()):
             return False
+        if name == HELLO_PROGRAM and not hello_line_once(name, (program / "src" / "main.leo").read_text()):
+            return False
         tests = program / "tests"
         signer_tests = program / "signer_tests"
         if signer_tests.is_dir():
@@ -191,8 +216,89 @@ def run_admin(leo: str, name: str) -> bool:
         return leo_test(leo, f"{name} (admin functions)", program)
 
 
+def hello_line_once(name: str, text: str) -> bool:
+    """True when kalux_letters_v1 holds HELLO_LINE exactly once (and no stand-in)."""
+    found = text.count(HELLO_LINE)
+    if found != 1 or "assert(std::ctx::caller() == signer" in text:
+        print(f"{name}: FAIL - expected the hello caller check once, found it {found} times")
+        return False
+    return True
+
+
+def fill_signer(leo: str, folder: Path, dest: Path, tmp_path: Path) -> None:
+    """Copies each .leo file of `folder` into `dest`, with a throwaway key where a file has the placeholder."""
+    key = None
+    for src in sorted(folder.glob("*.leo")):
+        text = src.read_text()
+        if PLACEHOLDER in text:
+            if key is None:
+                key = make_key(leo, tmp_path / f"account-{folder.name}")
+            text = text.replace(PLACEHOLDER, key)
+        (dest / src.name).write_text(text)
+
+
+def run_hello(leo: str, name: str) -> bool:
+    with tempfile.TemporaryDirectory(prefix="kalux-leo-") as tmp:
+        tmp_path = Path(tmp)
+        program = copy_programs(tmp_path) / name
+        main = program / "src" / "main.leo"
+        text = main.read_text()
+        if not hello_line_once(name, text):
+            return False
+        hello_tests = program / "hello_tests"
+        names = sorted({m for p in hello_tests.glob("*.leo") for m in TEST_PROGRAM.findall(p.read_text())})
+        if not names:
+            print(f"{name}: FAIL - hello_tests/ names no test program")
+            return False
+        allowed = "".join(f" || std::ctx::caller() == {n}.aleo" for n in names)
+        main.write_text(text.replace(HELLO_LINE, HELLO_STAND_IN.format(programs=allowed)))
+        tests = program / "tests"
+        for old in tests.glob("*.leo"):
+            old.unlink()
+        fill_signer(leo, hello_tests, tests, tmp_path)
+        return leo_test(leo, f"{name} (hello called directly)", program)
+
+
+def leo_run(leo: str, folder: Path, args: list[str]) -> tuple[int, str]:
+    result = subprocess.run([leo, "run", *args, "--offline"], cwd=folder, capture_output=True, text=True)
+    return result.returncode, clean(result.stdout + result.stderr)
+
+
+def run_direct(leo: str, name: str) -> bool:
+    """Pass 4: the committed `hello`, unchanged, run directly and through a third-party program."""
+    with tempfile.TemporaryDirectory(prefix="kalux-leo-") as tmp:
+        copy = copy_programs(Path(tmp))
+        program = copy / name
+        if not hello_line_once(name, (program / "src" / "main.leo").read_text()):
+            return False
+        print(f"===== {name}: leo run =====")
+        body = "[" + ", ".join(["1field"] * 256) + "]"
+        code, out = leo_run(leo, program, ["hello", HELLO_RUN_TO, "[1field, 0field]", "10u16", body])
+        froms = re.findall(r"^\s*from: (aleo1[a-z0-9]+)\.private,$", out, re.M)
+        owners = re.findall(r"^\s*owner: (aleo1[a-z0-9]+)\.private,$", out, re.M)
+        direct = code == 0 and froms == [DEV_ADDRESS, DEV_ADDRESS] and owners == [HELLO_RUN_TO, DEV_ADDRESS]
+        print(f"hello called directly by the signer: {'two records, from the signer' if direct else 'FAIL'}"
+              f" (exit code {code}, from {froms}, owners {owners})")
+        code, out = leo_run(leo, copy / "testing" / "kalux_party_claim", ["claim", "5u64"])
+        refused = code != 0 and HELLO_REFUSED in out and "from:" not in out
+        print(f"hello called by a third-party program: {'refused by the caller check' if refused else 'FAIL'}"
+              f" (exit code {code})")
+        if not refused:
+            print("\n".join(out.splitlines()[-6:]))
+        ok = direct and refused
+        print(f"{name} (run directly): {'PASS' if ok else 'FAIL'}")
+        return ok
+
+
 def run_one(leo: str, name: str) -> bool:
     ok = run_deployed(leo, name)
+    if (ROOT / name / "hello_tests").is_dir():
+        ok = run_hello(leo, name) and ok
+    elif name == HELLO_PROGRAM:
+        print(f"{name}: FAIL - it has hello and no hello_tests/")
+        ok = False
+    if name == HELLO_PROGRAM:
+        ok = run_direct(leo, name) and ok
     if (ROOT / name / "admin_tests").is_dir():
         ok = run_admin(leo, name) and ok
     elif ADMIN_FUNCTIONS[name]:

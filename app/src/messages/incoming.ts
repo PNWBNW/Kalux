@@ -20,10 +20,15 @@
 //      name that is not the writer's is refused, and leaves the name's owner free to write. At most
 //      MAX_NEW_NAMES names are looked up in one read.
 //   3. An offer starts a conversation (or waits for this side's answer); an answer completes the
-//      pair key from this side's ML-KEM seed (keys.ts). When the two offer at once (their hellos
-//      cross), the offer whose P-256 key is the lower stands: the side that made the other one
-//      sets its own aside and answers instead. Both sides see the same two keys, so both choose the
-//      same offer.
+//      pair key from this side's ML-KEM seed (keys.ts), and is taken only when its "re" names the
+//      offer this device holds. When the two offer at once (their hellos cross), the offer whose
+//      P-256 key is the lower stands: the side that made the other one sets its own aside and
+//      answers instead. Both sides see the same two keys, so both choose the same offer. The same
+//      rule holds when this side's offer is not on chain yet (still in the outbox, failed or being
+//      proved) as their offer arrives: if this side's key is the lower, their offer waits (it is
+//      not dealt with) until this side's lands or is given up; otherwise their offer is taken, this
+//      side's seed is dropped, a stale offer still waiting in the outbox is removed, and one that
+//      lands later is not recorded as this side's hello (`settleOwnOffer`).
 //   4. For each connected conversation, the lookup ids of the other side's next slots (core's
 //      window: every gap, and eight counters ahead) are worked out from the pair key. Only a
 //      record under one of those ids is opened, under that slot's key, and handed to core's
@@ -37,9 +42,10 @@
 //      its message id is the one only this side can make (keys.ts, `ownMessageId`). Anything
 //      else there is left alone, and an outbox entry is never removed for it.
 //
-// What a stranger's record costs: no approval and no fee. Each record is decoded once per read,
-// and a hello is looked at once and then remembered as dealt with. A flood of letters can still
-// make a read slower, and pushes a real hello to a later read.
+// What a stranger's record costs: no approval and no fee. Each record is decoded once while the
+// page is open (`gather`, with `remembered`), a hello record not even that once its lookup id is
+// dealt with; a hello is looked at once and then remembered as dealt with. A flood of letters can
+// still make a read slower, and pushes a real hello to a later read.
 
 import {
   type AccountKind,
@@ -56,14 +62,15 @@ import {
   recordSent,
   slotsToRead,
   startWithHello,
+  theirHello,
 } from "@kalux/core";
 import { decodeLetterRecord, joinPages, type LetterPiece } from "@kalux/chain";
-import { type Slot, compareBytes, fromBase64Url, lookupId, open, toBase64Url, toHex, utf8 } from "@kalux/crypto";
+import { type Slot, equalBytes, fromBase64Url, lookupId, offerTag, open, toBase64Url, toHex, utf8 } from "@kalux/crypto";
 import { type Book, type PendingPage, hasRoom, pageOutOf, putConversation } from "./book";
-import { type HelloLetter, decodeHelloLetter } from "./hello_letter";
-import { connectKeys, helloContext, myHelloKey, ownMessage, pairKeyOf, takeAnswer } from "./keys";
+import { type HelloLetter, decodeHelloLetter, halfKindOf } from "./hello_letter";
+import { connectKeys, helloContext, myHelloKey, myOfferStands, myOfferTag, newHelloKey, ownMessage, pairKeyOf, remakeAnswer, takeAnswer, withoutKemSeed } from "./keys";
 import { withoutEntry } from "./outbox";
-import { handledKey, withHandled, withOffer, withoutHalves } from "./seen";
+import { handledKey, offerOf, withHandled, withOffer, withoutHalves } from "./seen";
 
 /** This account, as the messages know it. */
 export type Me = { readonly address: string; readonly name: Name; readonly kind: AccountKind };
@@ -142,8 +149,20 @@ export const MAX_REMEMBERED = 20_000;
 
 const recordKey = async (text: string): Promise<string> => toHex(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", utf8(text))));
 
-/** What a record decoded to: a whole letter of this account's, or null for one of no use. Pages and hellos are not kept. */
-export type Remembered = Map<string, LetterPiece | null>;
+/**
+ * A hello record already decoded, by its lookup id only (its bytes are not kept): while the id
+ * waits to be dealt with the record is decoded again; once the id is dealt with, it is not.
+ */
+export type HelloMark = { readonly kind: "hello_mark"; readonly lid: string };
+
+/** A hello record whose lookup id was dealt with when it was read: skipped for as long as the page is open. */
+const DEALT = "dealt";
+
+/**
+ * What a record decoded to: a whole letter of this account's, null for one of no use, a hello
+ * record's mark, or DEALT for a hello record dealt with. Pages are not kept.
+ */
+export type Remembered = Map<string, LetterPiece | null | HelloMark | typeof DEALT>;
 
 export type GatherOptions = {
   /** Lookup ids of hellos already dealt with (seen.ts): such hello records are left out. */
@@ -173,11 +192,22 @@ export async function gather(records: readonly unknown[], me: Pick<Me, "address"
     if (i > 0 && i % DECODES_PER_TURN === 0) await breathe();
     const raw = records[i];
     const key = remembered && typeof raw === "string" ? await recordKey(raw) : null;
-    let piece: LetterPiece | null | undefined = key === null ? undefined : remembered?.get(key);
+    const known = key === null ? undefined : remembered?.get(key);
+    if (known === DEALT) continue;
+    if (known !== undefined && known !== null && known.kind === "hello_mark" && handled?.has(handledKey(known.lid))) {
+      // Dealt with since it was decoded: never decoded again while the page is open, even once
+      // its id is forgotten from the dealt-with list (seen.ts keeps the last MAX_HANDLED).
+      if (key !== null) remembered?.set(key, DEALT);
+      continue;
+    }
+    let piece: LetterPiece | null | undefined = known === undefined || (known !== null && known.kind === "hello_mark") ? undefined : known;
     if (piece === undefined) {
       const decoded = decodeLetterRecord(raw);
       piece = decoded.ok && decoded.value.owner === me.address ? decoded.value : null;
-      if (key !== null && remembered && remembered.size < MAX_REMEMBERED && (piece === null || piece.kind === "letter")) remembered.set(key, piece);
+      if (key !== null && remembered && (known !== undefined || remembered.size < MAX_REMEMBERED)) {
+        if (piece === null || piece.kind === "letter") remembered.set(key, piece);
+        else if (piece.kind === "signed_hello") remembered.set(key, { kind: "hello_mark", lid: toHex(piece.lookupId) });
+      }
     }
     // A letter shaped like a hello is not one: a hello comes only in a hello record, which names its signer.
     if (piece === null || (piece.kind === "letter" && piece.bytes[0] === OPEN_BRACE)) {
@@ -187,7 +217,10 @@ export async function gather(records: readonly unknown[], me: Pick<Me, "address"
     const id = toHex(piece.lookupId);
     if (piece.kind === "letter") add(id, { bytes: piece.bytes, letter: true });
     else if (piece.kind === "signed_hello") {
-      if (handled?.has(handledKey(id))) continue;
+      if (handled?.has(handledKey(id))) {
+        if (key !== null && remembered?.has(key)) remembered.set(key, DEALT);
+        continue;
+      }
       const list = hellos.get(id) ?? [];
       const { bytes, from } = piece;
       if (!list.some((x) => x.from === from && sameBytes(x.bytes, bytes))) list.push({ bytes, from });
@@ -241,12 +274,20 @@ const isMine = (h: ReadHello, me: Me): boolean => h.from === me.address;
 
 const conversationNamed = (book: Book, name: Name): Conversation | undefined => [...book.conversations.values()].find((x) => x.them.name === name);
 
+/**
+ * Whether a conversation's stored address is trusted for a hello without asking the names program
+ * again: only once the two are connected (or it is blocked, which swallows hellos). Before that a
+ * name can have changed hands (released, and after its hold registered by another account), so the
+ * name is looked up as a stranger's is, and its owner must be the stored address too.
+ */
+const addressSettled = (c: Conversation): boolean => c.them.address !== null && (c.hello.status === "connected" || c.hello.status === "blocked");
+
 /** Whether a hello needs its name looked up on the names program before anything is kept. */
 function needsLookup(book: Book, h: ReadHello, me: Me): boolean {
   const { letter } = h;
   if (isMine(h, me) || letter.hello.body.name === me.name || letter.to !== me.name) return false;
   const known = conversationNamed(book, letter.hello.body.name);
-  return !(known && known.them.address !== null);
+  return !(known && addressSettled(known));
 }
 
 /**
@@ -276,6 +317,39 @@ function rebuildOnTheirs(c: Conversation, theirs: Message<"hello">, from: string
   if (!start.ok) return null;
   const r = receiveHello(start.value, theirs, from, now);
   return r.outcome.kind === "added" ? r.conversation : null;
+}
+
+/** The conversation started again from its first state with only this side's offer, sent: it stands, and the other side answers it. */
+function rebuildOnMine(c: Conversation, mine: Message<"hello">, now: number): Conversation | null {
+  if (c.them.name === null || c.them.address === null || c.messages.some((m) => m.message.kind !== "hello")) return null;
+  const start = startWithHello(c.id, { name: c.them.name, address: c.them.address });
+  if (!start.ok) return null;
+  const sent = recordHelloSent(start.value, mine, now);
+  return sent.ok ? sent.value : null;
+}
+
+/**
+ * This side's offer `mine` is on chain (it landed, or its copy was read back) while their offer
+ * waits for this side's answer: the two crossed. When this side's P-256 key is the lower, its offer
+ * stands: the conversation is rebuilt on it, their offer is dropped, and the seed is kept for their
+ * answer. Otherwise their offer stands: the conversation stays as it is, this side's seed is dropped,
+ * and `mine` is never recorded as this side's hello. Any other state: the book as it is.
+ */
+export function settleOwnOffer(book: Book, c: Conversation, mine: Message<"hello">, now: number): Book {
+  if (c.hello.status !== "requested" || c.hello.by !== "them") return book;
+  const theirs = theirHello(c);
+  const stands = theirs ? myOfferStands(book.keys, c.id, theirs.body.publicKey) : null;
+  if (stands === true) {
+    const rebuilt = rebuildOnMine(c, mine, now);
+    if (rebuilt) return putConversation({ ...book, seen: withoutHalves(book.seen, c.id) }, rebuilt, 0, now);
+  }
+  return { ...book, keys: withoutKemSeed(book.keys, c.id) };
+}
+
+/** This side's hello of a conversation still in the outbox (not on chain yet), and the half it carries. */
+function pendingHello(book: Book, id: LocalId) {
+  const entry = book.outbox.entries.find((e) => e.conversationId === id && e.kind === "hello");
+  return entry ? { entry, half: halfKindOf(entry.sealed) } : null;
 }
 
 /** Applies every record to the book. Never throws on what a record holds. */
@@ -331,6 +405,10 @@ export async function applyRecords(start: Book, gathered: Gathered, deps: ScanDe
     }
     if (letter.half.kind === "answer") {
       if (c.hello.status !== "requested" || c.hello.by !== "me" || c.them.name === null) return ignore(lid);
+      // An answer to the offer this device holds, made again from its seed; an answer to another
+      // offer (another device of this account made one) would complete to a key nobody else holds.
+      const mine = myOfferTag(book.keys, c.id);
+      if (!mine || !equalBytes(mine, letter.half.re)) return ignore(lid);
       // An answer to this side's offer: the pair key from this side's ML-KEM seed.
       const keys = await takeAnswer(book.keys, c.id, letter.half.bytes, helloContext(me.name, c.them.name));
       if (!keys) return ignore(lid);
@@ -348,23 +426,42 @@ export async function applyRecords(start: Book, gathered: Gathered, deps: ScanDe
     if (c.hello.status === "requested" && c.hello.by === "me") {
       // The two hellos crossed: both are offers. The one whose P-256 key is the lower stands.
       markHandled(lid);
-      const mine = fromBase64Url(myHelloKey(book.keys, c.id));
-      const theirs = fromBase64Url(hello.body.publicKey);
-      if (!mine || !theirs || compareBytes(mine, theirs) <= 0) return;
+      if (myOfferStands(book.keys, c.id, hello.body.publicKey) !== false) return;
       const rebuilt = rebuildOnTheirs(c, hello, from, now);
       if (!rebuilt) return;
-      const kemHello = { ...book.keys.kemHello };
-      delete kemHello[c.id];
-      book = putConversation({ ...book, keys: { ...book.keys, kemHello }, seen: withOffer(book.seen, c.id, offer) }, rebuilt, 1, now);
+      book = putConversation({ ...book, keys: withoutKemSeed(book.keys, c.id), seen: withOffer(book.seen, c.id, offer) }, rebuilt, 1, now);
       report.hellos++;
       return;
+    }
+    const pending = c.hello.status === "stranger" ? pendingHello(book, c.id) : null;
+    if (pending?.half === "offer") {
+      // This side's offer is not on chain yet: the same rule as two offers that crossed.
+      if (myOfferStands(book.keys, c.id, hello.body.publicKey) !== false) {
+        // This side's offer stands: theirs waits, not dealt with, until this side's lands (then it
+        // is the crossing above) or is given up (then theirs is taken as any stranger's).
+        report.deferred++;
+        return;
+      }
     }
     // Strangers, or their offer already waits for this side's answer.
     const receipt = take(c, (x) => receiveHello(x, hello, from, now));
     const outcome = receipt.outcome;
     if (outcome.kind === "added") {
       markHandled(lid);
-      book = putConversation({ ...book, seen: withOffer(book.seen, c.id, offer) }, receipt.conversation, 1, now);
+      let next: Book = { ...book, seen: withOffer(book.seen, c.id, offer) };
+      if (myHelloKey(next.keys, c.id) === null) {
+        // This side's key pair for the conversation is made now, not when it answers: a
+        // saved-account file saved from here on holds it and their offer, so another device can
+        // make the same answer and pair key again (keys.ts).
+        next = { ...next, keys: (await newHelloKey(next.keys, c.id)).keys };
+      }
+      if (pending?.half === "offer") {
+        // Their offer stands over this side's unsent one: the seed goes, and so does the offer
+        // unless Shield is being asked for it now (if that lands, it is not recorded: settleOwnOffer).
+        next = { ...next, keys: withoutKemSeed(next.keys, c.id) };
+        if (pending.entry.status !== "asking") next = { ...next, outbox: withoutEntry(next.outbox, pending.entry.id) };
+      }
+      book = putConversation(next, receipt.conversation, 1, now);
       report.hellos++;
     } else if (outcome.kind !== "needs_page_out" && outcome.kind !== "bad_time") {
       // A second offer with another key while the first waits: the first is the one answered.
@@ -382,16 +479,35 @@ export async function applyRecords(start: Book, gathered: Gathered, deps: ScanDe
       return;
     }
     const c = conversationNamed(book, letter.to);
-    if (!c || myHelloKey(book.keys, c.id) !== hello.body.publicKey) return;
+    if (!c || c.them.name === null || myHelloKey(book.keys, c.id) !== hello.body.publicKey) return;
     const s = c.hello.status;
-    const fits = letter.half.kind === "offer" ? s === "stranger" : s === "requested" && c.hello.by === "them";
-    if (!fits) return;
+    const theirsWaits = s === "requested" && c.hello.by === "them";
+    const waiting = book.outbox.entries.find((e) => e.conversationId === c.id && e.kind === "hello" && halfKindOf(e.sealed) === letter.half.kind);
+    if (letter.half.kind === "offer" && theirsWaits) {
+      // This side's offer, sent from another device, crossed their offer this device took.
+      book = settleOwnOffer(book, c, hello, now);
+      if (waiting) book = { ...book, outbox: withoutEntry(book.outbox, waiting.id) };
+      report.recovered++;
+      return;
+    }
+    let keys = book.keys;
+    if (letter.half.kind === "answer") {
+      if (!theirsWaits) return;
+      // The answer names the offer it answers; it must be the one this device holds.
+      const offer = offerOf(book.seen, c.id);
+      if (!offer || !equalBytes(offerTag(offer), letter.half.re)) return;
+      if (keys.pairs[c.id] === undefined) {
+        // Answered on another device: the same key pair and offer make the same answer (keys.ts),
+        // so the pair key is made again here, and kept only when the answer is the one on chain.
+        const remade = await remakeAnswer(keys, c.id, offer, helloContext(c.them.name, me.name), letter.half.bytes);
+        if (remade) keys = remade;
+      }
+    } else if (s !== "stranger") return;
     const sent = recordHelloSent(c, hello, now);
     if (!sent.ok) return;
-    book = putConversation(book, sent.value, 0, now);
-    const waiting = book.outbox.entries.find((e) => e.conversationId === c.id && e.kind === "hello");
+    book = putConversation({ ...book, keys }, sent.value, 0, now);
     if (waiting) book = { ...book, outbox: withoutEntry(book.outbox, waiting.id) };
-    // An answer read back connects only when this device holds the pair key it made (keys.ts).
+    // An answer read back connects only when this device holds the pair key (keys.ts).
     await connectIfReady(c.id);
     report.recovered++;
   }
@@ -416,7 +532,7 @@ export async function applyRecords(start: Book, gathered: Gathered, deps: ScanDe
     }
     const name = hello.body.name;
     const known = conversationNamed(book, name);
-    if (known && known.them.address !== null) {
+    if (known && addressSettled(known)) {
       if (from !== known.them.address) {
         // Signed by an account that does not hold the name: refused. The owner's own hello is still read.
         ignore(lid);
@@ -454,6 +570,12 @@ export async function applyRecords(start: Book, gathered: Gathered, deps: ScanDe
     }
     if (owner.kind !== hello.body.accountKind) {
       ignore(lid);
+      continue;
+    }
+    if (known && known.them.address !== null && known.them.address !== owner.address) {
+      // The name now belongs to another account than the one this conversation is with.
+      ignore(lid);
+      report.wrongSender++;
       continue;
     }
     let c: Conversation;

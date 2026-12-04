@@ -67,6 +67,7 @@ a value is built gets a new tag, never an edit under the old one.
 | `CONVERSATION_PAIR` | HKDF salt for the pair key of two accounts |
 | `HYBRID_CONVERSATION_PAIR` | HKDF salt for the hybrid (P-256 and ML-KEM) pair key of two accounts |
 | `HYBRID_APPLICATION_PAIR` | HKDF salt for the hybrid pair key of an application and a posting's hiring key |
+| `HYBRID_ENCAPS` | HKDF salt for the ML-KEM encapsulation randomness of a derived answer |
 | `APPLICATION_KEY` | HKDF salt for the key an application is sealed under |
 | `APPLICATION_LOOKUP` | The lookup id every application to a posting is sent under |
 | `APPLIED_MARKER` | An applicant's own "I have applied" marker |
@@ -178,7 +179,7 @@ one 1024-byte slice at a time.
 | `exportKeyPair(pair)` | The saved form of a storable pair: `{ publicKey, scalar }` |
 | `importKeyPair(saved, kind?)` | A pair back from its saved form, as a session pair unless asked otherwise |
 | `parsePublicKey(bytes)`, `isPublicKey(bytes)` | Checks a public key from outside |
-| `derivePairKey(mine, theirs, purpose, context?)` | The 32-byte pair key, the same for both parties |
+| `derivePairKey(mine, theirs, purpose, context?)` | The 32-byte P-256-only pair key. Not exported from the package (only from its own module, for the hybrid code and the tests), so no caller can make a P-256-only conversation |
 | `sideOf(mine, theirs)` | Which side I am: `"low"` when my public key sorts first |
 | `KeyPair`, `SavedKeyPair`, `KeyPairKind`, `PairPurpose`, `PointFailure`, `AgreementFailure` | Their types |
 | `PUBLIC_KEY_BYTES` (33), `PRIVATE_SCALAR_BYTES` (32), `MAX_CONTEXT_BYTES` (128) | Sizes |
@@ -236,6 +237,8 @@ is refused by check 2 alone.
 | `hybridOffer(p256PublicKey, kemSeed, alg?)` | The initiator's half: `alg ‖ P-256 public key ‖ ML-KEM encapsulation key` |
 | `answerOffer({ mine, offer, purpose, context? })` | The responder's side. Returns `{ answer, pairKey }` or a reason |
 | `completeOffer({ mine, kemSeed, answer, purpose, context?, alg? })` | The initiator's side. Returns the pair key or a reason |
+| `answerOfferDerived({ mine, offer, purpose, context? })` | The responder's side with derived encapsulation randomness: `mine` is the saved form `{ publicKey, scalar }`, and the same key pair and offer always give the same answer and pair key |
+| `offerTag(offer)`, `OFFER_TAG_BYTES` (16) | The first 16 bytes of SHA-256 of an offer, so an answer can say which offer it answers |
 | `parseOffer(bytes)`, `parseAnswer(bytes)` | Check an offer or an answer from outside, every part |
 | `HYBRID_ALG`, `HYBRID_DEFAULT_ALG`, `hybridOfferBytes(alg)` | The algorithm ids and the offer's length for each |
 | `HybridPurpose`, `HybridFailure`, `ParsedOffer`, `ParsedAnswer`, `AnsweredOffer`, `HybridAlg` | Their types |
@@ -276,6 +279,14 @@ The ML-KEM seed is secret and lives in the vault, beside the P-256 scalar; the d
 made from it when needed and overwritten. The pair key is returned as bytes, as `derivePairKey`'s
 is, because the vault stores it. This agreement authenticates nobody: who sent an offer or an
 answer is for the caller to establish.
+
+`answerOfferDerived` takes the encapsulation's 32 random bytes from HKDF instead of the platform:
+`m = HKDF-SHA256(ikm = the responder's P-256 scalar, salt = HYBRID_ENCAPS, info = SHA-256(offer))`.
+Everything else is `answerOffer`'s. So a responder that kept its P-256 key pair and the offer can
+make the same answer and the same pair key again, on any device, and a retry sends the same bytes.
+`m` is secret while the scalar is (it is a pseudorandom function of it); the offer in the info
+means no two offers share an `m`; and the HKDF salt keeps it apart from every other use of the
+scalar. The known answers include one derived answer (`scripts/known_answers.py`).
 
 ### The application exchange
 
@@ -419,11 +430,13 @@ seal.
 - **Post-quantum: ML-KEM-768, not 1024.** The hybrid pair key (P-256 with ML-KEM-768) is used for
   conversations and applications. ML-KEM-768 is NIST's category 3; ML-KEM-1024 (category 5) has
   an id reserved and room in every limit, but is not accepted yet. `derivePairKey` (P-256 alone)
-  is still exported for callers that have no ML-KEM part. The ML-KEM implementation is
+  is no longer exported from the package. The ML-KEM implementation is
   `@noble/post-quantum` 0.7.1, which has not been audited by a third party.
-- **An ML-KEM pair key cannot be made again from the keys alone.** The responder's encapsulation is
-  random, so the pair key exists only where it was derived and stored: a side that loses it and
-  did not keep the ciphertext and its own secrets cannot get it back.
+- **An ML-KEM pair key cannot be made again from the keys alone, unless the answer was derived.** With
+  `answerOffer` the responder's encapsulation is random, so the pair key exists only where it was
+  derived and stored: a side that loses it and did not keep the ciphertext and its own secrets
+  cannot get it back. With `answerOfferDerived` the responder makes it again from its key pair and
+  the offer; the initiator still needs its ML-KEM seed and the answer.
 - **Nothing on chain is ever deleted.** A sealed message that has been sent stays where it is, so
   the two points above do not fade with time.
 - **Key agreement authenticates nobody.** Whoever supplies a public key can agree a key under it.

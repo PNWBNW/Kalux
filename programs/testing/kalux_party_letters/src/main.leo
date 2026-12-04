@@ -1,6 +1,6 @@
-// Test only, never deployed. A program in the middle for kalux_letters_v1's tests: it calls
-// `hello` on whoever signs, so the tests can check that a hello's `from` is still the signer, not
-// this program, when a program stands between the two (programs/README.md, "Tests").
+// Test only, never deployed. A program in the middle for kalux_letters_v1's tests: it passes its
+// inputs on to `hello`, so the tests can check that `hello` refuses a call that comes through a
+// program, even with inputs the signer chose (programs/README.md, "Tests").
 import kalux_letters_v1.aleo;
 
 program kalux_party_letters.aleo {
