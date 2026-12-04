@@ -136,6 +136,16 @@ Reads, each answering a `ReadResult<T>`:
 | `programEdition(programId)` | `program/<id>/latest_edition` | `{ present: false }`, or `{ present: true, edition }` |
 | `latestHeight()` | `block/height/latest` | a number |
 | `transactionStatus(id)` | `transaction/confirmed/<id>` | `{ present: false }` until it is in a block (and for an aborted or unknown one), then `{ present: true, status: "accepted" or "rejected", type: "execute", "deploy" or "fee" }` |
+| `blockTime(height)` | `block/<height>` | `{ present: false }` for a height the network has not reached, or `{ present: true, height, timestamp }`: the block header's `timestamp`, whole seconds since 1970 UTC |
+
+The explorer has no smaller answer for a block's time than the whole block (`block/<h>/header`
+and `block/<h>/timestamp` are 404), so `blockTime` reads the block, 140 to 230 KB on 2026-12-04,
+keeps only `header.metadata.timestamp` and lets the rest go. It takes the answer only when
+`header.metadata.network` is the client's network id and `header.metadata.height` is the height
+asked for, and the timestamp is a whole number of seconds from 2020-01-01 to 2100-01-01
+(`MIN_BLOCK_TIMESTAMP`, `MAX_BLOCK_TIMESTAMP`); anything else is `bad_body`. The height must be a
+whole number from 0 to `MAX_HEIGHT` (a u32), or the read is `bad_request` with `bad_height` and
+nothing is sent.
 
 Each read takes `{ signal, fresh }`. `clearCache()` forgets every answer.
 
@@ -160,6 +170,7 @@ What happens to every request, in order:
    | mapping value | 5 s |
    | program edition | 30 s |
    | program text | 10 min |
+   | block time | 1 hour (an absent block is not kept) |
 
    Each can be changed (`cacheMs`), and 0 turns caching off for that kind. The cache holds at most
    500 answers (`maxCacheEntries`); when full the oldest goes first. It lives in memory for as long
@@ -210,7 +221,8 @@ What happens to every request, in order:
    and the block height a 404 is `http_error`: the explorer answers an unset key, a missing
    mapping and a missing program with `200 null`, so a 404 on a mapping read means something
    else (a moved route, an error page from a proxy, a wrong base) and must never read as "not
-   there". A 200 of any other shape than the read expects is `bad_body`: a mapping value must be
+   there". A block the network has not reached is a `404` with `"Block not found"`, so for a block
+   a 404 is absent; the app then shows its estimate, never a time. A 200 of any other shape than the read expects is `bad_body`: a mapping value must be
    a string that parses as an Aleo value, an edition a whole number from 0 to 65535, a height a
    whole number, program text a string starting with `import` or `program`, a transaction an
    object with `status` and `type` as above. A body must be UTF-8 of at most 4 MiB
@@ -257,6 +269,12 @@ The tests never touch the network.
 | A key that is not a literal of a known type (`0u9`) | `404` |
 | `GET .../transaction/confirmed/<id>` | `200`, an object with `type` (`"deploy"`), `index`, `status` (`"accepted"`), `finalize` and `transaction` |
 | `GET .../transaction/<id>` for an id that does not exist | `404`, `"Transaction ... not found"` |
+| `GET /v2/testnet/block/1000000` (2026-12-04) | `200`, an object of 85,782 bytes: `block_hash`, `previous_hash`, `header` (`previous_state_root`, the roots, and `metadata` with `network: 1`, `round`, `height: 1000000`, `timestamp: 1726043046` and others), `authority`, `ratifications`, `solutions`, `aborted_solution_ids`, `transactions`, `aborted_transaction_ids` |
+| `GET /v2/mainnet/block/1000000` | `200`, the same shape with `network: 0` |
+| `GET .../block/<h>` near the tip | `200`, 138 to 227 KB. 28,800 blocks took 70,423 s on testnet (2.45 s a block) and 60,540 s on mainnet (2.10 s) |
+| `GET .../block/99999999` (above the tip) | `404`, `"message": "Block not found"` |
+| `GET .../block/abc` | `400`, `"Invalid block height or hash"` |
+| `GET .../block/<h>/header`, `.../block/<h>/timestamp` | `404`, `"Cannot GET ..."`: no such route |
 
 Every answer carried `access-control-allow-origin: *`; mapping reads also carried
 `cache-control: no-store`. No answer carried a rate-limit header or a `Retry-After`, and none of

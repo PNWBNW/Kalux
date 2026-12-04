@@ -20,7 +20,7 @@
 //      attempts in a row (network errors, timeouts, 5xx), across every read, the client sends
 //      nothing for `breakerCooldownMs`: reads in that time end at once as "unavailable".
 //   7. A JSON null where a value would be is "absent", not a failure. So is a 404 for a program,
-//      its edition or a transaction, which the explorer answers when it has none. For a mapping
+//      its edition, a transaction or a block, which the explorer answers when it has none. For a mapping
 //      value and the block height a 404 is "http_error": the explorer answers an unset key with
 //      null, so a 404 there means something else went wrong. A body of another shape is
 //      "bad_body", and so is one over MAX_BODY_BYTES, which stops being read at that point.
@@ -28,7 +28,7 @@
 import { isTransactionId } from "./address";
 import { backoffDelay, parseRetryAfter } from "./backoff";
 import { type Clock, systemClock } from "./clock";
-import { type PathFailure, type ReadPath, editionPath, heightPath, mappingPath, programPath, transactionPath, urlOf } from "./explorer_paths";
+import { type PathFailure, type ReadPath, blockPath, editionPath, heightPath, isHeight, mappingPath, programPath, transactionPath, urlOf } from "./explorer_paths";
 import { createLimiter } from "./limiter";
 import { NETWORKS, type Network, type NetworkName } from "./networks";
 import { createReadCache } from "./read_cache";
@@ -72,6 +72,11 @@ export type ProgramText = Absent | { readonly present: true; readonly text: stri
 export type ProgramEdition = Absent | { readonly present: true; readonly edition: number };
 /** A transaction once it is in a block: accepted, or rejected (its fee still paid). Absent until then, and for one that was aborted or never sent. */
 export type TransactionStatus = Absent | { readonly present: true; readonly status: "accepted" | "rejected"; readonly type: "execute" | "deploy" | "fee" };
+/**
+ * When a block was made: its height and the timestamp in its header, in whole seconds since
+ * 1970-01-01 UTC, as the block itself records it. Absent for a height the network has not reached.
+ */
+export type BlockTime = Absent | { readonly present: true; readonly height: number; readonly timestamp: number };
 
 export type ReadOptions = {
   readonly signal?: AbortSignal;
@@ -117,6 +122,8 @@ export type Explorer = {
   latestHeight(options?: ReadOptions): Promise<ReadResult<number>>;
   /** Whether a transaction is in a block, and how it ended. */
   transactionStatus(transactionId: string, options?: ReadOptions): Promise<ReadResult<TransactionStatus>>;
+  /** When the block at `height` was made, from its header. */
+  blockTime(height: number, options?: ReadOptions): Promise<ReadResult<BlockTime>>;
   /** Forget every cached answer. */
   clearCache(): void;
 };
@@ -136,8 +143,11 @@ export const DEFAULT_CACHE_MS: Readonly<Record<ReadKind, number>> = Object.freez
   edition: 30_000,
   height: 1_000,
   transaction: 3_000,
+  // A block's header never changes once the block is in the chain. An absent block (a height not
+  // reached yet) is never cached: it will be there in a few seconds.
+  block: 60 * 60_000,
 });
-/** The longest body read, in bytes; a program's text is at most about 2 million. */
+/** The longest body read, in bytes; a program's text is at most about 2 million, and a block was 140 to 230 thousand on 2026-12-04. */
 export const MAX_BODY_BYTES = 4 * 1024 * 1024;
 
 type Decoded<T> = { readonly ok: true; readonly value: T } | { readonly ok: false };
@@ -168,7 +178,7 @@ function count(name: string, value: number | undefined, fallback: number): numbe
   return v;
 }
 
-const ABSENT_ON_404: ReadonlySet<ReadKind> = new Set<ReadKind>(["program", "edition", "transaction"]);
+const ABSENT_ON_404: ReadonlySet<ReadKind> = new Set<ReadKind>(["program", "edition", "transaction", "block"]);
 
 const cancelBody = (response: Response): void => {
   try {
@@ -459,7 +469,7 @@ export function createExplorer(options: ExplorerOptions): Explorer {
       };
       shared.promise = run(path, decode, controller.signal).then(
         (result) => {
-          if (result.ok && cacheMs[path.kind] > 0 && seq > track.written) {
+          if (result.ok && cacheMs[path.kind] > 0 && seq > track.written && !(path.kind === "block" && isAbsent(result.value))) {
             track.written = seq;
             cache.set(key, result.value, clock.now() + cacheMs[path.kind]);
           }
@@ -485,11 +495,14 @@ export function createExplorer(options: ExplorerOptions): Explorer {
     programEdition: (programId, opts) => read(editionPath(programId), decodeEdition, opts),
     latestHeight: (opts) => read({ ok: true, value: heightPath() }, decodeHeight, opts),
     transactionStatus: (id, opts) => read(isTransactionId(id) ? transactionPath(id) : { ok: false, reason: "bad_transaction_id" }, decodeTransaction, opts),
+    blockTime: (height, opts) => read(blockPath(height), decodeBlockTime(height, network.networkId), opts),
     clearCache: () => cache.clear(),
   };
 }
 
 // What each read expects the explorer's JSON to be (checked against the live explorer, README).
+
+const isAbsent = (value: unknown): boolean => typeof value === "object" && value !== null && (value as { present?: unknown }).present === false;
 
 function decodeMapping(json: unknown): Decoded<MappingValue> {
   if (json === null) return yes(ABSENT);
@@ -519,4 +532,27 @@ function decodeTransaction(json: unknown): Decoded<TransactionStatus> {
   if (status !== "accepted" && status !== "rejected") return no;
   if (type !== "execute" && type !== "deploy" && type !== "fee") return no;
   return yes({ present: true, status, type });
+}
+
+/** The earliest and latest block timestamps taken as real: 2020-01-01 and 2100-01-01, UTC. Outside them the answer is not a block of this network. */
+export const MIN_BLOCK_TIMESTAMP = 1_577_836_800;
+export const MAX_BLOCK_TIMESTAMP = 4_102_444_800;
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * A block as the explorer sends it: an object whose `header.metadata` holds `network`, `height` and
+ * `timestamp` (whole seconds). The network must be the client's and the height the one asked for,
+ * so an answer for another block or another network is never taken for this one. Everything else
+ * in the block is ignored.
+ */
+function decodeBlockTime(height: number, networkId: number): Decoder<BlockTime> {
+  return (json) => {
+    if (json === null) return yes(ABSENT);
+    if (!isObject(json) || !isObject(json.header) || !isObject(json.header.metadata)) return no;
+    const { network, height: at, timestamp } = json.header.metadata;
+    if (network !== networkId || !isHeight(at) || at !== height) return no;
+    if (typeof timestamp !== "number" || !Number.isSafeInteger(timestamp) || timestamp < MIN_BLOCK_TIMESTAMP || timestamp > MAX_BLOCK_TIMESTAMP) return no;
+    return yes({ present: true, height, timestamp });
+  };
 }
