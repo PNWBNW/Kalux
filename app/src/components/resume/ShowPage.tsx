@@ -9,9 +9,9 @@ import { EmptyState } from "../app/EmptyState";
 import { Banner } from "../app/Field";
 import { Button, buttonClass } from "../ui/Button";
 import { StateTag, VisibilityTag } from "../ui/Tag";
-import { GROUP_HEADINGS, RESUME } from "./copy";
+import { RESUME } from "./copy";
 import { LiveResume, type ResumeModel, useResumeModel } from "./model";
-import { FactCheck, FactText, ReaderView, ResumeTabs, SampleMark, Status, TEXTAREA, byGroup } from "./parts";
+import { FactPicker, FactText, ReaderView, ResumeTabs, SampleMark, Status, TEXTAREA } from "./parts";
 import { RESUME_PATHS } from "./paths";
 import { Gate } from "./ResumePage";
 
@@ -94,13 +94,6 @@ function Chooser({ model, initialChosen }: { model: ResumeModel; initialChosen?:
   }
   if (!kept.commitment) return <Uncommitted preparing={preparing} refused={prepareRefused} onRetry={prepare} />;
 
-  const toggle = (i: number, on: boolean) => {
-    const next = new Set(chosen);
-    if (on) next.add(i);
-    else next.delete(i);
-    setChosen(next);
-    setStatus("");
-  };
   const hidden = facts.flatMap((f, i) => (chosen.has(i) ? [] : [{ fact: f, index: i }]));
   const text = shown?.ok ? shown.value.text : "";
 
@@ -131,29 +124,16 @@ function Chooser({ model, initialChosen }: { model: ResumeModel; initialChosen?:
   return (
     <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-12">
       <div className="min-w-0">
-        <fieldset>
-          <legend className="text-step-3 font-bold">{RESUME.show.legend}</legend>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Button variant="secondary" onClick={() => setChosen(new Set(facts.map((_, i) => i)))}>
-              {RESUME.show.all}
-            </Button>
-            <Button variant="quiet" onClick={() => setChosen(new Set())}>
-              {RESUME.show.none}
-            </Button>
-          </div>
-          <div className="mt-5 grid gap-6">
-            {byGroup(facts, (f) => f).map(({ group, items }) => (
-              <div key={group}>
-                <p className="text-step--2 font-semibold tracking-[0.12em] text-muted uppercase">{RESUME.show.group(GROUP_HEADINGS[group], items.length)}</p>
-                <div className="mt-2 grid gap-3">
-                  {items.map(({ item, index }) => (
-                    <FactCheck key={index} id={`${id}-fact-${index}`} fact={item} checked={chosen.has(index)} onChange={(on) => toggle(index, on)} />
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        </fieldset>
+        <FactPicker
+          id={id}
+          facts={facts}
+          chosen={chosen}
+          legend={RESUME.show.legend}
+          onChange={(next) => {
+            setChosen(next);
+            setStatus("");
+          }}
+        />
 
         <section aria-labelledby={`${id}-hidden`} className="mt-10">
           <div className="flex flex-wrap items-center gap-3">
@@ -232,7 +212,7 @@ function Chooser({ model, initialChosen }: { model: ResumeModel; initialChosen?:
             </div>
           ) : null}
           <div className="mt-6 rounded-md border border-dashed border-line-strong bg-surface p-4">
-            <StateTag label={RESUME.beingBuilt} />
+            <StateTag label={RESUME.show.applyTag} />
             <p className="mt-2 max-w-text text-step--1 text-muted">{RESUME.show.applyNote}</p>
           </div>
         </section>

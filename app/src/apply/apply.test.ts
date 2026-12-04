@@ -22,6 +22,7 @@ import { type HoldLock, apply, appliedTo, deliverApplication, draftApplication, 
 import { keepPosting, newPostingId, party } from "./test_support";
 import { myApplicationRows, receivedOn } from "./view";
 import { postingIdBytes } from "@kalux/core";
+import { editResume, loadResume } from "../resume/service";
 
 const NAMES = namesTable({
   "ana-k": { address: ADDRESS_A, kind: "person" },
@@ -31,6 +32,16 @@ const NAMES = namesTable({
 });
 
 const SKILL: ResumeFact = { kind: "skill", fields: { name: "Roof repair" } } as ResumeFact;
+
+/** Keeps these facts as the account's resume, through the resume service. */
+async function keepResume(who: { session: Parameters<typeof loadApplications>[0] }, facts: readonly ResumeFact[]) {
+  for (const fact of facts) {
+    const now = await loadResume(who.session);
+    if (!now.ok) throw new Error(now.reason);
+    const r = await editResume({ session: who.session, random: randomBytes }, now.kept.facts, { kind: "add", fact });
+    if (!r.ok) throw new Error(r.reason);
+  }
+}
 
 async function setup() {
   const chain = fakeChain();
@@ -62,6 +73,7 @@ describe("an application", () => {
   it("reaches the business sealed, and the applicant sees it as sent only once it is on chain", async () => {
     const { chain, ana, cedar, posting } = await setup();
     const stages: string[] = [];
+    await keepResume(ana, [SKILL]);
     const sent = await apply(ana.deps, posting, { note: "I have five years on roofs.", facts: [SKILL] }, (s) => stages.push(s));
     expect(sent.ok && sent.outcome).toEqual({ kind: "on_chain" });
     expect(stages).toEqual(["checking", "asking", "sent"]);
@@ -87,7 +99,8 @@ describe("an application", () => {
     const theirs = await store(cedar.session);
     const received = receivedOn(theirs.book, list);
     expect(received[0]).toMatchObject({ name: "ana-k", note: "I have five years on roofs.", state: "sent", unread: 1 });
-    expect(received[0]!.facts).toEqual([SKILL]);
+    const attached = received[0]!.attached;
+    expect(attached?.ok && attached.value.shown.map((f) => f.fact)).toEqual([SKILL]);
     // The business knows the applicant's address from the names program, and holds the pair key.
     const c = theirs.book.conversations.get(received[0]!.conversationId)!;
     expect(c.them).toEqual({ name: "ana-k", address: ADDRESS_A });
@@ -158,12 +171,12 @@ describe("an application", () => {
 
   it("is refused from a business account, to the account's own posting, and when the note is too long", async () => {
     const { ana, cedar, posting } = await setup();
-    expect(draftApplication(cedar.deps.me, posting, { note: "", facts: [] })).toEqual({ ok: false, reason: "not_a_worker" });
-    expect(draftApplication(ana.deps.me, { ...posting, poster: ADDRESS_A }, { note: "", facts: [] })).toEqual({ ok: false, reason: "own_posting" });
-    expect(draftApplication(ana.deps.me, posting, { note: "x".repeat(2_001), facts: [] }).ok).toBe(false);
-    const small = draftApplication(ana.deps.me, posting, { note: "Short", facts: [] });
+    expect(draftApplication(cedar.deps.me, posting, { note: "", disclosure: null })).toEqual({ ok: false, reason: "not_a_worker" });
+    expect(draftApplication(ana.deps.me, { ...posting, poster: ADDRESS_A }, { note: "", disclosure: null })).toEqual({ ok: false, reason: "own_posting" });
+    expect(draftApplication(ana.deps.me, posting, { note: "x".repeat(2_001), disclosure: null }).ok).toBe(false);
+    const small = draftApplication(ana.deps.me, posting, { note: "Short", disclosure: null });
     expect(small.ok && small.draft.calls).toBe(1);
-    const long = draftApplication(ana.deps.me, posting, { note: "é".repeat(1_000), facts: [] });
+    const long = draftApplication(ana.deps.me, posting, { note: "é".repeat(1_000), disclosure: null });
     expect(long.ok && long.draft.calls).toBe(1);
     expect(long.ok && long.draft.largest).toBeGreaterThan(992);
   });
@@ -255,7 +268,7 @@ describe("the business's side", () => {
     // Sealed to this posting's key, but naming another posting.
     const id = messageIdFrom(randomBytes(16));
     if (!id.ok) throw new Error();
-    const wrong = makeMessage(id.value, "application", { postingId: newPostingId(), name: "ana-k" as never, note: "", facts: [] });
+    const wrong = makeMessage(id.value, "application", { postingId: newPostingId(), name: "ana-k" as never, note: "", disclosure: null });
     if (!wrong.ok) throw new Error();
     const sealed = await sealApplication({ postingId: postingIdBytes(posting.postingId), hiringKey: posting.hiringOffer, application: wrong.value as never });
     if (!sealed.ok) throw new Error();

@@ -118,7 +118,7 @@ posting statuses.
 | Pay | Not shown: no amounts. Otherwise lowest 0 or more, highest at least the lowest and at least 1, in cents, at most 2^53 - 1 | The jobs program's own rule, so what the form accepts the program accepts and what the program stored reads back. The upper bound is the largest whole number JavaScript holds exactly; a u64 on chain may go higher, and such a posting reads as `bad_pay` |
 | Listing headline, area | 120 bytes; description 1,500 | A card and a short page |
 | Request title, area | 120 bytes; description 1,500 | The same |
-| Resume | 60 facts, 12,000 bytes of text | An application carries it and must fit one envelope |
+| Resume | 60 facts, 12,000 bytes of text | An application carries the facts picked, as a disclosure, and must fit one hello record (the app counts the room first) |
 | Text message | 4,000 bytes | A long letter, not a file |
 | Notes on an application step | 2,000 bytes; offer terms 4,000 | |
 | Envelope | 65,536 bytes (`MAX_MESSAGE_BYTES` in crypto) | The largest message of every kind stays under it; a test fills every field with characters JSON doubles |
@@ -162,7 +162,7 @@ no time; the order is the order this device read them in.
 | Kind | Body |
 |---|---|
 | `text` | `text` |
-| `application` | `postingId`, `name`, `note`, `facts` (resume facts) |
+| `application` | `postingId`, `name`, `note`, `disclosure` (resume facts shown under the resume's root, `resume_disclosure.ts`, or null; any object passes the body check, and the reader's check decides) |
 | `application_reply` | `postingId`, `reply` (`seen` or `closed`), `note` |
 | `interview` | `postingId`, `when`, `where`, `note` |
 | `offer` | `postingId`, `terms` |

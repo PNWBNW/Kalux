@@ -351,19 +351,97 @@ export function FactForm({
   );
 }
 
-/** A checkbox for one fact, labelled with its words. */
-export function FactCheck({ id, fact, checked, onChange }: { id: string; fact: ResumeFact; checked: boolean; onChange: (checked: boolean) => void }) {
+/** A checkbox for one fact, labelled with its words; `extra` is a line more under them (apply's "no room"). */
+export function FactCheck({ id, fact, checked, onChange, extra }: { id: string; fact: ResumeFact; checked: boolean; onChange: (checked: boolean) => void; extra?: string | null }) {
   const { main, detail } = factWords(fact);
-  return <CheckField id={id} label={main} hint={detail ?? undefined} checked={checked} onChange={(e) => onChange(e.target.checked)} />;
+  const hint = [detail, extra].filter((t): t is string => typeof t === "string" && t !== "").join(". ");
+  return <CheckField id={id} label={main} hint={hint || undefined} checked={checked} onChange={(e) => onChange(e.target.checked)} />;
+}
+
+/**
+ * The facts to show, picked one by one, by group, with All and None: Show facts and Apply use the
+ * same picker. `chosen` holds places in `facts`. `legend` heads the fieldset; `extra` adds a line
+ * under one fact's words.
+ */
+export function FactPicker({
+  id,
+  facts,
+  chosen,
+  onChange,
+  legend,
+  legendClass = "text-step-3 font-bold",
+  hint,
+  extra,
+}: {
+  id: string;
+  facts: readonly ResumeFact[];
+  chosen: ReadonlySet<number>;
+  onChange: (next: ReadonlySet<number>) => void;
+  legend: string;
+  legendClass?: string;
+  hint?: string;
+  extra?: (index: number) => string | null;
+}) {
+  const toggle = (i: number, on: boolean) => {
+    const next = new Set(chosen);
+    if (on) next.add(i);
+    else next.delete(i);
+    onChange(next);
+  };
+  return (
+    <fieldset aria-describedby={hint ? `${id}-picker-hint` : undefined}>
+      <legend className={legendClass}>{legend}</legend>
+      {hint ? (
+        <p id={`${id}-picker-hint`} className="mt-1 max-w-text text-step--1 text-muted">
+          {hint}
+        </p>
+      ) : null}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button variant="secondary" onClick={() => onChange(new Set(facts.map((_, i) => i)))}>
+          {RESUME.show.all}
+        </Button>
+        <Button variant="quiet" onClick={() => onChange(new Set())}>
+          {RESUME.show.none}
+        </Button>
+      </div>
+      <div className="mt-5 grid gap-6">
+        {byGroup(facts, (f) => f).map(({ group, items }) => (
+          <div key={group}>
+            <p className="text-step--2 font-semibold tracking-[0.12em] text-muted uppercase">{RESUME.show.group(GROUP_HEADINGS[group], items.length)}</p>
+            <div className="mt-2 grid gap-3">
+              {items.map(({ item, index }) => (
+                <FactCheck key={index} id={`${id}-fact-${index}`} fact={item} checked={chosen.has(index)} onChange={(on) => toggle(index, on)} extra={extra?.(index) ?? null} />
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </fieldset>
+  );
 }
 
 type ReaderResult = { ok: true; value: CheckedDisclosure } | { ok: false; reason: DisclosureRefusal };
 
 /** What a reader sees of a disclosure: the facts it proves belong to one root, and what it does not prove. Or why it was refused. */
-export function ReaderView({ result, headingLevel = 2, headingId, matched = false }: { result: ReaderResult; headingLevel?: 2 | 3; headingId?: string; matched?: boolean }) {
-  const H = headingLevel === 2 ? "h2" : "h3";
-  const sub = headingLevel === 2 ? "h3" : "h4";
-  const Sub = sub as "h3";
+export function ReaderView({
+  result,
+  headingLevel = 2,
+  headingId,
+  matched = false,
+  limits = true,
+  rootExtra,
+}: {
+  result: ReaderResult;
+  headingLevel?: 2 | 3 | 4;
+  headingId?: string;
+  matched?: boolean;
+  /** Whether to list what a disclosure does not prove here; a list of many keeps one list for all. */
+  limits?: boolean;
+  /** A line more under the root (an application's "same root as"). */
+  rootExtra?: ReactNode;
+}) {
+  const H = `h${headingLevel}` as "h2";
+  const Sub = `h${headingLevel + 1}` as "h3";
   if (!result.ok) {
     return (
       <div tabIndex={-1} id={headingId} className="outline-none">
@@ -386,6 +464,7 @@ export function ReaderView({ result, headingLevel = 2, headingId, matched = fals
         <p className="font-semibold text-text">{RESUME.reader.root}</p>
         <p className="mt-1 max-w-[20ch] font-mono text-step-0 break-words text-text sm:max-w-[40ch]">{rootText(root)}</p>
         {matched ? <p className="mt-1 max-w-text text-step--1 font-medium text-success">{RESUME.reader.matched}</p> : null}
+        {rootExtra}
         <p className="mt-1 max-w-text text-step--1 text-muted">{RESUME.reader.rootHint}</p>
       </div>
       <section>
@@ -410,14 +489,16 @@ export function ReaderView({ result, headingLevel = 2, headingId, matched = fals
         <p className="mt-2 max-w-text text-muted">{RESUME.reader.hidden}</p>
         <p className="mt-1 text-step--1 text-muted">{RESUME.reader.placesNotShown(placesNotShown)}</p>
       </section>
-      <section>
-        <H className="text-step-2 font-bold">{RESUME.reader.limitsHeading}</H>
-        <ul className="mt-2 grid max-w-text list-disc gap-1 pl-5 text-muted">
-          {RESUME.reader.limits.map((l) => (
-            <li key={l}>{l}</li>
-          ))}
-        </ul>
-      </section>
+      {limits ? (
+        <section>
+          <H className="text-step-2 font-bold">{RESUME.reader.limitsHeading}</H>
+          <ul className="mt-2 grid max-w-text list-disc gap-1 pl-5 text-muted">
+            {RESUME.reader.limits.map((l) => (
+              <li key={l}>{l}</li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
     </div>
   );
 }

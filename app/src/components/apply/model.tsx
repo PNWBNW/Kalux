@@ -28,6 +28,7 @@ import {
 } from "../../apply/service";
 import type { Me } from "../../messages/incoming";
 import { chainLookup } from "../../messages/names_lookup";
+import { type EditOutcome, editResume } from "../../resume/service";
 import { lettersPort } from "../../messages/wallet_port";
 import { useAccount } from "../app/session";
 import { programOpen, walletFor } from "../messages/model";
@@ -56,7 +57,14 @@ export type ApplyModel = {
   retry(conversationId: LocalId): Promise<ApplyResult>;
   giveUp(conversationId: LocalId): Promise<ApplyResult>;
   checkApplications(): Promise<void>;
+  /** Gives the resume its root if it has none yet (before facts are first shown), kept in the vault. */
+  prepareResume(): Promise<ResumeResult>;
+  /** A new root over the same facts: what is attached after it cannot be matched to what went before. */
+  newRoot(): Promise<ResumeResult>;
 };
+
+/** How a change to the resume's root ended. */
+export type ResumeResult = EditOutcome | { readonly ok: false; readonly reason: "unexpected" | "not_ready" };
 
 const Context = createContext<ApplyModel | null>(null);
 
@@ -185,6 +193,20 @@ export function LiveApply({ children }: { children: ReactNode }) {
     [guarded, lettersOpen, connected],
   );
 
+  const rootEdit = useCallback(
+    async (kind: "prepare" | "new_root"): Promise<ResumeResult> => {
+      if (!session || !data) return { ok: false, reason: "not_ready" };
+      try {
+        return await editResume({ session, random: randomBytes }, data.resume.facts, { kind });
+      } catch {
+        return { ok: false, reason: "unexpected" };
+      } finally {
+        await reload();
+      }
+    },
+    [session, data, reload],
+  );
+
   const model: ApplyModel = {
     sample: false,
     me,
@@ -199,6 +221,8 @@ export function LiveApply({ children }: { children: ReactNode }) {
     retry: (id) => sending((d) => deliverApplication(d, id)),
     giveUp: (id) => guarded((d) => giveUpApplication(d, id)),
     checkApplications,
+    prepareResume: () => rootEdit("prepare"),
+    newRoot: () => rootEdit("new_root"),
   };
 
   return <ApplyModelProvider value={model}>{children}</ApplyModelProvider>;

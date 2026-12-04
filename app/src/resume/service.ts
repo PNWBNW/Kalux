@@ -28,12 +28,10 @@ import {
   type ResumeCommitment,
   type ResumeDisclosure,
   type ResumeFact,
-  type ResumeGroup,
   type StoredResume,
   discloseResume,
   disclosureText,
   emptyKeys,
-  factIndexesFor,
   factKey,
   localIdFrom,
   newResumeCommitment,
@@ -166,12 +164,15 @@ function keptFrom(stored: StoredResume | null, keys: Keys | null): Kept {
 
 export type LoadResult = { readonly ok: true; readonly kept: Kept } | { readonly ok: false; readonly reason: "damaged" };
 
+/** The resume as kept, read inside a transaction the caller holds (apply reads it with its own collections). */
+export async function readKept(tx: VaultTransaction): Promise<LoadResult> {
+  const read = await readBoth(tx);
+  return read.ok ? { ok: true as const, kept: keptFrom(read.stored, read.keys) } : read;
+}
+
 /** The resume as kept. Nothing is written. */
 export function loadResume(session: ResumeDeps["session"]): Promise<LoadResult> {
-  return session.transaction(async (tx) => {
-    const read = await readBoth(tx);
-    return read.ok ? { ok: true as const, kept: keptFrom(read.stored, read.keys) } : read;
-  });
+  return session.transaction((tx) => readKept(tx));
 }
 
 /** Makes one change and keeps it: the resume and its seed in one transaction. */
@@ -220,16 +221,33 @@ export function showKept(kept: Kept, chosen: readonly number[]): { ok: true; val
   return { ok: true, value: { disclosure: d.value, text: disclosureText(d.value), facts, root } };
 }
 
+/** The places in `kept`'s list of `facts`, or null when one of them is not in it (the resume changed) or one is given twice. */
+export function placesOf(kept: Kept, facts: readonly ResumeFact[]): number[] | null {
+  const at = new Map(kept.facts.map((f, i) => [factKey(f), i]));
+  const out: number[] = [];
+  for (const f of facts) {
+    const i = at.get(factKey(f));
+    if (i === undefined || out.includes(i)) return null;
+    out.push(i);
+  }
+  return out;
+}
+
 /**
- * For applying. The disclosure of every fact in the chosen groups, from the
- * resume in the vault, making the commitment first if there is none. The
- * root is the one every other disclosure from this resume carries, until the
- * resume changes. Not wired into applying yet (see README.md).
+ * For applying. The disclosure of the chosen facts, from the resume in the vault, making the
+ * commitment first if there is none (kept in the vault before anything is returned). The root is
+ * the one every other disclosure from this resume carries, until the resume changes or the worker
+ * makes a new root. The facts are named by their words, as the page showed them: a fact no longer
+ * in the resume (another tab changed it) refuses the whole choice as `changed_elsewhere`.
  */
-export async function disclosureForApplication(deps: ResumeDeps, groups: readonly ResumeGroup[]): Promise<{ ok: true; value: Shown } | { ok: false; reason: ShowRefusal }> {
+export async function disclosureForApplication(deps: ResumeDeps, facts: readonly ResumeFact[]): Promise<{ ok: true; value: Shown } | { ok: false; reason: ShowRefusal }> {
+  if (facts.length === 0) return { ok: false, reason: "nothing_chosen" };
   const read = await loadResume(deps.session);
   if (!read.ok) return read;
+  if (placesOf(read.kept, facts) === null) return { ok: false, reason: "changed_elsewhere" };
   const prepared = await editResume(deps, read.kept.facts, { kind: "prepare" });
   if (!prepared.ok) return prepared;
-  return showKept(prepared.kept, factIndexesFor({ facts: prepared.kept.facts }, groups));
+  const chosen = placesOf(prepared.kept, facts);
+  if (chosen === null) return { ok: false, reason: "changed_elsewhere" };
+  return showKept(prepared.kept, chosen);
 }

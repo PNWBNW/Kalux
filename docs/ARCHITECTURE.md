@@ -169,3 +169,5 @@ The root stays the same until the worker changes the resume or asks for a new on
 linkability cost, said on the pages: readers who compare roots can tell they saw parts of one
 resume. A disclosure proves a fact belongs to the committed resume, never that it is true. Nothing
 of it goes on chain; attaching it to an application is described in `app/src/resume/README.md`.
+An application carries it as its body's `disclosure` (or null), inside the sealed parcel; the room
+it takes in one hello record is counted before sealing (`app/src/apply/room.ts`).

@@ -222,9 +222,9 @@ describe("Show facts", () => {
     expect(readable(html.showNone!)).toContain(R.show.readerCount(0));
   });
 
-  it("says attaching to an application is being built", () => {
+  it("says facts are attached when applying, and that applying is not live yet", () => {
     const t = readable(html.show!);
-    expect(t).toContain(R.beingBuilt);
+    expect(t).toContain(R.show.applyTag);
     expect(t).toContain(R.show.applyNote);
   });
 
