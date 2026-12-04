@@ -4,11 +4,13 @@
 // Reads go through @kalux/chain's listings readers only: the whole directory (`board_count`,
 // `board_at`), one field of work (`field_count`, `field_at`) or one business account
 // (`business_count`, `business_at`), newest first, a page at a time. One listing that cannot be
-// read, or whose words this app could not have written, is a gap at its place, never a blank page.
-// What the directory leaves out, and why:
+// read, or a listed one whose words this app could not have written, is a gap at its place, never a
+// blank page. The status is looked at before the words, so a withdrawn or removed listing is left out
+// whatever its words are. What the directory leaves out, and why:
 //
-//   removed    never shown, never counted (the program's admin took it down)
-//   withdrawn  left out, counted (its business took it down)
+//   removed    never shown, never counted (the program's admin took it down), even when its words
+//              do not read
+//   withdrawn  left out, counted (its business took it down), even when its words do not read
 //   name       a listing whose business name is no longer held by the account that published it
 //              in the listing's field of work, or could not be checked: hidden unless the person
 //              asks, counted, and marked when shown
@@ -72,8 +74,11 @@ export function failureOf(f: ReaderFailure | PageFailure): Outcome<never> {
 /** A listing that was read, with its words decoded. */
 export type ReadListing = { readonly listing: ChainListing; readonly text: ListingBody };
 
+/** A listing as a list keeps it: `text` null when its words do not read, so its status still decides what is shown. */
+export type ReadEntry = { readonly listing: ChainListing; readonly text: ListingBody | null };
+
 export type ListEntry =
-  | { readonly kind: "listing"; readonly index: number; readonly item: ReadListing }
+  | { readonly kind: "listing"; readonly index: number; readonly item: ReadEntry }
   | { readonly kind: "gap"; readonly index: number; readonly reason: GapReason; readonly failure?: string };
 
 /** The pages of one list read so far: newest first, each index once. */
@@ -94,7 +99,7 @@ export type ListKind = { readonly kind: "all" } | { readonly kind: "field"; read
 export const listKey = (which: ListKind | null): string =>
   which === null ? "" : which.kind === "all" ? "listings:all" : which.kind === "field" ? `listings:field:${which.field}` : `listings:business:${which.account}`;
 
-/** A page added to the list: entries by index, so a page read twice is kept once, newest first. Words that do not decode make a gap. */
+/** A page added to the list: entries by index, so a page read twice is kept once, newest first. Words that do not decode are kept as null, with the listing's status. */
 export async function addPage(list: ListingList | null, page: Page<ChainListing>, height: number): Promise<ListingList> {
   const byIndex = new Map<number, ListEntry>();
   for (const e of list?.entries ?? []) byIndex.set(e.index, e);
@@ -104,7 +109,7 @@ export async function addPage(list: ListingList | null, page: Page<ChainListing>
       continue;
     }
     const text = await readListingText(e.item.body);
-    byIndex.set(e.index, text.ok ? { kind: "listing", index: e.index, item: { listing: e.item, text: text.text } } : { kind: "gap", index: e.index, reason: "bad_item" });
+    byIndex.set(e.index, { kind: "listing", index: e.index, item: { listing: e.item, text: text.ok ? text.text : null } });
   }
   const entries = [...byIndex.values()].sort((a, b) => b.index - a.index);
   return { total: list?.total ?? page.total, entries, next: page.next, height: list?.height ?? height };
@@ -154,7 +159,7 @@ export type DirectoryView = {
   readonly shownByName: number;
   /** Listings read that their business withdrew. */
   readonly withdrawn: number;
-  /** Listings that could not be read. */
+  /** Listings that could not be read, or listed ones whose words do not read. */
   readonly gaps: number;
 };
 
@@ -180,6 +185,12 @@ export function directoryView(list: ListingList, showNameNotHeld: boolean): Dire
       withdrawn++;
       continue;
     }
+    const text = e.item.text;
+    if (text === null) {
+      gaps++;
+      rows.push({ kind: "gap", index: e.index, reason: "bad_item" });
+      continue;
+    }
     if (l.businessName !== "held") {
       if (!showNameNotHeld) {
         hiddenByName++;
@@ -188,14 +199,23 @@ export function directoryView(list: ListingList, showNameNotHeld: boolean): Dire
       shownByName++;
     }
     shown++;
-    rows.push({ kind: "listing", index: e.index, item: e.item, name: l.businessName });
+    rows.push({ kind: "listing", index: e.index, item: { listing: l, text }, name: l.businessName });
   }
   return { rows, shown, hiddenByName, shownByName, withdrawn, gaps };
 }
 
-/** A business's own list: every listing it published, whatever its status, and the gaps. */
+/**
+ * A business's own list: every listing it published, whatever its status, and the gaps. A listed
+ * one whose words do not read is a gap; a withdrawn or removed one whose words do not read is left
+ * out, as there is nothing to show of it and nothing left to do with it.
+ */
 export function ownRows(list: ListingList): Row[] {
-  return list.entries.map((e) => (e.kind === "gap" ? gapRow(e) : { kind: "listing", index: e.index, item: e.item, name: e.item.listing.businessName }));
+  return list.entries.flatMap((e): Row[] => {
+    if (e.kind === "gap") return [gapRow(e)];
+    const { listing, text } = e.item;
+    if (text === null) return listing.stored === "listed" ? [{ kind: "gap", index: e.index, reason: "bad_item" }] : [];
+    return [{ kind: "listing", index: e.index, item: { listing, text }, name: listing.businessName }];
+  });
 }
 
 /** The first row read after `before`, where the last page stopped: where focus goes after "Load more". */
@@ -225,17 +245,24 @@ export function parseListingQuery(params: { get(name: string): string | null } |
   return isListingId(n) ? { ok: true, poster, id: n } : { ok: false, problem: "bad_id" };
 }
 
-export type OneListing = { readonly item: ReadListing | null; readonly height: number } | { readonly item: "bad"; readonly height: number };
+export type OneListing = { readonly item: ReadListing | null | "removed" | "bad"; readonly height: number };
 
-/** One listing by its checked address, with the chain's height now; `item` null when the network holds none, "bad" when its words do not read. */
+/**
+ * One listing by its checked address, with the chain's height now; `item` null when the network
+ * holds none, "removed" when the program's admin removed it (its words are never decoded), "bad"
+ * when its words do not read.
+ */
 export async function readOne(context: ChainContext, key: ListingKey, signal?: AbortSignal): Promise<Outcome<OneListing>> {
   if (!listingsLive(context)) return { kind: "not_live" };
   const options = signal ? { signal } : {};
   const [h, read] = await Promise.all([context.explorer.latestHeight(options), readListing(context, key.poster, key.id, options)]);
   if (signal?.aborted) return { kind: "aborted" };
-  if (!read.ok) return failureOf(read);
   if (!h.ok) return failureOf(h);
+  // A listed listing whose stored body packing could not have made: its words do not read.
+  if (!read.ok && read.reason === "bad_value") return { kind: "ok", value: { item: "bad", height: h.value } };
+  if (!read.ok) return failureOf(read);
   if (read.value === null) return { kind: "ok", value: { item: null, height: h.value } };
+  if (read.value.stored === "removed") return { kind: "ok", value: { item: "removed", height: h.value } };
   const text = await readListingText(read.value.body);
   return { kind: "ok", value: text.ok ? { item: { listing: read.value, text: text.text }, height: h.value } : { item: "bad", height: h.value } };
 }

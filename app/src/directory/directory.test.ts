@@ -3,10 +3,11 @@
 // field of work, one listing by its address, and "Contact" through the messages slice.
 
 import { LISTINGS_PROGRAM, LISTING_BODY_BYTES, NETWORKS, createExplorer } from "@kalux/chain";
+import { encodeListingBody } from "@kalux/core";
 import { createAccount } from "@kalux/vault";
 import { describe, expect, it } from "vitest";
 import { PASSPHRASE, memoryVault } from "../account/test_support";
-import { FakeDirectory, SAMPLE_ACCOUNTS, SAMPLE_BUSINESS_NAME, sampleDirectory, sampleListingId } from "../components/directory/sample_directory";
+import { FakeDirectory, SAMPLE_ACCOUNTS, SAMPLE_BUSINESS_NAME, bodyText, sampleDirectory, sampleListingId } from "../components/directory/sample_directory";
 import { loadBook } from "../messages/service";
 import { ADDRESS_C as ADDRESS_A, fakeChain, me, namesTable, randomBytes } from "../messages/test_support";
 import { contactBusiness } from "./contact";
@@ -93,6 +94,68 @@ describe("the directory", () => {
     expect(view.rows[0]).toMatchObject({ kind: "gap", index: 14, reason: "bad_item" });
   });
 
+  // The program checks only a body's length, so any account can publish words this app could not
+  // have written. The status decides first: a withdrawn or removed listing is left out whatever its
+  // words, so publishing junk and withdrawing it, again and again, adds no gap to the directory.
+  const JUNK = bodyText(new Uint8Array([0x00, 0x09, 0x01, 0x02]));
+  /** A body chain's packing could not have made: a byte past its length. */
+  const MISPACKED = `{ length: 1u16, words: [${["65535field", ...Array(47).fill("0field")].join(", ")}] }`;
+  const putJunk = async (chain: FakeDirectory, n: number, status: 1 | 2 | 3, body = JUNK) => {
+    const key = await chain.put(SAMPLE_ACCOUNTS[4], "sample-old-mill", sampleListingId(100 + n), { headline: "Sample: junk", area: "Nowhere", description: "Sample." }, { status });
+    chain.overrides.set(`${chain.base(LISTINGS_PROGRAM)}bodies/${key}`, body);
+    return key;
+  };
+
+  it("a removed listing whose words do not read is never shown, not even as a gap", async () => {
+    for (const body of [JUNK, MISPACKED]) {
+      const chain = await sampleDirectory();
+      await putJunk(chain, 0, 3, body);
+      const view = directoryView(await readAll(chain), false);
+      expect(view.rows.find((r) => r.index === 15)).toBeUndefined();
+      expect(view.gaps).toBe(1);
+      const one = await readOne(chain.context(), { poster: SAMPLE_ACCOUNTS[4], id: sampleListingId(100) });
+      expect(one).toMatchObject({ kind: "ok", value: { item: "removed" } });
+    }
+  });
+
+  it("withdrawn junk, published again and again by one account, leaves no gaps", async () => {
+    for (const body of [JUNK, MISPACKED]) {
+      const chain = await sampleDirectory();
+      for (let n = 0; n < 24; n++) await putJunk(chain, n, 2, body);
+      const first = await nextPage(chain.context(), { kind: "all" }, null);
+      if (first.kind !== "ok") throw new Error(first.kind);
+      const view = directoryView(first.value, false);
+      expect(view.gaps).toBe(0);
+      expect(view.withdrawn).toBe(PAGE_SIZE);
+      expect(view.rows).toEqual([]);
+      const all = directoryView(await readAll(chain), false);
+      expect(all.gaps).toBe(1);
+      expect(all.shown).toBe(11);
+      // The poster's own list leaves them out too: there is nothing to show of them, and nothing to do.
+      expect(ownRows(await readAll(chain, { kind: "business", account: SAMPLE_ACCOUNTS[4] })).map((r) => r.kind)).toEqual(["listing"]);
+    }
+  });
+
+  it("a listed listing whose words do not read is still a gap, in the directory and its poster's own list", async () => {
+    for (const body of [JUNK, MISPACKED]) {
+      const chain = await sampleDirectory();
+      chain.hop("sample-old-mill", SAMPLE_ACCOUNTS[4], "carpentry");
+      await putJunk(chain, 0, 1, body);
+      const view = directoryView(await readAll(chain), false);
+      expect(view.rows[0]).toMatchObject({ kind: "gap", index: 15, reason: "bad_item" });
+      expect(view.gaps).toBe(2);
+      const own = ownRows(await readAll(chain, { kind: "business", account: SAMPLE_ACCOUNTS[4] }));
+      expect(own[0]).toMatchObject({ kind: "gap", reason: "bad_item" });
+      expect(await readOne(chain.context(), { poster: SAMPLE_ACCOUNTS[4], id: sampleListingId(100) })).toMatchObject({ kind: "ok", value: { item: "bad" } });
+    }
+  });
+
+  it("a removed listing never reaches the listing page with its words", async () => {
+    const chain = await sampleDirectory();
+    const removed = await readOne(chain.context(), { poster: SAMPLE_ACCOUNTS[2], id: sampleListingId(8) });
+    expect(removed).toMatchObject({ kind: "ok", value: { item: "removed" } });
+  });
+
   it("reads one field of work", async () => {
     const chain = await sampleDirectory();
     const list = await readAll(chain, { kind: "field", field: 6 });
@@ -153,6 +216,18 @@ describe("a listing's words", () => {
     if (!packed.ok) throw new Error(packed.reason);
     expect(packed.bytes.length).toBeLessThanOrEqual(LISTING_BODY_BYTES);
     expect(await readListingText(packed.bytes)).toEqual({ ok: true, text });
+  });
+
+  it("read either packing: deflated, or stored as it is even when deflating is shorter", async () => {
+    const text = { headline: "Roof repairs", area: "Bend", description: "Roofs and gutters. ".repeat(30).trimEnd() };
+    const packed = await packListingText(text);
+    if (!packed.ok) throw new Error(packed.reason);
+    expect(packed.bytes[0]).toBe(0x01);
+    const body = encodeListingBody(text);
+    if (!body.ok) throw new Error("body");
+    const stored = new Uint8Array([0x00, ...body.value]);
+    expect(stored.length).toBeGreaterThan(packed.bytes.length);
+    expect(await readListingText(stored)).toEqual({ ok: true, text });
   });
 
   it("refuse what this app could not have written", async () => {

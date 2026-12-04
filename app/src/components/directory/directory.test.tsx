@@ -85,11 +85,11 @@ beforeAll(async () => {
   const withdrawn = await readOne(chain, { poster: SAMPLE_ACCOUNTS[0], id: sampleListingId(6) });
   const removed = await readOne(chain, { poster: SAMPLE_ACCOUNTS[2], id: sampleListingId(8) });
   const broken = await readOne(chain, { poster: SAMPLE_ACCOUNTS[1], id: sampleListingId(7) });
-  const shown = await readProfileCard(chain, SAMPLE_BUSINESS_NAME, Date.UTC(2026, 11, 4));
-  const hidden = await readProfileCard(chain, "sample-valley-farms", Date.now());
-  const earlier = await readProfileCard(chain, "sample-north-clinic", Date.now());
-  const ownCard = await readOwnCard(chain, SAMPLE_BUSINESS_NAME, SAMPLE_ACCOUNTS[0], Date.UTC(2026, 11, 4));
-  const noCard = await readOwnCard(chain, "sample-old-mill", SAMPLE_ACCOUNTS[4], Date.now());
+  const shown = await readProfileCard(chain, SAMPLE_BUSINESS_NAME);
+  const hidden = await readProfileCard(chain, "sample-valley-farms");
+  const earlier = await readProfileCard(chain, "sample-north-clinic");
+  const ownCard = await readOwnCard(chain, SAMPLE_BUSINESS_NAME, SAMPLE_ACCOUNTS[0]);
+  const noCard = await readOwnCard(chain, "sample-old-mill", SAMPLE_ACCOUNTS[4]);
   for (const r of [one, mill, withdrawn, removed, broken, shown, hidden, earlier, ownCard, noCard]) if (r.kind !== "ok") throw new Error(r.kind);
   const done = <T,>(r: { kind: string; value?: T }) => ({ phase: "done" as const, value: r.value as T });
   const contact = <ContactArea state="ready" onContact={noop} busy={false} outcome={null} />;
@@ -228,10 +228,14 @@ describe("the directory pages' words", () => {
     expect(copy.DIRECTORY.ownCard.publicNote).toMatch(/does not erase/);
   });
 
-  it("says every time worked out from heights is rough, and the card's date is about", () => {
+  it("says every time worked out from heights is an estimate, and the card names its block, not a month", () => {
     for (const page of ["dirFirst", "listingOpen", "ownList"]) expect(readable(html[page] ?? ""), page).toContain(copy.DIRECTORY.timeNote);
-    expect(readable(html.cardIssued ?? "")).toMatch(/about [A-Z][a-z]+ 20\d\d/);
-    expect(readable(html.cardIssued ?? "")).toContain("so it is about, not exact");
+    // No block time is assumed: the chain's pace is not a fixed number of seconds.
+    expect(copy.DIRECTORY.timeNote).not.toMatch(/second/);
+    expect(readable(html.cardIssued ?? "")).toMatch(/At block [0-9,]+/);
+    expect(readable(html.cardIssued ?? "")).toContain(copy.DIRECTORY.face.blockNote);
+    const months = /January|February|March|April|May|June|July|August|September|October|November|December/;
+    for (const page of ["cardIssued", "listingOpen", "profileShown"]) expect(readable(html[page] ?? ""), page).not.toMatch(months);
   });
 });
 
@@ -308,6 +312,27 @@ describe("one listing's states", () => {
     expect(m).not.toContain(copy.DIRECTORY.listing.cardHeading);
   });
 
+  it("never links a name its publisher no longer holds to the profile of whoever holds it now", async () => {
+    // Cedar's name released and taken by another account in the same field, which shows its own card.
+    const d = await sampleDirectory();
+    d.hop(SAMPLE_BUSINESS_NAME, SAMPLE_ACCOUNTS[4], "roofing");
+    d.issueCard(SAMPLE_BUSINESS_NAME, SAMPLE_ACCOUNTS[4], true);
+    const r = await readOne(d.context(), { poster: SAMPLE_ACCOUNTS[0], id: sampleListingId(14) });
+    if (r.kind !== "ok" || r.value.item === null || typeof r.value.item === "string") throw new Error("not read");
+    expect(r.value.item.listing.businessName).toBe("not_held");
+    expect(await readProfileCard(d.context(), SAMPLE_BUSINESS_NAME)).toMatchObject({ kind: "ok", value: { state: "shown" } });
+    const page = render(<ListingBody state={{ phase: "done", value: r.value }} onRetry={noop} contact={<p>CONTACT</p>} card={<p>CARD</p>} />);
+    expect(readable(page)).toContain("Sample: free roof checks after a storm");
+    expect(readable(page)).toContain(SAMPLE_BUSINESS_NAME);
+    expect(readable(page)).toContain(copy.DIRECTORY.listing.nameNotHeld.title);
+    expect(page).not.toContain("/profile");
+    expect(readable(page)).not.toContain(copy.DIRECTORY.listing.profile);
+    expect(page).not.toContain("CONTACT");
+    expect(page).not.toContain("CARD");
+    // Held, both links are there.
+    expect((html.listingOpen ?? "").match(/href="[^"]*profile[^"]*"/g)).toHaveLength(2);
+  });
+
   it("a withdrawn listing says so and offers no Contact; a removed one shows none of its words", () => {
     expect(readable(html.listingWithdrawn ?? "")).toContain(copy.DIRECTORY.listing.withdrawn);
     expect(readable(html.listingWithdrawn ?? "")).not.toContain(copy.DIRECTORY.contact.button);
@@ -358,7 +383,7 @@ describe("a business's own listings", () => {
 });
 
 describe("the card", () => {
-  it("shows only the name, the kind of account and about when it was issued", () => {
+  it("shows only the name, the kind of account and the block it was issued in", () => {
     const c = readable(html.cardIssued ?? "");
     expect(c).toContain(SAMPLE_BUSINESS_NAME);
     expect(c).toContain("Business");
@@ -400,6 +425,16 @@ describe("the directory pages' markup", () => {
   it("sets what a business wrote in its own direction, and lets it break anywhere", () => {
     expect(html.listingOpen).toContain('dir="auto"');
     expect(html.dirAll).toContain("[overflow-wrap:anywhere]");
+  });
+
+  it("clamps a long headline inside its link, so nothing around the link cuts its focus ring", () => {
+    const headings = [...(html.dirAll ?? "").matchAll(/<h3 class="([^"]*)"><a [^>]*class="([^"]*)"[^>]*><span class="([^"]*)">/g)];
+    expect(headings.length).toBeGreaterThan(0);
+    for (const [, h3, link, span] of headings) {
+      expect(h3).not.toMatch(/line-clamp|overflow-hidden|truncate/);
+      expect(link).toContain("focus-visible:outline-2");
+      expect(span).toContain("line-clamp-2");
+    }
   });
 });
 

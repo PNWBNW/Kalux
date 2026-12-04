@@ -115,10 +115,10 @@ export function useListing(chain: ChainContext | null, key: ListingKey | null) {
 
 /** The card under a registered name, as a profile shows it. */
 export function useProfileCard(chain: ChainContext | null, name: string | null) {
-  return useOne<ProfileCard>(chain && name ? name : null, chain && name ? (signal) => readProfileCard(chain, name, Date.now(), signal) : null);
+  return useOne<ProfileCard>(chain && name ? name : null, chain && name ? (signal) => readProfileCard(chain, name, signal) : null);
 }
 
 /** This account's own card. `version` reads it again when it changes (after a write). */
 export function useOwnCard(chain: ChainContext | null, name: string | null, linked: string | null, version: number) {
-  return useOne<OwnCard>(chain ? `${name}:${linked}:${version}` : null, chain ? (signal) => readOwnCard(chain, name, linked, Date.now(), signal) : null);
+  return useOne<OwnCard>(chain ? `${name}:${linked}:${version}` : null, chain ? (signal) => readOwnCard(chain, name, linked, signal) : null);
 }

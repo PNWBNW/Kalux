@@ -98,6 +98,9 @@ export function ListingCardPart({ state }: { state: OneState<ProfileCard> }) {
 /** A listing that was read, every fact of it. */
 export function ListingDetail({ item, height, contact, card }: { item: ReadListing; height: number; contact: ReactNode; card: ReactNode }) {
   const l = item.listing;
+  // The name links to a profile only while the account that published the listing holds it there:
+  // once it does not, the profile is someone else's, and a link would put these words next to their card.
+  const held = l.businessName === "held";
   return (
     <article aria-labelledby="listing-title">
       <div className="flex flex-wrap items-center gap-2">
@@ -113,9 +116,13 @@ export function ListingDetail({ item, height, contact, card }: { item: ReadListi
         {item.text.headline}
       </h1>
       <p className="mt-2 text-step-1 text-muted [overflow-wrap:anywhere]">
-        <Link href={profileHref(l.business)} className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
-          <bdi>{l.business}</bdi>
-        </Link>
+        {held ? (
+          <Link href={profileHref(l.business)} className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
+            <bdi>{l.business}</bdi>
+          </Link>
+        ) : (
+          <bdi className="font-semibold">{l.business}</bdi>
+        )}
       </p>
       {l.businessName !== "held" ? (
         <div className="mt-6 max-w-2xl">
@@ -165,11 +172,13 @@ export function ListingDetail({ item, height, contact, card }: { item: ReadListi
             </Fact>
           </dl>
           <p className="mt-3 text-step--1 text-muted">{DIRECTORY.timeNote}</p>
-          <p className="mt-4">
-            <Link href={profileHref(l.business)} className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
-              {DIRECTORY.listing.profile}
-            </Link>
-          </p>
+          {held ? (
+            <p className="mt-4">
+              <Link href={profileHref(l.business)} className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
+                {DIRECTORY.listing.profile}
+              </Link>
+            </p>
+          ) : null}
         </section>
       </div>
     </article>
@@ -202,6 +211,7 @@ export function ListingBody({ state, onRetry, contact, card }: { state: OneState
   }
   const { item, height } = state.value;
   if (item === null) return <EmptyState title={DIRECTORY.listing.none.title} line={DIRECTORY.listing.none.line} />;
+  if (item === "removed") return <EmptyState title={DIRECTORY.listing.removed.title} line={DIRECTORY.listing.removed.line} />;
   if (item === "bad") return <EmptyState title={DIRECTORY.listing.bad.title} line={DIRECTORY.listing.bad.line} />;
   if (item.listing.stored === "removed") return <EmptyState title={DIRECTORY.listing.removed.title} line={DIRECTORY.listing.removed.line} />;
   return <ListingDetail item={item} height={height} contact={contact} card={card} />;
@@ -268,7 +278,7 @@ function FromAddress() {
   const account = useAccount();
   const key = query.ok ? { poster: query.poster, id: query.id } : null;
   const { state, retry } = useListing(source.chain, key);
-  const business = state.phase === "done" && state.value.item !== null && state.value.item !== "bad" ? state.value.item.listing.business : null;
+  const business = state.phase === "done" && state.value.item !== null && typeof state.value.item !== "string" ? state.value.item.listing.business : null;
   const card = useProfileCard(source.chain, business);
   if (!query.ok) return <BadLink problem={query.problem} />;
   const contact = account.status === "in" && business ? <LiveContact business={business} /> : <ContactArea state="logged_out" onContact={noop} busy={false} outcome={null} />;

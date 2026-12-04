@@ -116,9 +116,10 @@ export function ListingCard({ item, name, height, showStatus = false, actions }:
   const l = item.listing;
   return (
     <article className="relative flex h-full min-h-52 flex-col rounded-md border border-line bg-surface p-5 text-text transition-colors hover:border-primary has-[a:focus-visible]:border-primary">
-      <h3 className="line-clamp-2 text-step-2 font-bold [overflow-wrap:anywhere]">
-        <Link href={listingHref(l.key)} dir="auto" className="rounded-sm focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid">
-          {item.text.headline}
+      {/* The clamp sits inside the link: on the heading, its hidden overflow would cut the focus ring. */}
+      <h3 className="text-step-2 font-bold [overflow-wrap:anywhere]">
+        <Link href={listingHref(l.key)} dir="auto" className="block rounded-sm focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid">
+          <span className="line-clamp-2">{item.text.headline}</span>
         </Link>
       </h3>
       <p className="mt-1 truncate text-muted">
@@ -278,7 +279,7 @@ export function RefreshButton({ phase, label, busyLabel, onRefresh }: { phase: L
   );
 }
 
-/** The card's face: the name, the kind of account and about when it was issued. Nothing else. */
+/** The card's face: the name, the kind of account and the block it was issued in. Nothing else. */
 export function CardFaceView({ face, tag }: { face: CardFaceData; tag?: ReactNode }) {
   return (
     <div className="max-w-md">
@@ -288,13 +289,13 @@ export function CardFaceView({ face, tag }: { face: CardFaceData; tag?: ReactNod
           name: face.name,
           rows: [
             { term: DIRECTORY.face.kind, value: DIRECTORY.face.kinds[face.kind] },
-            { term: DIRECTORY.face.since, value: face.since },
+            { term: DIRECTORY.face.since, value: DIRECTORY.face.atBlock(face.issuedAt) },
           ],
           bound: DIRECTORY.face.bound,
         }}
         {...(tag ? { tag } : {})}
       />
-      <p className="mt-2 text-step--1 text-muted">{DIRECTORY.face.height(face.issuedAt)}</p>
+      <p className="mt-2 text-step--1 text-muted">{DIRECTORY.face.blockNote}</p>
     </div>
   );
 }

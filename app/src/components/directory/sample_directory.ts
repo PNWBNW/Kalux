@@ -22,6 +22,7 @@ import {
   type ProgramTable,
   buildProgramTable,
   createExplorer,
+  issueCardInputs,
   listingBusinessSlotText,
   listingFieldSlotText,
   listingKeyText,
@@ -29,7 +30,10 @@ import {
   nameMappingKey,
   packBytes,
   parseValue,
+  publishListingInputs,
   setCardShownInputs,
+  updateListingInputs,
+  withdrawListingInputs,
 } from "@kalux/chain";
 import { ACCOUNT_KINDS, type AccountKind, FIELDS_OF_WORK, type FieldOfWork } from "@kalux/core";
 import { packListingText } from "../../directory/listing_text";
@@ -54,6 +58,12 @@ const must = <T>(r: { ok: true; value: T } | { ok: false; reason: string }, what
   return r.value;
 };
 
+// Each function by the name chain's builders give it (rule K-09): nothing here writes one out.
+const ONE_BYTE = new Uint8Array([1]);
+const PUBLISH = must(publishListingInputs(1n, "sample-name", true, ONE_BYTE), "publish").function;
+const UPDATE = must(updateListingInputs(1n, true, ONE_BYTE), "update").function;
+const WITHDRAW = must(withdrawListingInputs(1n), "withdraw").function;
+const ISSUE = must(issueCardInputs(true), "issue").function;
 /** The cards program's show-or-hide function, by the name chain's table gives it. */
 const SET_SHOWN = must(setCardShownInputs(true), "set shown").function;
 
@@ -166,7 +176,7 @@ export class FakeDirectory {
       if (typeof id !== "bigint") return no("bad_id");
       const key = listingKeyText(signer, id);
       if (key === null) return no("bad_key");
-      if (fn === "publish") {
+      if (fn === PUBLISH) {
         const business = [...this.names.keys()].find((n) => {
           const i = nameInput(n);
           return i.ok && i.value === inputs[1];
@@ -187,7 +197,7 @@ export class FakeDirectory {
       const l = this.listings.get(key);
       if (!l) return no("not_found");
       if (l.status !== 1) return no("not_listed");
-      if (fn === "update") {
+      if (fn === UPDATE) {
         const n = this.names.get(l.name);
         if (!n || n.owner !== signer || n.field !== l.field) return no("name_not_held");
         const taking = lit(inputs[1]);
@@ -196,7 +206,7 @@ export class FakeDirectory {
         this.listings.set(key, { ...l, taking, body: inputs[2], updatedAt: this.height });
         return { ok: true };
       }
-      if (fn === "withdraw") {
+      if (fn === WITHDRAW) {
         this.height++;
         this.listings.set(key, { ...l, status: 2, updatedAt: this.height });
         this.open.set(signer, Math.max(0, (this.open.get(signer) ?? 1) - 1));
@@ -211,7 +221,7 @@ export class FakeDirectory {
       if (name === null) return no("no_name");
       const key = must(nameMappingKey(name), "name");
       const card = this.cards.get(key);
-      if (fn === "issue") {
+      if (fn === ISSUE) {
         if (card && card.holder === signer) return no("already_issued");
         this.height++;
         this.cards.set(key, { holder: signer, issuedAt: this.height, shown });

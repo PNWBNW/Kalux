@@ -1,7 +1,9 @@
 // A listing's words as the listings program holds them. Core writes the body (headline, area,
 // description; `encodeListingBody`), crypto's `pack` makes it smaller, and the result must fit the
 // program's body of 1,488 bytes; chain's builder then cuts it into fields. Reading goes back the
-// same way, and refuses anything that is not exactly what this file would have written:
+// same way and refuses anything crypto's unpack or core's body decoder refuses. Either packing is
+// accepted, even the stored form of words that would deflate shorter: deflate's output differs
+// between implementations, so insisting on this browser's own would refuse honest listings.
 //
 //   packed = 0x00 ‖ body                                stored as it is, or
 //          = 0x01 ‖ u32be(len body) ‖ deflate-raw(body)  deflated, when that is shorter

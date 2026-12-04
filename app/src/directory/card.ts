@@ -4,16 +4,15 @@
 // The cards program keeps one public entry per name key: the account that issued it, the height it
 // was issued at and whether its holder shows it. Nothing counts anything an account does (rule
 // K-03, PLAN.md decision 7), so a card shows only the name, the kind of account (business or
-// person, from the names program) and since when. "Since when" is a block height turned into a
-// date by counting back from the chain's height now at about 3 seconds a block, so it is always
-// said with "about".
+// person, from the names program) and since when, as the block it was issued in. The block is not
+// turned into a date: a date counted back from the chain's height at a fixed time per block can name
+// the wrong month (blocks come faster than that), and the explorer's block times are not read yet.
 //
 // Issuing and switching are public and permanent: the transaction stays in the chain's history,
 // and hiding asks every honest app not to draw the card, it erases nothing. The pages say so
 // before anything is signed.
 
 import {
-  BLOCKS_PER_DAY,
   CARDS_PROGRAM,
   type ChainCard,
   type ChainContext,
@@ -35,36 +34,15 @@ export function cardsLive(context: ChainContext): boolean {
   return table[CARDS_PROGRAM].present;
 }
 
-/** Milliseconds a block is taken to last: a day is 28,800 blocks. */
-export const MS_PER_BLOCK = 86_400_000 / BLOCKS_PER_DAY;
-
-/**
- * About when a height was reached: the time now, less the blocks since at about 3 seconds each.
- * An estimate, never a timestamp the chain gave.
- */
-export function estimateDate(height: number, latestHeight: number, nowMs: number): Date {
-  const blocks = Math.max(0, latestHeight - height);
-  return new Date(nowMs - blocks * MS_PER_BLOCK);
-}
-
-const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-
-/** "about December 2026": a month is as close as an estimate from block heights should claim. */
-export function aboutMonth(date: Date): string {
-  return `about ${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
-}
-
-/** What a card shows, and nothing more. */
+/** What a card shows, and nothing more: the name, the kind of account and the block it was issued in. */
 export type CardFaceData = {
   readonly name: string;
   readonly kind: AccountKind;
   readonly issuedAt: number;
-  /** "about December 2026". */
-  readonly since: string;
 };
 
-export function faceOf(name: string, kind: AccountKind, card: Pick<ChainCard, "issuedAt">, latestHeight: number, nowMs: number): CardFaceData {
-  return { name, kind, issuedAt: card.issuedAt, since: aboutMonth(estimateDate(card.issuedAt, latestHeight, nowMs)) };
+export function faceOf(name: string, kind: AccountKind, card: Pick<ChainCard, "issuedAt">): CardFaceData {
+  return { name, kind, issuedAt: card.issuedAt };
 }
 
 /** A card as a profile shows it. Only `shown` draws anything. */
@@ -82,10 +60,10 @@ export type ProfileCard =
   | { readonly state: "shown"; readonly face: CardFaceData };
 
 /** The card under `name`, read from the chain, as a profile shows it. */
-export async function readProfileCard(chain: ChainContext, name: string, nowMs: number, signal?: AbortSignal): Promise<Outcome<ProfileCard>> {
+export async function readProfileCard(chain: ChainContext, name: string, signal?: AbortSignal): Promise<Outcome<ProfileCard>> {
   if (!cardsLive(chain)) return { kind: "not_live" };
   const options = signal ? { signal } : {};
-  const [card, owner, info, height] = await Promise.all([readCard(chain, name, options), readOwnerOf(chain, name, options), readNameInfo(chain, name, options), chain.explorer.latestHeight(options)]);
+  const [card, owner, info] = await Promise.all([readCard(chain, name, options), readOwnerOf(chain, name, options), readNameInfo(chain, name, options)]);
   if (signal?.aborted) return { kind: "aborted" };
   if (!owner.ok) return failureOf(owner);
   if (owner.value === null) return { kind: "ok", value: { state: "no_name" } };
@@ -95,9 +73,8 @@ export async function readProfileCard(chain: ChainContext, name: string, nowMs: 
   if (card.value.holderName === "unchecked") return { kind: "ok", value: { state: "unchecked" } };
   if (!card.value.shown) return { kind: "ok", value: { state: "hidden" } };
   if (!info.ok) return failureOf(info);
-  if (!height.ok) return failureOf(height);
   if (info.value === null) return { kind: "ok", value: { state: "no_name" } };
-  return { kind: "ok", value: { state: "shown", face: faceOf(name, info.value.kind, card.value, height.value, nowMs) } };
+  return { kind: "ok", value: { state: "shown", face: faceOf(name, info.value.kind, card.value) } };
 }
 
 /** This account's own card, as its card page shows it. */
@@ -109,17 +86,17 @@ export type OwnCard =
   | { readonly state: "issued"; readonly shown: boolean; readonly face: CardFaceData };
 
 /** This account's card, read from the chain: `name` from its vault, `linked` its Shield account. */
-export async function readOwnCard(chain: ChainContext, name: string | null, linked: string | null, nowMs: number, signal?: AbortSignal): Promise<Outcome<OwnCard>> {
+export async function readOwnCard(chain: ChainContext, name: string | null, linked: string | null, signal?: AbortSignal): Promise<Outcome<OwnCard>> {
   if (!cardsLive(chain)) return { kind: "not_live" };
   if (name === null || linked === null) return { kind: "ok", value: { state: "no_name" } };
   const options = signal ? { signal, fresh: true } : { fresh: true };
-  const [card, owner, info, height] = await Promise.all([readCard(chain, name, options), readOwnerOf(chain, name, options), readNameInfo(chain, name, options), chain.explorer.latestHeight(options)]);
+  const [card, owner, info] = await Promise.all([readCard(chain, name, options), readOwnerOf(chain, name, options), readNameInfo(chain, name, options)]);
   if (signal?.aborted) return { kind: "aborted" };
-  for (const r of [owner, card, info, height]) if (!r.ok) return failureOf(r);
-  if (!owner.ok || !card.ok || !info.ok || !height.ok) return { kind: "failed", failure: { reason: "unexpected" } };
+  for (const r of [owner, card, info]) if (!r.ok) return failureOf(r);
+  if (!owner.ok || !card.ok || !info.ok) return { kind: "failed", failure: { reason: "unexpected" } };
   if (owner.value !== linked || info.value === null) return { kind: "ok", value: { state: "no_name" } };
   if (card.value === null || card.value.holder !== linked) return { kind: "ok", value: { state: "none", earlier: card.value !== null } };
-  return { kind: "ok", value: { state: "issued", shown: card.value.shown, face: faceOf(name, info.value.kind, card.value, height.value, nowMs) } };
+  return { kind: "ok", value: { state: "issued", shown: card.value.shown, face: faceOf(name, info.value.kind, card.value) } };
 }
 
 export type CardRefusal = "no_name" | "already_issued" | "no_card" | "already_so";
@@ -129,7 +106,7 @@ const request = (call: { program: WriteRequest["program"]; function: string; inp
   ({ program: call.program, function: call.function, inputs: call.inputs, fee: "public", touches: [] }) as WriteRequest;
 
 async function current(deps: WriteDeps, name: string | null, linked: string | null): Promise<Outcome<OwnCard>> {
-  return readOwnCard(deps.chain, name, linked, 0);
+  return readOwnCard(deps.chain, name, linked);
 }
 
 function refusedByRead(read: Exclude<Outcome<OwnCard>, { kind: "ok" }>): WriteOutcome<CardRefusal> {

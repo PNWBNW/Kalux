@@ -29,7 +29,7 @@ describe("nothing is deployed", () => {
     expect(await withdrawListing(deps, ME, { poster: ME, id: 5n })).toEqual({ state: "not_live" });
     expect(await issueCard(deps, { name: "sample-cedar-roofing", linked: ME }, true)).toEqual({ state: "not_live" });
     expect(await setCardShown(deps, { name: "sample-cedar-roofing", linked: ME }, false)).toEqual({ state: "not_live" });
-    expect(await readProfileCard(deps.chain, "sample-cedar-roofing", Date.now())).toEqual({ kind: "not_live" });
+    expect(await readProfileCard(deps.chain, "sample-cedar-roofing")).toEqual({ kind: "not_live" });
 
     // Even a call built and handed straight to the wallet's write path stops at chain's table.
     const call = publishListingInputs(5n, "sample-cedar-roofing", true, new Uint8Array([0, 1, 2]));

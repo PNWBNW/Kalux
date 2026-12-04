@@ -211,7 +211,10 @@ export type ListingParts = {
 
 export type ChainListing = ListingParts & {
   readonly key: ListingKey;
-  /** The body's bytes, exactly as published; the app decodes them. */
+  /**
+   * The body's bytes, exactly as published; the app decodes them. Empty when the listing is
+   * withdrawn or removed and its stored body is missing or not what packing makes.
+   */
   readonly body: Uint8Array;
   /**
    * `held` while `owner_of[business_key]` is the poster and `info[business_key]` is a business name
@@ -270,14 +273,16 @@ async function loadListing(context: ChainContext, programId: string, key: Listin
   if (!l.ok) return l;
   if (!l.value.present) return ok(null);
   if (!b.ok) return b;
-  if (!b.value.present) return badValue("body_missing");
+  // The listing first: the program checks only a body's length, so a body packing could not have
+  // made is a bad value only while the listing is listed. A withdrawn or removed one keeps its status
+  // and gets an empty body, so a reader can leave it out as it would any other withdrawn or removed listing.
   const parts = decodeListingValue(l.value.value);
   if (!parts.ok) return badValue(parts.reason);
   if (parts.value.poster !== key.poster) return badValue("poster_does_not_match_key");
-  const body = decodeListingBody(b.value.value);
-  if (!body.ok) return badValue(body.reason);
+  const body = b.value.present ? decodeListingBody(b.value.value) : fail("body_missing");
+  if (!body.ok && parts.value.stored === "listed") return badValue(body.reason);
   const businessName = await checkName(context, parts.value.business, key.poster, parts.value.fieldOfWork, options);
-  return ok({ ...parts.value, key, body: body.value, businessName });
+  return ok({ ...parts.value, key, body: body.ok ? body.value : new Uint8Array(0), businessName });
 }
 
 /**

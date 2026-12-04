@@ -111,7 +111,7 @@ describe("a listing, round trip", () => {
     expect(edited).toEqual({ state: "done" });
     list = await own(chain);
     const after = list.entries[0];
-    expect(after?.kind === "listing" && after.item.text.headline).toBe("Roof repairs and new roofs");
+    expect(after?.kind === "listing" && after.item.text?.headline).toBe("Roof repairs and new roofs");
     expect(after?.kind === "listing" && after.item.listing.takingClients).toBe(false);
 
     const withdrawn = await withdrawListing(deps, ME, key);
@@ -231,20 +231,19 @@ describe("a card, round trip", () => {
     const { port, fake } = await shieldOver(chain, ME);
     const deps = writeDeps(chain, port, ME);
     const me = { name: NAME, linked: ME };
-    const now = Date.UTC(2026, 11, 4);
 
-    expect(await readOwnCard(chain.context(), NAME, ME, now)).toEqual({ kind: "ok", value: { state: "none", earlier: false } });
+    expect(await readOwnCard(chain.context(), NAME, ME)).toEqual({ kind: "ok", value: { state: "none", earlier: false } });
     expect(await issueCard(deps, me, true)).toEqual({ state: "done" });
-    const issued = await readOwnCard(chain.context(), NAME, ME, now);
-    expect(issued).toMatchObject({ kind: "ok", value: { state: "issued", shown: true, face: { name: NAME, kind: "business", since: "about December 2026" } } });
+    const issued = await readOwnCard(chain.context(), NAME, ME);
+    expect(issued).toMatchObject({ kind: "ok", value: { state: "issued", shown: true, face: { name: NAME, kind: "business", issuedAt: chain.height } } });
 
-    const profile = await readProfileCard(chain.context(), NAME, now);
+    const profile = await readProfileCard(chain.context(), NAME);
     expect(profile).toMatchObject({ kind: "ok", value: { state: "shown", face: { name: NAME, kind: "business" } } });
 
     expect(await setCardShown(deps, me, false)).toEqual({ state: "done" });
-    expect(await readProfileCard(chain.context(), NAME, now)).toEqual({ kind: "ok", value: { state: "hidden" } });
+    expect(await readProfileCard(chain.context(), NAME)).toEqual({ kind: "ok", value: { state: "hidden" } });
     expect(await setCardShown(deps, me, true)).toEqual({ state: "done" });
-    expect((await readProfileCard(chain.context(), NAME, now)).kind).toBe("ok");
+    expect((await readProfileCard(chain.context(), NAME)).kind).toBe("ok");
     expect(fake.calls.execute.map((c) => [c.program, c.function, c.inputs])).toEqual([
       [idOf(CARDS_PROGRAM), "issue", ["true"]],
       [idOf(CARDS_PROGRAM), SET_SHOWN, ["false"]],
@@ -269,24 +268,23 @@ describe("a card, round trip", () => {
   it("a card an earlier holder left is not drawn, and the new holder can issue over it", async () => {
     const chain = world();
     chain.issueCard(NAME, OTHER, true);
-    const now = Date.now();
-    expect(await readProfileCard(chain.context(), NAME, now)).toEqual({ kind: "ok", value: { state: "earlier_holder" } });
-    expect(await readOwnCard(chain.context(), NAME, ME, now)).toEqual({ kind: "ok", value: { state: "none", earlier: true } });
+    expect(await readProfileCard(chain.context(), NAME)).toEqual({ kind: "ok", value: { state: "earlier_holder" } });
+    expect(await readOwnCard(chain.context(), NAME, ME)).toEqual({ kind: "ok", value: { state: "none", earlier: true } });
     const { port } = await shieldOver(chain, ME);
     expect(await issueCard(writeDeps(chain, port, ME), { name: NAME, linked: ME }, true)).toEqual({ state: "done" });
-    expect(await readProfileCard(chain.context(), NAME, now)).toMatchObject({ kind: "ok", value: { state: "shown" } });
+    expect(await readProfileCard(chain.context(), NAME)).toMatchObject({ kind: "ok", value: { state: "shown" } });
   });
 
   it("a person's card says person", async () => {
     const chain = world();
     chain.issueCard("sample-person", THIRD, true);
-    const r = await readProfileCard(chain.context(), "sample-person", Date.now());
+    const r = await readProfileCard(chain.context(), "sample-person");
     expect(r).toMatchObject({ kind: "ok", value: { state: "shown", face: { kind: "person" } } });
     expect(ACCOUNT_KINDS.byKey("person")?.code).toBe(2);
   });
 
   it("a name nobody holds has no card", async () => {
     const chain = world();
-    expect(await readProfileCard(chain.context(), "sample-nobody", Date.now())).toEqual({ kind: "ok", value: { state: "no_name" } });
+    expect(await readProfileCard(chain.context(), "sample-nobody")).toEqual({ kind: "ok", value: { state: "no_name" } });
   });
 });

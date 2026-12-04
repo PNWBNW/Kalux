@@ -3,8 +3,8 @@
 //
 // Rules (directory.test.tsx holds them): nothing claims a protection that is not built (rule K-04);
 // anything that waits on the programs says so; nothing pretends to have been sent or published;
-// dates worked out from block heights say "about"; no em dash; no word from fishing. The product's
-// name comes from @kalux/core.
+// times worked out from block heights say they are estimates, and a card shows its block, not a
+// date; no em dash; no word from fishing. The product's name comes from @kalux/core.
 
 import { PRODUCT_NAME } from "@kalux/core";
 
@@ -19,7 +19,7 @@ export const DIRECTORY = {
   beingBuilt: "Being built",
   retry: "Try again",
   unchecked: "Each listing is written by the business that published it. This app does not check what it says.",
-  timeNote: "Times are worked out from block heights, at about 3 seconds a block, so they are close, not exact.",
+  timeNote: "Times are worked out from block heights, not read from a clock, so they are estimates, not exact.",
   notLive: {
     title: "The directory opens when the listings program is live on the Aleo network.",
     line: "The program is written and tested, and not deployed yet. Until it is, there is nothing to read here, and nothing has been published.",
@@ -231,7 +231,7 @@ export const DIRECTORY = {
   },
   ownCard: {
     heading: "Your card",
-    lead: `Every ${PRODUCT_NAME} account can carry a card once its name is registered. It shows your name, the kind of account and about when the card was issued. Nothing else, and nothing that counts what you do.`,
+    lead: `Every ${PRODUCT_NAME} account can carry a card once its name is registered. It shows your name, the kind of account and the block the card was issued in. Nothing else, and nothing that counts what you do.`,
     loading: "Reading your card from the network",
     notLive: {
       title: "Cards open when the cards program is live on the Aleo network.",
@@ -241,7 +241,7 @@ export const DIRECTORY = {
     none: "Your card is not issued yet.",
     earlier: "An earlier holder of your name left a card under it. Issuing yours replaces it.",
     publicNote:
-      "Issuing a card, and showing or hiding it later, are public and permanent: each is a transaction in the chain's history, naming your Shield account and your name. Hiding asks every app not to draw your card; it does not erase that it was issued.",
+      "Issuing a card, and showing or hiding it later, are public and permanent: each is a transaction in the chain's history, naming your Shield account and kept under your name's key, which anyone who guesses your name can match to it. Hiding asks every app not to draw your card; it does not erase that it was issued.",
     startShown: "Show it from the start",
     startHidden: "Keep it hidden for now",
     startLegend: "When it is issued",
@@ -258,9 +258,10 @@ export const DIRECTORY = {
     label: `${PRODUCT_NAME} card`,
     kind: "Kind of account",
     since: "Card issued",
+    atBlock: (h: number) => `At block ${h.toLocaleString("en-US")}`,
     kinds: { business: "Business", person: "Person" },
     bound: "Cannot be sold or handed on",
-    height: (h: number) => `Issued at block ${h.toLocaleString("en-US")}. The month is worked out from block heights, so it is about, not exact.`,
+    blockNote: "The chain records the block a card was issued in, not a date.",
   },
   profile: {
     heading: (name: string) => name,
