@@ -106,11 +106,11 @@ export const REQUESTS = {
     continuing: "Starting",
     privateTo: (count: number) => (count === 1 ? "Sent to 1 business" : `Sent to ${n(count)} businesses`),
     toState: {
-      start: "Not sent yet",
+      start: "Not sent yet.",
       hello: "Hello sent. The request follows once they answer it.",
-      sent: "Request sent, sealed in your conversation",
-      failed: "Not sent",
-      refused: "Could not be sent",
+      sent: "Request sent, sealed in your conversation.",
+      failed: "Not sent.",
+      refused: "Could not be sent.",
     } satisfies Record<PrivateTo["state"], string>,
     forward: "Send to those who answered",
     forwarding: "Sending",
@@ -145,6 +145,7 @@ export const REQUESTS = {
 
   preview: {
     heading: "What will be public",
+    publicTag: "Public",
     text: "Anyone who reads the chain can read all of this, for as long as the chain exists. Closing the request later does not erase it.",
     title: "What you need",
     field: "Field of work",

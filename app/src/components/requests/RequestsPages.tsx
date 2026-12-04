@@ -672,7 +672,7 @@ export function BoardPreview({ model, draft, days, input, onEdit }: { model: Req
         <h2 id="preview-title" className="text-step-2 font-bold">
           {R.preview.heading}
         </h2>
-        <VisibilityTag kind="public" label={R.preview.heading} />
+        <VisibilityTag kind="public" label={R.preview.publicTag} />
       </div>
       <p className="mt-2 text-muted">{R.preview.text}</p>
       <DraftRows draft={draft} days={days} />
@@ -923,7 +923,7 @@ export function OneRequestView({ id, read }: { id: string | null; read: OneRead 
           <Chip>{field ? field.label : String(r.fieldOfWork)}</Chip>
           <Area area={read.text.area} />
           <span className="text-muted">{R.board.ends(block(r.expiresAt))}</span>
-          <VisibilityTag kind="public" label={R.preview.heading} />
+          <VisibilityTag kind="public" label={R.preview.publicTag} />
         </div>
         <p dir="auto" className="mt-6 whitespace-pre-line border-l-2 border-line-strong pl-4 text-step-1 [overflow-wrap:anywhere]">
           {read.text.description}
@@ -1028,7 +1028,7 @@ function AnswerForm({ model, id, answered }: { model: RequestsModel; id: string;
           </p>
           <p className="text-muted">{R.answer.sealed}</p>
           <p className="mt-2 flex flex-wrap items-center gap-2">
-            <VisibilityTag kind="public" label={R.preview.heading} />
+            <VisibilityTag kind="public" label={R.preview.publicTag} />
           </p>
           <p className="text-muted">{R.answer.public}</p>
           <p className="mt-2 text-muted">{R.answer.shield}</p>

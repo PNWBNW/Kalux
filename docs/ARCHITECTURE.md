@@ -169,3 +169,25 @@ The root stays the same until the worker changes the resume or asks for a new on
 linkability cost, said on the pages: readers who compare roots can tell they saw parts of one
 resume. A disclosure proves a fact belongs to the committed resume, never that it is true. Nothing
 of it goes on chain; attaching it to an application is described in `app/src/resume/README.md`.
+
+## Customer requests
+
+A request on the board is `kalux_requests_v1`'s: its words (title, area, description in core's
+text format, deflated into the 1,488-byte body), its one field of work and a public answer key
+made for it alone. Nothing names the customer: the request's id is the SHA3-256 of a 31-byte
+secret the customer's vault keeps, `post` and `close` take the secret as a private input, and the
+app sends both with a private fee only, with no fallback to a public one (`app/src/requests/port.ts`).
+The vault keeps the secret and the answer key's private halves before Shield is asked.
+
+The answer key is crypto's hybrid offer (P-256 and ML-KEM-768, 1,218 bytes; the program allows
+1,612, room for ML-KEM-1024). A business answers by sealing with crypto's application exchange
+under a context of its own (`kalux-request-answer`, a zero byte, the request id), so the reply
+(the hybrid answer, then the sealed envelope, at most 2,976 bytes) opens only with the request's
+private halves, in the customer's vault. The program checks the answering account holds a
+business name in the request's field and has not answered it; the app checks the same before
+signing. Which business answered is public, stored with the answer.
+
+A private request does not use the requests program. It goes to each chosen business through the
+messages flow, unchanged: a signed hello that says only that a request follows, then, once the
+business answers it, the words as a message sealed under the conversation's hybrid key. The
+details are in `app/src/requests/README.md`.
