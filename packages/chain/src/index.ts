@@ -7,7 +7,7 @@ export { ChainError, type ChainErrorCode, type Fail, type Ok, type Result } from
 export { DEFAULT_NETWORK, EXPLORER_ORIGINS, NETWORKS, type Network, type NetworkName, pickNetwork } from "./networks";
 export { type Deployment, PROGRAM_NAMES, type ProgramName, isProgramName } from "./program_names";
 export { CREDITS_PROGRAM_ID, type ProgramEntry, type ProgramTable, buildProgramTable, deployedProgramId, isDeployed, programEntry, programTable } from "./program_table";
-export { FUNCTIONS, type FunctionName, type FunctionSpec, type InputShape, type InputSpec, functionNames, functionSpec, inputSpecs, leoType } from "./function_table";
+export { FUNCTIONS, type FunctionName, type FunctionSpec, type InputEntry, type InputShape, RESERVE_BATCH, type InputSpec, functionNames, functionSpec, inputSpecs, leoType } from "./function_table";
 
 // The explorer client
 export { type Clock, systemClock } from "./clock";
@@ -88,7 +88,7 @@ export {
   type ReaderFailure,
   type ReaderResult,
 } from "./programs/binding";
-export { nameFromValue, nameInput, nameMappingKey } from "./programs/name_key";
+export { NAME_KEY_TAG, keyLiteral, nameInput, nameKey, nameMappingKey } from "./programs/name_key";
 export {
   BLOCKS_PER_DAY,
   KIND_BUSINESS,
@@ -109,15 +109,20 @@ export {
   decodeNameInfo,
   decodeRelease,
   holdIsOver,
+  openRegistrationInputs,
   readAccountKind,
   readNameInfo,
   readNameOf,
   readOwnerOf,
+  readRegistrationOpen,
   readRelease,
   readReserved,
+  readReservedFor,
   registerInputs,
   releaseInputs,
+  reserveForInputs,
   reserveInputs,
+  reserveManyInputs,
   unreserveInputs,
 } from "./programs/names";
 export {

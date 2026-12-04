@@ -15,11 +15,14 @@
 //
 // Names, as fields: acme-bakery 146820244811142296272462689 (a business the test program
 // registers), rival-co 8026308904419223922 (a business the party registers), bea 6382946.
+// ACME_KEY is acme-bakery's key in kalux_names_v1, as @kalux/chain's nameKey computes it
+// (packages/chain/src/programs/name_key.test.ts): `post` computes the same key in its circuit.
 import kalux_names_v1.aleo;
 import kalux_jobs_v1.aleo;
 import kalux_party_jobs.aleo;
 
 const ACME: field = 146820244811142296272462689field;
+const ACME_KEY: field = 356413739985471149949505508209818982480810304899275137548087515859798364736field;
 const RIVAL: field = 8026308904419223922field;
 const KEY: [field; 2] = [2field, 0field];
 const KEY_ODD: [field; 2] = [228810132122998301870851594391326655668821058943169737211283987430092661763field, 65535field];
@@ -44,6 +47,9 @@ program test_kalux_jobs_v1.aleo {
             let p: kalux_jobs_v1.aleo::Posting = kalux_jobs_v1.aleo::postings.get(kalux_jobs_v1.aleo::PostingKey { poster: std::ctx::addr(), id: 11field });
             let h: u32 = std::ctx::block_height();
             assert_eq(p.business, ACME);
+            // The key post computed is the one kalux_names_v1 stored the name under.
+            assert_eq(p.business_key, ACME_KEY);
+            assert_eq(kalux_names_v1.aleo::name_of.get(std::ctx::addr()), ACME_KEY);
             assert_eq(p.poster, std::ctx::addr());
             assert_eq(p.work_kind, 6u8);
             assert_eq(p.place, 3u8);

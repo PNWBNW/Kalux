@@ -47,7 +47,8 @@ import {
   smallIn,
   structInput,
 } from "./binding";
-import { nameFromValue, nameInput, nameMappingKey } from "./name_key";
+import { fieldToName } from "../name";
+import { nameInput, nameKey, nameMappingKey } from "./name_key";
 import { BODY_BYTES, BODY_FIELDS, type ChainBody, preparedHiringKey, readPostingBody } from "./posting_body";
 
 export const STATUS_OPEN = 1;
@@ -88,6 +89,7 @@ export const JOBS_MAPPINGS = {
 export const FACTS_STRUCT = { work_kind: "u8", place: "u8", pay_type: "u8", pay_min: "u64", pay_max: "u64", field_of_work: "u8" } as const;
 export const POSTING_STRUCT = {
   business: "field",
+  business_key: "field",
   poster: "address",
   work_kind: "u8",
   place: "u8",
@@ -219,7 +221,9 @@ const daysInput = (days: number): Result<string, JobsInputFailure> => (isWhole(d
  * `post(posting_id, business, facts, hiring_key, days, body)`. The hiring key is the one the body
  * carries (`preparePostingBody`). Refuses everything the program refuses before its on-chain code:
  * a bad id, a fact out of range, a key of the wrong shape, days outside 1 to 30, a body of 0 or
- * over 1,488 bytes; and a business name that breaks the rule. On chain only: a posting fee setting
+ * over 1,488 bytes; and a business name that breaks the rule. The business name goes in the
+ * clear (a posting publishes it); the program computes its key in its circuit, as the names
+ * program does, and checks ownership by that key. On chain only: a posting fee setting
  * other than 0, a signer that does not own the business name or whose name is not a business's,
  * an id the signer already used, a signer already at the cap of open postings.
  */
@@ -316,7 +320,7 @@ export type ChainPosting = {
   /** The height the status was worked out at. */
   readonly height: number;
   /**
-   * `held` while `owner_of[business]` is the poster. `not_held` once the name was released (and
+   * `held` while `owner_of[key of business]` is the poster. `not_held` once the name was released (and
    * perhaps registered by another account): the app hides the posting or warns, since the name on
    * it is no longer the poster's. `unchecked` when the names program could not be read.
    */
@@ -343,13 +347,22 @@ export type PostingParts = {
 
 const STORED = { [STATUS_OPEN]: "open", [STATUS_CLOSED]: "closed", [STATUS_REMOVED]: "removed" } as Readonly<Record<number, ChainPosting["stored"]>>;
 
-/** A `Posting` value, strictly: every member there and of its type, a business that is a valid name, a key on the curve, heights in order. */
+/**
+ * A `Posting` value, strictly: every member there and of its type, a business that is a valid
+ * name whose key is the stored `business_key`, a key on the curve, heights in order. The business
+ * name is read back from the posting, which publishes it; never from the names program, which
+ * holds only keys.
+ */
 export function decodePostingValue(value: AleoValue): Result<PostingParts, string> {
   const s = exactStruct(value, POSTING_MEMBERS);
   if (!s.ok) return s;
   const m = s.value;
-  const business = nameFromValue(m.business);
+  const businessField = numberIn(m.business, "field");
+  const business = businessField === null ? fail("not_a_name") : fieldToName(businessField);
   if (!business.ok) return fail("bad_business_name");
+  const storedKey = numberIn(m.business_key, "field");
+  const key = nameKey(business.value);
+  if (storedKey === null || !key.ok || storedKey !== key.value) return fail("business_key_does_not_match");
   const t = POSTING_STRUCT;
   const poster = addressIn(m.poster);
   const [jobKind, placeType, payCode, fieldOfWork] = [smallIn(m.work_kind, t.work_kind), smallIn(m.place, t.place), smallIn(m.pay_type, t.pay_type), smallIn(m.field_of_work, t.field_of_work)];
@@ -445,6 +458,7 @@ async function loadPosting(context: ChainContext, jobsId: string, key: PostingKe
   });
 }
 
+/** Whether `poster` still holds `business`: `owner_of` read by the name's key, computed here from the name the posting publishes. */
 async function checkName(context: ChainContext, business: string, poster: string, options: ReadOptions): Promise<NameCheck> {
   const owner = await readMapping(context, NAMES_PROGRAM, "owner_of", nameMappingKey(business), (v) => {
     const a = addressIn(v);

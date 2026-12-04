@@ -8,8 +8,15 @@
 import kalux_names_v1.aleo;
 
 const ANA: field = 6385249field;
+const ANA_KEY: field = 149035079236213401058343755907464304628712979498220515738714704828461568890field;
 const KALUX: field = 517366112619field;
+const KALUX_KEY: field = 76993510506104957914822134448200441275707179168022897948396624213565469632field;
 const DEV: address = aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px;
+const KEYS: [field; 16] = [
+    76993510506104957914822134448200441275707179168022897948396624213565469632field,
+    0field, 0field, 0field, 0field, 0field, 0field, 0field,
+    0field, 0field, 0field, 0field, 0field, 0field, 0field, 0field,
+];
 
 program test_kalux_names_v1_signer.aleo {
     // The control: this signer is someone else, and registering works for them as for anyone.
@@ -17,21 +24,42 @@ program test_kalux_names_v1_signer.aleo {
     fn test_other_signer_registers() -> Final {
         assert_neq(std::ctx::signer(), DEV);
         let f1: Final = kalux_names_v1.aleo::register(ANA, 2u8, 0u8);
-        let f2: Final = kalux_names_v1.aleo::assert_person(ANA, std::ctx::addr());
+        let f2: Final = kalux_names_v1.aleo::assert_person(ANA_KEY, std::ctx::addr());
         return final { f1.run(); f2.run(); };
     }
 
     @test(private_key = "OTHER_SIGNER_PRIVATE_KEY")
     @should_fail
+    fn test_open_not_admin_fails() -> Final {
+        let f1: Final = kalux_names_v1.aleo::open_registration();
+        return final { f1.run(); };
+    }
+
+    @test(private_key = "OTHER_SIGNER_PRIVATE_KEY")
+    @should_fail
     fn test_reserve_not_admin_fails() -> Final {
-        let f1: Final = kalux_names_v1.aleo::reserve(KALUX);
+        let f1: Final = kalux_names_v1.aleo::reserve(KALUX_KEY);
+        return final { f1.run(); };
+    }
+
+    @test(private_key = "OTHER_SIGNER_PRIVATE_KEY")
+    @should_fail
+    fn test_many_not_admin_fails() -> Final {
+        let f1: Final = kalux_names_v1.aleo::reserve_many(KEYS);
+        return final { f1.run(); };
+    }
+
+    @test(private_key = "OTHER_SIGNER_PRIVATE_KEY")
+    @should_fail
+    fn test_for_not_admin_fails() -> Final {
+        let f1: Final = kalux_names_v1.aleo::reserve_for(KALUX_KEY, std::ctx::addr());
         return final { f1.run(); };
     }
 
     @test(private_key = "OTHER_SIGNER_PRIVATE_KEY")
     @should_fail
     fn test_unreserve_not_admin_fails() -> Final {
-        let f1: Final = kalux_names_v1.aleo::unreserve(KALUX);
+        let f1: Final = kalux_names_v1.aleo::unreserve(KALUX_KEY);
         return final { f1.run(); };
     }
 

@@ -7,6 +7,13 @@ output). In both passes the constructor's `@admin(address = "...")` is set, in t
 DEV_ADDRESS, the public address of the development account `leo test` signs with and deploys
 from, so the tests run whatever admin address is committed.
 
+kalux_names_v1's `register` refuses every name until the admin opens registration
+(`open_registration`), and in `leo test` no admin function can be reached (below). So in every
+copy but one, the one line GATE_LINE in kalux_names_v1 reads its unset value as open
+(GATE_OPEN), and the tests that register names run. The one exception is kalux_names_v1's own
+admin pass: there the gate is as committed, and admin_tests/ checks that `register` is refused
+until `open_registration` runs. The runner fails unless it finds GATE_LINE exactly once.
+
   1. As deployed: the program as committed, with tests/ and, if the program has one,
      signer_tests/. For signer_tests/, a fresh throwaway Aleo account is made with
      `leo account new` and its private key written in place of OTHER_SIGNER_PRIVATE_KEY in a copy
@@ -23,8 +30,9 @@ For each pass it runs `leo test` and reads the summary line ("N tests run: P pas
 A pass fails unless F is 0, P is N, and N is the number of @test functions in the files it ran,
 so a test that silently stops running fails the run too.
 
-With --release it also fails while any program's @admin address is still DEV_ADDRESS: run it so
-before deploying (programs/README.md, "Before deploying").
+It fails unless all three @admin annotations name ADMIN_ADDRESS, the admin address Joshua gave
+on 2026-12-04, so a change that puts DEV_ADDRESS (or any other address) back fails CI. --release
+is accepted for the commands already written down; the check runs without it too.
 
 Usage, from the repository root:
     python3 -I programs/run_tests.py [--leo PATH_TO_LEO] [--release] [program ...]
@@ -45,12 +53,19 @@ PLACEHOLDER = "OTHER_SIGNER_PRIVATE_KEY"
 # The public address of the development account `leo test` uses by default. Public: it is printed
 # in Leo's own documentation, so it must never administer a deployed program.
 DEV_ADDRESS = "aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px"
+# The admin address of every Kalux program (Joshua's, given 2026-12-04; a public address). Every
+# @admin annotation must name it.
+ADMIN_ADDRESS = "aleo1z0hm7szzffq864307fvz3hc69xnyaqzy7dftdjcrf0lgnsc5my8sjuwd5z"
+# kalux_names_v1's registration gate, and what it becomes in the copies that need names registered.
+GATE_PROGRAM = "kalux_names_v1"
+GATE_LINE = "assert(registration_open.get_or_use(0u8, false));"
+GATE_OPEN = "assert(registration_open.get_or_use(0u8, true));"
 ADMIN_ANNOTATION = re.compile(r'@admin\(address = "(aleo1[a-z0-9]+)"\)')
 ADMIN_LINE = "let admin_caller: address = std::ctx::caller();"
 ADMIN_LINE_TEST = "let admin_caller: address = std::ctx::signer();"
 ADMIN_CHECK = "assert_eq(admin_caller, std::ctx::program_owner());"
 # How many admin functions each program has; each holds ADMIN_LINE and ADMIN_CHECK once.
-ADMIN_FUNCTIONS = {"kalux_names_v1": 3, "kalux_letters_v1": 0, "kalux_jobs_v1": 3}
+ADMIN_FUNCTIONS = {"kalux_names_v1": 6, "kalux_letters_v1": 0, "kalux_jobs_v1": 3}
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 KEYLIKE = re.compile(r"APrivateKey1[1-9A-HJ-NP-Za-km-z]+")
 SUMMARY = re.compile(r"(\d+) tests? run: (\d+) passed, (\d+) failed")
@@ -88,13 +103,21 @@ def admin_address(name: str) -> str:
     return found[0]
 
 
-def copy_programs(tmp_path: Path) -> Path:
-    """A copy of programs/ whose @admin annotations all name DEV_ADDRESS."""
+def copy_programs(tmp_path: Path, gate_open: bool = True) -> Path:
+    """A copy of programs/ whose @admin annotations all name DEV_ADDRESS, and, with `gate_open`,
+    whose kalux_names_v1 treats registration as open (GATE_LINE becomes GATE_OPEN)."""
     copy = tmp_path / "programs"
     shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns("build", "outputs", "__pycache__"))
     for name in PROGRAMS:
         main = copy / name / "src" / "main.leo"
-        main.write_text(ADMIN_ANNOTATION.sub(f'@admin(address = "{DEV_ADDRESS}")', main.read_text()))
+        text = ADMIN_ANNOTATION.sub(f'@admin(address = "{DEV_ADDRESS}")', main.read_text())
+        if name == GATE_PROGRAM:
+            found = text.count(GATE_LINE)
+            if found != 1 or GATE_OPEN in text:
+                raise RuntimeError(f"{name}: expected the registration gate line once, found it {found} times")
+            if gate_open:
+                text = text.replace(GATE_LINE, GATE_OPEN)
+        main.write_text(text)
     return copy
 
 
@@ -153,7 +176,8 @@ def run_deployed(leo: str, name: str) -> bool:
 
 def run_admin(leo: str, name: str) -> bool:
     with tempfile.TemporaryDirectory(prefix="kalux-leo-") as tmp:
-        program = copy_programs(Path(tmp)) / name
+        # kalux_names_v1's own admin tests open registration themselves, so its gate stays shut.
+        program = copy_programs(Path(tmp), gate_open=name != GATE_PROGRAM) / name
         main = program / "src" / "main.leo"
         text = main.read_text()
         if not check_admin_lines(name, text):
@@ -181,7 +205,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--leo", default="leo", help="path to the leo binary (default: leo on PATH)")
     parser.add_argument("--release", action="store_true",
-                        help="also fail while the admin address is the development account's")
+                        help="accepted for the commands already written; the admin address is always checked")
     parser.add_argument("programs", nargs="*", default=PROGRAMS)
     args = parser.parse_args()
     unknown = [name for name in args.programs if name not in PROGRAMS]
@@ -201,14 +225,17 @@ def main() -> int:
         print(f"the programs name different admin addresses: {admins}")
         return 1
     admin = next(iter(admins.values()))
-    if admin == DEV_ADDRESS:
-        print("admin address: the development account's (a placeholder; not for deploying)")
-        if args.release:
-            print("FAIL - --release: choose the admin address first (programs/README.md, Before deploying)")
-            return 1
-    else:
-        print(f"admin address: {admin} (the tests run with the development account's in its place)")
-    results = {name: run_one(args.leo, name) for name in args.programs}
+    if admin != ADMIN_ADDRESS:
+        which = "the development account's, whose key is public" if admin == DEV_ADDRESS else "not the admin's"
+        print(f"FAIL - the @admin annotations name {admin} ({which}); they must name {ADMIN_ADDRESS}"
+              " (programs/README.md, Before deploying)")
+        return 1
+    print(f"admin address: {admin} (the tests run with the development account's in its place)")
+    try:
+        results = {name: run_one(args.leo, name) for name in args.programs}
+    except RuntimeError as error:
+        print(f"FAIL - {error}")
+        return 1
     for name, ok in results.items():
         print(f"{name}: {'PASS' if ok else 'FAIL'}")
     return 0 if all(results.values()) else 1

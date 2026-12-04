@@ -107,6 +107,7 @@ export async function sampleAnswers(postings: readonly SamplePosting[], height: 
       `${jobs}postings/${keyText}`,
       struct({
         business: business.value,
+        business_key: owner.value,
         poster: p.poster,
         work_kind: `${codes.jobKind}u8`,
         place: `${codes.placeType}u8`,

@@ -193,8 +193,8 @@ export function leoFunctions(text: string): Record<string, { name: string; type:
       .map((p) => p.trim())
       .filter((p) => p !== "")
       .map((p) => {
-        const pm = /^(public )?(\w+): (.+)$/.exec(p)!;
-        return { name: pm[2]!, type: pm[3]!.trim(), visibility: pm[1] ? "public" : "private" };
+        const pm = /^(public |private )?(\w+): (.+)$/.exec(p)!;
+        return { name: pm[2]!, type: pm[3]!.trim(), visibility: pm[1] === "public " ? "public" : "private" };
       });
   }
   return out;

@@ -248,13 +248,15 @@ describe("the builders", () => {
 const POSTED = 1_000;
 const EXPIRES = POSTED + 30 * 28_800;
 
-type PostingFields = { business: string; poster: string; work_kind: string; place: string; pay_type: string; pay_min: string; pay_max: string; field_of_work: string; hiring_key: string; posted_at: string; updated_at: string; expires_at: string; status: string };
+type PostingFields = { business: string; business_key: string; poster: string; work_kind: string; place: string; pay_type: string; pay_min: string; pay_max: string; field_of_work: string; hiring_key: string; posted_at: string; updated_at: string; expires_at: string; status: string };
 
 /** A `Posting` as the explorer returns it: one string, a member a line, an array spread over lines. */
 function postingText(over: Partial<PostingFields> = {}, extra = ""): string {
   const [k0, k1] = handFields(G, 2);
   const m: PostingFields = {
     business: "6513249field",
+    // abc's key (name_key.test.ts).
+    business_key: "347245478966234107304975183624799480131000846743421429385827536751456574004field",
     poster: ANA,
     work_kind: "1u8",
     place: "1u8",
@@ -300,7 +302,7 @@ async function onePosting(values: Record<string, Reply>, options: { height?: num
   return drive(readPosting({ explorer, table: DEPLOYED_TABLE }, ANA, ID, options), vc);
 }
 
-const held = { "names:owner_of/6513249field": json(ANA) };
+const held = { "names:owner_of/347245478966234107304975183624799480131000846743421429385827536751456574004field": json(ANA) };
 const stored = async (over: Partial<PostingFields> = {}, extra = "") => ({
   [`postings/${keyOf(ANA, 258n)}`]: json(postingText(over, extra)),
   [`bodies/${keyOf(ANA, 258n)}`]: json(await bodyText()),
@@ -353,10 +355,10 @@ describe("reading one posting", () => {
 
   it("marks a posting whose business name its poster no longer holds", async () => {
     // Released and taken by another account after the hold, or released and not taken.
-    expect(await onePosting({ ...(await stored()), "names:owner_of/6513249field": json(BEN) })).toMatchObject({ ok: true, value: { businessName: "not_held", status: "open" } });
+    expect(await onePosting({ ...(await stored()), "names:owner_of/347245478966234107304975183624799480131000846743421429385827536751456574004field": json(BEN) })).toMatchObject({ ok: true, value: { businessName: "not_held", status: "open" } });
     expect(await onePosting({ ...(await stored()) })).toMatchObject({ ok: true, value: { businessName: "not_held" } });
     // The names program could not be read: the posting still reads, unchecked.
-    expect(await onePosting({ ...(await stored()), "names:owner_of/6513249field": status(403) })).toMatchObject({ ok: true, value: { businessName: "unchecked" } });
+    expect(await onePosting({ ...(await stored()), "names:owner_of/347245478966234107304975183624799480131000846743421429385827536751456574004field": status(403) })).toMatchObject({ ok: true, value: { businessName: "unchecked" } });
     const { explorer, vc } = chain({ ...(await stored()), ...held });
     const jobsOnly = buildProgramTable("testnet", { kalux_jobs_v1: { edition: 0, sha256: "3".repeat(64) } });
     expect(await drive(readPosting({ explorer, table: jobsOnly }, ANA, ID, { height: 1 }), vc)).toMatchObject({ ok: true, value: { businessName: "unchecked" } });
@@ -373,6 +375,11 @@ describe("reading one posting", () => {
       [{ poster: BEN }, "poster_does_not_match_key"],
       [{ business: "0field" }, "bad_business_name"],
       [{ business: "65field" }, "bad_business_name"],
+      // The name and its key must agree: another name's key, the name's own field, no key.
+      [{ business_key: "76993510506104957914822134448200441275707179168022897948396624213565469632field" }, "business_key_does_not_match"],
+      [{ business_key: "6513249field" }, "business_key_does_not_match"],
+      [{ business_key: "0field" }, "business_key_does_not_match"],
+      [{ business_key: "1u8" }, "business_key_does_not_match"],
       [{ status: "4u8" }, "bad_status"],
       [{ status: "0u8" }, "bad_status"],
       [{ updated_at: "999u32" }, "bad_heights"],

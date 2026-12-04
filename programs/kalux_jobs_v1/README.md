@@ -8,7 +8,11 @@ are letters (`kalux_letters_v1`). Not deployed.
 The full interface, the public state and the admin's powers are in
 [`../README.md`](../README.md#kalux_jobs_v1). In short:
 
-- `post`: the caller must own the business name in `kalux_names_v1` (read, not called); up to 30
+- `post`: the business name is in the clear, since a posting publishes it; the program computes
+  its key in the circuit exactly as `kalux_names_v1` does, and the caller must own the name with
+  that key (read, not called), so when a posting is posted or updated, its poster owns the name.
+  After a release the posting still shows the name until it is closed or expires, and the app
+  marks it not held. The posting keeps the name and the key; up to 30
   days; at most 25 open postings per account by default; free in v1, and refused while the
   posting fee setting is not 0. A posting's key is the poster's account and the id the app
   chose, so ids are per account and no one can take another account's id first.
@@ -22,10 +26,10 @@ The full interface, the public state and the admin's powers are in
 
 | Function | Fee (credits) |
 |---|---|
-| `post` | 0.018770, paid on a local devnode |
-| `update` | 0.014979, Leo's figure, not executed |
-| `close` | 0.003749, paid on a local devnode |
-| `remove` | 0.003908, paid on a local devnode |
+| `post` | 0.018770, paid on a local devnode before names became keys; it now hashes the name, so it will differ |
+| `update` | 0.014979, Leo's figure before names became keys, not executed |
+| `close` | 0.003749, paid on a local devnode before names became keys |
+| `remove` | 0.003908, paid on a local devnode before names became keys |
 
 ## Files
 
@@ -34,16 +38,17 @@ The full interface, the public state and the admin's powers are in
 | `src/main.leo` | The program; imports `kalux_names_v1` |
 | `program.json` | Leo 4.4.6 manifest; `kalux_party_jobs` is a test-only dependency |
 | `tests/test_kalux_jobs_v1.leo` | 8 calls that must work, with the posting, indexes and counts read back; two accounts using the same id |
-| `tests/test_kalux_jobs_v1_input.leo` | 28 that must fail on their inputs: ids, facts, pay, days, body length, key shape |
+| `tests/test_kalux_jobs_v1_input.leo` | 30 that must fail on their inputs: ids, a business field with bits above its 31 bytes, a name's key given as the business name, facts, pay, days, body length, key shape |
 | `tests/test_kalux_jobs_v1_state.leo` | 13 that must fail on what the chain holds: a person's or someone else's name, a released name, an id used twice by one account, someone else's posting, closed postings (with a second posting open, so a check that counts on the open count falling below 0 is not enough) |
 | `tests/test_kalux_jobs_v1_admin_check.leo` | The admin check: a control, and `remove`, `set_open_cap` and `set_posting_fee` refused when a program calls them, directly or through `kalux_party_jobs`, with the owner signing |
 | `admin_tests/test_kalux_jobs_v1_admin.leo` | Run by `../run_tests.py` against a copy whose admin check reads the signer: 9 that must work and 11 that must fail (removed postings, the cap, the fee setting) |
 | `signer_tests/test_kalux_jobs_v1_signer.leo` | Run as a throwaway signer by `../run_tests.py`: a control that posts and closes, and `remove`, `set_open_cap` and `set_posting_fee` refused |
 
-78 tests in all: 19 must work, 59 must fail.
+80 tests in all: 19 must work, 61 must fail.
 
 ## Before deploying
 
-Deploy after `kalux_names_v1`. The admin address is a placeholder in the `@admin(address = ...)`
-annotation on line 318 of `src/main.leo`, the only place it is written; see
-[Before deploying](../README.md#before-deploying).
+Deploy after `kalux_names_v1`. The admin address is Joshua's
+(`aleo1z0hm7szzffq864307fvz3hc69xnyaqzy7dftdjcrf0lgnsc5my8sjuwd5z`, given 2026-12-04), in the
+`@admin(address = ...)` annotation on line 362 of `src/main.leo`, the only place it is written;
+see [Before deploying](../README.md#before-deploying).

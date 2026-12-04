@@ -1,14 +1,15 @@
 // Names at setup: the rule as the person types, the reserved list, availability on the chain, and
 // the register request. Every place this app turns a name into something a program takes, or a
 // key it reads, is here and goes through @kalux/chain's bindings (registerInputs, readOwnerOf,
-// readReserved, readRelease), which in turn go through chain's name_key.ts.
+// readReserved, readReservedFor, readRelease, readRegistrationOpen), which in turn go through
+// chain's name_key.ts.
 //
-// Whether the names program takes a name in the clear or a hash of it is open (PLAN.md, decision
-// 12). Today it takes the name in the clear. A switch to a hash changes chain's name_key.ts; if the
-// hash needs the kind of account, `availability` gains the kind here and nothing else in the app
-// changes.
+// Names are not a public directory (PLAN.md, decision 12). `register` takes the name as a private
+// input and the names program keys every mapping by a hash of it; chain's name_key.ts computes the
+// same key here, so these functions still take the name as typed. The explorer's operator sees the
+// key being asked about, and anyone can hash a guessed name to find the same key.
 
-import { type ChainContext, NAMES_PROGRAM, programTable, readOwnerOf, readRelease, readReserved, registerInputs } from "@kalux/chain";
+import { type ChainContext, NAMES_PROGRAM, programTable, readOwnerOf, readRegistrationOpen, readRelease, readReserved, readReservedFor, registerInputs } from "@kalux/chain";
 import { type FieldOfWork, NAME_PROBLEM_TEXT, type Name, type NameProblem, lookAlikeOf, normalizeName, reservedMatch } from "@kalux/core";
 import type { Role } from "@kalux/vault";
 import type { WriteRequest } from "@kalux/wallet";
@@ -53,7 +54,7 @@ export function checkTypedName(typed: string, known: readonly string[] = []): Ty
 }
 
 export type Availability =
-  /** The names program is not live on this network: nothing was read. */
+  /** The names program is not live on this network (nothing was read), or its admin has not opened registration yet. */
   | { readonly state: "not_open" }
   | { readonly state: "free" }
   /** The connected account holds it already. */
@@ -65,8 +66,9 @@ export type Availability =
   | { readonly state: "unreadable"; readonly why: string };
 
 /**
- * Whether `name` can be registered by `me`, read from the chain. The explorer's operator sees the
- * name being asked about. When the program is absent from the table nothing is sent.
+ * Whether `name` can be registered by `me`, read from the chain. A name the admin reserved for `me`
+ * alone counts as free for `me` and reserved for everyone else. The explorer's operator sees the
+ * name's key being asked about, which anyone can match to a name they guess. When the program is absent from the table nothing is sent.
  */
 export async function availability(context: ChainContext, name: Name, me: string | null, options: { signal?: AbortSignal } = {}): Promise<Availability> {
   if (!namesOpen(context)) return { state: "not_open" };
@@ -77,6 +79,9 @@ export async function availability(context: ChainContext, name: Name, me: string
   const reserved = await readReserved(context, name, read);
   if (!reserved.ok) return { state: "unreadable", why: reserved.reason };
   if (reserved.value) return { state: "reserved" };
+  const reservedFor = await readReservedFor(context, name, read);
+  if (!reservedFor.ok) return { state: "unreadable", why: reservedFor.reason };
+  if (reservedFor.value !== null && reservedFor.value !== me) return { state: "reserved" };
   const release = await readRelease(context, name, read);
   if (!release.ok) return { state: "unreadable", why: release.reason };
   if (release.value !== null && release.value.by !== me) {
@@ -84,12 +89,17 @@ export async function availability(context: ChainContext, name: Name, me: string
     if (!height.ok) return { state: "unreadable", why: height.reason };
     if (height.value < release.value.holdEndsAt) return { state: "held" };
   }
+  // The program refuses every name until its admin opens registration.
+  const open = await readRegistrationOpen(context, read);
+  if (!open.ok) return { state: "unreadable", why: open.reason };
+  if (!open.value) return { state: "not_open" };
   return { state: "free" };
 }
 
 /**
- * The register request for the wallet's one write path. The fee is public: `register` already
- * puts the caller's address beside the name in public, so a public fee shows nothing more.
+ * The register request for the wallet's one write path. The name goes as a private input; the
+ * fee is public: `register` already puts the caller's address beside the name's key in public, so
+ * a public fee shows nothing more.
  */
 export function registerRequest(name: Name, role: Role, fieldOfWork: FieldOfWork): { ok: true; request: WriteRequest } | { ok: false; reason: string } {
   const call = registerInputs(name, kindOfRole(role), role === "business" ? fieldOfWork : "none");

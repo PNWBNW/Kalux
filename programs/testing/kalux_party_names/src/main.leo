@@ -5,7 +5,7 @@
 import kalux_names_v1.aleo;
 
 program kalux_party_names.aleo {
-    fn register(public name: field, public kind: u8, public field_of_work: u8) -> Final {
+    fn register(name: field, public kind: u8, public field_of_work: u8) -> Final {
         let f: Final = kalux_names_v1.aleo::register(name, kind, field_of_work);
         return final { f.run(); };
     }
@@ -15,9 +15,24 @@ program kalux_party_names.aleo {
         return final { f.run(); };
     }
 
-    // A program in the middle: the admin check must refuse this call even when the admin signs.
-    fn reserve(public name: field) -> Final {
-        let f: Final = kalux_names_v1.aleo::reserve(name);
+    // Programs in the middle: the admin check must refuse these calls even when the admin signs.
+    fn open_registration() -> Final {
+        let f: Final = kalux_names_v1.aleo::open_registration();
+        return final { f.run(); };
+    }
+
+    fn reserve(public key: field) -> Final {
+        let f: Final = kalux_names_v1.aleo::reserve(key);
+        return final { f.run(); };
+    }
+
+    fn reserve_many(public keys: [field; 16]) -> Final {
+        let f: Final = kalux_names_v1.aleo::reserve_many(keys);
+        return final { f.run(); };
+    }
+
+    fn reserve_for(public key: field, public account: address) -> Final {
+        let f: Final = kalux_names_v1.aleo::reserve_for(key, account);
         return final { f.run(); };
     }
 

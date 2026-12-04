@@ -15,7 +15,12 @@
 //
 // Who may post: the caller must own the business name in kalux_names_v1, read from that
 // program's mappings in this program's on-chain code. Reading a mapping is not a call, so every
-// function here is a single program call.
+// function here is a single program call. A posting publishes its business name, so `post` takes
+// the name in the clear and computes its key in the circuit, exactly as kalux_names_v1 does
+// (`business_key`, below); the ownership check reads kalux_names_v1's mappings by that key. So
+// when a posting is posted or updated, its poster owns the name. After the poster releases the
+// name, the posting still shows it until it is closed or expires; the app marks such a posting
+// as not held (packages/chain, jobs.ts).
 //
 // The board is read by index without a server: `board_count[0u8]` is how many postings were ever
 // made, `board_at[i]` the key of the i-th, `postings[key]` and `bodies[key]` the posting. A
@@ -48,6 +53,12 @@ const MAX_DAYS: u8 = 30u8;
 // The body: title, location and description, packed and compressed by the app.
 const BODY_BYTES: u16 = 1488u16; // 48 fields of 31 bytes
 
+// "KALUX::NAME_KEY::v1" in ASCII: kalux_names_v1's domain tag for a name's key.
+const NAME_KEY_TAG: [u8; 19] = [
+    75u8, 65u8, 76u8, 85u8, 88u8, 58u8, 58u8, 78u8, 65u8, 77u8, 69u8, 95u8, 75u8, 69u8, 89u8, 58u8,
+    58u8, 118u8, 49u8,
+];
+
 // Keys of `settings`.
 const OPEN_CAP: u8 = 0u8;      // how many open postings one business may hold
 const POSTING_FEE: u8 = 1u8;   // must be 0 for `post` to run
@@ -67,6 +78,7 @@ export struct Facts {
 // The posting as the board holds it.
 export struct Posting {
     business: field,       // the business name, encoded as in kalux_names_v1
+    business_key: field,   // its key in kalux_names_v1, computed from `business` by `post`
     poster: address,       // the account that posted it
     work_kind: u8,
     place: u8,
@@ -97,6 +109,36 @@ export struct PostingKey {
 export struct BusinessSlot {
     poster: address,
     index: u32,
+}
+
+// The key kalux_names_v1 stores `name` under, computed exactly as it does: the first 31 bytes of
+// SHA3-256 over the tag and the name's 31 bytes, read as a little-endian unsigned integer. Fails
+// when anything is set above the name's 31 bytes, so the key fixes the field: a posting's
+// `business` is exactly the field its poster registered, never another field with the same bytes.
+// The name's form is not checked again here: only a valid name can be registered, and the
+// ownership check finds nothing under any other key.
+fn business_key(name: field) -> field {
+    let bits: [bool; 253] = Serialize::to_bits_raw(name);
+    for k: u32 in 248u32..253u32 {
+        assert(!bits[k]);
+    }
+    let input: [u8; 50] = [0u8; 50];
+    for i: u32 in 0u32..19u32 {
+        input[i] = NAME_KEY_TAG[i];
+    }
+    for i: u32 in 0u32..31u32 {
+        let b: u8 = 0u8;
+        for j: u32 in 0u32..8u32 {
+            b = b + (bits[i * 8u32 + j] ? (1u8 << j) : 0u8);
+        }
+        input[19u32 + i] = b;
+    }
+    let digest: [bool; 256] = SHA3_256::hash_to_bits_raw(input);
+    let out: [bool; 253] = [false; 253];
+    for i: u32 in 0u32..248u32 {
+        out[i] = digest[i];
+    }
+    return Deserialize::from_bits_raw::[field](out);
 }
 
 fn facts_ok(f: Facts) -> bool {
@@ -168,19 +210,21 @@ program kalux_jobs_v1.aleo {
         assert(hiring_key_ok(hiring_key));
         assert(days_ok(days));
         assert(body_ok(body));
+        let name_key: field = business_key(business);
         let poster: address = std::ctx::caller();
         let key: PostingKey = PostingKey { poster: poster, id: posting_id };
         let open_for: u32 = (days as u32) * BLOCKS_PER_DAY;
         return final {
             assert_eq(settings.get_or_use(POSTING_FEE, 0u64), 0u64);
-            assert_eq(kalux_names_v1.aleo::owner_of.get(business), poster);
-            assert_eq(kalux_names_v1.aleo::info.get(business).kind, KIND_BUSINESS);
+            assert_eq(kalux_names_v1.aleo::owner_of.get(name_key), poster);
+            assert_eq(kalux_names_v1.aleo::info.get(name_key).kind, KIND_BUSINESS);
             assert(!postings.contains(key));
             let open: u32 = open_count.get_or_use(poster, 0u32);
             assert((open as u64) < settings.get_or_use(OPEN_CAP, DEFAULT_OPEN_CAP));
             let height: u32 = std::ctx::block_height();
             postings.set(key, Posting {
                 business: business,
+                business_key: name_key,
                 poster: poster,
                 work_kind: facts.work_kind,
                 place: facts.place,
@@ -227,10 +271,11 @@ program kalux_jobs_v1.aleo {
             let height: u32 = std::ctx::block_height();
             assert_eq(current.status, OPEN);
             assert(height < current.expires_at);
-            assert_eq(kalux_names_v1.aleo::owner_of.get(current.business), poster);
-            assert_eq(kalux_names_v1.aleo::info.get(current.business).kind, KIND_BUSINESS);
+            assert_eq(kalux_names_v1.aleo::owner_of.get(current.business_key), poster);
+            assert_eq(kalux_names_v1.aleo::info.get(current.business_key).kind, KIND_BUSINESS);
             postings.set(key, Posting {
                 business: current.business,
+                business_key: current.business_key,
                 poster: poster,
                 work_kind: facts.work_kind,
                 place: facts.place,
@@ -300,6 +345,7 @@ program kalux_jobs_v1.aleo {
     final fn with_status(p: Posting, status: u8, height: u32) -> Posting {
         return Posting {
             business: p.business,
+            business_key: p.business_key,
             poster: p.poster,
             work_kind: p.work_kind,
             place: p.place,
@@ -315,6 +361,6 @@ program kalux_jobs_v1.aleo {
         };
     }
 
-    @admin(address = "aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px")
+    @admin(address = "aleo1z0hm7szzffq864307fvz3hc69xnyaqzy7dftdjcrf0lgnsc5my8sjuwd5z")
     constructor() {}
 }

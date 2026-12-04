@@ -5,7 +5,7 @@ import kalux_names_v1.aleo;
 import kalux_jobs_v1.aleo;
 
 program kalux_party_jobs.aleo {
-    fn register(public name: field, public kind: u8, public field_of_work: u8) -> Final {
+    fn register(name: field, public kind: u8, public field_of_work: u8) -> Final {
         let f: Final = kalux_names_v1.aleo::register(name, kind, field_of_work);
         return final { f.run(); };
     }

@@ -3,7 +3,7 @@
 The cryptographic floor of Kalux: what messages, applications and disclosures are built on.
 
 This package is the lowest layer (rule K-08). It has no network, no storage and no DOM. It uses
-`@noble/hashes` for BLAKE3 and the platform's WebCrypto (`globalThis.crypto`) and compression
+`@noble/hashes` for BLAKE3 and SHA3-256 and the platform's WebCrypto (`globalThis.crypto`) and compression
 streams for everything else, which browsers and Node 22 both have. Everything public is exported
 from `src/index.ts`.
 
@@ -14,6 +14,7 @@ It has not been reviewed by anyone outside the project.
 | File | What it holds |
 |---|---|
 | `tags.ts` | Every domain tag, and `taggedHash` |
+| `sha3.ts` | `sha3_256`: plain SHA3-256, for values a Leo program also computes (a name's key in `@kalux/chain`) |
 | `bytes.ts`, `encoding.ts` | Constant-time comparison, random bytes, UTF-8, hex, base64url |
 | `kdf.ts` | HKDF-SHA256 through WebCrypto (internal) |
 | `compress.ts` | `pack` and `unpack`: the packed form of a message before it is sealed, and of a posting's body; a hard limit on unpacking |
@@ -70,6 +71,12 @@ a value is built gets a new tag, never an edit under the old one.
 | `FACT_SALT` | The salt of one fact |
 | `FACT_LEAF` | One salted fact |
 | `MERKLE_LEAF`, `MERKLE_NODE`, `MERKLE_ROOT` | The three kinds of hash in a Merkle tree |
+
+### SHA3-256
+
+| Export | For |
+|---|---|
+| `sha3_256(bytes)`, `SHA3_256_BYTES` (32) | Plain SHA3-256 (FIPS 202). Not used by this package's own constructions; it is the hash `@kalux/chain` shares with `kalux_names_v1`, which computes a name's key with Leo's `SHA3_256` in its circuit |
 
 ### Lookup ids
 
