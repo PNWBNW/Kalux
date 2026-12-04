@@ -94,8 +94,10 @@ export async function drive<T>(promise: Promise<T>, vc: VirtualClock): Promise<T
     if (settled) break;
     if (!vc.fireNext()) {
       // Nothing on the virtual clock: give work outside it (WebCrypto runs on another thread)
-      // a moment of real time before deciding the promise is stuck.
-      for (let wait = 0; wait < 200 && !settled; wait++) await new Promise<void>((r) => setTimeout(r, 1));
+      // real time before deciding the promise is stuck: up to 5 s, which a loaded CI runner needs
+      // (200 short waits proved too few there).
+      const until = Date.now() + 5_000;
+      while (!settled && Date.now() < until) await new Promise<void>((r) => setTimeout(r, 2));
       await flush();
       if (settled) break;
       throw new Error("drive: nothing left to run and the promise has not settled");

@@ -65,8 +65,10 @@ export async function drive<T>(promise: Promise<T>, vc: VirtualClock, maxSteps =
     await flush();
     if (settled) break;
     if (!vc.fireNext()) {
-      // WebCrypto (the edition check's SHA-256) runs outside the virtual clock.
-      for (let wait = 0; wait < 200 && !settled; wait++) await new Promise<void>((r) => setTimeout(r, 1));
+      // WebCrypto (the edition check's SHA-256) runs outside the virtual clock, so give it real
+      // time: up to 5 s, which a loaded CI runner needs (200 short waits proved too few there).
+      const until = Date.now() + 5_000;
+      while (!settled && Date.now() < until) await new Promise<void>((r) => setTimeout(r, 2));
       await flush();
       if (settled) break;
       throw new Error("drive: nothing left to run and the promise has not settled");
