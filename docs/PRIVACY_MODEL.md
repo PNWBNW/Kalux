@@ -29,7 +29,7 @@ does not mean it exists in Kalux: Kalux stands alone and builds each of these it
 | The card: that an account exists and since when | Public | Built in Hewn for tenure |
 | That a customer request exists, and when | Public | Designed in Hewn |
 | A customer request's words, field and area | Selective | Readable only by businesses in the chosen field (Hewn's design) |
-| A worker's resume | Selective | Sent only with an application. Later: reveal chosen facts only |
+| A worker's resume | Selective | Sent only with an application (whole facts today). Chosen facts under one root: built (#26), not yet attached to applications |
 | Work history, licences, credentials | Selective | Shown or proven to whoever the holder picks |
 | Reviews | Selective, then public | Only a real customer can write one; public once the job is done (Hewn's design) |
 | Who applied to a job, and how many | Private | Nothing on chain says. Built in Hewn |
@@ -64,11 +64,37 @@ blocks and no finished flow where someone proves a fact without showing the data
 | What a user can do | How | State |
 |---|---|---|
 | Show a resume to one business only | Sealed to a per-posting key | Built in Hewn |
-| Reveal chosen facts from a resume and keep the rest | One salted leaf per fact under a single root; show only the leaves you pick | Hewn has the Merkle code; using it for a resume is new |
+| Reveal chosen facts from a resume and keep the rest | One salted leaf per fact under a single root; show only the leaves you pick | Built in Kalux (#26): 64 places with blanks, a salted leaf per place, a reader's check; one root per resume until it changes (linkable by root); not attached to applications yet |
 | Prove a work history entry is real | A credential issued by the employer, held privately, with a public commitment | Issuing is built in Hewn; presenting it to a third party is not |
 | Prove "at least N years' experience" or "holds a current licence" without showing the document | A proof checked in an Aleo program | New |
 | Review only if you were really a customer | A one-use ticket made when the job is paid for | Designed in Hewn, not built |
 | Show a verified business mark | Someone must vouch: an issuer model | Not designed |
+
+## Showing chosen facts of a resume
+
+Built in Kalux (#26), in `packages/core/src/resume_disclosure.ts`, `app/src/resume/` and the
+pages Your resume, Show facts and Check facts. Nothing of it is on chain and nothing is sent: the
+worker copies the facts or saves them as a file, and the reader pastes or opens them.
+
+- **How it is committed.** Every resume is committed as 64 places. Each fact sits at a place drawn
+  at random; every other place holds a blank. Each place gets its own salt, made from a secret
+  seed kept only in the worker's vault, and one root is made over all 64.
+- **What a reader learns.** The facts shown, the root, and each shown fact's place among the 64.
+  Not how many other facts the resume holds, and nothing about what they say: a place not shown
+  may hold a fact or a blank, and every path has the same length.
+- **What a reader does not learn.** That any fact is true (the worker wrote every one), who the
+  resume belongs to or who passed the facts on, and when the root was made. The pages say so.
+- **What the reader checks.** Each fact is rebuilt from its salt and its words and must lead to
+  the root. One bad part refuses the whole set. The reader sees the whole root, all 64 hex
+  characters, and only the same full root means the same resume: a worker who builds trees by
+  hand can make two resumes whose roots share a short prefix. Check facts takes, as an option,
+  the root the reader was given before, and refuses facts that carry any other.
+- **Linkable by root.** The root stays the same until the worker changes the resume or makes a
+  new root. Two readers who compare roots can tell they saw parts of one resume, and a fact shown
+  to both has the same salt and place. Every edit, and "Make a new root", draws a new seed and
+  new places and deletes the old seed.
+- **Not yet.** Chosen facts are not attached to job applications: that is being built, and the
+  pages say so. Facts a business vouches for are later work.
 
 ## Rules for the build
 

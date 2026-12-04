@@ -66,7 +66,7 @@ export const RESUME = {
     heading: "Your resume's root",
     text: "When you show facts, they come with a root: one value that stands for your whole resume, worked out from every fact and a secret only this account holds. A reader checks each fact against it.",
     none: "Your resume has no root yet. It gets one the first time you show facts.",
-    fingerprint: "Root",
+    label: "Root",
     same: "Every reader you show facts to gets this same root until you change your resume. So two readers who compare roots can tell they were shown parts of the same resume, even if they were shown different facts. That also lets one reader see that two things you sent come from one resume.",
     changes: "Any change to your resume gives it a new root. Facts you showed before still check against the old root.",
     renew: "Make a new root",
@@ -85,6 +85,9 @@ export const RESUME = {
     noFacts: { title: "There is nothing to show yet.", line: "Add facts to your resume first." },
     addFacts: "Go to your resume",
     preparing: "Making your resume's root",
+    prepareFailed: "Your resume's root could not be made",
+    tryAgain: "Try again",
+    readerCount: (count: number) => (count === 0 ? "The reader will see no facts yet." : `The reader will see ${facts(count)}.`),
     readerHeading: "What the reader will see",
     hiddenHeading: "What stays hidden",
     hiddenMine: (count: number) => (count === 0 ? "Nothing: every fact is shown." : `${facts(count)} of yours, listed here for you only.`),
@@ -118,13 +121,17 @@ export const RESUME = {
     nothing: "Paste the facts, or open a file, first.",
     fileTooBig: "That file is larger than any set of resume facts.",
     fileUnreadable: "That file could not be read as text.",
+    rootLabel: "Root you were given before",
+    rootHint: "Optional. Paste the whole root from facts this person showed you before. These facts are then refused unless they come with exactly that root.",
+    rootBad: "A root is 64 characters, each 0 to 9 or a to f. Paste all of it.",
   },
 
   reader: {
     okTitle: "Every fact below belongs to the resume behind this root.",
     okText: "Each one was checked against the root. None was changed after the root was made.",
     root: "Root",
-    rootHint: "Compare it with a root you were given before: the same root means the same resume.",
+    rootHint: "Compare all 64 characters with a root you were given before: the same full root means the same resume. Two roots that start alike can still be different roots.",
+    matched: "This is the root you entered as the one you were given before.",
     shownHeading: (count: number) => `Shown: ${facts(count)}`,
     hiddenHeading: "Hidden",
     hidden: `The rest of the resume stays hidden. This page cannot tell how many more facts it holds: every resume is committed as ${n(RESUME_PLACES)} places, and a place not shown may hold a fact or nothing.`,
@@ -210,6 +217,12 @@ export const FIELD_LABELS: Readonly<Record<string, string>> = {
   "availability.from": "Available from",
   "contact.method": "How to reach you",
   "contact.value": "Address or number",
+};
+
+/** A field's label on the reader's view, where the worker's label speaks to the worker. */
+export const READER_FIELD_LABELS: Readonly<Record<string, string>> = {
+  "experience.summary": "What they did",
+  "contact.method": "Contact by",
 };
 
 /** A field's own hint, where it needs one beyond its type's. */

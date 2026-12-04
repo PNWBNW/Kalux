@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { checkResumeDisclosure } from "@kalux/core";
-import { showKept } from "../../resume/service";
+import { type EditRefusal, showKept } from "../../resume/service";
 import { AppShell } from "../app/AppShell";
 import { EmptyState } from "../app/EmptyState";
 import { Banner } from "../app/Field";
@@ -19,12 +19,35 @@ import { Gate } from "./ResumePage";
 // check, run on the very text they will be given) and what stays hidden. Then they copy the text
 // or save it as a file. Nothing is sent from here.
 
+/**
+ * A resume with no root yet: its root being made, or why it could not be, with a way to ask
+ * again. Never left on "Reading" after a refusal.
+ */
+export function Uncommitted({ preparing, refused, onRetry }: { preparing: boolean; refused: EditRefusal | "unexpected" | null; onRetry: () => void }) {
+  if (refused && !preparing) {
+    return (
+      <Banner kind="warning" title={RESUME.show.prepareFailed}>
+        <p>{RESUME.refusal[refused]}</p>
+        <Button variant="secondary" className="mt-3" onClick={onRetry}>
+          {RESUME.show.tryAgain}
+        </Button>
+      </Banner>
+    );
+  }
+  return (
+    <p role="status" className="text-muted">
+      {preparing ? RESUME.show.preparing : RESUME.loading}
+    </p>
+  );
+}
+
 function Chooser({ model, initialChosen }: { model: ResumeModel; initialChosen?: readonly number[] }) {
   const id = useId();
   const kept = model.kept;
   const [chosen, setChosen] = useState<ReadonlySet<number>>(() => new Set(initialChosen ?? []));
   const [status, setStatus] = useState("");
   const [preparing, setPreparing] = useState(false);
+  const [prepareRefused, setPrepareRefused] = useState<EditRefusal | "unexpected" | null>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const asked = useRef(false);
   const facts = kept?.facts ?? [];
@@ -39,12 +62,22 @@ function Chooser({ model, initialChosen }: { model: ResumeModel; initialChosen?:
   }, [listKey]);
 
   // A resume shown for the first time gets its commitment here, kept in the vault before anything is shown.
-  useEffect(() => {
-    if (!kept || kept.commitment || kept.facts.length === 0 || asked.current) return;
+  // It is asked for once; a refusal is shown with a way to ask again, never left on "Reading".
+  const prepare = useCallback(() => {
     asked.current = true;
     setPreparing(true);
-    void model.edit({ kind: "prepare" }).finally(() => setPreparing(false));
-  }, [kept, model]);
+    setPrepareRefused(null);
+    model
+      .edit({ kind: "prepare" })
+      .then((out) => setPrepareRefused(out.ok ? null : out.reason))
+      .catch(() => setPrepareRefused("unexpected"))
+      .finally(() => setPreparing(false));
+  }, [model]);
+
+  useEffect(() => {
+    if (!kept || kept.commitment || kept.facts.length === 0 || asked.current) return;
+    prepare();
+  }, [kept, prepare]);
 
   const shown = useMemo(() => (kept && kept.commitment && chosen.size > 0 ? showKept(kept, [...chosen]) : null), [kept, chosen]);
   const reader = useMemo(() => (shown?.ok ? checkResumeDisclosure(shown.value.text) : null), [shown]);
@@ -59,7 +92,7 @@ function Chooser({ model, initialChosen }: { model: ResumeModel; initialChosen?:
       </EmptyState>
     );
   }
-  if (!kept.commitment) return <p role="status" className="text-muted">{preparing ? RESUME.show.preparing : RESUME.loading}</p>;
+  if (!kept.commitment) return <Uncommitted preparing={preparing} refused={prepareRefused} onRetry={prepare} />;
 
   const toggle = (i: number, on: boolean) => {
     const next = new Set(chosen);
@@ -147,7 +180,10 @@ function Chooser({ model, initialChosen }: { model: ResumeModel; initialChosen?:
           <h2 id={`${id}-reader`} className="text-step-3 font-bold">
             {RESUME.show.readerHeading}
           </h2>
-          <div className="mt-4" aria-live="polite">
+          <p role="status" className="mt-2 text-step--1 text-muted">
+            {RESUME.show.readerCount(chosen.size)}
+          </p>
+          <div className="mt-4">
             {chosen.size === 0 ? (
               <Banner kind="info">
                 <p>{RESUME.show.nothing}</p>

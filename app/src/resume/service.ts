@@ -22,6 +22,7 @@
 import {
   type Keys,
   type LocalId,
+  MAX_FACT_SEEDS,
   MAX_RESUME_FACTS,
   type Problem,
   type ResumeCommitment,
@@ -45,8 +46,6 @@ import type { VaultSession, VaultTransaction } from "@kalux/vault";
 
 export const RESUME_COLLECTION = "resume";
 const KEYS_COLLECTION = "keys";
-/** The most seeds `keys.factSeeds` holds (core's parseKeys). */
-const MAX_FACT_SEEDS = 64;
 
 /** The resume as the pages hold it: the facts, and the commitment they are shown under (null until first shown). */
 export type Kept = { readonly facts: readonly ResumeFact[]; readonly commitment: ResumeCommitment | null };

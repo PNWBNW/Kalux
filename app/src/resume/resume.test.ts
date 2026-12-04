@@ -1,4 +1,4 @@
-import { type ResumeFact, checkResumeDisclosure, readCollection } from "@kalux/core";
+import { MAX_FACT_SEEDS, type ResumeFact, checkResumeDisclosure, emptyKeys, localIdFrom, readCollection } from "@kalux/core";
 import { toBase64Url } from "@kalux/crypto";
 import { createAccount, unlockAccount } from "@kalux/vault";
 import { describe, expect, it } from "vitest";
@@ -234,5 +234,42 @@ describe("the edits in memory (the sample uses them too)", () => {
     if (!prepared.ok) return;
     const again = editKept(prepared.kept, k.facts, { kind: "prepare" }, random);
     expect(again.ok && again.changed).toBe(false);
+  });
+});
+
+describe("the cap on fact seeds", () => {
+  /** Fills the keys with `count` seeds that are not the resume's. */
+  async function fill(deps: ResumeDeps, count: number) {
+    await deps.session.transaction(async (tx) => {
+      const raw = await tx.read("keys");
+      const keys = raw === undefined || raw === null ? null : readCollection("keys", raw);
+      if (keys && (!keys.ok || keys.value.kind !== "keys")) throw new Error("keys");
+      const base = keys?.ok && keys.value.kind === "keys" ? keys.value.value : emptyKeys();
+      const others: Record<string, string> = {};
+      while (Object.keys(others).length < count) {
+        const id = localIdFrom(random(16));
+        if (id.ok) others[id.value] = toBase64Url(random(32));
+      }
+      tx.write("keys", { ...base, factSeeds: others });
+    });
+  }
+
+  it("fills the keys to core's MAX_FACT_SEEDS and no further, and the keys still read back", async () => {
+    const { deps } = await worker();
+    await fill(deps, MAX_FACT_SEEDS - 1);
+    const one = await add(deps, SKILL);
+    expect(Object.keys((await rawKeys(deps)).factSeeds)).toHaveLength(MAX_FACT_SEEDS);
+    // Full: the old seed goes before the new one comes, so an edit still fits.
+    const two = await editResume(deps, one.facts, { kind: "add", fact: JOB });
+    expect(two.ok).toBe(true);
+    expect(Object.keys((await rawKeys(deps)).factSeeds)).toHaveLength(MAX_FACT_SEEDS);
+  });
+
+  it("refuses a new root with no_room when the keys hold MAX_FACT_SEEDS seeds that are not the resume's", async () => {
+    const { deps } = await worker();
+    await fill(deps, MAX_FACT_SEEDS);
+    const r = await editResume(deps, [], { kind: "add", fact: SKILL });
+    expect(r).toEqual({ ok: false, reason: "no_room" });
+    expect((await kept(deps)).facts).toEqual([]);
   });
 });

@@ -16,7 +16,8 @@ import {
   isPlaces,
   newResumeCommitment,
   resumeRoot,
-  rootFingerprint,
+  parseRootText,
+  rootText,
 } from "./resume_disclosure";
 
 // A counter-mode stand-in for the browser's generator, so a test can repeat itself.
@@ -295,10 +296,58 @@ describe("a large resume", () => {
   });
 });
 
-describe("the fingerprint", () => {
-  it("is the first 20 hex characters of the root, in five groups of four", () => {
-    const root = Uint8Array.from({ length: 32 }, (_, i) => i * 7);
-    expect(rootFingerprint(root)).toBe("0007 0e15 1c23 2a31 383f");
+describe("the root as text", () => {
+  const root = Uint8Array.from({ length: 32 }, (_, i) => i * 7);
+
+  it("is the whole root, all 64 hex characters in sixteen groups of four", () => {
+    const t = rootText(root);
+    expect(t).toBe("0007 0e15 1c23 2a31 383f 464d 545b 6269 7077 7e85 8c93 9aa1 a8af b6bd c4cb d2d9");
+    expect(t.replace(/ /g, "")).toHaveLength(64);
+  });
+
+  it("tells apart two roots that share their first 80 bits (a prefix a worker can match by trying)", () => {
+    const other = Uint8Array.from(root);
+    other[31] = (other[31] ?? 0) ^ 1;
+    expect(rootText(other).slice(0, 24)).toBe(rootText(root).slice(0, 24));
+    expect(rootText(other)).not.toBe(rootText(root));
+  });
+
+  it("reads back as typed or pasted: groups, line breaks, upper case", () => {
+    expect(parseRootText(rootText(root))).toEqual(root);
+    expect(parseRootText(rootText(root).toUpperCase())).toEqual(root);
+    expect(parseRootText(rootText(root).replace(/ /g, "\n"))).toEqual(root);
+    expect(parseRootText(rootText(root).replace(/ /g, ""))).toEqual(root);
+  });
+
+  it.each([
+    ["a short prefix", "0007 0e15 1c23 2a31 383f"],
+    ["one character short", rootText(root).slice(0, -1)],
+    ["one character more", `${rootText(root)}0`],
+    ["a letter outside hex", rootText(root).replace("0007", "000g")],
+    ["base64url", "AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK-2vcTL0tk"],
+    ["empty", ""],
+    ["too long to read", " ".repeat(300)],
+  ])("refuses %s", (_name, text) => {
+    expect(parseRootText(text)).toBeNull();
+  });
+
+  it("refuses what is not text", () => {
+    expect(parseRootText(null)).toBeNull();
+    expect(parseRootText(root)).toBeNull();
+  });
+
+  it("lets a reader hold the full root they were given before, and refuses another", () => {
+    const c = newResumeCommitment(RESUME.facts.length, real);
+    const text = made(RESUME, c, [0]);
+    const checked = checkResumeDisclosure(text);
+    expect(checked.ok).toBe(true);
+    if (!checked.ok) return;
+    const typed = parseRootText(rootText(checked.value.root));
+    expect(typed).not.toBeNull();
+    expect(checkResumeDisclosure(text, { root: typed! }).ok).toBe(true);
+    const near = Uint8Array.from(typed!);
+    near[31] = (near[31] ?? 0) ^ 1;
+    expect(checkResumeDisclosure(text, { root: near })).toEqual({ ok: false, reason: "other_root" });
   });
 });
 

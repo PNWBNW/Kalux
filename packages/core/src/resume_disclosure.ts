@@ -54,6 +54,7 @@ import {
   encodeRecord,
   equalBytes,
   fromBase64Url,
+  fromHex,
   toBase64Url,
   toHex,
   verifyDisclosure,
@@ -303,8 +304,20 @@ export function checkResumeDisclosure(input: unknown, expect: { readonly root?: 
   }
 }
 
-/** The first 20 hex characters of a root in groups of four, for two people to compare by eye. */
-export const rootFingerprint = (root: Uint8Array): string =>
-  toHex(root)
-    .slice(0, 20)
-    .replace(/(.{4})(?=.)/g, "$1 ");
+/**
+ * A root as text: all 64 hex characters, in sixteen groups of four. The whole root, never a
+ * prefix: a worker who builds trees by hand can make two resumes whose roots share a short
+ * prefix (80 bits takes about 2^40 tries a side), so only the full root says "same resume".
+ */
+export const rootText = (root: Uint8Array): string => toHex(root).replace(/(.{4})(?=.)/g, "$1 ");
+
+/**
+ * A root a reader was given before, as they typed or pasted it: 64 hex characters, in either
+ * case, with any spaces or line breaks between them. Null when it is not one.
+ */
+export function parseRootText(text: unknown): Uint8Array | null {
+  if (typeof text !== "string" || text.length > 256) return null;
+  const hex = text.replace(/[ \t\r\n]/g, "").toLowerCase();
+  if (hex.length !== HASH_BYTES * 2) return null;
+  return fromHex(hex);
+}

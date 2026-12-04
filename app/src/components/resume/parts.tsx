@@ -15,13 +15,13 @@ import {
   type ResumeGroup,
   JOB_KINDS,
   groupOf,
-  rootFingerprint,
+  rootText,
 } from "@kalux/core";
 import type { EditOutcome } from "../../resume/service";
 import { Banner, CheckField, FieldError, SelectField, TextField } from "../app/Field";
 import { Button } from "../ui/Button";
 import { SampleTag } from "../ui/Tag";
-import { CHOICE_LABELS, FACT_WORDS, FIELD_HINTS, FIELD_LABELS, GROUP_HEADINGS, KIND_LABELS, MONTHS, RESUME } from "./copy";
+import { CHOICE_LABELS, FACT_WORDS, FIELD_HINTS, FIELD_LABELS, GROUP_HEADINGS, KIND_LABELS, MONTHS, READER_FIELD_LABELS, RESUME } from "./copy";
 import type { ResumeModel } from "./model";
 import { RESUME_PATHS } from "./paths";
 
@@ -84,6 +84,38 @@ export function FactText({ fact }: { fact: ResumeFact }) {
         </span>
       ) : null}
     </span>
+  );
+}
+
+/**
+ * One fact as the reader sees it: every filled field under its own label, in the order the kind
+ * lists them. A reader cannot tell which words came from which field on one line ("Electrician,
+ * issued by State Board" can be one field or two), so the reader's view never joins them.
+ */
+export function factFields(fact: ResumeFact): { label: string; value: string }[] {
+  const f = fact.fields as Record<string, string>;
+  return specsOf(fact.kind).flatMap(([name, spec]) => {
+    const raw = f[name] ?? "";
+    if (raw === "") return [];
+    const key = `${fact.kind}.${name}`;
+    const value = spec.type === "month" ? monthWords(raw) : spec.type === "choice" ? choiceWords(raw) : raw;
+    return [{ label: READER_FIELD_LABELS[key] ?? FIELD_LABELS[key] ?? name, value }];
+  });
+}
+
+/** A fact for the reader: a list of labelled fields, each value isolated from the text around it. */
+export function FactFields({ fact }: { fact: ResumeFact }) {
+  return (
+    <dl className="grid min-w-0 gap-x-4 gap-y-1 [overflow-wrap:anywhere] sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)]">
+      {factFields(fact).map(({ label, value }) => (
+        <div key={label} className="contents">
+          <dt className="text-step--1 font-semibold text-muted">{label}</dt>
+          <dd className="mb-1 whitespace-pre-line text-text sm:mb-0">
+            <bdi>{value}</bdi>
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -328,7 +360,7 @@ export function FactCheck({ id, fact, checked, onChange }: { id: string; fact: R
 type ReaderResult = { ok: true; value: CheckedDisclosure } | { ok: false; reason: DisclosureRefusal };
 
 /** What a reader sees of a disclosure: the facts it proves belong to one root, and what it does not prove. Or why it was refused. */
-export function ReaderView({ result, headingLevel = 2, headingId }: { result: ReaderResult; headingLevel?: 2 | 3; headingId?: string }) {
+export function ReaderView({ result, headingLevel = 2, headingId, matched = false }: { result: ReaderResult; headingLevel?: 2 | 3; headingId?: string; matched?: boolean }) {
   const H = headingLevel === 2 ? "h2" : "h3";
   const sub = headingLevel === 2 ? "h3" : "h4";
   const Sub = sub as "h3";
@@ -352,7 +384,8 @@ export function ReaderView({ result, headingLevel = 2, headingId }: { result: Re
       </div>
       <div>
         <p className="font-semibold text-text">{RESUME.reader.root}</p>
-        <p className="mt-1 font-mono text-step-0 break-all text-text">{rootFingerprint(root)}</p>
+        <p className="mt-1 max-w-[20ch] font-mono text-step-0 break-words text-text sm:max-w-[40ch]">{rootText(root)}</p>
+        {matched ? <p className="mt-1 max-w-text text-step--1 font-medium text-success">{RESUME.reader.matched}</p> : null}
         <p className="mt-1 max-w-text text-step--1 text-muted">{RESUME.reader.rootHint}</p>
       </div>
       <section>
@@ -364,7 +397,7 @@ export function ReaderView({ result, headingLevel = 2, headingId }: { result: Re
               <ul className="mt-2 grid gap-2">
                 {items.map(({ item }) => (
                   <li key={item.place} className="rounded-md border border-line bg-surface px-4 py-3">
-                    <FactText fact={item.fact} />
+                    <FactFields fact={item.fact} />
                   </li>
                 ))}
               </ul>

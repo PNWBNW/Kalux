@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_SETTINGS,
   FIXED_COLLECTIONS,
+  MAX_FACT_SEEDS,
   MAX_CONVERSATIONS,
   MAX_MY_POSTINGS,
   MAX_PAGES,
@@ -264,5 +265,18 @@ describe("migrations", () => {
     expect(SCHEMAS.resume.version).toBe(2);
     expect(Object.keys(SCHEMAS.resume.migrations)).toEqual(["1"]);
     expect(firstVersion(parseV3).version).toBe(1);
+  });
+});
+
+describe("fact seeds in the keys", () => {
+  const seeds = (count: number) => Object.fromEntries(Array.from({ length: count }, () => [localId(), b64(32, 5)]));
+
+  it("holds MAX_FACT_SEEDS seeds, the number the resume service stops at", () => {
+    expect(MAX_FACT_SEEDS).toBe(64);
+    expect(readCollection("keys", { ...emptyKeys(), factSeeds: seeds(MAX_FACT_SEEDS) }).ok).toBe(true);
+  });
+
+  it("calls one more damage", () => {
+    expect(readCollection("keys", { ...emptyKeys(), factSeeds: seeds(MAX_FACT_SEEDS + 1) })).toEqual({ ok: false, reason: "damaged" });
   });
 });

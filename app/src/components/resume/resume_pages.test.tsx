@@ -4,15 +4,15 @@ import { fileURLToPath } from "node:url";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it } from "vitest";
-import { RESUME_PLACES, checkResumeDisclosure, rootFingerprint } from "@kalux/core";
+import { RESUME_PLACES, type ResumeFact, checkResumeDisclosure, rootText } from "@kalux/core";
 import { rootOf } from "../../resume/service";
 import { EM_DASH, FISHING, readable, spoken, strings } from "../copy_rules";
-import { CheckBody } from "./CheckPage";
+import { CheckBody, checkGiven } from "./CheckPage";
 import { ResumeBody } from "./ResumePage";
-import { ShowBody } from "./ShowPage";
+import { ShowBody, Uncommitted } from "./ShowPage";
 import * as copy from "./copy";
 import { type ResumeModel, ResumeModelProvider } from "./model";
-import { factWords, monthWords } from "./parts";
+import { ReaderView, factFields, factWords, monthWords } from "./parts";
 import { RESUME_PATHS } from "./paths";
 import { sampleDisclosure, sampleModel } from "./sample";
 
@@ -51,8 +51,23 @@ beforeAll(() => {
     checkTampered: render(<CheckBody initial={sampleDisclosure("tampered")} />, sampleModel("business")),
     checkEmpty: render(<CheckBody initial={sampleDisclosure("empty")} />, worker),
     checkBlank: render(<CheckBody />, null),
+    checkMatched: render(<CheckBody initial={sampleDisclosure("good")} initialRoot={rootText(goodRoot())} />, worker),
+    checkOtherRoot: render(<CheckBody initial={sampleDisclosure("good")} initialRoot={rootText(nearRoot())} />, worker),
+    checkPrefixRoot: render(<CheckBody initial={sampleDisclosure("good")} initialRoot={rootText(goodRoot()).slice(0, 24)} />, worker),
   });
 });
+
+/** The root the sample's good facts carry, and one that differs from it only in its last bit. */
+const goodRoot = (): Uint8Array => {
+  const c = checkResumeDisclosure(sampleDisclosure("good"));
+  if (!c.ok) throw new Error(c.reason);
+  return c.value.root;
+};
+const nearRoot = (): Uint8Array => {
+  const r = Uint8Array.from(goodRoot());
+  r[31] = (r[31] ?? 0) ^ 1;
+  return r;
+};
 
 /** The part of a page between two headings' words. */
 const between = (page: string, from: string, to: string): string => {
@@ -127,7 +142,7 @@ describe("Your resume", () => {
 
   it("shows the root and says what it means for who can match what", () => {
     const t = readable(html.mine!);
-    expect(t).toContain(rootFingerprint(rootOf(worker.kept!) as Uint8Array));
+    expect(t).toContain(rootText(rootOf(worker.kept!) as Uint8Array));
     expect(t).toContain(R.root.same);
     expect(t).toContain(R.root.renew);
     expect(html.mine).toMatch(href(RESUME_PATHS.show));
@@ -163,10 +178,10 @@ describe("Show facts", () => {
   it("shows the reader exactly the facts picked, checked as the reader's page checks them", () => {
     const t = reader();
     expect(t).toContain(R.reader.okTitle);
-    for (const i of PICK) expect(t).toContain(factWords(worker.kept!.facts[i]!).main);
+    for (const i of PICK) for (const { value } of factFields(worker.kept!.facts[i]!)) expect(t).toContain(value);
     expect(t).toContain(R.reader.shownHeading(4));
     expect(t).toContain(R.reader.placesNotShown(RESUME_PLACES - 4));
-    expect(t).toContain(rootFingerprint(rootOf(worker.kept!) as Uint8Array));
+    expect(t).toContain(rootText(rootOf(worker.kept!) as Uint8Array));
   });
 
   it("keeps the rest out of what the reader sees, and lists it for the worker only", () => {
@@ -174,7 +189,7 @@ describe("Show facts", () => {
     const h = hidden();
     for (const [i, f] of worker.kept!.facts.entries()) {
       if (PICK.includes(i)) continue;
-      expect(r, f.kind).not.toContain(factWords(f).main);
+      for (const { value } of factFields(f)) if (value.length >= 6) expect(r, f.kind).not.toContain(value);
       expect(h, f.kind).toContain(factWords(f).main);
     }
     expect(h).toContain(R.show.hiddenMine(6));
@@ -197,6 +212,16 @@ describe("Show facts", () => {
     expect(html.showNone).toMatch(new RegExp(`<button[^>]*disabled=""[^>]*>${R.show.copy}<`));
   });
 
+  it("announces only how many facts the reader will see, not the whole preview on every change", () => {
+    const at = html.show!.indexOf(R.show.readerHeading);
+    const end = html.show!.indexOf(R.show.learns, at);
+    expect(at).toBeGreaterThanOrEqual(0);
+    const preview = html.show!.slice(at, end);
+    expect(preview).not.toContain("aria-live");
+    expect(preview).toContain(`role="status" class="mt-2 text-step--1 text-muted">${R.show.readerCount(4)}<`);
+    expect(readable(html.showNone!)).toContain(R.show.readerCount(0));
+  });
+
   it("says attaching to an application is being built", () => {
     const t = readable(html.show!);
     expect(t).toContain(R.beingBuilt);
@@ -208,6 +233,18 @@ describe("Show facts", () => {
     expect(readable(html.showUncommitted!)).toContain(R.loading);
     expect(html.showUncommitted).not.toContain(R.show.legend);
   });
+
+  it("a root that could not be made says why and offers to try again, instead of reading for good", () => {
+    for (const reason of ["damaged", "no_room", "changed_elsewhere", "unexpected"] as const) {
+      const t = readable(renderToStaticMarkup(<Uncommitted preparing={false} refused={reason} onRetry={() => {}} />));
+      expect(t, reason).toContain(R.show.prepareFailed);
+      expect(t, reason).toContain(R.refusal[reason]);
+      expect(t, reason).toContain(R.show.tryAgain);
+      expect(t, reason).not.toContain(R.loading);
+    }
+    expect(readable(renderToStaticMarkup(<Uncommitted preparing refused="damaged" onRetry={() => {}} />))).toContain(R.show.preparing);
+    expect(readable(renderToStaticMarkup(<Uncommitted preparing={false} refused={null} onRetry={() => {}} />))).toContain(R.loading);
+  });
 });
 
 describe("Check facts", () => {
@@ -217,15 +254,74 @@ describe("Check facts", () => {
     expect(t).toContain(R.reader.shownHeading(4));
     expect(t).toContain(R.reader.hidden);
     for (const l of R.reader.limits) expect(t).toContain(l);
-    expect(t).toContain("Carpenter at Sample Pine Builders");
+    expect(t).toContain("Sample Pine Builders");
     expect(t).not.toContain(R.reader.refusedTitle);
+  });
+
+  it("shows the whole root, all 64 characters, never only a prefix", () => {
+    const t = readable(html.checkGood!);
+    const whole = rootText(goodRoot());
+    expect(whole.replace(/ /g, "")).toHaveLength(64);
+    expect(t).toContain(whole);
+    expect(R.reader.rootHint).toContain("the same full root means the same resume");
+  });
+
+  it("holds the facts to a root the reader was given before", () => {
+    const good = sampleDisclosure("good");
+    expect(checkGiven(good, "")).toMatchObject({ rootProblem: null, matched: false, result: { ok: true } });
+    expect(checkGiven(good, rootText(goodRoot()))).toMatchObject({ rootProblem: null, matched: true, result: { ok: true } });
+    expect(checkGiven(good, rootText(goodRoot()).replace(/ /g, "").toUpperCase())).toMatchObject({ matched: true });
+    expect(checkGiven(good, rootText(nearRoot()))).toEqual({ result: { ok: false, reason: "other_root" }, rootProblem: null, matched: false });
+    // A prefix, even a long one, is not a root: nothing is checked against it.
+    expect(checkGiven(good, rootText(goodRoot()).slice(0, 24))).toEqual({ result: null, rootProblem: R.check.rootBad, matched: false });
+  });
+
+  it("on the page: the root given before matches, another is refused, a prefix is sent back", () => {
+    expect(readable(html.checkMatched!)).toContain(R.reader.matched);
+    expect(readable(html.checkMatched!)).toContain(R.reader.okTitle);
+    const other = readable(html.checkOtherRoot!);
+    expect(other).toContain(R.reader.refused.other_root);
+    expect(other).not.toContain(R.reader.okTitle);
+    expect(other).not.toContain("Sample Pine Builders");
+    const prefix = readable(html.checkPrefixRoot!);
+    expect(prefix).toContain(R.check.rootBad);
+    expect(prefix).not.toContain(R.reader.okTitle);
+    expect(html.checkPrefixRoot).toMatch(/aria-invalid="true"/);
+    expect(readable(html.checkGood!)).toContain(R.check.rootLabel);
+    expect(readable(html.checkGood!)).not.toContain(R.reader.matched);
+  });
+
+  it("draws each shown fact field by field, so two different facts never read the same", () => {
+    const a: ResumeFact = { kind: "licence", fields: { name: "Electrician, issued by State Board", issuer: "", expires: "" } };
+    const b: ResumeFact = { kind: "licence", fields: { name: "Electrician", issuer: "State Board", expires: "" } };
+    // The one-line words the worker's own lists use are the same for both: the reader's view must not use them.
+    expect(factWords(a).main).toBe(factWords(b).main);
+    expect(factFields(a)).toEqual([{ label: "Licence or certificate", value: "Electrician, issued by State Board" }]);
+    expect(factFields(b)).toEqual([
+      { label: "Licence or certificate", value: "Electrician" },
+      { label: "Issued by", value: "State Board" },
+    ]);
+    const view = (fact: ResumeFact) =>
+      renderToStaticMarkup(<ReaderView result={{ ok: true, value: { root: goodRoot(), shown: [{ place: 3, fact }], placesNotShown: RESUME_PLACES - 1 } }} />);
+    const va = view(a);
+    const vb = view(b);
+    expect(va).not.toBe(vb);
+    expect(vb).toContain("<dt");
+    expect(vb).toMatch(/<dt[^>]*>Issued by<\/dt><dd[^>]*><bdi>State Board<\/bdi><\/dd>/);
+    expect(va).not.toContain(">Issued by<");
+    const job: ResumeFact = { kind: "experience", fields: { role: "Foreman at Bechtel, Seattle", employer: "Self", place: "", from: "2020-01", to: "", summary: "" } };
+    expect(factFields(job)).toEqual([
+      { label: "Role", value: "Foreman at Bechtel, Seattle" },
+      { label: "Employer", value: "Self" },
+      { label: "Started", value: "January 2020" },
+    ]);
   });
 
   it("changed facts are refused whole, and nothing of them is shown", () => {
     const t = readable(html.checkTampered!);
     expect(t).toContain(R.reader.refusedTitle);
     expect(t).toContain(R.reader.refused.not_in_root);
-    expect(t).not.toContain("Carpenter at Sample Pine Builders");
+    expect(t).not.toContain("Sample Pine Builders");
     expect(t).not.toContain(R.reader.okTitle);
   });
 

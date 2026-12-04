@@ -53,6 +53,8 @@ export const MAX_MY_POSTINGS = 200;
 export const MAX_APPLICATIONS = 1_000;
 export const MAX_DRAFTS = 100;
 export const MAX_HIDDEN_NAMES = 1_000;
+/** The most fact-commitment seeds `keys.factSeeds` holds. */
+export const MAX_FACT_SEEDS = 64;
 /** The most pages of older messages kept for one conversation. */
 export const MAX_PAGES = 50;
 /** The most bytes of one value in a draft. */
@@ -151,7 +153,7 @@ export function parseKeys(raw: unknown): Result<Keys, "damaged"> {
   const hiring = mapOf(raw.hiring, MAX_MY_POSTINGS, isPostingId, pair);
   const hello = mapOf(raw.hello, MAX_CONVERSATIONS, isLocalId, pair);
   const pairs = mapOf(raw.pairs, MAX_CONVERSATIONS, isLocalId, secret);
-  const factSeeds = mapOf(raw.factSeeds, 64, isLocalId, secret);
+  const factSeeds = mapOf(raw.factSeeds, MAX_FACT_SEEDS, isLocalId, secret);
   if (!hiring || !hello || !pairs || !factSeeds) return fail("damaged");
   return ok({ v: 1, markerSecret: raw.markerSecret, hiring, hello, pairs, factSeeds });
 }

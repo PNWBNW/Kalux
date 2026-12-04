@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { type ReactNode, useRef, useState } from "react";
-import { MAX_RESUME_FACTS, factTextBytes, rootFingerprint } from "@kalux/core";
+import { MAX_RESUME_FACTS, factTextBytes, rootText } from "@kalux/core";
 import { type Edit, rootOf } from "../../resume/service";
 import { AppShell } from "../app/AppShell";
 import { EmptyState } from "../app/EmptyState";
@@ -171,8 +171,8 @@ function Facts({ model }: { model: ResumeModel }) {
         <p className="mt-3 max-w-text text-muted">{RESUME.root.text}</p>
         {root ? (
           <div className="mt-4 rounded-md border border-line bg-surface p-4">
-            <p className="font-semibold">{RESUME.root.fingerprint}</p>
-            <p className="mt-1 font-mono break-all">{rootFingerprint(root)}</p>
+            <p className="font-semibold">{RESUME.root.label}</p>
+            <p className="mt-1 max-w-[20ch] font-mono break-words sm:max-w-[40ch]">{rootText(root)}</p>
           </div>
         ) : (
           <p className="mt-4 max-w-text">{RESUME.root.none}</p>
