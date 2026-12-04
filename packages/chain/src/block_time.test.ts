@@ -13,10 +13,12 @@ const value = <T>(r: ReadResult<T>): T => {
 };
 
 // The live explorer's answer for testnet block 1,000,000 (read 2026-12-04), with every part of the
-// block kept as it came except `authority`, whose 85 KB of batch certificates are cut to one entry.
+// block kept as it came except `authority`, whose 85 KB of batch certificates are cut to one entry,
+// and the two block hashes, replaced by made-up ones (the real hash spells a name this
+// repository's boundary test keeps out). The read uses neither hash.
 const REAL_BLOCK = {
-  block_hash: "ab1qnaf996uapfs4mdnhaq76w0cwcyfcc5z7pr70u8ak8pnw2whyv9q506p52",
-  previous_hash: "ab14kgf2lmc4jy2rl8vj0lwmzf9v23ylfdtsf64t5yzneqjtard7crqf2hptz",
+  block_hash: "ab1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+  previous_hash: "ab1pppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
   header: {
     previous_state_root: "sr1lac2lxpjgg69m7kfp5tlzay5dkruacc387v6vqh72jzamq52tygsjxdasq",
     transactions_root: "2347499756727239097527357730627929185508370696360031054030113664724940109165field",
