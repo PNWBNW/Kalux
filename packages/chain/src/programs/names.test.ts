@@ -1,0 +1,171 @@
+import { describe, expect, it } from "vitest";
+import { buildProgramTable } from "../program_table";
+import { BASE, DEPLOYED_TABLE, type Reply, drive, expectConforms, json, leoSource, leoStructs, status, testExplorer } from "../test_support";
+import { nameFromValue, nameInput, nameMappingKey } from "./name_key";
+import {
+  NAMES_FUNCTIONS,
+  RELEASE_HOLD_BLOCKS,
+  assertBusinessInputs,
+  assertPersonInputs,
+  claimReservedInputs,
+  holdIsOver,
+  readAccountKind,
+  readNameInfo,
+  readNameOf,
+  readOwnerOf,
+  readRelease,
+  readReserved,
+  registerInputs,
+  releaseInputs,
+  reserveInputs,
+  unreserveInputs,
+} from "./names";
+import { parseValue } from "../value";
+
+const ANA = "aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px";
+const BEN = "aleo1lqmly7ez2k48ajf5hs92ulphaqr05qm4n8qwzj8v0yprmasgpqgsez59gg";
+const STRUCTS = leoStructs(leoSource("kalux_names_v1"));
+const PROGRAM_PATH = `${BASE}/program/kalux_names_v1.aleo/mapping/`;
+
+describe("a name as the program takes it", () => {
+  it("is one field, the name's bytes little-endian, for an input and a mapping key alike", () => {
+    expect(nameInput("abc")).toEqual({ ok: true, value: "6513249field" });
+    expect(nameInput("kalux")).toEqual({ ok: true, value: "517366112619field" });
+    expect(nameInput("a-1")).toEqual({ ok: true, value: "3222881field" });
+    expect(nameMappingKey("kalux")).toEqual(nameInput("kalux"));
+    const v = parseValue("517366112619field");
+    expect(v.ok && nameFromValue(v.value)).toEqual({ ok: true, value: "kalux" });
+  });
+
+  it("refuses what is not a name, and a field that is not one", () => {
+    for (const [name, reason] of [
+      ["ab", "too_short"],
+      ["a".repeat(32), "too_long"],
+      ["Kalux", "bad_character"],
+      [" kalux", "bad_character"],
+      ["-ab", "bad_hyphen"],
+      ["ab-", "bad_hyphen"],
+      ["a--b", "bad_hyphen"],
+    ] as const) {
+      expect(nameInput(name)).toEqual({ ok: false, reason });
+      expect(nameMappingKey(name)).toEqual({ ok: false, reason });
+    }
+    for (const text of ["0field", "65field", "1u8", `${1n << 248n}field`, "[1field, 2field]"]) {
+      const v = parseValue(text);
+      expect(v.ok && nameFromValue(v.value).ok, text).toBe(false);
+    }
+  });
+});
+
+describe("the builders", () => {
+  it("register: the name, then the kind and field of work as u8", () => {
+    const r = registerInputs("abc", "business", "plumbing");
+    expect(r).toEqual({ ok: true, value: { program: "kalux_names_v1", function: "register", inputs: ["6513249field", "1u8", "4u8"] } });
+    expect(registerInputs("ana-k", "person", "none")).toEqual({ ok: true, value: { program: "kalux_names_v1", function: "register", inputs: ["460322860641field", "2u8", "0u8"] } });
+    if (r.ok) expectConforms(NAMES_FUNCTIONS.register, r.value.inputs, STRUCTS);
+  });
+
+  it("register refuses a bad name, an unknown kind or field, and a kind and field that do not fit", () => {
+    expect(registerInputs("ab", "business", "plumbing")).toEqual({ ok: false, reason: "too_short" });
+    expect(registerInputs("abc", "robot" as never, "plumbing")).toEqual({ ok: false, reason: "bad_kind" });
+    expect(registerInputs("abc", "business", "knitting" as never)).toEqual({ ok: false, reason: "bad_field_of_work" });
+    expect(registerInputs("abc", "business", "none")).toEqual({ ok: false, reason: "kind_and_field_do_not_fit" });
+    expect(registerInputs("abc", "person", "plumbing")).toEqual({ ok: false, reason: "kind_and_field_do_not_fit" });
+  });
+
+  it("the rest", () => {
+    expect(releaseInputs()).toEqual({ program: "kalux_names_v1", function: "release", inputs: [] });
+    expect(reserveInputs("kalux")).toEqual({ ok: true, value: { program: "kalux_names_v1", function: "reserve", inputs: ["517366112619field"] } });
+    expect(unreserveInputs("kalux")).toEqual({ ok: true, value: { program: "kalux_names_v1", function: "unreserve", inputs: ["517366112619field"] } });
+    expect(claimReservedInputs("kalux", "business", "computers")).toEqual({ ok: true, value: { program: "kalux_names_v1", function: "claim_reserved", inputs: ["517366112619field", "1u8", "36u8"] } });
+    expect(assertBusinessInputs("abc", ANA)).toEqual({ ok: true, value: { program: "kalux_names_v1", function: "assert_business", inputs: ["6513249field", ANA] } });
+    expect(assertPersonInputs("abc", BEN)).toEqual({ ok: true, value: { program: "kalux_names_v1", function: "assert_person", inputs: ["6513249field", BEN] } });
+    for (const fn of ["reserve", "unreserve", "claim_reserved", "assert_business", "assert_person"] as const) {
+      const r =
+        fn === "reserve" ? reserveInputs("abc") : fn === "unreserve" ? unreserveInputs("abc") : fn === "claim_reserved" ? claimReservedInputs("abc", "person", "none") : fn === "assert_business" ? assertBusinessInputs("abc", ANA) : assertPersonInputs("abc", ANA);
+      expect(r.ok).toBe(true);
+      if (r.ok) expectConforms(NAMES_FUNCTIONS[fn], r.value.inputs, STRUCTS);
+    }
+    expect(reserveInputs("A")).toEqual({ ok: false, reason: "bad_character" });
+    expect(unreserveInputs("x")).toEqual({ ok: false, reason: "too_short" });
+    expect(claimReservedInputs("kalux", "person", "plumbing")).toEqual({ ok: false, reason: "kind_and_field_do_not_fit" });
+    expect(assertBusinessInputs("abc", "aleo1nope")).toEqual({ ok: false, reason: "bad_address" });
+    expect(assertPersonInputs("a_c", ANA)).toEqual({ ok: false, reason: "bad_character" });
+  });
+});
+
+/** An explorer whose names mappings answer from `values` (mapping/key => reply); anything else is unset. */
+function names(values: Record<string, Reply>) {
+  return testExplorer((url) => {
+    const path = url.startsWith(PROGRAM_PATH) ? url.slice(PROGRAM_PATH.length) : "";
+    return [values[path] ?? json(null)];
+  });
+}
+
+const read = async <T>(values: Record<string, Reply>, fn: (ctx: { explorer: ReturnType<typeof names>["explorer"]; table: typeof DEPLOYED_TABLE }) => Promise<T>) => {
+  const { explorer, vc, net } = names(values);
+  const r = await drive(fn({ explorer, table: DEPLOYED_TABLE }), vc);
+  return { r, net };
+};
+
+describe("the readers", () => {
+  it("owner_of and name_of, both ways", async () => {
+    expect((await read({ "owner_of/517366112619field": json(ANA) }, (c) => readOwnerOf(c, "kalux"))).r).toEqual({ ok: true, value: ANA });
+    expect((await read({}, (c) => readOwnerOf(c, "kalux"))).r).toEqual({ ok: true, value: null });
+    expect((await read({ [`name_of/${ANA}`]: json("517366112619field") }, (c) => readNameOf(c, ANA))).r).toEqual({ ok: true, value: "kalux" });
+  });
+
+  it("a name the program could not have stored is bad_value, never shown", async () => {
+    for (const bad of ["0field", "4276545field", `${(1n << 248n) + 97n}field`, "5u8", "{ a: 1field }"]) {
+      const { r } = await read({ [`name_of/${ANA}`]: json(bad) }, (c) => readNameOf(c, ANA));
+      expect(r.ok, bad).toBe(false);
+      expect(!r.ok && r.reason, bad).toBe("bad_value");
+    }
+    expect((await read({ "owner_of/517366112619field": json("517366112619field") }, (c) => readOwnerOf(c, "kalux"))).r).toMatchObject({ ok: false, reason: "bad_value" });
+  });
+
+  it("info, strictly, as the explorer returns a struct", async () => {
+    const info = (kind: number, field: number, extra = "") => json(`{\n  kind: ${kind}u8,\n  field_of_work: ${field}u8,\n  registered_at: 20614010u32${extra}\n}`);
+    expect((await read({ "info/6513249field": info(1, 4) }, (c) => readNameInfo(c, "abc"))).r).toEqual({ ok: true, value: { kind: "business", fieldOfWorkCode: 4, fieldOfWork: "plumbing", registeredAt: 20614010 } });
+    expect((await read({ "info/6513249field": info(2, 0) }, (c) => readNameInfo(c, "abc"))).r).toEqual({ ok: true, value: { kind: "person", fieldOfWorkCode: 0, fieldOfWork: "none", registeredAt: 20614010 } });
+    // A code the program allows and this app's list does not have yet.
+    expect((await read({ "info/6513249field": info(1, 200) }, (c) => readNameInfo(c, "abc"))).r).toEqual({ ok: true, value: { kind: "business", fieldOfWorkCode: 200, fieldOfWork: null, registeredAt: 20614010 } });
+    for (const bad of [info(1, 0), info(2, 3), info(3, 1), info(0, 0), info(1, 4, ",\n  extra: 1u8"), json("{ field_of_work: 4u8, kind: 1u8, registered_at: 1u32 }"), json("{ kind: 1u16, field_of_work: 4u8, registered_at: 1u32 }"), json("1u8")]) {
+      expect((await read({ "info/6513249field": bad }, (c) => readNameInfo(c, "abc"))).r).toMatchObject({ ok: false, reason: "bad_value" });
+    }
+  });
+
+  it("account_kind, reserved", async () => {
+    expect((await read({ [`account_kind/${ANA}`]: json("2u8") }, (c) => readAccountKind(c, ANA))).r).toEqual({ ok: true, value: "person" });
+    expect((await read({}, (c) => readAccountKind(c, ANA))).r).toEqual({ ok: true, value: null });
+    expect((await read({ [`account_kind/${ANA}`]: json("7u8") }, (c) => readAccountKind(c, ANA))).r).toMatchObject({ ok: false, reason: "bad_value" });
+    expect((await read({ "reserved/517366112619field": json("true") }, (c) => readReserved(c, "kalux"))).r).toEqual({ ok: true, value: true });
+    expect((await read({}, (c) => readReserved(c, "kalux"))).r).toEqual({ ok: true, value: false });
+    expect((await read({ "reserved/517366112619field": json("false") }, (c) => readReserved(c, "kalux"))).r).toMatchObject({ ok: false, reason: "bad_value" });
+  });
+
+  it("released, with the end of the hold at the program's own comparison", async () => {
+    const { r } = await read({ "released/517366112619field": json(`{\n  by: ${ANA},\n  height: 100u32\n}`) }, (c) => readRelease(c, "kalux"));
+    expect(r).toEqual({ ok: true, value: { by: ANA, height: 100, holdEndsAt: 100 + RELEASE_HOLD_BLOCKS } });
+    if (r.ok && r.value) {
+      expect(holdIsOver(r.value, 100 + RELEASE_HOLD_BLOCKS - 1)).toBe(false);
+      expect(holdIsOver(r.value, 100 + RELEASE_HOLD_BLOCKS)).toBe(true);
+    }
+    expect((await read({ "released/517366112619field": json(`{ height: 100u32, by: ${ANA} }`) }, (c) => readRelease(c, "kalux"))).r).toMatchObject({ ok: false, reason: "bad_value" });
+  });
+
+  it("refuses a bad key before any request, says when the program is not deployed, and passes a read's failure on", async () => {
+    const bad = await read({}, (c) => readOwnerOf(c, "A"));
+    expect(bad.r).toEqual({ ok: false, reason: "bad_input", problem: "bad_character" });
+    const badAddress = await read({}, (c) => readNameOf(c, "aleo1xyz"));
+    expect(badAddress.r).toEqual({ ok: false, reason: "bad_input", problem: "bad_address" });
+    expect(bad.net.calls.length + badAddress.net.calls.length).toBe(0);
+    const { explorer, vc, net } = names({});
+    const undeployed = await drive(readOwnerOf({ explorer, table: buildProgramTable("testnet", {}) }, "kalux"), vc);
+    expect(undeployed).toEqual({ ok: false, reason: "not_deployed", program: "kalux_names_v1" });
+    // The network's own table: nothing is deployed today.
+    expect(await drive(readOwnerOf({ explorer }, "kalux"), vc)).toEqual({ ok: false, reason: "not_deployed", program: "kalux_names_v1" });
+    expect(net.calls).toHaveLength(0);
+    expect((await read({ "owner_of/517366112619field": status(403) }, (c) => readOwnerOf(c, "kalux"))).r).toMatchObject({ ok: false, reason: "http_error", status: 403 });
+  });
+});

@@ -22,3 +22,8 @@ export type Deployment = {
 };
 
 export const isProgramName = (name: unknown): name is ProgramName => (PROGRAM_NAMES as readonly unknown[]).includes(name);
+
+/** The program each binding in `programs/` speaks to. Bindings name their program only through these. */
+export const NAMES_PROGRAM = "kalux_names_v1" satisfies ProgramName;
+export const LETTERS_PROGRAM = "kalux_letters_v1" satisfies ProgramName;
+export const JOBS_PROGRAM = "kalux_jobs_v1" satisfies ProgramName;

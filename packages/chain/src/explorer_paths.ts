@@ -1,15 +1,17 @@
 // Building explorer addresses, and refusing to build one from anything that is not a valid Aleo
-// program id, identifier, literal or transaction id. Nothing a caller passes can add a path
-// segment, a query or a fragment: each piece is checked against a pattern with no slash, no
-// percent sign, no question mark and no dot except the `.aleo` of a program id.
+// program id, identifier, literal, struct key or transaction id. Nothing a caller passes can add a
+// path segment, a query or a fragment: each piece is checked against a pattern with no slash, no
+// percent sign, no question mark and no dot except the `.aleo` of a program id. A struct key is
+// checked to be exactly the form `structKey` writes, and only then percent-encoded by this file.
 //
 // Only public things go into an address: a program id, a mapping name, a public mapping's key, a
 // transaction id. Nothing private ever has a reason to be here.
 
 import { isTransactionId } from "./address";
-import { parseLiteral } from "./literal";
+import { type Literal, formatLiteral, parseLiteral } from "./literal";
 import type { Network } from "./networks";
 import { type Result, fail, ok } from "./result";
+import { parseValue } from "./value";
 
 export type PathFailure = "bad_program_id" | "bad_identifier" | "bad_key" | "bad_transaction_id";
 
@@ -28,9 +30,46 @@ export type ReadPath =
   | { readonly kind: "height"; readonly path: string }
   | { readonly kind: "transaction"; readonly path: string };
 
+/**
+ * A mapping key that is a struct of literals, in the one form this package sends:
+ * `{poster: aleo1...,id: 1field}`, each member as `name: literal`, joined by a comma alone. That is
+ * the form checked against a local node (programs/README.md, Known limits). Null when a name is not
+ * an identifier or a literal does not format.
+ */
+export function structKey(members: readonly (readonly [string, Literal])[]): string | null {
+  if (!Array.isArray(members) || members.length === 0) return null;
+  const parts: string[] = [];
+  const seen = new Set<string>();
+  for (const [name, literal] of members) {
+    if (!isIdentifier(name) || seen.has(name)) return null;
+    seen.add(name);
+    const text = formatLiteral(literal);
+    if (!text.ok) return null;
+    parts.push(`${name}: ${text.value}`);
+  }
+  return `{${parts.join(",")}}`;
+}
+
+/** The text of a struct key when `key` is exactly a form `structKey` writes, or null. */
+function canonicalStructKey(key: string): string | null {
+  if (!key.startsWith("{")) return null;
+  const value = parseValue(key);
+  if (!value.ok || value.value.kind !== "struct") return null;
+  const members: [string, Literal][] = [];
+  for (const [name, v] of value.value.members) {
+    if (v.kind !== "literal" || v.visibility !== undefined) return null;
+    members.push([name, v.literal]);
+  }
+  const text = structKey(members);
+  return text === key ? text : null;
+}
+
 export function mappingPath(programId: string, mapping: string, key: string): Result<ReadPath, PathFailure> {
   if (!isProgramId(programId)) return fail("bad_program_id");
   if (!isIdentifier(mapping)) return fail("bad_identifier");
+  if (typeof key !== "string") return fail("bad_key");
+  const struct = canonicalStructKey(key);
+  if (struct !== null) return ok({ kind: "mapping", path: `program/${programId}/mapping/${mapping}/${encodeURIComponent(struct)}` });
   const literal = parseLiteral(key);
   if (!literal.ok) return fail("bad_key");
   return ok({ kind: "mapping", path: `program/${programId}/mapping/${mapping}/${key}` });
