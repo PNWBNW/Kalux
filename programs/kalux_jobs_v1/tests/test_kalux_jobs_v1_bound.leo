@@ -63,4 +63,7 @@ program test_kalux_jobs_v1_bound.aleo {
         let f2: Final = kalux_party_jobs.aleo::post(1field, RIVAL, kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 }, KEY, kem(), 5u8, kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] }, 2u32);
         return final { f1.run(); f2.run(); };
     }
+
+    @noupgrade
+    constructor() {}
 }
