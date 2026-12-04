@@ -85,8 +85,16 @@ export const MAX_RESUME_FACTS = 60;
 /** The most bytes of text in all of a resume's facts together. */
 export const MAX_RESUME_TEXT_BYTES = 12_000;
 
-const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
-const YEAR = /^\d{4}$/;
+/** The years a resume's dates may fall in. */
+export const RESUME_FIRST_YEAR = 1900;
+export const RESUME_LAST_YEAR = 2100;
+
+const MONTH = /^(\d{4})-(0[1-9]|1[0-2])$/;
+const YEAR = /^(\d{4})$/;
+const inYears = (match: RegExpExecArray | null): boolean => {
+  const year = match ? Number(match[1]) : Number.NaN;
+  return year >= RESUME_FIRST_YEAR && year <= RESUME_LAST_YEAR;
+};
 
 const isKind = (k: unknown): k is ResumeFactKind => typeof k === "string" && Object.hasOwn(RESUME_FACT_KINDS, k);
 
@@ -97,9 +105,11 @@ function valueProblems(at: string, spec: FieldSpec, value: string): Problem[] {
     case "block":
       return textProblems(at, "This", value, { maxBytes: spec.maxBytes, required: spec.required, multiline: spec.type === "block" });
     case "month":
-      return MONTH.test(value) ? [] : [{ field: at, code: "bad_format", message: "Give a month as YYYY-MM." }];
+      if (!MONTH.test(value)) return [{ field: at, code: "bad_format", message: "Give a month as YYYY-MM." }];
+      return inYears(MONTH.exec(value)) ? [] : [{ field: at, code: "out_of_range", message: `Give a year from ${RESUME_FIRST_YEAR} to ${RESUME_LAST_YEAR}.` }];
     case "year":
-      return YEAR.test(value) ? [] : [{ field: at, code: "bad_format", message: "Give a year as YYYY." }];
+      if (!YEAR.test(value)) return [{ field: at, code: "bad_format", message: "Give a year as YYYY." }];
+      return inYears(YEAR.exec(value)) ? [] : [{ field: at, code: "out_of_range", message: `Give a year from ${RESUME_FIRST_YEAR} to ${RESUME_LAST_YEAR}.` }];
     case "choice":
       return spec.choices.includes(value) ? [] : [{ field: at, code: "not_in_list", message: "Choose one of the list." }];
   }
@@ -138,20 +148,28 @@ export function validateResume(raw: unknown): { ok: true; value: Resume } | { ok
       problems.push(...valueProblems(`facts.${i}.${name}`, spec, value));
       fields[name] = value;
     }
+    // A job ends after it starts. "YYYY-MM" strings compare in date order.
+    if (fact.kind === "experience" && fields.to && fields.from && MONTH.test(fields.to) && MONTH.test(fields.from) && fields.to < fields.from)
+      problems.push({ field: `facts.${i}.to`, code: "out_of_range", message: "The end is before the start." });
     out.push({ kind: fact.kind, fields });
   });
   if (problems.length === 0) {
-    const bytes = out.reduce((n, f) => n + Object.values(f.fields).reduce((m, v) => m + byteLength(v), 0), 0);
+    const bytes = factTextBytes(out);
     if (bytes > MAX_RESUME_TEXT_BYTES)
       problems.push({ field: "facts", code: "too_long", limit: MAX_RESUME_TEXT_BYTES, message: `The resume is too long: ${bytes} bytes, and the most is ${MAX_RESUME_TEXT_BYTES}.` });
   }
   return problems.length > 0 ? { ok: false, problems } : { ok: true, value: { facts: out } };
 }
 
+/** The bytes of text in a list of facts: what MAX_RESUME_TEXT_BYTES limits. */
+export const factTextBytes = (facts: readonly ResumeFact[]): number =>
+  facts.reduce((n, f) => n + Object.values(f.fields).reduce((m, v) => m + byteLength(v), 0), 0);
+
 /**
  * One fact as it arrived from someone else (inside an application). Stricter
- * than `validateResume`: every field must be present, already in its kept form,
- * and nothing else may be there. Never throws.
+ * than `validateResume` in shape: every field must be present, already in its
+ * kept form, and nothing else may be there. It does not check that a job's end
+ * comes after its start, which only the person's own form asks. Never throws.
  */
 export function parseResumeFact(raw: unknown): Result<ResumeFact, "malformed"> {
   if (!isRecord(raw) || !isKind(raw.kind) || !isRecord(raw.fields)) return fail("malformed");

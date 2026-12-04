@@ -15,10 +15,13 @@
 //   applications                        this person's applications and applied markers
 //   drafts                              unsent work
 //
-// A new message rewrites its own conversation and the short index line, and
-// nothing else: not the other conversations, not the keys. A conversation's
-// collection holds at most 200 messages (MAX_KEPT_MESSAGES); older ones move
-// to pages that are never rewritten (`pageOut` in conversation.ts).
+// A new message rewrites its own conversation and the index (one collection
+// of short lines, up to MAX_CONVERSATIONS of them, to update the time and the
+// unread count), and nothing else: not the other conversations, not the keys.
+// The vault also seals its head again on every write. A conversation's
+// collection holds at most 400 messages (MAX_CONVERSATION_MESSAGES); then
+// the oldest 200 move to a page that is never rewritten (`pageOut` in
+// conversation.ts), so every page holds 200.
 //
 // The vault allows 2,048 collections an account. The fixed collections, at
 // most 1,500 conversations and an applicant list for each of at most 200
@@ -33,12 +36,12 @@
 
 import { PUBLIC_KEY_BYTES, fromBase64Url, isPublicKey } from "@kalux/crypto";
 import { type ApplicantList, parseApplicantList } from "./applicants";
-import { type Conversation, type Party, type StoredMessage, isAddress, parseConversation, parseStoredMessage } from "./conversation";
+import { type Conversation, PAGE_MESSAGES, type Party, type StoredMessage, isAddress, parseConversation, parseStoredMessage } from "./conversation";
 import { type HelloStatus } from "./hello";
 import { type LocalId, type PostingId, isLocalId, isPostingId } from "./ids";
 import { type Name, isName } from "./names";
 import { type Result, fail, hasOnlyKeys, isRecord, ok } from "./result";
-import { type Resume, parseResumeFact } from "./resume";
+import { MAX_RESUME_FACTS, MAX_RESUME_TEXT_BYTES, type Resume, factTextBytes, parseResumeFact } from "./resume";
 import { type Read, type Schema, firstVersion, readWith } from "./schema";
 import { type TextRule, isClean, textProblems } from "./text";
 import { ACCOUNT_KINDS, type AccountKind, FIELDS_OF_WORK, type FieldOfWork } from "./vocabulary";
@@ -187,11 +190,11 @@ export type MessagePage = { readonly v: 1; readonly conversationId: LocalId; rea
 export function parseMessagePage(raw: unknown): Result<MessagePage, "damaged"> {
   if (!isRecord(raw) || !hasOnlyKeys(raw, ["v", "conversationId", "page", "messages"]) || raw.v !== 1) return fail("damaged");
   if (!isLocalId(raw.conversationId) || !isTime(raw.page) || raw.page >= MAX_PAGES) return fail("damaged");
-  const messages = listOf(raw.messages, 1_000, (m) => {
+  const messages = listOf(raw.messages, PAGE_MESSAGES, (m) => {
     const r = parseStoredMessage(m);
     return r.ok ? r.value : null;
   });
-  if (!messages) return fail("damaged");
+  if (!messages || messages.length === 0 || !unique(messages.map((m) => m.message.id))) return fail("damaged");
   return ok({ v: 1, conversationId: raw.conversationId, page: raw.page, messages });
 }
 
@@ -321,11 +324,12 @@ export type StoredResume = Resume & { readonly v: 1 };
 
 export function parseStoredResume(raw: unknown): Result<StoredResume, "damaged"> {
   if (!isRecord(raw) || !hasOnlyKeys(raw, ["v", "facts"]) || raw.v !== 1) return fail("damaged");
-  const facts = listOf(raw.facts, 60, (f) => {
+  const facts = listOf(raw.facts, MAX_RESUME_FACTS, (f) => {
     const r = parseResumeFact(f);
     return r.ok ? r.value : null;
   });
-  return facts ? ok({ v: 1, facts }) : fail("damaged");
+  // The same total an application checks, so a resume kept here can always be sent.
+  return facts && factTextBytes(facts) <= MAX_RESUME_TEXT_BYTES ? ok({ v: 1, facts }) : fail("damaged");
 }
 
 // ---- names and routing ---------------------------------------------------------------------

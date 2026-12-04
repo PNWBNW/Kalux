@@ -18,7 +18,7 @@ import { type JsonObject, MAX_MESSAGE_BYTES, PUBLIC_KEY_BYTES, fromBase64Url, is
 import { type MessageId, type PostingId, isMessageId, isPostingId } from "./ids";
 import { type Name, isName } from "./names";
 import { type Result, fail, hasOnlyKeys, isRecord, ok } from "./result";
-import { MAX_RESUME_FACTS, MAX_RESUME_TEXT_BYTES, type ResumeFact, parseResumeFact } from "./resume";
+import { MAX_RESUME_FACTS, MAX_RESUME_TEXT_BYTES, type ResumeFact, factTextBytes, parseResumeFact } from "./resume";
 import { type TextRule, byteLength, isClean, textProblems } from "./text";
 import { ACCOUNT_KINDS, type AccountKind } from "./vocabulary";
 
@@ -61,8 +61,10 @@ export type MessageBody = {
   application_reply: { readonly postingId: PostingId; readonly reply: ApplicationReply; readonly note: string };
   interview: { readonly postingId: PostingId; readonly when: string; readonly where: string; readonly note: string };
   offer: { readonly postingId: PostingId; readonly terms: string };
-  accept: { readonly postingId: PostingId; readonly note: string };
-  decline: { readonly postingId: PostingId; readonly note: string };
+  /** `offerId` is the id of the offer being accepted: the latest one the applicant has read. */
+  accept: { readonly postingId: PostingId; readonly offerId: MessageId; readonly note: string };
+  /** `offerId` is the offer an applicant turns down; null for a decline that answers no offer. */
+  decline: { readonly postingId: PostingId; readonly offerId: MessageId | null; readonly note: string };
   withdraw: { readonly postingId: PostingId; readonly note: string };
   /** A public key as unpadded base64url of its 33 bytes. */
   hello: { readonly name: Name; readonly accountKind: AccountKind; readonly publicKey: string; readonly line: string };
@@ -87,14 +89,14 @@ function isPublicKeyText(v: unknown): v is string {
 
 function isFactList(v: unknown): v is ResumeFact[] {
   if (!Array.isArray(v) || v.length > MAX_RESUME_FACTS) return false;
-  let bytes = 0;
+  const facts: ResumeFact[] = [];
   for (let i = 0; i < v.length; i++) {
     if (!Object.hasOwn(v, i)) return false;
     const fact = parseResumeFact(v[i]);
     if (!fact.ok) return false;
-    for (const value of Object.values(fact.value.fields)) bytes += byteLength(value);
+    facts.push(fact.value);
   }
-  return bytes <= MAX_RESUME_TEXT_BYTES;
+  return factTextBytes(facts) <= MAX_RESUME_TEXT_BYTES;
 }
 
 /** The check for each kind's body at version 1. Each takes exactly its own fields and no others. */
@@ -114,8 +116,9 @@ const BODY: { readonly [K in MessageKind]: (b: Record<string, unknown>) => boole
     isText(b.where, line(MAX_INTERVIEW_LINE_BYTES, true)) &&
     isText(b.note, NOTE),
   offer: (b) => hasOnlyKeys(b, ["postingId", "terms"]) && isPostingId(b.postingId) && isText(b.terms, block(MAX_TERMS_BYTES, true)),
-  accept: (b) => hasOnlyKeys(b, ["postingId", "note"]) && isPostingId(b.postingId) && isText(b.note, NOTE),
-  decline: (b) => hasOnlyKeys(b, ["postingId", "note"]) && isPostingId(b.postingId) && isText(b.note, NOTE),
+  accept: (b) => hasOnlyKeys(b, ["postingId", "offerId", "note"]) && isPostingId(b.postingId) && isMessageId(b.offerId) && isText(b.note, NOTE),
+  decline: (b) =>
+    hasOnlyKeys(b, ["postingId", "offerId", "note"]) && isPostingId(b.postingId) && (b.offerId === null || isMessageId(b.offerId)) && isText(b.note, NOTE),
   withdraw: (b) => hasOnlyKeys(b, ["postingId", "note"]) && isPostingId(b.postingId) && isText(b.note, NOTE),
   hello: (b) =>
     hasOnlyKeys(b, ["name", "accountKind", "publicKey", "line"]) &&
@@ -159,6 +162,12 @@ export function makeMessage<K extends MessageKind>(id: MessageId, kind: K, body:
 export function postingOf(message: Message): PostingId | null {
   const body = message.body as { postingId?: unknown };
   return isPostingId(body.postingId) ? body.postingId : null;
+}
+
+/** The offer an accept or a decline answers, or null. */
+export function offerOf(message: Message): MessageId | null {
+  if (message.kind !== "accept" && message.kind !== "decline") return null;
+  return message.body.offerId;
 }
 
 /** A deep copy of plain JSON data, so what was parsed shares nothing with what came in. */

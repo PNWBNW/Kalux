@@ -51,6 +51,10 @@ describe("validateResume", () => {
     ["a choice not in its list", { facts: [{ kind: "language", fields: { name: "a", level: "expert" } }] }, "facts.0.level", "not_in_list"],
     ["a value that is not text", { facts: [{ kind: "skill", fields: { name: 5 } }] }, "facts.0.name", "bad_format"],
     ["a skill too long", { facts: [{ kind: "skill", fields: { name: "x".repeat(81) } }] }, "facts.0.name", "too_long"],
+    ["the year 0000", { facts: [{ kind: "experience", fields: { role: "a", employer: "b", from: "0000-01" } }] }, "facts.0.from", "out_of_range"],
+    ["a year far ahead", { facts: [{ kind: "experience", fields: { role: "a", employer: "b", from: "9999-12" } }] }, "facts.0.from", "out_of_range"],
+    ["an education year before 1900", { facts: [{ kind: "education", fields: { course: "a", school: "b", year: "1899" } }] }, "facts.0.year", "out_of_range"],
+    ["a job that ends before it starts", { facts: [{ kind: "experience", fields: { role: "a", employer: "b", from: "2020-05", to: "2019-01" } }] }, "facts.0.to", "out_of_range"],
   ])("refuses %s", (_, raw, field, code) => {
     const r = validateResume(raw);
     expect(r.ok).toBe(false);
@@ -70,6 +74,22 @@ describe("validateResume", () => {
     expect(validateResume(blocks(60, 0)).ok).toBe(true);
     const over = validateResume(blocks(60, 1));
     expect(!over.ok && over.problems[0]?.code).toBe("too_long");
+  });
+});
+
+describe("dates", () => {
+  it("take years 1900 to 2100, and a job may end in the month it starts", () => {
+    const job = (from: string, to: string) => validateResume({ facts: [{ kind: "experience", fields: { role: "a", employer: "b", from, to } }] }).ok;
+    expect(job("1900-01", "2100-12")).toBe(true);
+    expect(job("2020-05", "2020-05")).toBe(true);
+    expect(job("2020-05", "")).toBe(true);
+    expect(job("1899-12", "")).toBe(false);
+    expect(job("2101-01", "")).toBe(false);
+  });
+  it("from someone else, the order of a job's dates is not checked, but the years are", () => {
+    const fact = (from: string, to: string) => parseResumeFact({ kind: "experience", fields: { role: "a", employer: "b", place: "", from, to, summary: "" } }).ok;
+    expect(fact("2020-05", "2019-01")).toBe(true);
+    expect(fact("0000-01", "")).toBe(false);
   });
 });
 

@@ -1,10 +1,13 @@
 import { generateKeyPair, openApplication, sealApplication, sideOf, toBase64Url } from "@kalux/crypto";
 import { describe, expect, it } from "vitest";
-import { addApplicant, admitApplication, emptyApplicantList, MAX_APPLICANTS, oneTimeKeyText, parseApplicantList } from "./applicants";
+import { addApplicant, admitAndStart, admitApplication, emptyApplicantList, MAX_APPLICANTS, oneTimeKeyText, parseApplicantList } from "./applicants";
+import { conversationCollection, conversationPageCollection, readCollection } from "./collections";
 import {
   type Conversation,
   type ConversationKeys,
+  MAX_CONVERSATION_MESSAGES,
   MAX_KEPT_MESSAGES,
+  PAGE_MESSAGES,
   type Party,
   addNote,
   canSend,
@@ -23,12 +26,15 @@ import {
   startApplication,
   startFromApplication,
   startWithHello,
+  theirHello,
 } from "./conversation";
-import { postingIdBytes } from "./ids";
+import { type MessageId, type PostingId, postingIdBytes } from "./ids";
 import { type Message, type MessageKind, makeMessage } from "./message";
 import type { Name } from "./names";
-import { BASE_POINT, intBelow, localId, messageId, postingId, seeded } from "./test_support";
+import { BASE_POINT, intBelow, localId, messageId, pick, postingId, publicKey, seeded } from "./test_support";
 
+const RIDGE_ADDRESS = `aleo1${"q".repeat(58)}`;
+const OTHER_ADDRESS = `aleo1${"p".repeat(58)}`;
 const ridge: Party = { name: "ridge-homes" as Name, address: null };
 const keys: ConversationKeys = { mySide: "low", pairKeyRef: localId(9001) };
 const pid = postingId(3);
@@ -41,32 +47,98 @@ function msg(kind: MessageKind, body: unknown): Message {
   return made.value;
 }
 const text = (t = "Hello.") => msg("text", { text: t });
-const hello = (name = "ridge-homes") => msg("hello", { name, accountKind: "business", publicKey: toBase64Url(BASE_POINT), line: "" });
+const hello = (name = "ridge-homes", key: Uint8Array = BASE_POINT) => msg("hello", { name, accountKind: "business", publicKey: toBase64Url(key), line: "" });
+const offer = (terms = "$24 an hour.", p: PostingId = pid) => msg("offer", { postingId: p, terms });
+const accept = (offerId: MessageId | null, p: PostingId = pid) => msg("accept", { postingId: p, offerId, note: "" });
+const decline = (offerId: MessageId | null, p: PostingId = pid) => msg("decline", { postingId: p, offerId, note: "" });
+const json = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 
 function unwrap<T>(r: { ok: true; value: T } | { ok: false; reason: unknown }): T {
   if (!r.ok) throw new Error(`expected ok, got ${String(r.reason)}`);
   return r.value;
 }
 
+const start = (them: Party = ridge) => unwrap(startWithHello(localId(), them));
+
 /** Two accounts that have said hello both ways and agreed the pair key. */
 function connected(): Conversation {
-  let c = startWithHello(localId(), ridge);
+  let c = start();
   c = unwrap(recordHelloSent(c, hello("sam-rivera"), 1));
-  c = receiveHello(c, hello(), 2).conversation;
+  c = receiveHello(c, hello(), RIDGE_ADDRESS, 2).conversation;
   return unwrap(setKeys(c, keys));
 }
 
+/** Whatever a reducer gave back reads back from the vault as itself. */
+function expectKept(c: Conversation): void {
+  const read = readCollection(conversationCollection(c.id), json(c));
+  expect(read.ok ? read.value.value : read.reason).toEqual(c);
+}
+
+const applicationBody = (name = "sam-rivera", p: PostingId = pid) => ({ postingId: p, name, note: "I can start Monday.", facts: [{ kind: "skill", fields: { name: "Framing" } }] });
+
+/** Both sides of an application, already sent and opened, with each side's message read in the other's slot. */
+function bothSides() {
+  let applicant = unwrap(recordApplicationSent(unwrap(startApplication(localId(), pid, ridge)), msg("application", applicationBody()), { mySide: "low", pairKeyRef: localId() }, 1));
+  let business = unwrap(
+    startFromApplication({ id: localId(), application: applicant.messages[0]?.message, openedFor: pid, keys: { mySide: "high", pairKeyRef: localId() }, them: { name: null, address: null }, at: 1 }),
+  );
+  const sides = {
+    get applicant() {
+      return applicant;
+    },
+    get business() {
+      return business;
+    },
+    /** Records `m` as sent by `from` and returns the copy in flight with its counter. */
+    send(from: "applicant" | "business", m: Message): { counter: number; raw: unknown } {
+      if (from === "business") {
+        const counter = business.nextOut;
+        business = unwrap(recordSent(business, m, counter, 10));
+        return { counter, raw: json(m) };
+      }
+      const counter = applicant.nextOut;
+      applicant = unwrap(recordSent(applicant, m, counter, 10));
+      return { counter, raw: json(m) };
+    },
+    /** Delivers what `send` gave to the other side and returns the outcome. */
+    deliver(to: "applicant" | "business", flight: { counter: number; raw: unknown }) {
+      const r = receive(to === "applicant" ? applicant : business, flight.counter, flight.raw, 11);
+      if (to === "applicant") applicant = r.conversation;
+      else business = r.conversation;
+      return r.outcome;
+    },
+    exchange(from: "applicant" | "business", m: Message) {
+      return sides.deliver(from === "applicant" ? "business" : "applicant", sides.send(from, m));
+    },
+  };
+  return sides;
+}
+
+describe("starting", () => {
+  it("checks the id, the party and the posting it is given", () => {
+    expect(startWithHello("x" as never, ridge)).toEqual({ ok: false, reason: "bad_value" });
+    expect(startWithHello(localId(), { name: "Ridge" as Name, address: null })).toEqual({ ok: false, reason: "bad_value" });
+    expect(startWithHello(localId(), { name: null, address: "aleo1x" })).toEqual({ ok: false, reason: "bad_value" });
+    expect(startWithHello(localId(), { name: null, address: null, extra: 1 } as Party)).toEqual({ ok: false, reason: "bad_value" });
+    expect(startApplication(localId(), "1" as PostingId, ridge)).toEqual({ ok: false, reason: "bad_value" });
+    expectKept(start({ name: null, address: RIDGE_ADDRESS }));
+    expectKept(unwrap(startApplication(localId(), pid, ridge)));
+  });
+});
+
 describe("the hello", () => {
   it("both hellos connect the two; then keys are set and slots open", () => {
-    let c = startWithHello(localId(), ridge);
+    let c = start();
     expect(sendSlot(c)).toBeNull();
     expect(slotsToRead(c)).toEqual([]);
     expect(setKeys(c, keys)).toEqual({ ok: false, reason: "not_connected" });
     c = unwrap(recordHelloSent(c, hello("sam-rivera"), 1));
     expect(c.hello).toEqual({ status: "requested", by: "me" });
-    const r = receiveHello(c, hello(), 2);
+    const r = receiveHello(c, hello(), RIDGE_ADDRESS, 2);
     expect(r.outcome).toEqual({ kind: "added" });
     expect(r.conversation.hello).toEqual({ status: "connected" });
+    expect(r.conversation.them).toEqual({ name: "ridge-homes", address: RIDGE_ADDRESS });
+    expect(setKeys(r.conversation, { mySide: "middle", pairKeyRef: localId() } as never)).toEqual({ ok: false, reason: "bad_value" });
     c = unwrap(setKeys(r.conversation, keys));
     expect(setKeys(c, keys)).toEqual({ ok: false, reason: "keys_already_set" });
     expect(sendSlot(c)).toEqual({ writer: "low", counter: 0 });
@@ -77,44 +149,101 @@ describe("the hello", () => {
   });
 
   it("takes the name from the first hello of an account found by address", () => {
-    const c = startWithHello(localId(), { name: null, address: null });
-    const r = receiveHello(c, hello("pine-cleaning"), 1);
-    expect(r.conversation.them.name).toBe("pine-cleaning");
+    const c = start({ name: null, address: RIDGE_ADDRESS });
+    const r = receiveHello(c, hello("pine-cleaning"), RIDGE_ADDRESS, 1);
+    expect(r.conversation.them).toEqual({ name: "pine-cleaning", address: RIDGE_ADDRESS });
     expect(r.conversation.hello).toEqual({ status: "requested", by: "them" });
   });
 
-  it.each<[string, (c: Conversation) => unknown, string]>([
-    ["a hello from another name", () => hello("ridge-homez"), "not_expected"],
-    ["something that is not a hello", () => text(), "not_expected"],
-    ["something that is not a message", () => ({ v: 1 }), "malformed"],
-  ])("drops %s", (_, make, reason) => {
-    const c = startWithHello(localId(), ridge);
-    const r = receiveHello(c, make(c), 1);
+  it.each<[string, () => unknown, string, string]>([
+    ["a hello under another name", () => hello("ridge-homez"), RIDGE_ADDRESS, "not_expected"],
+    ["something that is not a hello", () => text(), RIDGE_ADDRESS, "not_expected"],
+    ["something that is not a message", () => ({ v: 1 }), RIDGE_ADDRESS, "malformed"],
+    ["a hello from a sender that is not an address", () => hello(), "aleo1short", "wrong_sender"],
+  ])("drops %s", (_, make, from, reason) => {
+    const c = start();
+    const r = receiveHello(c, make(), from, 1);
     expect(r).toEqual({ conversation: c, outcome: { kind: "dropped", reason } });
   });
 
-  it("the same hello twice is a duplicate; a new hello once connected is refused", () => {
-    const c0 = startWithHello(localId(), ridge);
-    const h = hello();
-    const r1 = receiveHello(c0, h, 1);
-    expect(receiveHello(r1.conversation, h, 2).outcome).toEqual({ kind: "duplicate" });
-    const c = connected();
-    expect(receiveHello(c, hello(), 3)).toEqual({ conversation: c, outcome: { kind: "dropped", reason: "illegal_transition" } });
+  it("drops a hello sent from another address than the one the conversation is with", () => {
+    const c = start({ name: "ridge-homes" as Name, address: RIDGE_ADDRESS });
+    expect(receiveHello(c, hello(), OTHER_ADDRESS, 1)).toEqual({ conversation: c, outcome: { kind: "dropped", reason: "wrong_sender" } });
+    // Once the first hello has given the address, a hello from elsewhere under the same name is refused.
+    const first = receiveHello(start(), hello(), RIDGE_ADDRESS, 1).conversation;
+    expect(first.them.address).toBe(RIDGE_ADDRESS);
+    expect(receiveHello(first, hello(), OTHER_ADDRESS, 2).outcome).toEqual({ kind: "dropped", reason: "wrong_sender" });
   });
 
-  it("a blocked account's hellos and slots are dropped; unblocking goes back to strangers", () => {
-    let c = unwrap(changeHello(connected(), "block"));
-    expect(receiveHello(c, hello(), 1).outcome).toEqual({ kind: "dropped", reason: "blocked" });
+  it("drops a hello that gives a reserved name", () => {
+    const c = start({ name: null, address: null });
+    for (const name of ["kalux", "kalux-support", "site-admin"])
+      expect(receiveHello(c, hello(name), RIDGE_ADDRESS, 1).outcome).toEqual({ kind: "dropped", reason: "reserved_name" });
+  });
+
+  it("while their first hello waits, the same key again is a duplicate and another key is refused", async () => {
+    const c = receiveHello(start(), hello(), RIDGE_ADDRESS, 1).conversation;
+    expect(c.hello).toEqual({ status: "requested", by: "them" });
+    expect(receiveHello(c, hello(), RIDGE_ADDRESS, 2)).toEqual({ conversation: c, outcome: { kind: "duplicate" } });
+    const other = hello("ridge-homes", await publicKey());
+    expect(receiveHello(c, other, RIDGE_ADDRESS, 2)).toEqual({ conversation: c, outcome: { kind: "dropped", reason: "key_changed" } });
+    expect(c.messages.filter((m) => m.message.kind === "hello")).toHaveLength(1);
+    expect(theirHello(c)?.body.publicKey).toBe(toBase64Url(BASE_POINT));
+    // Declined, the two are strangers again and a new hello starts afresh.
+    const declined = unwrap(changeHello(c, "decline"));
+    const again = receiveHello(declined, other, RIDGE_ADDRESS, 3);
+    expect(again.outcome).toEqual({ kind: "added" });
+    expect(theirHello(again.conversation)?.id).toBe(other.id);
+  });
+
+  it("the same hello twice is a duplicate; a new hello once connected is refused", () => {
+    const h = hello();
+    const r1 = receiveHello(start(), h, RIDGE_ADDRESS, 1);
+    expect(receiveHello(r1.conversation, h, RIDGE_ADDRESS, 2).outcome).toEqual({ kind: "duplicate" });
+    const c = connected();
+    expect(receiveHello(c, hello(), RIDGE_ADDRESS, 3)).toEqual({ conversation: c, outcome: { kind: "dropped", reason: "illegal_transition" } });
+  });
+
+  it("a blocked account's hellos and slots are dropped", () => {
+    const c = unwrap(changeHello(connected(), "block"));
+    expect(receiveHello(c, hello(), RIDGE_ADDRESS, 1).outcome).toEqual({ kind: "dropped", reason: "blocked" });
     expect(slotsToRead(c)).toEqual([]);
     expect(receive(c, 0, text(), 1).outcome).toEqual({ kind: "dropped", reason: "blocked" });
     expect(canSend(c, text())).toEqual({ ok: false, reason: "blocked" });
-    c = unwrap(changeHello(c, "unblock"));
-    expect(c.hello).toEqual({ status: "stranger" });
+    expectKept(c);
+  });
+
+  it("unblocking a connected account goes back to connected: its messages arrive and a new key is still refused", async () => {
+    const before = connected();
+    let c = unwrap(changeHello(unwrap(changeHello(before, "block")), "unblock"));
+    expect(c.hello).toEqual({ status: "connected" });
+    expect(slotsToRead(c)).toEqual(slotsToRead(before));
+    const r = receive(c, 0, text(), 5);
+    expect(r.outcome).toEqual({ kind: "added" });
+    c = r.conversation;
+    expect(receiveHello(c, hello("ridge-homes", await publicKey()), RIDGE_ADDRESS, 6).outcome).toEqual({ kind: "dropped", reason: "illegal_transition" });
+    expectKept(c);
+  });
+
+  it("unblocking goes back to the state the block was made from", () => {
+    const asked = unwrap(recordHelloSent(start(), hello("sam-rivera"), 1));
+    expect(unwrap(changeHello(unwrap(changeHello(asked, "block")), "unblock")).hello).toEqual({ status: "requested", by: "me" });
+    expect(unwrap(changeHello(unwrap(changeHello(start(), "block")), "unblock")).hello).toEqual({ status: "stranger" });
+  });
+
+  it("an application conversation, blocked and unblocked, is still connected and still reads its slots", () => {
+    const sides = bothSides();
+    let business = unwrap(changeHello(unwrap(changeHello(sides.business, "block")), "unblock"));
+    expect(business.hello).toEqual({ status: "connected" });
+    const r = receive(business, 0, text("Still here."), 3);
+    expect(r.outcome).toEqual({ kind: "added" });
+    business = r.conversation;
+    expectKept(business);
   });
 
   it("an application conversation takes no hello", () => {
-    const c = startApplication(localId(), pid, ridge);
-    expect(receiveHello(c, hello(), 1).outcome).toEqual({ kind: "dropped", reason: "not_expected" });
+    const c = unwrap(startApplication(localId(), pid, ridge));
+    expect(receiveHello(c, hello(), RIDGE_ADDRESS, 1).outcome).toEqual({ kind: "dropped", reason: "not_expected" });
     expect(recordHelloSent(c, hello("sam-rivera"), 1)).toEqual({ ok: false, reason: "not_expected" });
   });
 });
@@ -141,10 +270,29 @@ describe("sending", () => {
     const c = connected();
     expect(canSend(c, hello())).toEqual({ ok: false, reason: "hello_in_slot" });
     expect(canSend(c, msg("note", { text: "x" }))).toEqual({ ok: false, reason: "local_only" });
-    expect(canSend(c, msg("offer", { postingId: pid, terms: "x" }))).toEqual({ ok: false, reason: "not_expected" });
+    expect(canSend(c, offer())).toEqual({ ok: false, reason: "not_expected" });
     expect(canSend(c, { v: 1 })).toEqual({ ok: false, reason: "malformed" });
-    expect(canSend(startWithHello(localId(), ridge), text())).toEqual({ ok: false, reason: "no_keys" });
+    expect(canSend(start(), text())).toEqual({ ok: false, reason: "no_keys" });
     expect(canSend({ ...c, nextOut: 0x1_0000_0000 }, text())).toEqual({ ok: false, reason: "counters_used_up" });
+  });
+
+  it("refuses a message id the conversation already holds, and a time that is not one", () => {
+    const m = text();
+    const c = unwrap(recordSent(connected(), m, 0, 1));
+    expect(canSend(c, m)).toEqual({ ok: false, reason: "duplicate_id" });
+    expect(recordSent(c, m, 1, 2)).toEqual({ ok: false, reason: "duplicate_id" });
+    const note = msg("note", { text: "x" });
+    const noted = unwrap(addNote(c, note, 3));
+    expect(addNote(noted, note, 4)).toEqual({ ok: false, reason: "duplicate_id" });
+    const mine = hello("sam-rivera");
+    const asked = unwrap(recordHelloSent(start(), mine, 1));
+    expect(recordHelloSent(unwrap(changeHello(asked, "block")), mine, 2)).toEqual({ ok: false, reason: "duplicate_id" });
+    for (const at of [1.5, -1, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53]) {
+      expect(recordSent(c, text(), 1, at)).toEqual({ ok: false, reason: "bad_value" });
+      expect(addNote(c, msg("note", { text: "x" }), at)).toEqual({ ok: false, reason: "bad_value" });
+      expect(recordHelloSent(start(), hello("sam-rivera"), at)).toEqual({ ok: false, reason: "bad_value" });
+    }
+    expectKept(noted);
   });
 
   it("a note is kept for this account only", () => {
@@ -196,6 +344,7 @@ describe("receiving", () => {
     expect(receive(c, 8, text(), 1)).toEqual({ conversation: c, outcome: { kind: "not_yet" } });
     expect(receive(c, 7, text(), 1).outcome).toEqual({ kind: "added" });
     for (const bad of [-1, 0.5, Number.NaN, 2 ** 32]) expect(receive(c, bad, text(), 1)).toEqual({ conversation: c, outcome: { kind: "bad_counter" } });
+    for (const at of [-1, 1.5, Number.NaN, 2 ** 53]) expect(receive(c, 0, text(), at)).toEqual({ conversation: c, outcome: { kind: "bad_time" } });
   });
 
   it.each<[string, unknown, string]>([
@@ -206,18 +355,19 @@ describe("receiving", () => {
     ["a hello in a slot", "hello", "hello_in_slot"],
     ["a note in a slot", "note", "local_only"],
     ["an application step with no application", "offer", "not_expected"],
+    ["a message id already held, as a dropped one", "held", "duplicate"],
   ])("drops %s, and uses up its slot", (_, raw, reason) => {
-    const made = raw === "hello" ? hello() : raw === "note" ? msg("note", { text: "x" }) : raw === "offer" ? msg("offer", { postingId: pid, terms: "x" }) : raw;
     const c = connected();
+    const made = raw === "hello" ? hello() : raw === "note" ? msg("note", { text: "x" }) : raw === "offer" ? msg("offer", { postingId: pid, terms: "x" }) : raw === "held" ? c.messages[0]?.message : raw;
     const r = receive(c, 0, made, 1);
-    expect(r.outcome).toEqual({ kind: "dropped", reason });
+    expect(r.outcome).toEqual(reason === "duplicate" ? { kind: "duplicate" } : { kind: "dropped", reason });
     expect(r.conversation.incoming.nextIn).toBe(1);
     expect(r.conversation.messages).toEqual(c.messages);
     expect(receive(r.conversation, 0, text(), 2).outcome).toEqual({ kind: "duplicate" });
   });
 
   it("before the two are connected, slot messages are dropped", () => {
-    let c = startWithHello(localId(), ridge);
+    let c = start(ridge);
     c = { ...c, keys };
     expect(receive(c, 0, text(), 1).outcome).toEqual({ kind: "dropped", reason: "not_connected" });
   });
@@ -276,13 +426,11 @@ describe("receiving", () => {
 });
 
 describe("an application, end to end with the crypto package's exchange", () => {
-  const applicationBody = (name = "sam-rivera") => ({ postingId: pid, name, note: "I can start Monday.", facts: [{ kind: "skill", fields: { name: "Framing" } }] });
-
   it("applies, is opened once, and runs through to an accepted offer", async () => {
     const hiring = await generateKeyPair("session");
 
     // The applicant.
-    let applicant = startApplication(localId(), pid, ridge);
+    let applicant = unwrap(startApplication(localId(), pid, ridge));
     expect(applicant.application?.state).toBe("drafted");
     const application = msg("application", applicationBody());
     const sealed = unwrap(await sealApplication({ postingId: postingIdBytes(pid), hiringPublicKey: hiring.publicKey, application: application as never }));
@@ -290,68 +438,187 @@ describe("an application, end to end with the crypto package's exchange", () => 
     applicant = unwrap(recordApplicationSent(applicant, application, applicantKeys, 1));
     expect(applicant.application?.state).toBe("sent");
 
-    // The business.
+    // The business: admitted against the list and started in one call.
     const opened = unwrap(await openApplication({ postingId: postingIdBytes(pid), hiring, parcel: sealed.parcel }));
     expect(opened.pairKey).toEqual(sealed.pairKey);
-    let list = emptyApplicantList(pid);
-    expect(admitApplication(list, opened.oneTimePublicKey, "sam-rivera" as Name)).toEqual({ kind: "new" });
     const businessKeys: ConversationKeys = { mySide: sideOf(hiring.publicKey, opened.oneTimePublicKey), pairKeyRef: localId() };
     expect(businessKeys.mySide).not.toBe(applicantKeys.mySide);
-    let business = unwrap(startFromApplication(localId(), opened.application, businessKeys, { name: null, address: null }, 2));
+    const startArgs = { id: localId(), openedFor: pid, keys: businessKeys, them: { name: null, address: null }, at: 2 };
+    const admitted = unwrap(admitAndStart(emptyApplicantList(pid), opened, startArgs));
+    let business = admitted.conversation;
+    expect(admitted.repeatOf).toBeNull();
     expect(business.them.name).toBe("sam-rivera");
-    expect(business.application).toEqual({ postingId: pid, role: "business", state: "sent" });
-    list = unwrap(addApplicant(list, { oneTimeKey: oneTimeKeyText(opened.oneTimePublicKey) as string, conversationId: business.id, name: "sam-rivera" as Name }));
+    expect(business.application).toEqual({ postingId: pid, role: "business", state: "sent", lastOfferId: null });
+    expect(admitted.list.applicants).toEqual([{ oneTimeKey: oneTimeKeyText(opened.oneTimePublicKey), conversationId: business.id, name: "sam-rivera" }]);
 
     // The same parcel handed in again is the same application.
     const again = unwrap(await openApplication({ postingId: postingIdBytes(pid), hiring, parcel: sealed.parcel }));
-    expect(admitApplication(list, again.oneTimePublicKey, "sam-rivera" as Name)).toEqual({ kind: "duplicate", conversationId: business.id });
+    expect(admitAndStart(admitted.list, again, { ...startArgs, id: localId() })).toEqual({ ok: false, reason: { kind: "duplicate", conversationId: business.id } });
 
     // Back and forth, each side's message read in the other's slot.
     const exchange = (from: "applicant" | "business", m: Message) => {
       if (from === "business") {
         const counter = business.nextOut;
         business = unwrap(recordSent(business, m, counter, 10));
-        const r = receive(applicant, counter, JSON.parse(JSON.stringify(m)), 11);
+        const r = receive(applicant, counter, json(m), 11);
         expect(r.outcome).toEqual({ kind: "added" });
         applicant = r.conversation;
       } else {
         const counter = applicant.nextOut;
         applicant = unwrap(recordSent(applicant, m, counter, 10));
-        const r = receive(business, counter, JSON.parse(JSON.stringify(m)), 11);
+        const r = receive(business, counter, json(m), 11);
         expect(r.outcome).toEqual({ kind: "added" });
         business = r.conversation;
       }
-      expect(applicant.application?.state).toBe(business.application?.state);
+      expect(applicant.application).toEqual({ ...business.application, role: "applicant" });
       return applicant.application?.state;
     };
     expect(exchange("business", msg("application_reply", { postingId: pid, reply: "seen", note: "" }))).toBe("seen");
     expect(exchange("applicant", text("Thank you."))).toBe("seen");
     expect(exchange("business", msg("interview", { postingId: pid, when: "Tuesday 10am", where: "The yard", note: "" }))).toBe("interview");
-    expect(exchange("business", msg("offer", { postingId: pid, terms: "$24 an hour." }))).toBe("offered");
-    expect(canSend(business, msg("accept", { postingId: pid, note: "" }))).toEqual({ ok: false, reason: "illegal_transition" });
-    expect(exchange("applicant", msg("accept", { postingId: pid, note: "" }))).toBe("accepted");
+    const o = offer();
+    expect(exchange("business", o)).toBe("offered");
+    expect(applicant.application?.lastOfferId).toBe(o.id);
+    expect(canSend(business, accept(o.id))).toEqual({ ok: false, reason: "illegal_transition" });
+    expect(canSend(applicant, accept(messageId(77)))).toEqual({ ok: false, reason: "stale_offer" });
+    expect(exchange("applicant", accept(o.id))).toBe("accepted");
     expect(canSend(applicant, msg("withdraw", { postingId: pid, note: "" }))).toEqual({ ok: false, reason: "illegal_transition" });
+    expectKept(applicant);
+    expectKept(business);
+  });
+
+  it("an application sealed to one posting but naming another is refused", async () => {
+    const hiring = await generateKeyPair("session");
+    const lying = msg("application", applicationBody("sam-rivera", otherPid));
+    const sealed = unwrap(await sealApplication({ postingId: postingIdBytes(pid), hiringPublicKey: hiring.publicKey, application: lying as never }));
+    const opened = unwrap(await openApplication({ postingId: postingIdBytes(pid), hiring, parcel: sealed.parcel }));
+    const args = { id: localId(), application: opened.application, openedFor: pid, keys, them: { name: null, address: null }, at: 1 };
+    expect(startFromApplication(args)).toEqual({ ok: false, reason: "wrong_posting" });
+    expect(admitAndStart(emptyApplicantList(pid), opened, args)).toEqual({ ok: false, reason: { kind: "refused", reason: "wrong_posting" } });
+    expect(admitAndStart(emptyApplicantList(otherPid), opened, args)).toEqual({ ok: false, reason: { kind: "wrong_list" } });
+  });
+
+  it("refuses an application whose name is not the one given, or is reserved", () => {
+    const args = (application: Message, them: Party) => ({ id: localId(), application, openedFor: pid, keys, them, at: 1 });
+    expect(startFromApplication(args(msg("application", applicationBody("kalux")), { name: null, address: null }))).toEqual({ ok: false, reason: "reserved_name" });
+    expect(startFromApplication(args(msg("application", applicationBody("kalux-hiring")), { name: null, address: null }))).toEqual({ ok: false, reason: "reserved_name" });
+    expect(startFromApplication(args(msg("application", applicationBody()), { name: "lee-ortiz" as Name, address: null }))).toEqual({ ok: false, reason: "name_mismatch" });
+    const kept = unwrap(startFromApplication(args(msg("application", applicationBody()), { name: "sam-rivera" as Name, address: RIDGE_ADDRESS })));
+    expect(kept.them).toEqual({ name: "sam-rivera", address: RIDGE_ADDRESS });
+    expect(startFromApplication({ ...args(msg("application", applicationBody()), ridge), at: -1 })).toEqual({ ok: false, reason: "bad_value" });
+    expect(startFromApplication({ ...args(msg("application", applicationBody()), ridge), keys: { mySide: "low" } as never })).toEqual({ ok: false, reason: "bad_value" });
   });
 
   it("a step the other side may not take, or for another posting, is dropped", () => {
-    const business = unwrap(
-      startFromApplication(localId(), msg("application", applicationBody()), keys, { name: null, address: null }, 1),
-    );
-    expect(receive(business, 0, msg("offer", { postingId: pid, terms: "x" }), 2).outcome).toEqual({ kind: "dropped", reason: "illegal_transition" });
+    const business = bothSides().business;
+    expect(receive(business, 0, offer(), 2).outcome).toEqual({ kind: "dropped", reason: "illegal_transition" });
     expect(receive(business, 0, msg("withdraw", { postingId: otherPid, note: "" }), 2).outcome).toEqual({ kind: "dropped", reason: "wrong_posting" });
+    expect(receive(business, 0, msg("application", applicationBody()), 2).outcome).toEqual({ kind: "dropped", reason: "illegal_transition" });
     const r = receive(business, 0, msg("withdraw", { postingId: pid, note: "" }), 2);
     expect(r.conversation.application?.state).toBe("withdrawn");
-    expect(receive(r.conversation, 1, msg("accept", { postingId: pid, note: "" }), 3).outcome).toEqual({ kind: "dropped", reason: "illegal_transition" });
   });
 
   it("only an application starts a business's conversation, and only for its own posting is it recorded", () => {
-    expect(startFromApplication(localId(), text(), keys, ridge, 1)).toEqual({ ok: false, reason: "not_an_application" });
-    expect(startFromApplication(localId(), { v: 1 }, keys, ridge, 1)).toEqual({ ok: false, reason: "malformed" });
-    const draft = startApplication(localId(), otherPid, ridge);
+    const args = { id: localId(), openedFor: pid, keys, them: ridge, at: 1 };
+    expect(startFromApplication({ ...args, application: text() })).toEqual({ ok: false, reason: "not_an_application" });
+    expect(startFromApplication({ ...args, application: { v: 1 } })).toEqual({ ok: false, reason: "malformed" });
+    const draft = unwrap(startApplication(localId(), otherPid, ridge));
     expect(recordApplicationSent(draft, msg("application", applicationBody()), keys, 1)).toEqual({ ok: false, reason: "wrong_posting" });
     expect(recordApplicationSent(draft, text(), keys, 1)).toEqual({ ok: false, reason: "not_expected" });
-    const sent = unwrap(recordApplicationSent(startApplication(localId(), pid, ridge), msg("application", applicationBody()), keys, 1));
+    const fresh = unwrap(startApplication(localId(), pid, ridge));
+    expect(recordApplicationSent(fresh, msg("application", applicationBody()), keys, 1.5)).toEqual({ ok: false, reason: "bad_value" });
+    expect(recordApplicationSent(fresh, msg("application", applicationBody()), { mySide: "low", pairKeyRef: "x" } as never, 1)).toEqual({ ok: false, reason: "bad_value" });
+    const sent = unwrap(recordApplicationSent(fresh, msg("application", applicationBody()), keys, 1));
     expect(recordApplicationSent(sent, msg("application", applicationBody()), keys, 2)).toEqual({ ok: false, reason: "illegal_transition" });
+  });
+});
+
+describe("offers and crossing steps", () => {
+  /** Both sides at "offered" on the offer `o1`. */
+  function offered() {
+    const sides = bothSides();
+    const o1 = offer("$20 an hour.");
+    expect(sides.exchange("business", o1)).toEqual({ kind: "added" });
+    return { sides, o1 };
+  }
+
+  it("an accept names the offer it accepts; an applicant's decline names the one it turns down", () => {
+    const { sides, o1 } = offered();
+    expect(canSend(sides.applicant, { v: 1, id: messageId(++ids), kind: "accept", body: { postingId: pid, offerId: null, note: "" } })).toEqual({ ok: false, reason: "bad_body" });
+    expect(canSend(sides.applicant, decline(null))).toEqual({ ok: false, reason: "stale_offer" });
+    expect(canSend(sides.applicant, decline(messageId(5)))).toEqual({ ok: false, reason: "stale_offer" });
+    expect(canSend(sides.applicant, decline(o1.id)).ok).toBe(true);
+    expect(canSend(sides.business, decline(o1.id))).toEqual({ ok: false, reason: "stale_offer" });
+    expect(canSend(sides.business, decline(null)).ok).toBe(true);
+    // Before any offer, a decline names none.
+    const early = bothSides();
+    early.exchange("business", msg("interview", { postingId: pid, when: "Monday", where: "Here", note: "" }));
+    expect(canSend(early.applicant, decline(messageId(5)))).toEqual({ ok: false, reason: "stale_offer" });
+    expect(early.exchange("applicant", decline(null))).toEqual({ kind: "added" });
+    expect(early.business.application?.state).toBe("declined");
+  });
+
+  it("a newer offer replaces the older one, and both sides track it", () => {
+    const { sides } = offered();
+    const o2 = offer("$22 an hour.");
+    expect(sides.exchange("business", o2)).toEqual({ kind: "added" });
+    expect(sides.business.application?.lastOfferId).toBe(o2.id);
+    expect(sides.applicant.application?.lastOfferId).toBe(o2.id);
+    expect(sides.exchange("applicant", accept(o2.id))).toEqual({ kind: "added" });
+    expect(sides.business.application?.state).toBe("accepted");
+  });
+
+  it.each(["accept first", "new offer first"])("an accept of an older offer crossing a newer one is kept as a conflict, never taken (%s)", (order) => {
+    const { sides, o1 } = offered();
+    // The applicant accepts o1 while the business sends o2.
+    const acceptance = sides.send("applicant", accept(o1.id));
+    const o2 = offer("$15 an hour.");
+    const newer = sides.send("business", o2);
+    const toBusiness = () => sides.deliver("business", acceptance);
+    const toApplicant = () => sides.deliver("applicant", newer);
+    const [first, second] = order === "accept first" ? [toBusiness, toApplicant] : [toApplicant, toBusiness];
+    const outcomes = [first(), second()];
+    expect(outcomes).toContainEqual({ kind: "conflict", reason: "stale_offer" });
+    expect(outcomes).toContainEqual({ kind: "conflict", reason: "crossed" });
+    // The business never records the $15 offer as accepted.
+    expect(sides.business.application).toMatchObject({ state: "offered", lastOfferId: o2.id });
+    expect(sides.applicant.application?.state).toBe("accepted");
+    expect(sides.business.messages.at(-1)).toMatchObject({ mine: false, conflict: "stale_offer" });
+    expect(sides.applicant.messages.at(-1)).toMatchObject({ mine: false, conflict: "crossed" });
+    expectKept(sides.business);
+    expectKept(sides.applicant);
+  });
+
+  it.each(["accept first", "close first"])("two final steps crossing are both kept as conflicts, so each side sees the other's (%s)", (order) => {
+    const { sides, o1 } = offered();
+    const acceptance = sides.send("applicant", accept(o1.id));
+    const close = sides.send("business", msg("application_reply", { postingId: pid, reply: "closed", note: "" }));
+    const toBusiness = () => sides.deliver("business", acceptance);
+    const toApplicant = () => sides.deliver("applicant", close);
+    const outcomes = order === "accept first" ? [toBusiness(), toApplicant()] : [toApplicant(), toBusiness()];
+    expect(outcomes).toEqual([
+      { kind: "conflict", reason: "crossed" },
+      { kind: "conflict", reason: "crossed" },
+    ]);
+    expect(sides.applicant.application?.state).toBe("accepted");
+    expect(sides.business.application?.state).toBe("closed");
+    expect(sides.applicant.messages.at(-1)?.conflict).toBe("crossed");
+    expect(sides.business.messages.at(-1)?.conflict).toBe("crossed");
+  });
+
+  it("a decline of an older offer is still a decline", () => {
+    const { sides, o1 } = offered();
+    const no = sides.send("applicant", decline(o1.id));
+    sides.send("business", offer("$30 an hour."));
+    expect(sides.deliver("business", no)).toEqual({ kind: "added" });
+    expect(sides.business.application?.state).toBe("declined");
+  });
+
+  it("a step its sender's role never takes is dropped, not kept as a conflict", () => {
+    const { sides, o1 } = offered();
+    const business = sides.business;
+    expect(receive(business, 1, offer(), 2).outcome).toEqual({ kind: "dropped", reason: "illegal_transition" });
+    expect(receive(sides.applicant, 1, accept(o1.id), 2).outcome).toEqual({ kind: "dropped", reason: "illegal_transition" });
   });
 });
 
@@ -369,6 +636,10 @@ describe("the duplicate-application rule", () => {
     expect(admitApplication(list, k2, "sam-rivera" as Name)).toEqual({ kind: "repeat", conversationId: c1 });
     expect(admitApplication(list, k3, "lee-ortiz" as Name)).toEqual({ kind: "new" });
     expect(admitApplication(list, new Uint8Array(33), "lee-ortiz" as Name)).toEqual({ kind: "bad_key" });
+    // admitAndStart reports the repeat and adds it beside the first.
+    const repeat = unwrap(admitAndStart(list, { application: msg("application", applicationBody()), oneTimePublicKey: k2 }, { id: localId(), openedFor: pid, keys, them: { name: null, address: null }, at: 1 }));
+    expect(repeat.repeatOf).toBe(c1);
+    expect(repeat.list.applicants).toHaveLength(2);
     list = unwrap(addApplicant(list, { oneTimeKey: oneTimeKeyText(k2) as string, conversationId: localId(), name: "sam-rivera" as Name }));
     expect(addApplicant(list, { oneTimeKey: oneTimeKeyText(k1) as string, conversationId: localId(), name: "lee-ortiz" as Name })).toEqual({ ok: false, reason: "duplicate" });
     expect(addApplicant(list, { oneTimeKey: oneTimeKeyText(k3) as string, conversationId: c1, name: "lee-ortiz" as Name })).toEqual({ ok: false, reason: "duplicate" });
@@ -412,23 +683,144 @@ describe("keeping a conversation", () => {
       { ...raw, nextOut: -1 },
       { ...raw, incoming: { nextIn: 1, gaps: [4] } },
       { ...raw, hello: { status: "friends" } },
+      { ...raw, hello: { status: "blocked" } },
+      { ...raw, hello: { status: "blocked", was: { status: "blocked", was: { status: "connected" } } } },
       { ...raw, keys: { mySide: "middle", pairKeyRef: raw.keys.pairKeyRef } },
       { ...raw, them: { name: "Ridge Homes", address: null } },
       { ...raw, them: { name: null, address: "aleo1short" } },
       { ...raw, link: "application", application: null },
       { ...raw, messages: [...raw.messages, raw.messages[0]] },
       { ...raw, messages: [{ ...raw.messages[0], at: -1 }] },
+      { ...raw, messages: [{ ...raw.messages[1], conflict: "maybe" }] },
+      { ...raw, messages: [{ ...raw.messages[0], conflict: "crossed" }] },
     ])
       expect(parseConversation(bad)).toEqual({ ok: false, reason: "damaged" });
   });
 
-  it("pages out the oldest messages past the kept number", () => {
+  it("holds at most a full collection; pageOut moves exactly one page of the oldest", () => {
     let c = connected();
     expect(pageOut(c)).toBeNull();
-    for (let i = 0; i < MAX_KEPT_MESSAGES + 5; i++) c = unwrap(recordSent(c, text(), i, i));
+    for (let i = c.messages.length; i < MAX_CONVERSATION_MESSAGES; i++) c = unwrap(recordSent(c, text(), c.nextOut, i));
+    expect(c.messages).toHaveLength(MAX_CONVERSATION_MESSAGES);
+    expectKept(c);
+    // Full: nothing more is added, and the slots wait.
+    expect(recordSent(c, text(), c.nextOut, 1)).toEqual({ ok: false, reason: "needs_page_out" });
+    expect(canSend(c, text())).toEqual({ ok: false, reason: "needs_page_out" });
+    expect(addNote(c, msg("note", { text: "x" }), 1)).toEqual({ ok: false, reason: "needs_page_out" });
+    expect(receive(c, 0, text(), 1)).toEqual({ conversation: c, outcome: { kind: "needs_page_out" } });
+    expect(slotsToRead(c)).toEqual([]);
     const split = pageOut(c);
+    expect(split?.page).toHaveLength(PAGE_MESSAGES);
     expect(split?.conversation.messages).toHaveLength(MAX_KEPT_MESSAGES);
-    expect(split?.page).toHaveLength(7);
     expect([...(split?.page ?? []), ...(split?.conversation.messages ?? [])]).toEqual(c.messages);
+    expect(pageOut(split?.conversation as Conversation)).toBeNull();
+  });
+
+  it("receiving and paging out a thousand times gives pages of one size, and every value reads back", () => {
+    let c = connected();
+    const pages: number[] = [];
+    let page = 0;
+    for (let i = 0; i < 1_000; i++) {
+      const r = receive(c, c.incoming.nextIn, text(`Message ${i}.`), i);
+      expect(r.outcome).toEqual({ kind: "added" });
+      c = r.conversation;
+      const split = pageOut(c);
+      if (split) {
+        pages.push(split.page.length);
+        const read = readCollection(conversationPageCollection(c.id, page), { v: 1, conversationId: c.id, page, messages: json(split.page) });
+        expect(read.ok).toBe(true);
+        page++;
+        c = split.conversation;
+      }
+      expect(c.messages.length).toBeLessThan(MAX_CONVERSATION_MESSAGES);
+    }
+    expect(pages).toEqual([PAGE_MESSAGES, PAGE_MESSAGES, PAGE_MESSAGES, PAGE_MESSAGES]);
+    expectKept(c);
+  });
+});
+
+describe("whatever the reducers give back reads back (seeded)", () => {
+  const steps = ["send", "send_skip", "note", "receive", "receive_junk", "receive_held", "unreadable", "block", "unblock", "page", "bad_time", "flow_in", "flow_out"] as const;
+  const flowKinds = ["application_reply", "interview", "offer", "accept", "decline", "withdraw"] as const;
+
+  function flowMessage(rand: () => number, c: Conversation): Message {
+    const kind = pick(rand, flowKinds);
+    const last = c.application?.lastOfferId ?? messageId(++ids);
+    switch (kind) {
+      case "application_reply":
+        return msg(kind, { postingId: pid, reply: pick(rand, ["seen", "closed"]), note: "" });
+      case "interview":
+        return msg(kind, { postingId: pid, when: "Monday", where: "Here", note: "" });
+      case "offer":
+        return offer();
+      case "accept":
+        return accept(rand() < 0.7 ? last : messageId(++ids));
+      case "decline":
+        return decline(rand() < 0.5 ? null : last);
+      default:
+        return msg(kind, { postingId: pid, note: "" });
+    }
+  }
+
+  it.each([1, 2, 3, 4, 5, 6, 7, 8])("seed %i", (seed) => {
+    const rand = seeded(seed);
+    let c = seed % 2 === 0 ? connected() : bothSides()[seed % 4 === 1 ? "business" : "applicant"];
+    for (let i = 0; i < 400; i++) {
+      const at = i;
+      const step = pick(rand, steps);
+      switch (step) {
+        case "send": {
+          const r = recordSent(c, text(), c.nextOut, at);
+          if (r.ok) c = r.value;
+          break;
+        }
+        case "send_skip": {
+          const r = recordSent(c, c.messages.length > 0 && rand() < 0.3 ? (c.messages[0]?.message as Message) : text(), c.nextOut + intBelow(rand, 3), at);
+          if (r.ok) c = r.value;
+          break;
+        }
+        case "note": {
+          const r = addNote(c, msg("note", { text: "A note." }), rand() < 0.1 ? 0.5 : at);
+          if (r.ok) c = r.value;
+          break;
+        }
+        case "receive":
+          c = receive(c, c.incoming.nextIn + intBelow(rand, 10) - 2, text(), at).conversation;
+          break;
+        case "receive_junk":
+          c = receive(c, c.incoming.nextIn, pick(rand, [null, {}, { v: 1 }, hello(), msg("note", { text: "x" })]), at).conversation;
+          break;
+        case "receive_held":
+          if (c.messages.length > 0) c = receive(c, c.incoming.nextIn, json(pick(rand, c.messages).message), at).conversation;
+          break;
+        case "unreadable":
+          c = markUnreadable(c, c.incoming.nextIn + intBelow(rand, 3)).conversation;
+          break;
+        case "block":
+        case "unblock": {
+          const r = changeHello(c, step);
+          if (r.ok) c = r.value;
+          break;
+        }
+        case "page": {
+          const split = pageOut(c);
+          if (split) c = split.conversation;
+          break;
+        }
+        case "bad_time":
+          c = receive(c, c.incoming.nextIn, text(), -1).conversation;
+          break;
+        case "flow_in":
+          if (c.application) c = receive(c, c.incoming.nextIn, flowMessage(rand, c), at).conversation;
+          break;
+        case "flow_out": {
+          if (!c.application) break;
+          const r = recordSent(c, flowMessage(rand, c), c.nextOut, at);
+          if (r.ok) c = r.value;
+          break;
+        }
+      }
+      expectKept(c);
+    }
   });
 });

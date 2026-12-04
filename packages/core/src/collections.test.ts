@@ -17,7 +17,7 @@ import {
   isHidden,
   readCollection,
 } from "./collections";
-import { receive, startWithHello } from "./conversation";
+import { PAGE_MESSAGES, receive, startWithHello } from "./conversation";
 import { makeMessage } from "./message";
 import type { Name } from "./names";
 import { type Schema, firstVersion, readWith } from "./schema";
@@ -32,7 +32,9 @@ async function samples(): Promise<Record<string, unknown>> {
   const convId = localId();
   const text = makeMessage(messageId(), "text", { text: "Hello." });
   if (!text.ok) throw new Error("message");
-  const conversation = startWithHello(convId, { name: "ridge-homes" as Name, address: null });
+  const started = startWithHello(convId, { name: "ridge-homes" as Name, address: null });
+  if (!started.ok) throw new Error("conversation");
+  const conversation = started.value;
   const stored = { message: text.value, mine: true, counter: 0, at: 5 };
   const ref = localId();
   return {
@@ -115,6 +117,30 @@ describe("every collection", () => {
     expect(hasApplied({ v: 1, entries: [], markers: [b64(32)] }, b64(32))).toBe(true);
     expect(hasApplied({ v: 1, entries: [], markers: [] }, b64(32))).toBe(false);
     expect(isHidden({ v: 1, names: ["spam-co" as Name] }, "spam-co" as Name)).toBe(true);
+  });
+});
+
+describe("limits the writers keep", () => {
+  it("a kept resume is one an application can carry: its facts and its total size", () => {
+    const fact = { kind: "experience", fields: { role: "r".repeat(120), employer: "e".repeat(120), place: "p".repeat(120), from: "2020-01", to: "", summary: "s".repeat(1_000) } };
+    expect(readCollection("resume", { v: 1, facts: [fact] }).ok).toBe(true);
+    // 60 facts of about 1,370 bytes each: every fact passes, the whole is far over 12,000 bytes.
+    expect(readCollection("resume", { v: 1, facts: Array(60).fill(fact) })).toEqual({ ok: false, reason: "damaged" });
+    expect(readCollection("resume", { v: 1, facts: Array(61).fill({ kind: "skill", fields: { name: "x" } }) })).toEqual({ ok: false, reason: "damaged" });
+  });
+
+  it("a page holds one to PAGE_MESSAGES messages, each once", () => {
+    const id = localId();
+    const stored = (n: number) => {
+      const m = makeMessage(messageId(50_000 + n), "text", { text: "x" });
+      if (!m.ok) throw new Error("message");
+      return { message: m.value, mine: true, counter: n, at: n };
+    };
+    const page = (messages: unknown[]) => readCollection(conversationPageCollection(id, 0), { v: 1, conversationId: id, page: 0, messages });
+    expect(page(Array.from({ length: PAGE_MESSAGES }, (_, i) => stored(i))).ok).toBe(true);
+    expect(page(Array.from({ length: PAGE_MESSAGES + 1 }, (_, i) => stored(i)))).toEqual({ ok: false, reason: "damaged" });
+    expect(page([])).toEqual({ ok: false, reason: "damaged" });
+    expect(page([stored(1), stored(1)])).toEqual({ ok: false, reason: "damaged" });
   });
 });
 
