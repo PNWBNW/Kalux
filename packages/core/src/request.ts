@@ -1,7 +1,10 @@
 // ---------------------------------------------------------------------------
-// A customer's request for work to be done. That a request exists is public;
-// its words, field and area are sealed so only businesses in the chosen
-// field can read them (docs/PRIVACY_MODEL.md). The customer's identity is not
+// A customer's request for work to be done. On the board a request is public:
+// anyone can read its words, field and area, and only a business in its field
+// can answer (Joshua, 2026-12-04: names are free in any field, so no key could
+// keep a field's readers to its real businesses). For something sensitive the
+// customer sends the same request privately, as a sealed letter to each
+// business they pick (docs/PRIVACY_MODEL.md). The customer's identity is not
 // part of the request.
 // ---------------------------------------------------------------------------
 

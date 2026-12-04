@@ -27,8 +27,9 @@ does not mean it exists in Kalux: Kalux stands alone and builds each of these it
 | That an account is a business or a person | Public | Its kind is kept for good, even after a release |
 | A business listing: name, field of work, area, taking clients or not | Public | Designed in Hewn, not built |
 | The card: that an account exists and since when | Public | Built in Hewn for tenure |
-| That a customer request exists, and when | Public | Designed in Hewn |
-| A customer request's words, field and area | Selective | Readable only by businesses in the chosen field (Hewn's design) |
+| That a customer request on the board exists, and when | Public | Built in `kalux_requests_v1` (#24, not deployed) |
+| A request on the board: its words, field and area | Public | Decided by Joshua, 2026-12-04. Names are free in any field, so no key could keep a field's readers to real businesses in it: anyone can read a request on the board. The customer is not named (the request's id is a hash of a secret the vault keeps, and the app pays with a private fee); only an account holding a business name in the field can answer, which sorts answers and keeps nobody out |
+| A private request to chosen businesses | Private | Decided by Joshua, 2026-12-04; being built (slice 11): the customer picks businesses from the directory and sends each one the request as a sealed letter only that business can open. Nothing on the board |
 | A worker's resume | Selective | Sent only with an application. Later: reveal chosen facts only |
 | Work history, licences, credentials | Selective | Shown or proven to whoever the holder picks |
 | Reviews | Selective, then public | Only a real customer can write one; public once the job is done (Hewn's design) |

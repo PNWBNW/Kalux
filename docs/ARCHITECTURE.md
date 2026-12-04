@@ -10,7 +10,7 @@ A static web app, three places data lives, and nothing else:
 | Place | Holds | Who reads it |
 |---|---|---|
 | Public mappings on Aleo | What is public on purpose: postings, listings, cards; for names, only a hash of each, which anyone can match to a name they guess | Anyone, through the explorer |
-| Private records on Aleo | Messages, applications, offers, sealed requests | The record's owner, through Shield |
+| Private records on Aleo | Messages, applications, offers, private requests to chosen businesses | The record's owner, through Shield |
 | The vault (encrypted IndexedDB in the browser) | The working copy of an account: conversations, drafts, keys | Whoever unlocks it |
 
 No server and no database (K-02).
@@ -113,7 +113,8 @@ Written and tested, not deployed (`programs/README.md` has each one's contract):
   seal its answer to a one-time public key the request carries (room for P-256 and ML-KEM-1024;
   being built, the program stores whatever bytes it is given). A request's words are not sealed:
   without a server there is no key only a field's businesses could hold, so anyone can read them,
-  and which business answered is public.
+  and which business answered is public (Joshua, 2026-12-04). For something sensitive the customer
+  sends a private request instead: a sealed letter to each business they pick, never on the board.
 - `kalux_cards_v1`: one entry per name key (holder, issue height, shown), issued and switched only
   by the account holding the name, read from `name_of`; no name is ever an input and nothing is
   counted.

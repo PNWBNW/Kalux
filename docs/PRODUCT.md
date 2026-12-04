@@ -51,7 +51,7 @@ of your pairing: you see what you came to find.
 |---|---|---|---|
 | Job | A business | A fee | Public |
 | Business listing (what it does, where, whether it is taking clients) | A business | Not decided | Public |
-| Request for work | A customer | A fee | Selective: see `PRIVACY_MODEL.md` |
+| Request for work | A customer | A fee | Public on the board (the customer not named), or private to businesses the customer picks: see `PRIVACY_MODEL.md` |
 | Resume | A worker | Free | Private; shown only to businesses the worker applies to |
 
 Job types: full-time, part-time, seasonal, contract, temporary, apprenticeship. (Hewn's program has
