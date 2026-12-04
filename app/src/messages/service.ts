@@ -93,7 +93,7 @@ const nonZero = (deps: Deps, length: number): Uint8Array => {
 
 // ---- Starting -------------------------------------------------------------------------------
 
-export type StartRefusal = "bad_name" | "own_name" | "reserved" | "not_found" | "full";
+export type StartRefusal = "bad_name" | "own_name" | "reserved" | "not_found" | "unreadable" | "full";
 
 /**
  * A conversation with the account that holds `typed`, read from the names program, or the one
@@ -106,6 +106,7 @@ export async function startConversation(deps: Deps, typed: string): Promise<{ ok
   if (name === deps.me.name) return { ok: false, reason: "own_name" };
   if (reservedMatch(name) !== null) return { ok: false, reason: "reserved" };
   const owner = await deps.lookup(name);
+  if (owner === "unreadable") return { ok: false, reason: "unreadable" };
   if (!owner) return { ok: false, reason: "not_found" };
   if (owner.address === deps.me.address) return { ok: false, reason: "own_name" };
   const done = await change<{ id: LocalId; existing: boolean }>(deps.session, async (book) => {
@@ -346,7 +347,7 @@ export async function refresh(deps: Deps): Promise<Refresh> {
     if (!answers.has(name)) answers.set(name, await deps.lookup(name));
     return answers.get(name) ?? null;
   };
-  const known: NameLookup = async (name) => answers.get(name) ?? null;
+  const known: NameLookup = async (name) => (answers.has(name) ? (answers.get(name) ?? null) : "unreadable");
   // The same new ids in both passes, so a conversation made from a hello gets the id it got before.
   const ids: LocalId[] = [];
   const idAt = (i: number): LocalId => {

@@ -8,6 +8,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { PLACE_PATHS, type Place, placeRedirect } from "../../account/setup";
 import { LogoRow } from "../brand/Logo";
 import { SkipLink } from "../layout/SkipLink";
+import { MESSAGES, MESSAGES_PATHS } from "../messages/copy";
 import { ThemeSwitch } from "../theme/ThemeSwitch";
 import { StateTag } from "../ui/Tag";
 import { Opening } from "./AppRoot";
@@ -59,6 +60,7 @@ export function AppShell({ place, children }: { place: Place; children: ReactNod
 
   const links = [
     { href: PATHS.side, label: APP.links.side },
+    { href: MESSAGES_PATHS.list, label: MESSAGES.link },
     { href: PATHS.account, label: APP.links.account },
   ];
 

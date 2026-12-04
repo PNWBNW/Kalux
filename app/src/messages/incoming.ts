@@ -55,8 +55,10 @@ import { withoutEntry } from "./outbox";
 /** This account, as the messages know it. */
 export type Me = { readonly address: string; readonly name: Name; readonly kind: AccountKind };
 
-/** A registered name's owner and kind, from the names program; null when nobody holds it or it could not be read. */
-export type NameLookup = (name: Name) => Promise<{ readonly address: string; readonly kind: AccountKind } | null>;
+export type NameOwner = { readonly address: string; readonly kind: AccountKind };
+
+/** A registered name's owner and kind, from the names program: null when nobody holds it, "unreadable" when it could not be read. */
+export type NameLookup = (name: Name) => Promise<NameOwner | null | "unreadable">;
 
 export type ScanDeps = {
   readonly me: Me;
@@ -84,7 +86,7 @@ export type ScanReport = {
   ignored: number;
   /** Paged messages still missing a page. */
   incomplete: number;
-  /** Hellos from names not looked up this time (over the limit); read again next time. */
+  /** Hellos from names not looked up this time (over the limit, or the names program could not be read); read again next time. */
   deferred: number;
   /** Pages of 200 older messages given up because the vault had no room (book.ts). */
   pagesSplit: number;
@@ -271,6 +273,10 @@ export async function applyRecords(start: Book, records: readonly unknown[], dep
           }
           looked++;
           const owner = await deps.lookup(hello.body.name);
+          if (owner === "unreadable") {
+            report.deferred++;
+            continue;
+          }
           if (!owner || owner.kind !== hello.body.accountKind || owner.address === me.address) {
             refused.add(hello.body.name);
             report.ignored++;

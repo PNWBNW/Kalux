@@ -2,11 +2,12 @@
 // a letter, and the real wallet path while the letters program is not deployed.
 
 import { describe, expect, it } from "vitest";
-import { LETTER_BYTES } from "@kalux/chain";
+import { LETTER_BYTES, nameMappingKey } from "@kalux/chain";
 import { makeMessage, messageIdFrom } from "@kalux/core";
 import { toBase64Url, utf8 } from "@kalux/crypto";
 import { createFakeShield, readRecords, sendWrite } from "@kalux/wallet";
-import { scriptedExplorer } from "../account/test_support";
+import { ADDRESS_A, ADDRESS_B, NAMES_LIVE, namesPath, scriptedExplorer } from "../account/test_support";
+import { chainLookup } from "./names_lookup";
 import { decodeHelloLetter, encodeHelloLetter } from "./hello_letter";
 import { LETTERS, outcomeOf } from "./letters";
 import { EMPTY_OUTBOX, nextCounter, parseOutbox, tidy, withEntry } from "./outbox";
@@ -116,5 +117,29 @@ describe("what a wallet result means for a letter", () => {
     expect(sent).toMatchObject({ kind: "not_sent", problem: "refused", detail: "not_in_table" });
     expect(fake.calls.execute).toEqual([]);
     expect(fake.calls.records).toEqual([]);
+  });
+});
+
+describe("looking a name up on the names program", () => {
+  const key = (n: string) => {
+    const k = nameMappingKey(n);
+    if (!k.ok) throw new Error(k.reason);
+    return k.value;
+  };
+  const info = (kind: number, field: number) => `{\n  kind: ${kind}u8,\n  field_of_work: ${field}u8,\n  registered_at: 20614010u32\n}`;
+
+  it("owner and kind when both read; null when nobody holds it; unreadable when the program is absent", async () => {
+    const { explorer } = scriptedExplorer({
+      [namesPath("owner_of", key("ben-works"))]: ADDRESS_B,
+      [namesPath("info", key("ben-works"))]: info(1, 4),
+      [namesPath("owner_of", key("ana-k"))]: ADDRESS_A,
+      [namesPath("info", key("ana-k"))]: info(2, 0),
+    });
+    const live = chainLookup({ explorer, table: NAMES_LIVE });
+    expect(await live(name("ben-works"))).toEqual({ address: ADDRESS_B, kind: "business" });
+    expect(await live(name("ana-k"))).toEqual({ address: ADDRESS_A, kind: "person" });
+    expect(await live(name("nobody-here"))).toBeNull();
+    const absent = chainLookup({ explorer });
+    expect(await absent(name("ben-works"))).toBe("unreadable");
   });
 });
