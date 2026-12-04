@@ -564,3 +564,46 @@ export async function receiveApplications(deps: ApplyDeps, known: Known = new Se
   }
 }
 
+
+// ---- What the pages read ------------------------------------------------------------------------
+
+export type PageData = {
+  readonly book: Book;
+  readonly applying: Applying;
+  readonly applications: MyApplications;
+  /** This account's postings as its vault keeps them (a business's; empty for a person). */
+  readonly postings: readonly MyPosting[];
+  /** Each posting's applicant list, by posting id. A posting with none received yet has none here. */
+  readonly lists: Readonly<Record<string, ApplicantList>>;
+  /** The resume facts this account keeps, to choose from when applying. */
+  readonly resume: readonly ResumeFact[];
+};
+
+/** Everything the application pages show, read in one transaction. Nothing is written. */
+export async function loadPageData(session: ApplyDeps["session"]): Promise<{ ok: true; data: PageData } | { ok: false; reason: string }> {
+  return session.transaction(async (tx) => {
+    const read = await readStore(tx);
+    if (!read.ok) return read;
+    const postings = readPostings(await tx.read(POSTINGS_COLLECTION));
+    if (postings === null) return { ok: false as const, reason: "postings_damaged" };
+    const lists: Record<string, ApplicantList> = {};
+    for (const p of postings) {
+      const raw = await tx.read(applicantsCollection(p.ref));
+      if (raw === undefined) continue;
+      const r = readCollection(applicantsCollection(p.ref), raw);
+      if (r.ok && r.value.kind === "applicants" && r.value.value.postingId === p.postingId) lists[p.postingId] = r.value.value;
+    }
+    let resume: readonly ResumeFact[] = [];
+    const rawResume = await tx.read("resume");
+    if (rawResume !== undefined) {
+      const r = readCollection("resume", rawResume);
+      if (r.ok && r.value.kind === "resume") resume = r.value.value.facts;
+    }
+    return { ok: true as const, data: { ...read.store, postings, lists, resume } };
+  });
+}
+
+/** What an applicant reads of a posting, from what chain's reader gave. */
+export function toApply(p: { key: { poster: string; id: PostingId }; business: string; posting: { title: string; hiringKey: Uint8Array }; status: PostingStatus; businessName: NameCheck }): PostingToApply {
+  return { poster: p.key.poster, postingId: p.key.id, business: p.business, title: p.posting.title, hiringKey: p.posting.hiringKey, status: p.status, businessName: p.businessName };
+}

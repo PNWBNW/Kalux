@@ -1,16 +1,17 @@
 "use client";
 
-import { ArrowLeft, Globe, TriangleAlert, X } from "lucide-react";
+import { ArrowLeft, Globe } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { type ReactNode, Suspense, useId, useState } from "react";
+import { type ReactNode, Suspense } from "react";
 import type { ChainPosting } from "@kalux/chain";
-import { takesApplications } from "@kalux/core";
 import { PATHS } from "../app/AppShell";
 import { EmptyState } from "../app/EmptyState";
 import { Banner } from "../app/Field";
 import { useAccount } from "../app/session";
-import { Button, buttonClass } from "../ui/Button";
+import { buttonClass } from "../ui/Button";
+import { ApplyArea } from "../apply/ApplyParts";
+import { LiveApply } from "../apply/model";
 import { ago, endsIn, parsePostingQuery, payText } from "./board";
 import { JOBS } from "./copy";
 import { JobsFrame } from "./JobsFrame";
@@ -21,42 +22,8 @@ import { type OneState, usePosting } from "./reads";
 import { SAMPLE_BUILD, useJobsSource } from "./source";
 
 // One posting, by the account that posted it and its id in the address. Anyone can open it. The
-// address is checked before anything is read; a removed posting is never shown.
-
-function ApplyPanel({ open: initiallyOpen = false, signedIn }: { open?: boolean; signedIn: boolean }) {
-  const id = useId();
-  const [open, setOpen] = useState(initiallyOpen);
-  return (
-    <div>
-      <Button variant="primary" size="large" aria-expanded={open} aria-controls={`${id}-panel`} onClick={() => setOpen(!open)}>
-        {JOBS.posting.apply}
-      </Button>
-      <div id={`${id}-panel`} hidden={!open} className="mt-4 max-w-2xl">
-        <section aria-labelledby={`${id}-title`} className="rounded-md border border-line-strong bg-surface p-5">
-          <div className="flex items-start justify-between gap-3">
-            <h2 id={`${id}-title`} className="text-step-2 font-bold">
-              {JOBS.posting.applyPanel.title}
-            </h2>
-            <button type="button" onClick={() => setOpen(false)} aria-label={JOBS.posting.applyPanel.close} className="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted hover:text-primary">
-              <X aria-hidden="true" size={20} strokeWidth={1.75} />
-            </button>
-          </div>
-          <p className="mt-2 max-w-text text-muted">{JOBS.posting.applyPanel.text}</p>
-          {!signedIn ? (
-            <div className="mt-4 flex flex-wrap gap-3">
-              <Link href={PATHS.setup} className={buttonClass("secondary")}>
-                {JOBS.posting.applyPanel.create}
-              </Link>
-              <Link href={PATHS.login} className={buttonClass("quiet")}>
-                {JOBS.posting.applyPanel.logIn}
-              </Link>
-            </div>
-          ) : null}
-        </section>
-      </div>
-    </div>
-  );
-}
+// address is checked before anything is read; a removed posting is never shown. The application
+// parts (applying, or the applications a business received) are in ../apply.
 
 function Fact({ term, children, dir }: { term: string; children: ReactNode; dir?: "auto" }) {
   return (
@@ -73,7 +40,6 @@ function Fact({ term, children, dir }: { term: string; children: ReactNode; dir?
 export function PostingDetail({ posting, signedIn, applyOpen = false }: { posting: ChainPosting; signedIn: boolean; applyOpen?: boolean }) {
   const p = posting.posting;
   const pay = payText(p.pay);
-  const open = takesApplications(posting.status);
   return (
     <article aria-labelledby="posting-title">
       <div className="flex flex-wrap items-center gap-2">
@@ -100,14 +66,7 @@ export function PostingDetail({ posting, signedIn, applyOpen = false }: { postin
       ) : null}
 
       <div className="mt-8">
-        {open ? (
-          <ApplyPanel open={applyOpen} signedIn={signedIn} />
-        ) : (
-          <p className="flex items-start gap-2 font-semibold">
-            <TriangleAlert aria-hidden="true" size={20} strokeWidth={1.75} className="mt-0.5 shrink-0 text-warning" />
-            <span>{JOBS.posting.ended}</span>
-          </p>
-        )}
+        <ApplyArea posting={posting} signedIn={signedIn} applyOpen={applyOpen} />
       </div>
 
       <div className="mt-10 grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
@@ -201,7 +160,9 @@ function FromAddress() {
   const account = useAccount();
   const { state, retry } = usePosting(source.chain, query.ok ? query.poster : null, query.ok ? query.id : null);
   if (!query.ok) return <BadLink problem={query.problem} />;
-  return <PostingBody state={source.chain === null ? { phase: "loading" } : state} onRetry={retry} signedIn={account.status === "in"} />;
+  const body = <PostingBody state={source.chain === null ? { phase: "loading" } : state} onRetry={retry} signedIn={account.status === "in"} />;
+  // With an open account, the application parts read and send through the live model.
+  return account.status === "in" ? <LiveApply>{body}</LiveApply> : body;
 }
 
 function Posting() {

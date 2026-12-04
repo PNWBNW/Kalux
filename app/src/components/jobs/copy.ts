@@ -17,7 +17,7 @@ const wait = (ms: number | undefined) => (ms === undefined ? "" : ` Try again in
 export const JOBS = {
   title: (page: string) => `${page} | ${PRODUCT_NAME}`,
   nav: "Jobs",
-  tabs: { label: "Jobs", board: "Board", yours: "Your postings" },
+  tabs: { label: "Jobs", board: "Board", yours: "Your postings", applications: "Your applications" },
   notLive: {
     title: "The job board opens when the jobs program is live on the Aleo network.",
     line: "The program is written and tested, and not deployed yet. Until it is, there is nothing to read here, and nothing has been posted.",
@@ -139,13 +139,6 @@ export const JOBS = {
     poster: "Posted by the account",
     id: "Posting id",
     apply: "Apply",
-    applyPanel: {
-      title: "Applying comes next",
-      text: "Applying to a job is the next part of this app to be built. It will need a worker account with a linked Shield account and a name, and it opens when the programs are live. Nothing is sent from this page.",
-      create: "Create an account",
-      logIn: "Log in",
-      close: "Close",
-    },
   },
   yours: {
     heading: "Your postings",

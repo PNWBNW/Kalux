@@ -17,6 +17,7 @@ import { type ChainPosting } from "@kalux/chain";
 import { encodePostingBody } from "@kalux/core";
 import { PostingCard } from "./PostingCard";
 import * as copy from "./copy";
+import * as applyCopy from "../apply/copy";
 import { JobsFrame } from "./JobsFrame";
 import { failureText } from "./parts";
 import { BadLink, PostingBody, PostingDetail } from "./PostingPage";
@@ -292,13 +293,18 @@ describe("one posting's states", () => {
     expect(html.postingOpen).toMatch(/<div id="[^"]+-panel" hidden=""/);
   });
 
-  it("Apply opens a panel that says applying comes next and needs an account; nothing is sent", () => {
+  it("Apply opens a panel: a visitor is asked to log in and come back, and nothing is sent", () => {
     const open = readable(html.postingApply ?? "");
-    expect(open).toContain(copy.JOBS.posting.applyPanel.title);
-    expect(open).toContain("Nothing is sent from this page.");
-    expect(open).toContain(copy.JOBS.posting.applyPanel.create);
+    expect(open).toContain(applyCopy.APPLY.panel.visitorTitle);
+    expect(open).toContain(applyCopy.APPLY.panel.logIn);
+    expect(html.postingApply).toMatch(/href="\/login\/?\?back=%2Fjobs%2Fposting%2F%3Fposter%3D/);
     expect(html.postingApply).toMatch(/aria-expanded="true"/);
-    expect(readable(html.postingApplySignedIn ?? "")).not.toContain(copy.JOBS.posting.applyPanel.create);
+    expect(html.postingApply).not.toContain(applyCopy.APPLY.panel.send);
+    // Signed in but with nothing to send through: it says applying opens when the program is live.
+    const signedIn = readable(html.postingApplySignedIn ?? "");
+    expect(signedIn).toContain(applyCopy.APPLY.panel.closedTitle);
+    expect(signedIn).not.toContain(applyCopy.APPLY.panel.logIn);
+    expect(html.postingApplySignedIn).not.toContain(applyCopy.APPLY.panel.send);
   });
 
   it("a closed posting shows its facts and takes no applications", () => {
