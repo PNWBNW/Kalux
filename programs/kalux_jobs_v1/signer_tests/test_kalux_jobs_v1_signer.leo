@@ -22,7 +22,7 @@ program test_kalux_jobs_v1_signer.aleo {
     @test(private_key = "OTHER_SIGNER_PRIVATE_KEY")
     fn test_other_signer_posts() -> Final {
         assert_neq(std::ctx::signer(), DEV);
-        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 };
+        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, currency: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 };
         let body: kalux_jobs_v1.aleo::Body = kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] };
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f2: Final = kalux_jobs_v1.aleo::post(1field, ACME, facts, KEY, kem(), 5u8, body);
@@ -33,7 +33,7 @@ program test_kalux_jobs_v1_signer.aleo {
     @test(private_key = "OTHER_SIGNER_PRIVATE_KEY")
     @should_fail
     fn test_remove_not_admin_fails() -> Final {
-        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 };
+        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, currency: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 };
         let body: kalux_jobs_v1.aleo::Body = kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] };
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f2: Final = kalux_jobs_v1.aleo::post(1field, ACME, facts, KEY, kem(), 5u8, body);

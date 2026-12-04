@@ -4,7 +4,7 @@ import { ArrowLeft, Globe } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { type ReactNode, Suspense } from "react";
-import type { ChainPosting } from "@kalux/chain";
+import { type ChainPosting, HIRING_ALGS_SEALABLE } from "@kalux/chain";
 import { PATHS } from "../app/AppShell";
 import { EmptyState } from "../app/EmptyState";
 import { Banner } from "../app/Field";
@@ -14,6 +14,7 @@ import { ApplyArea } from "../apply/ApplyParts";
 import { LiveApply } from "../apply/model";
 import { ago, endsIn, parsePostingQuery, payText } from "./board";
 import { JOBS } from "./copy";
+import { CURRENCY, HIRING_KEY } from "./currency_copy";
 import { JobsFrame } from "./JobsFrame";
 import { FailureBanner, JobsPage, NotLive, SampleNotice } from "./parts";
 import { JOBS_PATHS } from "./paths";
@@ -65,6 +66,14 @@ export function PostingDetail({ posting, signedIn, applyOpen = false }: { postin
         </div>
       ) : null}
 
+      {!HIRING_ALGS_SEALABLE.includes(posting.hiringAlg) ? (
+        <div className="mt-6 max-w-2xl">
+          <Banner kind="info" title={HIRING_KEY.notYet.title}>
+            <p>{HIRING_KEY.notYet.text}</p>
+          </Banner>
+        </div>
+      ) : null}
+
       <div className="mt-8">
         <ApplyArea posting={posting} signedIn={signedIn} applyOpen={applyOpen} />
       </div>
@@ -95,6 +104,7 @@ export function PostingDetail({ posting, signedIn, applyOpen = false }: { postin
             )}
             <Fact term={JOBS.posting.fieldOfWork}>{labelOf.fieldOfWork(p.fieldOfWork)}</Fact>
             <Fact term={JOBS.posting.pay}>{pay ?? JOBS.card.noPay}</Fact>
+            <Fact term={CURRENCY.term}>{p.pay.currency === "none" ? CURRENCY.none : CURRENCY.name(p.pay.currency)}</Fact>
             <Fact term={JOBS.posting.statusLabel}>{JOBS.posting.status[posting.status]}</Fact>
             <Fact term={JOBS.posting.posted}>{ago(posting.postedAt, posting.height)}</Fact>
             {posting.updatedAt !== posting.postedAt ? <Fact term={JOBS.posting.updated}>{ago(posting.updatedAt, posting.height)}</Fact> : null}

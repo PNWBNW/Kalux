@@ -3,7 +3,9 @@
 // business's postings, one posting and the settings.
 
 import {
+  CURRENCIES,
   PAY_TYPES,
+  currencyFits,
   type PostingFacts,
   type PostingId,
   type PostingStatus,
@@ -88,7 +90,7 @@ export const JOBS_MAPPINGS = {
  * The decoders and key builders take their types from here, and the contract test compares each
  * table, names and types, with the program's source.
  */
-export const FACTS_STRUCT = { work_kind: "u8", place: "u8", pay_type: "u8", pay_min: "u64", pay_max: "u64", field_of_work: "u8" } as const;
+export const FACTS_STRUCT = { work_kind: "u8", place: "u8", pay_type: "u8", currency: "u8", pay_min: "u64", pay_max: "u64", field_of_work: "u8" } as const;
 export const POSTING_STRUCT = {
   business: "field",
   business_key: "field",
@@ -96,6 +98,7 @@ export const POSTING_STRUCT = {
   work_kind: "u8",
   place: "u8",
   pay_type: "u8",
+  currency: "u8",
   pay_min: "u64",
   pay_max: "u64",
   field_of_work: "u8",
@@ -109,8 +112,15 @@ export const BODY_STRUCT = { length: "u16", words: `[field; ${BODY_FIELDS}]` } a
 /** The ML-KEM half of a hiring key: 51 fields hold 1,581 bytes, room for ML-KEM-1024's 1,568. */
 export const HIRING_KEM_FIELDS = 51;
 export const HIRING_KEM_STRUCT = { alg: "u8", length: "u16", words: `[field; ${HIRING_KEM_FIELDS}]` } as const;
-/** The encapsulation key's length for each algorithm id the program accepts. Only ML-KEM-768 today. */
-export const HIRING_KEM_BYTES: Readonly<Record<number, number>> = { [HYBRID_ALG.P256_ML_KEM_768]: 1184 };
+/**
+ * The encapsulation key's length for each algorithm id the program accepts: ML-KEM-768 (1,184
+ * bytes) and ML-KEM-1024 (1,568). This app makes and seals to ML-KEM-768 only (crypto holds
+ * ML-KEM-1024 back), so it reads a posting with either and applies only to one it can seal to
+ * (`HIRING_ALGS_SEALABLE`).
+ */
+export const HIRING_KEM_BYTES: Readonly<Record<number, number>> = { [HYBRID_ALG.P256_ML_KEM_768]: 1184, [HYBRID_ALG.P256_ML_KEM_1024]: 1568 };
+/** The algorithm ids this app can seal an application to today. */
+export const HIRING_ALGS_SEALABLE: readonly number[] = [HYBRID_ALG.P256_ML_KEM_768];
 export const POSTING_KEY_STRUCT = { poster: "address", id: "field" } as const;
 export const BUSINESS_SLOT_STRUCT = { poster: "address", index: "u32" } as const;
 
@@ -178,7 +188,7 @@ function idInput(id: PostingId): Result<string, JobsInputFailure> {
 
 /**
  * The program's own check of facts, beside core's: kinds 1 to 6, places 1 to 3, a field of work,
- * pay that fits its type. Core's pay codes are the program's (contract.test.ts checks the two lists).
+ * pay that fits its type, and a currency that fits the pay (0 with none, 1 with some). Core's pay codes are the program's (contract.test.ts checks the two lists).
  */
 function factsInput(facts: PostingFacts, body: ChainBody): Result<string, JobsInputFailure> {
   let codes;
@@ -189,8 +199,9 @@ function factsInput(facts: PostingFacts, body: ChainBody): Result<string, JobsIn
   }
   // Core reads its own codes back, so a range it would refuse on the board is never posted.
   if (!parsePostingFacts(codes).ok) return fail("bad_facts");
-  const { jobKind, placeType, payType, payMinCents, payMaxCents, fieldOfWork } = codes;
-  const payOk = payType === 0 ? payMinCents === 0 && payMaxCents === 0 : payType <= 6 && payMaxCents >= payMinCents && payMaxCents >= 1;
+  const { jobKind, placeType, payType, currency, payMinCents, payMaxCents, fieldOfWork } = codes;
+  const payOk =
+    currencyFits(payType, currency) && (payType === 0 ? payMinCents === 0 && payMaxCents === 0 : payType <= 6 && payMaxCents >= payMinCents && payMaxCents >= 1);
   if (!isWhole(jobKind, 1, 6) || !isWhole(placeType, 1, 3) || !isWhole(fieldOfWork, 1, 255) || !payOk) return fail("bad_facts");
   if (!locationFits(facts.placeType, body.decoded.location)) return fail("location_required");
   return ok(
@@ -198,6 +209,7 @@ function factsInput(facts: PostingFacts, body: ChainBody): Result<string, JobsIn
       ["work_kind", { type: FACTS_STRUCT.work_kind, value: BigInt(jobKind) }],
       ["place", { type: FACTS_STRUCT.place, value: BigInt(placeType) }],
       ["pay_type", { type: FACTS_STRUCT.pay_type, value: BigInt(payType) }],
+      ["currency", { type: FACTS_STRUCT.currency, value: BigInt(currency) }],
       ["pay_min", { type: FACTS_STRUCT.pay_min, value: BigInt(payMinCents) }],
       ["pay_max", { type: FACTS_STRUCT.pay_max, value: BigInt(payMaxCents) }],
       ["field_of_work", { type: FACTS_STRUCT.field_of_work, value: BigInt(fieldOfWork) }],
@@ -350,11 +362,14 @@ export type ChainPosting = {
   /** The body's text and hiring key (its P-256 part), and the facts, as core reads them. */
   readonly posting: ReadPosting;
   /**
-   * The whole hybrid hiring key, as crypto's `parseOffer` accepts it: alg ‖ the P-256 key the body
-   * and the posting carry ‖ the ML-KEM encapsulation key from `hiring_kems`. An application is
-   * sealed to this.
+   * The whole hybrid hiring key: alg ‖ the P-256 key the body and the posting carry ‖ the ML-KEM
+   * encapsulation key from `hiring_kems`. An application is sealed to this. With `hiringAlg` 1
+   * (ML-KEM-768) crypto's `parseOffer` accepts it; with 2 (ML-KEM-1024) the program accepts it and
+   * this app cannot seal to it yet, so the posting shows and cannot be applied to.
    */
   readonly hiringOffer: Uint8Array;
+  /** The hiring key's algorithm id: 1 (ML-KEM-768) or 2 (ML-KEM-1024). */
+  readonly hiringAlg: number;
   readonly postedAt: number;
   readonly updatedAt: number;
   /** Expired from this height on. */
@@ -383,7 +398,7 @@ export type PostingParts = {
   readonly business: string;
   readonly poster: string;
   /** The codes as stored, ready for core's `parsePostingFacts` (core's codes are the program's). */
-  readonly facts: { fieldOfWork: number; jobKind: number; placeType: number; payType: number; payMinCents: number; payMaxCents: number };
+  readonly facts: { fieldOfWork: number; jobKind: number; placeType: number; payType: number; currency: number; payMinCents: number; payMaxCents: number };
   readonly hiringKey: Uint8Array;
   readonly postedAt: number;
   readonly updatedAt: number;
@@ -412,14 +427,15 @@ export function decodePostingValue(value: AleoValue): Result<PostingParts, strin
   const t = POSTING_STRUCT;
   const poster = addressIn(m.poster);
   const [jobKind, placeType, payCode, fieldOfWork] = [smallIn(m.work_kind, t.work_kind), smallIn(m.place, t.place), smallIn(m.pay_type, t.pay_type), smallIn(m.field_of_work, t.field_of_work)];
+  const currency = smallIn(m.currency, t.currency);
   const [postedAt, updatedAt, expiresAt, status] = [smallIn(m.posted_at, t.posted_at), smallIn(m.updated_at, t.updated_at), smallIn(m.expires_at, t.expires_at), smallIn(m.status, t.status)];
   const payMin = numberIn(m.pay_min, t.pay_min);
   const payMax = numberIn(m.pay_max, t.pay_max);
   const keyFields = fieldsIn(m.hiring_key, 2);
-  if (poster === null || jobKind === null || placeType === null || payCode === null || fieldOfWork === null) return fail("wrong_type");
+  if (poster === null || jobKind === null || placeType === null || payCode === null || currency === null || fieldOfWork === null) return fail("wrong_type");
   if (postedAt === null || updatedAt === null || expiresAt === null || status === null || payMin === null || payMax === null || keyFields === null) return fail("wrong_type");
   if (payMin > BigInt(Number.MAX_SAFE_INTEGER) || payMax > BigInt(Number.MAX_SAFE_INTEGER)) return fail("bad_pay");
-  if (PAY_TYPES.byCode(payCode) === undefined) return fail("bad_pay");
+  if (PAY_TYPES.byCode(payCode) === undefined || CURRENCIES.byCode(currency) === undefined) return fail("bad_pay");
   const hiringKey = fieldsToPublicKey(keyFields);
   if (!hiringKey.ok) return fail("bad_hiring_key");
   const stored = STORED[status];
@@ -432,7 +448,7 @@ export function decodePostingValue(value: AleoValue): Result<PostingParts, strin
   return ok({
     business: business.value,
     poster,
-    facts: { fieldOfWork, jobKind, placeType, payType: payCode, payMinCents: Number(payMin), payMaxCents: Number(payMax) },
+    facts: { fieldOfWork, jobKind, placeType, payType: payCode, currency, payMinCents: Number(payMin), payMaxCents: Number(payMax) },
     hiringKey: hiringKey.value,
     postedAt,
     updatedAt,
@@ -471,10 +487,17 @@ export function decodeHiringKemValue(value: AleoValue): Result<{ alg: number; ek
   return ok({ alg, ek: ek.value });
 }
 
-/** The whole hybrid offer from a posting's two halves, checked by crypto. */
+/**
+ * The whole hybrid offer from a posting's two halves. One this app can seal to (ML-KEM-768) is
+ * checked by crypto, FIPS 203's modulus check included. One the program accepts and crypto holds
+ * back (ML-KEM-1024) is checked for its length only (decodeHiringKemValue) and its P-256 key
+ * (decodePostingValue): nothing is ever sealed to it until crypto accepts it.
+ */
 export function hiringOfferOf(p256: Uint8Array, kem: { alg: number; ek: Uint8Array }): Result<Uint8Array, string> {
   if (!Number.isInteger(kem.alg) || kem.alg < 0 || kem.alg > 255 || kem.ek.length > MAX_HYBRID_BYTES) return fail("bad_hiring_kem");
+  if (HIRING_KEM_BYTES[kem.alg] !== kem.ek.length) return fail("bad_hiring_kem");
   const offer = concatBytes(Uint8Array.of(kem.alg), p256, kem.ek);
+  if (!HIRING_ALGS_SEALABLE.includes(kem.alg)) return ok(offer);
   const parsed = parseOffer(offer);
   return parsed.ok ? ok(offer) : fail(`bad_hiring_offer_${parsed.reason}`);
 }
@@ -532,6 +555,7 @@ async function loadPosting(context: ChainContext, jobsId: string, key: PostingKe
     business,
     posting: { ...body.value, ...facts.value },
     hiringOffer: hiringOffer.value,
+    hiringAlg: kem.value.alg,
     postedAt,
     updatedAt,
     expiresAt,

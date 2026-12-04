@@ -73,6 +73,7 @@ function samplePosting(title: string) {
     jobKind: "full-time",
     placeType: "on-site",
     payType: "hourly",
+    currency: "usd",
     payMin: 3000,
     payMax: 4000,
   });

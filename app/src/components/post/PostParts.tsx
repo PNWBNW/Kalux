@@ -4,13 +4,14 @@ import Link from "next/link";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { BLOCKS_PER_DAY, type ChainPosting } from "@kalux/chain";
 import { FIELDS_OF_WORK, JOB_KINDS, type JobPosting, PAY_TYPES, PLACE_TYPES, type PostingId } from "@kalux/core";
-import { fromHex, utf8 } from "@kalux/crypto";
+import { HYBRID_ALG, fromHex, utf8 } from "@kalux/crypto";
 import { type FormField, type PostingForm, centsOf, checkForm } from "../../post/form";
 import { hasKey } from "../../post/service";
 import type { SendEntry } from "../../post/sending";
 import { PATHS } from "../app/AppShell";
 import { Banner, CheckField, FieldError, SelectField, TextField } from "../app/Field";
 import { PostingCard } from "../jobs/PostingCard";
+import { CURRENCY } from "../jobs/currency_copy";
 import { JOBS_PATHS, postingHref } from "../jobs/paths";
 import { Button, buttonClass } from "../ui/Button";
 import { SampleTag, VisibilityTag } from "../ui/Tag";
@@ -188,8 +189,8 @@ export function previewPosting(form: PostingForm, business: string, poster: stri
   const max = centsOf(form.payMax);
   const pay =
     form.payType === "not-shown" || typeof max !== "number" || (min !== undefined && typeof min !== "number")
-      ? { type: "not-shown" as const, minCents: 0, maxCents: 0 }
-      : { type: form.payType, minCents: min ?? 0, maxCents: max };
+      ? { type: "not-shown" as const, currency: "none" as const, minCents: 0, maxCents: 0 }
+      : { type: form.payType, currency: form.currency, minCents: min ?? 0, maxCents: max };
   const posting = {
     title: form.title.trim() || POST.preview.placeholderTitle,
     location: form.location.trim(),
@@ -205,6 +206,7 @@ export function previewPosting(form: PostingForm, business: string, poster: stri
     business,
     posting,
     hiringOffer: new Uint8Array(0),
+    hiringAlg: HYBRID_ALG.P256_ML_KEM_768,
     postedAt: height,
     updatedAt: height,
     expiresAt: height + days * BLOCKS_PER_DAY,
@@ -306,7 +308,7 @@ function SendRow({ label, model, busy, onSend, ready, extra }: { label: string; 
   );
 }
 
-const FIELD_ORDER: readonly FormField[] = ["title", "location", "description", "fieldOfWork", "jobKind", "placeType", "payType", "payMin", "payMax", "days"];
+const FIELD_ORDER: readonly FormField[] = ["title", "location", "description", "fieldOfWork", "jobKind", "placeType", "payType", "currency", "payMin", "payMax", "days"];
 
 /**
  * The posting form, with its preview and what is public. "post" makes a new posting; "edit" changes
@@ -457,6 +459,15 @@ export function PostForm({
                 </option>
               ))}
             </SelectField>
+            {form.payType !== "not-shown" ? (
+              <SelectField id={`${id}-currency`} label={CURRENCY.form.label} hint={CURRENCY.form.hint} value={form.currency} onChange={set("currency")} error={err("currency")} className="max-w-xs">
+                {CURRENCY.form.offered.map((c) => (
+                  <option key={c} value={c}>
+                    {CURRENCY.form.option(c)}
+                  </option>
+                ))}
+              </SelectField>
+            ) : null}
             {form.payType !== "not-shown" ? (
               <div className="grid gap-6 sm:grid-cols-2">
                 <TextField id={`${id}-payMin`} label={POST.form.payMin} hint={POST.form.payMinHint} value={form.payMin} onChange={set("payMin")} error={err("payMin")} inputMode="decimal" autoComplete="off" />

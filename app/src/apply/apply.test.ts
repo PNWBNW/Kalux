@@ -18,7 +18,7 @@ import { LETTERS } from "../messages/letters";
 import { lettersPort } from "../messages/wallet_port";
 import { ADDRESS_C, fakeChain, namesTable, randomBytes, recordText } from "../messages/test_support";
 import { parseApplying } from "./applying";
-import { type HoldLock, apply, appliedTo, deliverApplication, draftApplication, giveUpApplication, loadApplications, newKnown, receiveApplications } from "./service";
+import { type HoldLock, apply, appliedTo, deliverApplication, draftApplication, giveUpApplication, isMlKem1024Offer, loadApplications, newKnown, receiveApplications } from "./service";
 import { keepPosting, newPostingId, party } from "./test_support";
 import { myApplicationRows, receivedOn } from "./view";
 import { postingIdBytes } from "@kalux/core";
@@ -303,6 +303,21 @@ describe("the business's side", () => {
       const got = await receiveApplications(cedar.deps);
       expect(got.ok && got.report).toMatchObject({ added: 0, noKey: 1 });
     }
+  });
+
+  it("is refused before anything is sealed when the posting's hiring key is ML-KEM-1024, which the program takes and this app cannot seal to yet", async () => {
+    const { chain, ana, posting } = await setup();
+    // alg 2, the posting's P-256 key, and 1,568 bytes where the ML-KEM-1024 key would be.
+    const mlKem1024 = Uint8Array.of(2, ...posting.hiringOffer.subarray(1, 34), ...new Uint8Array(1_568));
+    expect(isMlKem1024Offer(mlKem1024)).toBe(true);
+    expect(isMlKem1024Offer(posting.hiringOffer)).toBe(false);
+    expect(isMlKem1024Offer(mlKem1024.subarray(0, mlKem1024.length - 1))).toBe(false);
+    const shown = { ...posting, hiringOffer: mlKem1024 };
+    expect(draftApplication(ana.deps.me, shown, { note: "", disclosure: null })).toEqual({ ok: false, reason: "hiring_key_not_supported" });
+    expect(await apply(ana.deps, shown, { note: "Hello", facts: [] })).toEqual({ ok: false, reason: "hiring_key_not_supported" });
+    expect(chain.log).toHaveLength(0);
+    expect((await store(ana.session)).applications.markers).toEqual([]);
+    expect((await store(ana.session)).applying.entries).toEqual([]);
   });
 
   it("is refused before anything is sealed when the posting's hiring key has no ML-KEM part", async () => {

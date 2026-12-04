@@ -40,7 +40,7 @@ import {
 
 const [ANA, BEN] = SAMPLE_ACCOUNTS;
 const HEIGHT = 1_000_000;
-const FACTS = { fieldOfWork: "plumbing", jobKind: "full-time", placeType: "on-site", pay: { type: "hourly", minCents: 2500, maxCents: 3500 } } as const;
+const FACTS = { fieldOfWork: "plumbing", jobKind: "full-time", placeType: "on-site", pay: { type: "hourly", currency: "usd", minCents: 2500, maxCents: 3500 } } as const;
 
 function posting(n: number, over: Partial<SamplePosting> = {}): SamplePosting {
   return {
@@ -239,7 +239,7 @@ describe("what the board shows", () => {
       posting(2, { facts: { ...FACTS, jobKind: "seasonal" } }),
       posting(3, { facts: { ...FACTS, placeType: "remote" }, location: "" }),
       posting(4, { facts: { ...FACTS, fieldOfWork: "roofing" } }),
-      posting(5, { facts: { ...FACTS, pay: { type: "not-shown", minCents: 0, maxCents: 0 } } }),
+      posting(5, { facts: { ...FACTS, pay: { type: "not-shown", currency: "none", minCents: 0, maxCents: 0 } } }),
     ];
     const list = await whole(await chainOf(postings));
     const only = (f: Partial<typeof NO_FILTERS>) => boardView(list, { ...NO_FILTERS, ...f }, false).rows.map((r) => (r.kind === "posting" ? r.posting.posting.title.slice(-1) : r.kind));
@@ -295,14 +295,16 @@ describe("words for pay and time", () => {
     expect(formatCents(2550)).toBe("$25.50");
     expect(formatCents(5)).toBe("$0.05");
     expect(formatCents(4_200_000)).toBe("$42,000");
-    expect(payText({ type: "hourly", minCents: 2500, maxCents: 3500 })).toBe("$25 to $35 an hour");
-    expect(payText({ type: "hourly", minCents: 0, maxCents: 2400 })).toBe("Up to $24 an hour");
-    expect(payText({ type: "whole-job", minCents: 90_000, maxCents: 90_000 })).toBe("$900 for the whole job");
-    expect(payText({ type: "yearly", minCents: 4_200_000, maxCents: 4_800_000 })).toBe("$42,000 to $48,000 a year");
-    expect(payText({ type: "daily", minCents: 100, maxCents: 200 })).toBe("$1 to $2 a day");
-    expect(payText({ type: "weekly", minCents: 100, maxCents: 200 })).toBe("$1 to $2 a week");
-    expect(payText({ type: "monthly", minCents: 100, maxCents: 200 })).toBe("$1 to $2 a month");
-    expect(payText({ type: "not-shown", minCents: 0, maxCents: 0 })).toBeNull();
+    expect(payText({ type: "hourly", currency: "usd", minCents: 2500, maxCents: 3500 })).toBe("$25 to $35 an hour, in US dollars");
+    expect(payText({ type: "hourly", currency: "usd", minCents: 0, maxCents: 2400 })).toBe("Up to $24 an hour, in US dollars");
+    expect(payText({ type: "whole-job", currency: "usd", minCents: 90_000, maxCents: 90_000 })).toBe("$900 for the whole job, in US dollars");
+    expect(payText({ type: "yearly", currency: "usd", minCents: 4_200_000, maxCents: 4_800_000 })).toBe("$42,000 to $48,000 a year, in US dollars");
+    expect(payText({ type: "daily", currency: "usd", minCents: 100, maxCents: 200 })).toBe("$1 to $2 a day, in US dollars");
+    expect(payText({ type: "weekly", currency: "usd", minCents: 100, maxCents: 200 })).toBe("$1 to $2 a week, in US dollars");
+    expect(payText({ type: "monthly", currency: "usd", minCents: 100, maxCents: 200 })).toBe("$1 to $2 a month, in US dollars");
+    expect(payText({ type: "not-shown", currency: "none", minCents: 0, maxCents: 0 })).toBeNull();
+    // The currency read from chain is named: today only US dollars can be shown.
+    expect(payText({ type: "hourly", currency: "none", minCents: 1, maxCents: 2 })).toBeNull();
   });
 
   it("turns heights into rough times at 28,800 blocks a day", () => {

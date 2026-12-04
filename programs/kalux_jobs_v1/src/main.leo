@@ -56,10 +56,20 @@ const MAX_DAYS: u8 = 30u8;
 const BODY_BYTES: u16 = 1488u16; // 48 fields of 31 bytes
 
 // The ML-KEM half of a hiring key. The algorithm ids are the app's (packages/crypto, hybrid.ts):
-// 1 is P-256 with ML-KEM-768, whose encapsulation key is 1,184 bytes, and the only one accepted;
-// 2 is held for ML-KEM-1024 (1,568 bytes), which the struct has room for (51 fields hold 1,581).
+// 1 is P-256 with ML-KEM-768, whose encapsulation key is 1,184 bytes; 2 is P-256 with
+// ML-KEM-1024, whose encapsulation key is 1,568 bytes (51 fields hold 1,581). Both are accepted,
+// so moving to ML-KEM-1024 is a change to the app only; every other id is refused.
 const KEM_ML_KEM_768: u8 = 1u8;
 const KEM_768_BYTES: u16 = 1184u16;
+const KEM_ML_KEM_1024: u8 = 2u8;
+const KEM_1024_BYTES: u16 = 1568u16;
+
+// The currency of a posting's pay, from the app's one code table (packages/core, currency.ts),
+// which kalux_opportunities_v1 shares: 0 none (pay not shown), 1 US dollars in cents, 2 USDCx in
+// its smallest unit, every other code held. `facts_ok` accepts 0 and 1 today; an upgrade can
+// accept more without changing an input.
+const CURRENCY_NONE: u8 = 0u8;
+const CURRENCY_USD_CENTS: u8 = 1u8;
 
 // "KALUX::NAME_KEY::v1" in ASCII: kalux_names_v1's domain tag for a name's key.
 const NAME_KEY_TAG: [u8; 19] = [
@@ -78,7 +88,8 @@ export struct Facts {
     work_kind: u8,     // 1 full-time, 2 part-time, 3 seasonal, 4 contract, 5 temporary, 6 apprenticeship
     place: u8,         // 1 on site, 2 remote, 3 hybrid
     pay_type: u8,      // 0 not shown, 1 an hour, 2 a day, 3 a week, 4 a month, 5 a year, 6 for the whole job
-    pay_min: u64,      // in the smallest unit of the currency the app shows; 0 when pay is not shown
+    currency: u8,      // 0 when pay is not shown; 1 US dollars in cents; 2 USDCx (held); 3 to 255 held
+    pay_min: u64,      // in the currency's smallest unit; 0 when pay is not shown
     pay_max: u64,      // at least pay_min, and above 0 when pay is shown
     field_of_work: u8, // 1 to 255, the meaning the app's list
 }
@@ -91,6 +102,7 @@ export struct Posting {
     work_kind: u8,
     place: u8,
     pay_type: u8,
+    currency: u8,
     pay_min: u64,
     pay_max: u64,
     field_of_work: u8,
@@ -162,8 +174,8 @@ fn facts_ok(f: Facts) -> bool {
     let place_ok: bool = f.place >= 1u8 && f.place <= 3u8;
     let field_ok: bool = f.field_of_work >= 1u8;
     let pay_ok: bool = f.pay_type == 0u8
-        ? (f.pay_min == 0u64 && f.pay_max == 0u64)
-        : (f.pay_type <= 6u8 && f.pay_max >= f.pay_min && f.pay_max >= 1u64);
+        ? (f.currency == CURRENCY_NONE && f.pay_min == 0u64 && f.pay_max == 0u64)
+        : (f.pay_type <= 6u8 && f.currency == CURRENCY_USD_CENTS && f.pay_max >= f.pay_min && f.pay_max >= 1u64);
     return kind_ok && place_ok && field_ok && pay_ok;
 }
 
@@ -191,7 +203,8 @@ fn hiring_key_ok(key: [field; 2]) -> bool {
 // are opaque here, as a body's are: the app checks them on every read (FIPS 203's modulus check
 // included).
 fn hiring_kem_ok(k: HiringKem) -> bool {
-    return k.alg == KEM_ML_KEM_768 && k.length == KEM_768_BYTES;
+    return (k.alg == KEM_ML_KEM_768 && k.length == KEM_768_BYTES)
+        || (k.alg == KEM_ML_KEM_1024 && k.length == KEM_1024_BYTES);
 }
 
 fn body_ok(b: Body) -> bool {
@@ -256,6 +269,7 @@ program kalux_jobs_v1.aleo {
                 work_kind: facts.work_kind,
                 place: facts.place,
                 pay_type: facts.pay_type,
+                currency: facts.currency,
                 pay_min: facts.pay_min,
                 pay_max: facts.pay_max,
                 field_of_work: facts.field_of_work,
@@ -310,6 +324,7 @@ program kalux_jobs_v1.aleo {
                 work_kind: facts.work_kind,
                 place: facts.place,
                 pay_type: facts.pay_type,
+                currency: facts.currency,
                 pay_min: facts.pay_min,
                 pay_max: facts.pay_max,
                 field_of_work: facts.field_of_work,
@@ -381,6 +396,7 @@ program kalux_jobs_v1.aleo {
             work_kind: p.work_kind,
             place: p.place,
             pay_type: p.pay_type,
+            currency: p.currency,
             pay_min: p.pay_min,
             pay_max: p.pay_max,
             field_of_work: p.field_of_work,

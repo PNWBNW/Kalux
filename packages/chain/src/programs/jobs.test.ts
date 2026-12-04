@@ -5,8 +5,11 @@ import { mappingPath } from "../explorer_paths";
 import { buildProgramTable } from "../program_table";
 import { BASE, DEPLOYED_TABLE, type Reply, drive, expectConforms, json, leoSource, leoStructs, seeded, status, testExplorer } from "../test_support";
 import {
+  HIRING_ALGS_SEALABLE,
+  HIRING_KEM_BYTES,
   JOBS_FUNCTIONS,
   closeInputs,
+  hiringOfferOf,
   decodeHiringKemValue,
   decodePostingValue,
   fieldToPostingId,
@@ -35,8 +38,8 @@ const STRUCTS = leoStructs(leoSource("kalux_jobs_v1"));
 const G = Uint8Array.from(Buffer.from("036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296", "hex"));
 /** 31 bytes 02 01 00 ... 00, so the field is 0x0102 = 258. */
 const ID = parsePostingId(`0201${"00".repeat(29)}`).ok ? (`0201${"00".repeat(29)}` as PostingId) : (null as never);
-const FACTS: PostingFacts = { fieldOfWork: "plumbing", jobKind: "full-time", placeType: "on-site", pay: { type: "hourly", minCents: 2500, maxCents: 3500 } };
-const FACTS_TEXT = "{ work_kind: 1u8, place: 1u8, pay_type: 1u8, pay_min: 2500u64, pay_max: 3500u64, field_of_work: 4u8 }";
+const FACTS: PostingFacts = { fieldOfWork: "plumbing", jobKind: "full-time", placeType: "on-site", pay: { type: "hourly", currency: "usd", minCents: 2500, maxCents: 3500 } };
+const FACTS_TEXT = "{ work_kind: 1u8, place: 1u8, pay_type: 1u8, currency: 1u8, pay_min: 2500u64, pay_max: 3500u64, field_of_work: 4u8 }";
 const TEXT = { title: "Plumber", location: "Portland", description: "Fix pipes." };
 /** The hybrid hiring key: G as its P-256 part, and the ML-KEM-768 key of a fixed seed. */
 const OFFER = hybridOffer(G, new Uint8Array(64).fill(9));
@@ -195,11 +198,11 @@ describe("the builders", () => {
       expectConforms(JOBS_FUNCTIONS.update, r.value.inputs, STRUCTS);
       return r.value.inputs[1];
     };
-    expect(factsOf({ type: "hourly", minCents: 2500, maxCents: 3500 })).toBe(FACTS_TEXT);
-    expect(factsOf({ type: "yearly", minCents: 5_000_000, maxCents: 6_000_000 })).toBe("{ work_kind: 1u8, place: 1u8, pay_type: 5u8, pay_min: 5000000u64, pay_max: 6000000u64, field_of_work: 4u8 }");
-    expect(factsOf({ type: "daily", minCents: 20_000, maxCents: 20_000 })).toBe("{ work_kind: 1u8, place: 1u8, pay_type: 2u8, pay_min: 20000u64, pay_max: 20000u64, field_of_work: 4u8 }");
-    expect(factsOf({ type: "whole-job", minCents: 0, maxCents: 90_000 })).toBe("{ work_kind: 1u8, place: 1u8, pay_type: 6u8, pay_min: 0u64, pay_max: 90000u64, field_of_work: 4u8 }");
-    expect(factsOf({ type: "not-shown", minCents: 0, maxCents: 0 })).toBe("{ work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 4u8 }");
+    expect(factsOf({ type: "hourly", currency: "usd", minCents: 2500, maxCents: 3500 })).toBe(FACTS_TEXT);
+    expect(factsOf({ type: "yearly", currency: "usd", minCents: 5_000_000, maxCents: 6_000_000 })).toBe("{ work_kind: 1u8, place: 1u8, pay_type: 5u8, currency: 1u8, pay_min: 5000000u64, pay_max: 6000000u64, field_of_work: 4u8 }");
+    expect(factsOf({ type: "daily", currency: "usd", minCents: 20_000, maxCents: 20_000 })).toBe("{ work_kind: 1u8, place: 1u8, pay_type: 2u8, currency: 1u8, pay_min: 20000u64, pay_max: 20000u64, field_of_work: 4u8 }");
+    expect(factsOf({ type: "whole-job", currency: "usd", minCents: 0, maxCents: 90_000 })).toBe("{ work_kind: 1u8, place: 1u8, pay_type: 6u8, currency: 1u8, pay_min: 0u64, pay_max: 90000u64, field_of_work: 4u8 }");
+    expect(factsOf({ type: "not-shown", currency: "none", minCents: 0, maxCents: 0 })).toBe("{ work_kind: 1u8, place: 1u8, pay_type: 0u8, currency: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 4u8 }");
   });
 
   it("update, close and the admin's three", async () => {
@@ -226,13 +229,18 @@ describe("the builders", () => {
     for (const days of [0, 31, 1.5, -1, Number.NaN]) expect(postInputs(ID, "abc", FACTS, body, OFFER, days)).toEqual({ ok: false, reason: "bad_days" });
     expect(updateInputs(ID, FACTS, body, OFFER, 31)).toEqual({ ok: false, reason: "bad_days" });
     const badFacts: unknown[] = [
-      { ...FACTS, pay: { type: "hourly", minCents: 3500, maxCents: 2500 } },
-      { ...FACTS, pay: { type: "not-shown", minCents: 1, maxCents: 1 } },
-      { ...FACTS, pay: { type: "hourly", minCents: 0, maxCents: 0 } },
-      { ...FACTS, pay: { type: "salary", minCents: 1, maxCents: 2 } },
+      { ...FACTS, pay: { type: "hourly", currency: "usd", minCents: 3500, maxCents: 2500 } },
+      { ...FACTS, pay: { type: "not-shown", currency: "none", minCents: 1, maxCents: 1 } },
+      { ...FACTS, pay: { type: "hourly", currency: "usd", minCents: 0, maxCents: 0 } },
+      { ...FACTS, pay: { type: "salary", currency: "usd", minCents: 1, maxCents: 2 } },
       { ...FACTS, fieldOfWork: "none" },
       { ...FACTS, jobKind: "gig" },
       { ...FACTS, placeType: "moon" },
+      // The currency, as the program's facts_ok holds it: none with pay not shown, US dollars with pay shown.
+      { ...FACTS, pay: { type: "hourly", currency: "none", minCents: 1, maxCents: 2 } },
+      { ...FACTS, pay: { type: "hourly", currency: "usdcx", minCents: 1, maxCents: 2 } },
+      { ...FACTS, pay: { type: "hourly", currency: "eur", minCents: 1, maxCents: 2 } },
+      { ...FACTS, pay: { type: "not-shown", currency: "usd", minCents: 0, maxCents: 0 } },
     ];
     for (const f of badFacts) expect(postInputs(ID, "abc", f as PostingFacts, body, OFFER, 5)).toEqual({ ok: false, reason: "bad_facts" });
     const remote = await chainBody({ title: "Job", location: "", description: "Remote work." });
@@ -268,7 +276,7 @@ describe("the builders", () => {
 const POSTED = 1_000;
 const EXPIRES = POSTED + 30 * 28_800;
 
-type PostingFields = { business: string; business_key: string; poster: string; work_kind: string; place: string; pay_type: string; pay_min: string; pay_max: string; field_of_work: string; hiring_key: string; posted_at: string; updated_at: string; expires_at: string; status: string };
+type PostingFields = { business: string; business_key: string; poster: string; work_kind: string; place: string; pay_type: string; currency: string; pay_min: string; pay_max: string; field_of_work: string; hiring_key: string; posted_at: string; updated_at: string; expires_at: string; status: string };
 
 /** A `Posting` as the explorer returns it: one string, a member a line, an array spread over lines. */
 function postingText(over: Partial<PostingFields> = {}, extra = ""): string {
@@ -281,6 +289,7 @@ function postingText(over: Partial<PostingFields> = {}, extra = ""): string {
     work_kind: "1u8",
     place: "1u8",
     pay_type: "1u8",
+    currency: "1u8",
     pay_min: "2500u64",
     pay_max: "3500u64",
     field_of_work: "4u8",
@@ -341,6 +350,7 @@ describe("reading one posting", () => {
         business: "abc",
         posting: { hiringKey: G, ...TEXT, ...FACTS },
         hiringOffer: OFFER,
+        hiringAlg: 1,
         postedAt: POSTED,
         updatedAt: POSTED,
         expiresAt: EXPIRES,
@@ -364,10 +374,10 @@ describe("reading one posting", () => {
   it("reads every pay code the program allows as core's type of the same code", async () => {
     const types = ["not-shown", "hourly", "daily", "weekly", "monthly", "yearly", "whole-job"] as const;
     for (const [code, type] of types.entries()) {
-      const range = code === 0 ? { pay_min: "0u64", pay_max: "0u64" } : { pay_min: "0u64", pay_max: "6000000u64" };
+      const range = code === 0 ? { currency: "0u8", pay_min: "0u64", pay_max: "0u64" } : { pay_min: "0u64", pay_max: "6000000u64" };
       expect(await onePosting({ ...(await stored({ pay_type: `${code}u8`, ...range })), ...held })).toMatchObject({
         ok: true,
-        value: { posting: { pay: { type, minCents: 0, maxCents: code === 0 ? 0 : 6_000_000 } } },
+        value: { posting: { pay: { type, currency: code === 0 ? "none" : "usd", minCents: 0, maxCents: code === 0 ? 0 : 6_000_000 } } },
       });
     }
   });
@@ -415,6 +425,14 @@ describe("reading one posting", () => {
       // A code the program refuses, and amounts that break its rule for their type.
       [{ pay_type: "7u8" }, "bad_pay"],
       [{ pay_type: "0u8" }, "bad_pay"],
+      // The currency, by the program's rule: 0 with pay not shown, 1 with pay shown; 2 is held.
+      [{ currency: "0u8" }, "bad_pay"],
+      [{ currency: "2u8" }, "bad_pay"],
+      [{ currency: "3u8" }, "bad_pay"],
+      [{ currency: "255u8" }, "bad_pay"],
+      [{ pay_type: "0u8", currency: "1u8", pay_min: "0u64", pay_max: "0u64" }, "bad_pay"],
+      [{ pay_type: "0u8", currency: "2u8", pay_min: "0u64", pay_max: "0u64" }, "bad_pay"],
+      [{ currency: "1u16" }, "wrong_type"],
       [{ pay_min: "0u64", pay_max: "0u64" }, "bad_pay"],
       [{ field_of_work: "43u8" }, "bad_field_of_work"],
       [{ pay_min: "4000u64" }, "bad_pay"],
@@ -445,8 +463,10 @@ describe("reading one posting", () => {
     delete (without as Record<string, Reply>)[kemKey];
     expect(await onePosting(without)).toEqual({ ok: false, reason: "bad_value", problem: "hiring_kem_missing" });
     const bad: [string, string][] = [
-      [kemText(2, 1184), "bad_hiring_kem_algorithm"],
+      [kemText(2, 1184), "bad_hiring_kem_length"],
+      [kemText(2, 1569), "bad_hiring_kem_length"],
       [kemText(0, 1184), "bad_hiring_kem_algorithm"],
+      [kemText(3, 1568), "bad_hiring_kem_algorithm"],
       [kemText(1, 1183), "bad_hiring_kem_length"],
       [kemText(1, 1568), "bad_hiring_kem_length"],
       // A non-zero field past the length.
@@ -459,6 +479,20 @@ describe("reading one posting", () => {
     for (const [text, problem] of bad) expect(await onePosting({ ...base, ...held, [kemKey]: json(text) }), problem).toEqual({ ok: false, reason: "bad_value", problem });
     const v = parseValue(kemText());
     expect(v.ok && decodeHiringKemValue(v.value)).toEqual({ ok: true, value: { alg: 1, ek: EK } });
+  });
+
+  it("reads a posting with an ML-KEM-1024 hiring key, which this app cannot seal to yet", async () => {
+    // The program accepts algorithm 2 at 1,568 bytes; crypto holds it back, so the offer is put
+    // together and marked, never sealed to (apply refuses it).
+    const ek1024 = new Uint8Array(1568).fill(7);
+    const r = await onePosting({ ...(await stored()), ...held, [`hiring_kems/${keyOf(ANA, 258n)}`]: json(kemText(2, 1568, handFields(ek1024, 51))) });
+    expect(r).toMatchObject({ ok: true, value: { hiringAlg: 2, status: "open" } });
+    if (r.ok && r.value) expect(Array.from(r.value.hiringOffer)).toEqual([2, ...G, ...ek1024]);
+    expect(HIRING_ALGS_SEALABLE).toEqual([1]);
+    expect(HIRING_KEM_BYTES).toEqual({ 1: 1184, 2: 1568 });
+    expect(hiringOfferOf(G, { alg: 2, ek: ek1024 })).toEqual({ ok: true, value: Uint8Array.from([2, ...G, ...ek1024]) });
+    expect(hiringOfferOf(G, { alg: 2, ek: ek1024.subarray(1) })).toEqual({ ok: false, reason: "bad_hiring_kem" });
+    expect(hiringOfferOf(G, { alg: 3, ek: ek1024 })).toEqual({ ok: false, reason: "bad_hiring_kem" });
   });
 
   it("refuses a bad poster or id before any request; not deployed; a failed read is passed on", async () => {
