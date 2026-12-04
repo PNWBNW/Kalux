@@ -6,7 +6,10 @@ import { FIELDS_OF_WORK, type FieldOfWork } from "@kalux/core";
 import type { Role } from "@kalux/vault";
 import { isUnfinished, resumeSetup } from "../../account/setup";
 import { saveMove } from "../../account/store";
-import { Button } from "../ui/Button";
+import Link from "next/link";
+import { JOBS } from "../jobs/copy";
+import { JOBS_PATHS } from "../jobs/paths";
+import { Button, buttonClass } from "../ui/Button";
 import { AppShell, PATHS } from "./AppShell";
 import { APP, SIDE } from "./copy";
 import { EmptyState } from "./EmptyState";
@@ -39,7 +42,9 @@ export function WorkerSide() {
       <StepHeading id="side-title">{SIDE.worker.heading}</StepHeading>
       <p className="mt-4 max-w-lead text-step-1 text-muted">{SIDE.worker.text}</p>
       <div className="mt-8">
-        <EmptyState title={SIDE.worker.empty} line={SIDE.worker.emptyNext} tag={APP.beingBuilt} />
+        <EmptyState title={SIDE.worker.empty} line={SIDE.worker.emptyNext} tag={APP.beingBuilt}>
+          <Link href={JOBS_PATHS.board} className={buttonClass("secondary", "medium", "mt-4")}>{JOBS.side.board}</Link>
+        </EmptyState>
       </div>
     </section>
   );

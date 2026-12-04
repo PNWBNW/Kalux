@@ -8,6 +8,8 @@ import { type ReactNode, useEffect, useState } from "react";
 import { PLACE_PATHS, type Place, placeRedirect } from "../../account/setup";
 import { LogoRow } from "../brand/Logo";
 import { SkipLink } from "../layout/SkipLink";
+import { JOBS } from "../jobs/copy";
+import { JOBS_PATHS } from "../jobs/paths";
 import { ThemeSwitch } from "../theme/ThemeSwitch";
 import { StateTag } from "../ui/Tag";
 import { Opening } from "./AppRoot";
@@ -59,6 +61,7 @@ export function AppShell({ place, children }: { place: Place; children: ReactNod
 
   const links = [
     { href: PATHS.side, label: APP.links.side },
+    { href: JOBS_PATHS.board, label: JOBS.nav },
     { href: PATHS.account, label: APP.links.account },
   ];
 
