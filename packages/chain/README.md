@@ -646,7 +646,7 @@ rule for amounts, which core's `payProblems` follows.
 
 | Builder | Refuses |
 |---|---|
-| `postInputs(postingId, business, facts, body, days)` | `bad_posting_id`, `bad_name`, `bad_facts` (core's checks and the program's ranges), `location_required` (on site or hybrid with no location), `bad_body`, `body_too_long`, `bad_days` (not 1 to 30) |
+| `postInputs(postingId, business, facts, body, hiringOffer, days, validUntil)` | `bad_posting_id`, `bad_name`, `bad_facts` (core's checks and the program's ranges), `location_required` (on site or hybrid with no location), `bad_body`, `body_too_long`, `bad_days` (not 1 to 30), `bad_valid_until` (not a u32) |
 | `updateInputs(postingId, facts, body, days)` | As `post`, without the name |
 | `closeInputs(postingId)` | `bad_posting_id` |
 | `removeInputs(poster, postingId)` (admin) | `bad_address`; an id that is neither a posting id nor a field from 1 up |
@@ -665,6 +665,12 @@ two halves back together as one offer, checked by crypto. Every posting reader r
 `hiring_kems` beside `postings` and `bodies`; a posting without it is `bad_value`
 (`hiring_kem_missing`), and a `ChainPosting` gains `hiringOffer`, the whole offer an application
 is sealed to.
+
+**The last block a post may land in** (2026-12-04). `postInputs` takes `validUntil`, the `u32`
+`valid_until` input of the program's `post`: its finalize refuses the post in any block above it.
+The app sets it from the height it reads before Shield is asked, so a post given up while it may
+have landed can be shown never to have landed once the chain is past that block
+(`app/src/post/README.md`).
 
 On chain only, which no builder can know: a posting fee setting other than 0, a signer that does
 not own the business name or whose name is not a business's, an id the signer already used, the

@@ -11,6 +11,7 @@ import type { Role } from "@kalux/vault";
 import { type UseWriteStage, useShield, useWrite } from "@kalux/wallet";
 import { useRouter } from "next/navigation";
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { holdLock } from "../../locks/hold";
 import type { Me, Remembered } from "../../messages/incoming";
 import { chainLookup } from "../../messages/names_lookup";
 import { type Deps as MessagesDeps, startConversation } from "../../messages/service";
@@ -167,6 +168,7 @@ export function LiveRequests({ children }: { children: ReactNode }) {
       // Shield does not tell an app whether it holds a private credits record: the wallet is asked,
       // and a refusal there is shown as one. Never a public fee.
       privateFee: async () => "unknown" as const,
+      lock: holdLock(session),
     };
   }, [session, me, chain, writeSend]);
 
@@ -182,6 +184,7 @@ export function LiveRequests({ children }: { children: ReactNode }) {
       random: randomBytes,
       refused: refused.current,
       remembered: remembered.current,
+      lock: holdLock(session),
     };
   }, [session, me, chain, writeSend, readRecords]);
 

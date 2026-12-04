@@ -62,6 +62,7 @@ const POST: WriteRequest<"kalux_jobs_v1"> = {
     `{ alg: 1u8, length: 1184u16, words: ${fields(51)} }`,
     "10u8",
     `{ length: 12u16, words: ${fields(48)} }`,
+    "5001200u32",
   ],
   fee: "public",
   touches: ["kalux_jobs_v1"],

@@ -11,6 +11,7 @@ import { Banner } from "../app/Field";
 import { useAccount } from "../app/session";
 import { buttonClass } from "../ui/Button";
 import { ApplyArea } from "../apply/ApplyParts";
+import { RemovedPosting } from "../post/RemovedPosting";
 import { LiveApply } from "../apply/model";
 import { Ago, BlockTimesProvider } from "../when/When";
 import { WHEN } from "../when/copy";
@@ -24,7 +25,8 @@ import { type OneState, usePosting } from "./reads";
 import { SAMPLE_BUILD, useJobsSource } from "./source";
 
 // One posting, by the account that posted it and its id in the address. Anyone can open it. The
-// address is checked before anything is read; a removed posting is never shown. The application
+// address is checked before anything is read; a removed posting's words are never shown, except
+// its title to the business that posted it, with the applications it received. The application
 // parts (applying, or the applications a business received) are in ../apply.
 
 function Fact({ term, children, dir }: { term: string; children: ReactNode; dir?: "auto" }) {
@@ -145,7 +147,8 @@ export function PostingBody({ state, onRetry, signedIn }: { state: OneState; onR
     );
   }
   if (state.posting === null) return <EmptyState title={JOBS.posting.none.title} line={JOBS.posting.none.line} />;
-  if (state.posting.status === "removed") return <EmptyState title={JOBS.posting.removed.title} line={JOBS.posting.removed.line} />;
+  // Removed: only "removed" for anyone else; the business that posted it still reaches its applications.
+  if (state.posting.status === "removed") return <RemovedPosting posting={state.posting} />;
   return <PostingDetail posting={state.posting} signedIn={signedIn} />;
 }
 
