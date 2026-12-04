@@ -1,7 +1,8 @@
 // What this app keeps in an account's vault at setup, and the vault calls the account pages make.
 // Two collections: `profile` (core's schema: the kind of account, the registered name once there
-// is one, the field of work) and `setup` (setup.ts). Both are sealed in the vault like every
-// other collection; nothing here touches the network.
+// is one, the field of work) and `setup` (core's schema too: where the account stands in its
+// steps; the moves are in setup.ts). Both are sealed in the vault like every other collection;
+// nothing here touches the network.
 
 import { type FieldOfWork, type Name, type Profile, isName, readCollection } from "@kalux/core";
 import { type CreateResult, type Role, type VaultContext, type VaultSession, createAccount, rememberSession } from "@kalux/vault";

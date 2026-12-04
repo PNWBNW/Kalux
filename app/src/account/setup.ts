@@ -17,42 +17,29 @@
 // setup until it is finished.
 
 import { isAddress } from "@kalux/chain";
-import { FIELDS_OF_WORK, type FieldOfWork, type Name, isName } from "@kalux/core";
+import { type FIXED_COLLECTIONS, FIELDS_OF_WORK, type FieldOfWork, type Name, NEW_SETUP, type RecoveryChoice, type SetupRecord, isName, readCollection } from "@kalux/core";
 import type { Role } from "@kalux/vault";
 
+// The setup record's shape, its first value and its check on the way out of the vault are core's
+// (collections.ts), with every other collection's.
+export { NEW_SETUP, type RecoveryChoice, type SetupRecord };
+
 /** The vault collection that holds this record. */
-export const SETUP_COLLECTION = "setup";
+export const SETUP_COLLECTION = "setup" satisfies (typeof FIXED_COLLECTIONS)[number];
 
 /** The page setup lives on. The shell keeps an unfinished account here. */
 export const SETUP_PATH = "/start/";
 
-export type RecoveryChoice = "made" | "skipped";
-
-/** What setup keeps in the vault beside the profile. */
-export type SetupRecord = {
-  readonly v: 1;
-  /** Whether a recovery key was made and saved, or skipped knowingly; null before the step. */
-  readonly recovery: RecoveryChoice | null;
-  /** The Shield account linked to this account, or null. A public address. */
-  readonly wallet: string | null;
-  /** The person chose to link Shield later, while the programs are not live. */
-  readonly walletLater: boolean;
-  /** The person chose to register a name later, while the programs are not live. */
-  readonly nameLater: boolean;
-};
-
-export const NEW_SETUP: SetupRecord = Object.freeze({ v: 1, recovery: null, wallet: null, walletLater: false, nameLater: false });
-
-/** The record read back from the vault: exactly these members, each of its type, or null. */
+/**
+ * The record read back from the vault through core's schema, or null when it does not read. A
+ * linked wallet must also pass chain's full address check (its checksum), which core cannot
+ * make from below chain.
+ */
 export function parseSetupRecord(raw: unknown): SetupRecord | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
-  const r = raw as Record<string, unknown>;
-  const keys = Object.keys(r).sort().join(",");
-  if (keys !== "nameLater,recovery,v,wallet,walletLater" || r.v !== 1) return null;
-  if (!(r.recovery === null || r.recovery === "made" || r.recovery === "skipped")) return null;
-  if (!(r.wallet === null || (typeof r.wallet === "string" && isAddress(r.wallet)))) return null;
-  if (typeof r.walletLater !== "boolean" || typeof r.nameLater !== "boolean") return null;
-  return { v: 1, recovery: r.recovery, wallet: r.wallet as string | null, walletLater: r.walletLater, nameLater: r.nameLater };
+  const read = readCollection(SETUP_COLLECTION, raw);
+  if (!read.ok || read.value.kind !== "setup") return null;
+  const setup = read.value.value;
+  return setup.wallet === null || isAddress(setup.wallet) ? setup : null;
 }
 
 export type SetupStep = "door" | "account" | "recovery" | "wallet" | "name" | "done";

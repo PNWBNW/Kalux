@@ -1,9 +1,10 @@
-import type { Name } from "@kalux/core";
+import { type Name, readCollection } from "@kalux/core";
 import { describe, expect, it } from "vitest";
 import { DOOR_ORDER, doorFrom, kindOfRole, roleFitsKind } from "./doors";
 import {
   NEW_SETUP,
   PLACE_PATHS,
+  SETUP_COLLECTION,
   SETUP_PATH,
   type SetupFacts,
   type SetupRecord,
@@ -152,6 +153,14 @@ describe("the stored record", () => {
       { ...NEW_SETUP, walletLater: "yes" },
     ];
     for (const raw of bad) expect(parseSetupRecord(raw), JSON.stringify(raw)).toBeNull();
+  });
+
+  it("is core's collection, with chain's checksum on the linked wallet as well", () => {
+    expect(readCollection(SETUP_COLLECTION, NEW_SETUP).ok).toBe(true);
+    // Core checks an address's form; only chain can check its checksum.
+    const misspelt = { ...NEW_SETUP, wallet: ADDRESS_A.replace(/.$/, "q") };
+    expect(readCollection(SETUP_COLLECTION, misspelt).ok).toBe(true);
+    expect(parseSetupRecord(misspelt)).toBeNull();
   });
 });
 

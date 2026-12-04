@@ -223,6 +223,42 @@ describe("the reserved list", () => {
 });
 
 describe("look-alikes", () => {
+  // Each kind of change, made to either name: the answer is the same both ways round.
+  it.each([
+    ["doubled letter", "river-works", "rivver-works"],
+    ["doubled letter", "acme-plumbing", "acme-plumbbing"],
+    ["doubled letter", "savvy-tools", "savy-tools"],
+    ["doubled letter", "summit-roofing", "summmit-roofing"],
+    ["dropped letter", "acme-plumbing", "acme-pumbing"],
+    ["dropped letter", "river-works", "rivr-works"],
+    ["swapped neighbours", "acme-plumbing", "acme-pulmbing"],
+    ["swapped neighbours", "river-works", "rievr-works"],
+    ["digit for a letter", "acme-plumbing", "acme-p1umbing"],
+    ["digit for a letter", "river-works", "r1ver-works"],
+    ["digit for a letter", "joes-roofing", "j0es-r00fing"],
+    ["added hyphen", "river-works", "riverworks"],
+    ["added hyphen", "acme-plumbing", "ac-me-plumbing"],
+  ])("%s: %s and %s look alike, both ways", (_kind, a, b) => {
+    expect(isLookAlike(b, a)).toBe(true);
+    expect(isLookAlike(a, b)).toBe(true);
+  });
+
+  it.each([
+    ["river-works", "rover-works"],
+    ["river-works", "silver-works"],
+    ["river-works", "works-river"],
+    ["river-works", "river-wares"],
+    ["savvy-tools", "sassy-tools"],
+    ["acme-plumbing", "acme-heating"],
+    ["acme-plumbing", "best-plumbing"],
+    ["joes-roofing", "joes-painting"],
+    ["bob", "bobs"],
+    ["team", "tram"],
+  ])("%s and %s do not, either way", (a, b) => {
+    expect(isLookAlike(b, a)).toBe(false);
+    expect(isLookAlike(a, b)).toBe(false);
+  });
+
   it.each([
     ["acme-plumbing", "acme-p1umbing"],
     ["acme-plumbing", "acmeplumbing"],

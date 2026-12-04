@@ -80,7 +80,11 @@ the whole name, because trades use them fairly (`ace-security-services`, `medica
 `hand-hewn-tables`). Digits at either end are also tried removed.
 
 **Look-alikes.** `lookAlikeOf(name, trusted)` names the trusted name (one this account already
-talks to) that a new name folds near to, so the app can warn before a person replies.
+talks to) that a new name folds near to, so the app can warn before a person replies. Both names
+are folded every way: the digit 1 as l and as i, and with repeats kept once both after and before
+`rn` and `vv` are merged, so `rivver-works` is near `river-works`. Near means equal, or for a
+folded name of five letters or more one letter added or dropped or two neighbours swapped, and the
+answer is the same whichever name was changed.
 
 ## Closed lists
 
@@ -118,7 +122,7 @@ posting statuses.
 | Read window | 8 counters, from the next unread one | Each counter looked at is one read of the chain |
 | Gaps remembered | 64 | Older gaps are given up |
 | Messages in a conversation's collection | 400 at most; 200 after `pageOut` | Then the oldest 200 move to a page that is never rewritten, so every page holds 200 |
-| Conversations | 1,500; postings 200; pages 339 in all, 50 per conversation | The vault holds 2,048 collections an account |
+| Conversations | 1,500; postings 200; pages 338 in all, 50 per conversation | The vault holds 2,048 collections an account |
 | Applicants on one posting | 1,000 | |
 
 Byte limits are on UTF-8 after the text is in its kept form: NFC, no blank space at either end,
@@ -257,6 +261,7 @@ is kept as a gap to look at again. A malformed message uses up its slot.
 | `applicants.<ref>` | Who applied to one posting | Someone applies |
 | `applications` | This person's applications and applied markers | They apply |
 | `drafts` | Unsent work | It is edited |
+| `setup` | Where the account stands in its setup steps: the recovery choice, the linked Shield account, what was put off | A step is taken |
 
 Split this way, a new message rewrites its own conversation and the index (one collection of short
 lines, up to 1,500 of them), never the keys or the other conversations; the vault also seals its
@@ -285,7 +290,7 @@ conversation or page kept under another's name reads as damaged. Every collectio
 - A duplicate message id is found only among the messages a conversation still keeps, not in its
   pages.
 - The posting body's size after compression is the chain package's to check.
-- Counting pages across all conversations, against the 339 the vault has room for, is the app's:
+- Counting pages across all conversations, against the 338 the vault has room for, is the app's:
   this package reads one collection at a time.
 
 ## Not here
