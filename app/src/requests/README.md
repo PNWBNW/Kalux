@@ -28,8 +28,12 @@ answer key, which is crypto's hybrid offer (1,218 bytes: an algorithm byte, the 
 key, the ML-KEM-768 encapsulation key; the program takes up to 1,612, room for ML-KEM-1024
 later). The secret, the key's private halves, the answer key and the packed body are written to
 the vault before Shield is asked, so a lock, a reload or a second tab never loses them. A retry
-sends the same inputs, never a second request with a second secret. A post that may have reached
-the chain is never forgotten.
+sends the same inputs, never a second request with a second secret, and reads the chain first: a
+post that landed while its result was lost is marked posted, never sent again. A post that may
+have reached the chain is never forgotten, and that includes one still "asking" (Shield was asked,
+and the tab closed or lost the result before it came back); such an entry is always read from the
+chain under Your requests. Closing reads the chain first too, and refuses a request that is not
+there or no longer open before Shield is asked.
 
 **The fee is private, always.** `port.ts` builds every write with `fee: "private"` and nothing in
 this folder can ask for a public one (a test reads each source file here for it). The customer's
@@ -47,12 +51,16 @@ at its place, never a blank page; closed and expired ones are hidden and counted
 signing, `answerRequest` refuses: an account that is not a business, a text that is empty or over
 800 bytes, a request this device already answered (a marker in the vault), a request that is
 closed, removed or past its expiry, a request outside the business's field, and one the chain
-already holds an answer to from this account (so a second device is refused too).
+already holds an answer to from this account (so a second device is refused too). A retry of a
+kept answer makes every one of these checks again before signing; an answer the chain already holds
+is marked sent and not sent again. An answer still "asking" is never given up.
 
 **The sealing format.** The answer is crypto's application exchange, reused with its own context:
 
-- context: the bytes of `kalux-request-answer`, a zero byte, then the request id (31 bytes, little
-  endian), so an answer to one request never opens as an answer to another;
+- context: the bytes of `kalux-request-answer`, a zero byte, the request id (31 bytes, little
+  endian), then the key of the answering business's name (31 bytes, little endian), so an answer to
+  one request never opens as an answer to another, and an answer sealed for one business never
+  opens as another's;
 - sealed message: `{ v: 1, kind: "kalux-request-answer", request: "<id in decimal>", from: <the
   business's name>, text }`, sealed with the key the business's hybrid answer to the request's
   answer key gives (P-256 and ML-KEM-768 together);
@@ -60,9 +68,12 @@ already holds an answer to from this account (so a second device is refused too)
 
 The pair key is wiped once sealed: the business keeps the sealed bytes only until they are on
 chain (a retry sends the same bytes), and nothing it keeps opens them. The customer opens each
-answer with the request's private halves from the vault; `nameChecked` says whether the name in
-the answer hashes to the business key the program stored beside it. An answer that does not open
-is listed as such.
+answer with the request's private halves from the vault, under the business key the program
+stored beside it (the key of the name the answering account held). A business that copies another
+business's reply bytes from the chain and sends them as its own gets an answer that does not open;
+one whose sealed name is not the name of that key is refused as `wrong_name`. Answers are read 20
+at a time, newest first, with older ones on demand (`readOlderAnswers`); an answer that does not
+open, and an entry of the list that does not read, are listed at their place, never dropped.
 
 ## Privately
 

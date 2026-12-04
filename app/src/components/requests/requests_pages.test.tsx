@@ -54,11 +54,17 @@ beforeAll(async () => {
   const answeredRead = await business.readOne("2003");
   const closedRead = one.ok ? { ...one, request: { ...one.request, stored: "closed" as const } } : one;
   const endedRead = one.ok ? { ...one, request: { ...one.request, expiresAt: one.height } } : one;
+  // A request Shield was asked to post, whose result was lost: it may be on chain.
+  const failedRow = customer.mine.rows!.find((r) => r.kept.post === "failed")!;
+  const askingRow = { ...failedRow, kept: { ...failedRow.kept, post: "asking" as const, postProblem: null } };
+  const plumbingBusiness: RequestsModel = { ...business, field: { ok: true, code: 4, field: "plumbing" } };
   Object.assign(html, {
     mine: render(<RequestsHome />, customer),
     mineAbsent: render(<RequestsHome />, real()),
     mineAbsentKept: render(<RequestsHome />, sample({ absent: true })),
     mineEmpty: render(<RequestsHome />, sample({ empty: true })),
+    mineAsking: render(<RequestsHome />, { ...customer, mine: { busy: false, rows: [askingRow], failure: null } }),
+    mineFailedOnly: render(<RequestsHome />, { ...customer, mine: { busy: false, rows: [failedRow], failure: null } }),
     mineNoWallet: render(<RequestsHome />, { ...customer, connected: false }),
     mineOtherWallet: render(<RequestsHome />, { ...customer, connected: false, otherWallet: true }),
     board: render(<RequestsHome />, business),
@@ -79,6 +85,7 @@ beforeAll(async () => {
     oneClosed: render(<OneRequestView id="2001" read={closedRead} />, business),
     oneEnded: render(<OneRequestView id="2001" read={endedRead} />, business),
     oneCustomer: render(<OneRequestView id="2001" read={one} />, customer),
+    oneOutside: render(<OneRequestView id="2001" read={one} />, plumbingBusiness),
     oneMissing: render(<OneRequestView id="9" read={{ ok: false, reason: "no_request" }} />, business),
     oneBadId: render(<OneRequestView id={null} read={null} />, business),
     oneAbsent: render(<OneRequestView id="2001" read={null} />, real({ as: "business" })),
@@ -132,10 +139,15 @@ describe("a customer's requests", () => {
     expect(t).toContain(R.mine.status.closed);
     expect(t).toContain(R.mine.status.failed);
     expect(t).toContain(R.stage.problem.declined);
-    expect(t).toContain(R.mine.answers(2));
+    expect(t).toContain(R.mine.answers(23));
     expect(t).toContain(R.mine.answerFrom("sample-cedar-roofing"));
     expect(t).toContain(R.mine.nameChecked);
     expect(t).toContain(R.mine.unopened);
+    // An answer that did not open shows no name; a gap in the answers is listed at its place.
+    expect(t.match(/From /g) ?? []).toHaveLength(1);
+    expect(t).toContain(R.mine.answerGap);
+    expect(t).toContain(R.mine.moreAnswers(3, 23));
+    expect(t).toContain(R.mine.olderAnswers);
     expect(t).toContain(R.mine.continueText);
     expect(t).toContain(R.mine.closeTitle);
     expect(t).toContain(R.mine.retryPost);
@@ -166,6 +178,20 @@ describe("a customer's requests", () => {
     expect(kept).toContain("Sample: a leak over the back porch");
     expect(kept).toContain(R.mine.status.unread);
     for (const w of [R.mine.close, R.mine.forward, R.mine.continue, R.mine.retryPost]) expect(kept).not.toContain(w);
+  });
+
+  it("dates a request never posted as written, not posted", () => {
+    const t = readable(html.mineFailedOnly!);
+    expect(t).toContain("Written ");
+    expect(t).not.toContain("Posted ");
+  });
+
+  it("offers Forget only for a post Shield surely did not send, never for one still asking", () => {
+    expect(readable(html.mineFailedOnly!)).toContain(R.mine.giveUp);
+    const asking = readable(html.mineAsking!);
+    expect(asking).toContain(R.mine.status.asking);
+    expect(asking).toContain(R.mine.retryPost);
+    expect(asking).not.toContain(R.mine.giveUp);
   });
 
   it("with nothing yet, says what to do", () => {
@@ -262,6 +288,13 @@ describe("a business's board and answering", () => {
     expect(readable(html.oneReading!)).toContain(R.reading);
     for (const h of [html.oneClosed, html.oneEnded, html.oneMissing, html.oneAbsent]) expect(readable(h!)).not.toContain(R.answer.send);
     expect(readable(html.oneCustomer!)).toContain(R.answer.notBusiness);
+  });
+
+  it("a business from another field is told before it types, and shown no answer form", () => {
+    const t = readable(html.oneOutside!);
+    expect(t).toContain(R.one.outsideField);
+    expect(t).not.toContain(R.answer.send);
+    expect(t).not.toContain(R.answer.heading);
   });
 
   it("takes only a decimal id from the query", () => {

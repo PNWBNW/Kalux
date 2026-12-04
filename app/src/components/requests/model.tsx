@@ -23,6 +23,7 @@ import {
   type DraftResult,
   type MineRow,
   type MyField,
+  type ReadAnswer,
   type RequestsDeps,
   type RequestsMe,
   type Sent,
@@ -36,6 +37,7 @@ import {
   postRequest,
   readFieldPage,
   readMine,
+  readOlderAnswers,
   readOneRequest,
   requestsOpen,
   retryAnswer,
@@ -86,6 +88,8 @@ export type RequestsModel = {
   post(input: RequestInput, days: number): Promise<ActResult>;
   retryPost(id: string): Promise<ActResult>;
   giveUpPost(id: string): Promise<ActResult>;
+  /** Older answers of one of this account's requests, from a row's `answersNext`. */
+  olderAnswers(id: string, before: number): Promise<{ ok: true; answers: readonly ReadAnswer[]; next: number | null } | { ok: false; reason: string }>;
   close(id: string): Promise<ActResult>;
   answer(id: string, text: string): Promise<ActResult>;
   retryAnswer(id: string): Promise<ActResult>;
@@ -303,6 +307,14 @@ export function LiveRequests({ children }: { children: ReactNode }) {
     post: (input, days) => guarded(async (d) => fromSent(await postRequest(d, input, days)), true),
     retryPost: (id) => guarded(async (d) => fromSent(await retryPost(d, id)), true),
     giveUpPost: (id) => guarded((d) => giveUpPost(d, id), false),
+    async olderAnswers(id, before) {
+      if (!deps || !live) return { ok: false, reason: "not_live" };
+      try {
+        return await readOlderAnswers(deps, id, before);
+      } catch {
+        return { ok: false, reason: "unreadable" };
+      }
+    },
     close: (id) => guarded(async (d) => fromSent(await closeRequest(d, id)), true),
     answer: (id, text) => guarded(async (d) => fromSent(await answerRequest(d, id, text)), true),
     retryAnswer: (id) => guarded(async (d) => fromSent(await retryAnswer(d, id)), true),

@@ -181,9 +181,10 @@ The vault keeps the secret and the answer key's private halves before Shield is 
 
 The answer key is crypto's hybrid offer (P-256 and ML-KEM-768, 1,218 bytes; the program allows
 1,612, room for ML-KEM-1024). A business answers by sealing with crypto's application exchange
-under a context of its own (`kalux-request-answer`, a zero byte, the request id), so the reply
-(the hybrid answer, then the sealed envelope, at most 2,976 bytes) opens only with the request's
-private halves, in the customer's vault. The program checks the answering account holds a
+under a context of its own (`kalux-request-answer`, a zero byte, the request id, the key of the
+answering business's name), so the reply (the hybrid answer, then the sealed envelope, at most
+2,976 bytes) opens only with the request's private halves, in the customer's vault, and only under
+the business key the program stored beside it: a reply copied by another business does not open. The program checks the answering account holds a
 business name in the request's field and has not answered it; the app checks the same before
 signing. Which business answered is public, stored with the answer.
 

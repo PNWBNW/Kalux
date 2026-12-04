@@ -7,7 +7,7 @@ import { FIELDS_OF_WORK, type FieldOfWork, type Problem, type RequestField, type
 import { utf8 } from "@kalux/crypto";
 import { MAX_ANSWER_TEXT_BYTES } from "../../requests/answer_seal";
 import type { MyRequest, PrivateRequest } from "../../requests/kept";
-import { type BoardRow, DEFAULT_DAYS, type Draft, type MineRow } from "../../requests/service";
+import { type BoardRow, DEFAULT_DAYS, type Draft, type MineRow, type ReadAnswer } from "../../requests/service";
 import { PATHS } from "../app/AppShell";
 import { EmptyState } from "../app/EmptyState";
 import { Banner, FieldError, RadioGroup, SelectField, TextField } from "../app/Field";
@@ -86,7 +86,7 @@ function Refusal({ result }: { result: ActResult | null }) {
   if (!result || result.ok) return null;
   return (
     <Banner kind="error" className="mt-4">
-      <p>{reasonText(result.reason)}</p>
+      <p role="alert">{reasonText(result.reason)}</p>
     </Banner>
   );
 }
@@ -138,7 +138,7 @@ function Act({ label, busyLabel, run, variant = "secondary", disabled = false }:
       >
         {busy ? busyLabel : label}
       </Button>
-      {result && !result.ok && !result.shown ? <p className="mt-2 text-step--1 text-danger">{reasonText(result.reason)}</p> : null}
+      {result && !result.ok && !result.shown ? <p role="alert" className="mt-2 text-step--1 text-danger">{reasonText(result.reason)}</p> : null}
     </div>
   );
 }
@@ -165,7 +165,7 @@ export function RequestsHome() {
 
 function MineView({ model }: { model: RequestsModel }) {
   const mine = model.kept?.mine ?? [];
-  const rows: readonly MineRow[] = model.mine.rows ?? mine.map((kept) => ({ kept, onChain: null, answers: [], answersTotal: 0 }));
+  const rows: readonly MineRow[] = model.mine.rows ?? mine.map((kept) => ({ kept, onChain: null, answers: [], answersTotal: 0, answersNext: null }));
   const priv = model.kept?.private ?? [];
   const [forwarded, setForwarded] = useState<string | null>(null);
   return (
@@ -272,7 +272,7 @@ function MineCard({ model, row }: { model: RequestsModel; row: MineRow }) {
       <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-step--1">
         <Chip>{fieldLabel(k.fieldOfWork)}</Chip>
         <Area area={k.area} />
-        <span className="text-muted">{R.mine.posted(day(k.at))}</span>
+        <span className="text-muted">{posted ? R.mine.posted(day(k.at)) : R.mine.written(day(k.at))}</span>
         {row.onChain?.expiresAt ? <span className="text-muted">{R.mine.expires(block(row.onChain.expiresAt))}</span> : null}
       </div>
       {status === "absent" ? <p className="mt-3 text-step--1 text-muted">{R.mine.absentLine}</p> : null}
@@ -280,10 +280,10 @@ function MineCard({ model, row }: { model: RequestsModel; row: MineRow }) {
       {!posted && model.live && model.connected ? (
         <div className="mt-4 flex flex-wrap items-start gap-4">
           <div>
-            <Act label={R.mine.retryPost} busyLabel={R.preview.posting} run={() => model.retryPost(k.id)} variant="primary" />
+            <Act label={R.mine.retryPost} busyLabel={R.preview.posting} run={() => model.retryPost(k.id)} variant="primary" disabled={model.stage !== "idle"} />
             <p className="mt-1 max-w-text text-step--1 text-muted">{R.mine.retryPostNote}</p>
           </div>
-          {!k.mayHaveLanded ? (
+          {k.post === "failed" && !k.mayHaveLanded ? (
             <div>
               <Act label={R.mine.giveUp} busyLabel={R.mine.giveUp} run={() => model.giveUpPost(k.id)} variant="quiet" />
               <p className="mt-1 max-w-text text-step--1 text-muted">{R.mine.giveUpNote}</p>
@@ -297,39 +297,7 @@ function MineCard({ model, row }: { model: RequestsModel; row: MineRow }) {
           <h4 id={`${titleId}-answers`} className="font-bold">
             {R.mine.answers(row.answersTotal)}
           </h4>
-          {row.answers.length < row.answersTotal ? <p className="mt-1 text-step--1 text-muted">{R.mine.moreAnswers(row.answers.length, row.answersTotal)}</p> : null}
-          {row.answers.length > 0 ? (
-            <ul className="mt-3 grid gap-4">
-              {row.answers.map((a) => (
-                <li key={a.business} className="rounded-md border border-line bg-bg p-4">
-                  {a.kind === "opened" ? (
-                    <>
-                      <p className="font-semibold">{R.mine.answerFrom(a.answer.from)}</p>
-                      <p className="mt-1 text-step--1 text-muted">{a.answer.nameChecked ? R.mine.nameChecked : R.mine.nameUnchecked}</p>
-                      <p dir="auto" className="mt-3 whitespace-pre-line [overflow-wrap:anywhere]">
-                        {a.answer.text}
-                      </p>
-                      <p className="mt-3 text-step--1 text-muted">{R.mine.answeredAt(block(a.answeredAt))}</p>
-                      {a.answer.nameChecked && model.lettersOpen && model.connected ? (
-                        <div className="mt-4 border-t border-line pt-4">
-                          <p className="font-semibold">{R.mine.continueTitle}</p>
-                          <p className="mt-1 max-w-text text-step--1 text-muted">{R.mine.continueText}</p>
-                          <div className="mt-3">
-                            <Act label={R.mine.continue} busyLabel={R.mine.continuing} run={() => model.continueWith(a.answer.from)} />
-                          </div>
-                        </div>
-                      ) : null}
-                    </>
-                  ) : (
-                    <p className="flex items-start gap-2 text-step--1">
-                      <CircleAlert aria-hidden="true" size={18} strokeWidth={1.75} className="mt-0.5 shrink-0 text-warning" />
-                      <span>{R.mine.unopened}</span>
-                    </p>
-                  )}
-                </li>
-              ))}
-            </ul>
-          ) : null}
+          <AnswersList model={model} row={row} />
         </section>
       ) : null}
 
@@ -345,6 +313,71 @@ function MineCard({ model, row }: { model: RequestsModel; row: MineRow }) {
         </div>
       ) : null}
     </Card>
+  );
+}
+
+/** A request's answers, newest first, with older ones read on demand. Every entry is listed, opened or not. */
+function AnswersList({ model, row }: { model: RequestsModel; row: MineRow }) {
+  const [older, setOlder] = useState<readonly ReadAnswer[]>([]);
+  const [next, setNext] = useState<number | null>(row.answersNext);
+  const answers = [...row.answers, ...older];
+  return (
+    <>
+      {answers.length < row.answersTotal ? <p className="mt-1 text-step--1 text-muted">{R.mine.moreAnswers(answers.length, row.answersTotal)}</p> : null}
+      {answers.length > 0 ? (
+        <ul className="mt-3 grid gap-4">
+          {answers.map((a) => (
+            <li key={a.kind === "gap" ? `gap-${a.index}` : a.business} className="rounded-md border border-line bg-bg p-4">
+              <AnswerItem model={model} answer={a} />
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {next !== null && model.live ? (
+        <div className="mt-4">
+          <Act
+            label={R.mine.olderAnswers}
+            busyLabel={R.mine.readingAnswers}
+            run={async () => {
+              const r = await model.olderAnswers(row.kept.id, next);
+              if (!r.ok) return r;
+              setOlder((o) => [...o, ...r.answers]);
+              setNext(r.next);
+              return { ok: true };
+            }}
+          />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function AnswerItem({ model, answer: a }: { model: RequestsModel; answer: ReadAnswer }) {
+  if (a.kind !== "opened")
+    return (
+      <p className="flex items-start gap-2 text-step--1">
+        <CircleAlert aria-hidden="true" size={18} strokeWidth={1.75} className="mt-0.5 shrink-0 text-warning" />
+        <span>{a.kind === "gap" ? R.mine.answerGap : a.reason === "wrong_name" ? R.mine.wrongName : R.mine.unopened}</span>
+      </p>
+    );
+  return (
+    <>
+      <p className="font-semibold">{R.mine.answerFrom(a.answer.from)}</p>
+      <p className="mt-1 text-step--1 text-muted">{R.mine.nameChecked}</p>
+      <p dir="auto" className="mt-3 whitespace-pre-line [overflow-wrap:anywhere]">
+        {a.answer.text}
+      </p>
+      <p className="mt-3 text-step--1 text-muted">{R.mine.answeredAt(block(a.answeredAt))}</p>
+      {model.lettersOpen && model.connected ? (
+        <div className="mt-4 border-t border-line pt-4">
+          <p className="font-semibold">{R.mine.continueTitle}</p>
+          <p className="mt-1 max-w-text text-step--1 text-muted">{R.mine.continueText}</p>
+          <div className="mt-3">
+            <Act label={R.mine.continue} busyLabel={R.mine.continuing} run={() => model.continueWith(a.answer.from)} />
+          </div>
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -942,6 +975,10 @@ export function OneRequestView({ id, read }: { id: string | null; read: OneRead 
           <Banner kind="info">
             <p>{R.one.yours}</p>
           </Banner>
+        ) : model.role === "business" && model.field?.ok && model.field.code !== r.fieldOfWork && !answered ? (
+          <Banner kind="info">
+            <p>{R.one.outsideField}</p>
+          </Banner>
         ) : model.role === "business" ? (
           <AnswerForm model={model} id={id} answered={answered} />
         ) : (
@@ -977,10 +1014,10 @@ function AnswerForm({ model, id, answered }: { model: RequestsModel; id: string;
         <StageLine model={model} />
         <div className="mt-4 flex flex-wrap items-start gap-4">
           <div>
-            <Act label={R.answer.retry} busyLabel={R.answer.sending} run={() => model.retryAnswer(id)} variant="primary" disabled={!canSend} />
+            <Act label={R.answer.retry} busyLabel={R.answer.sending} run={() => model.retryAnswer(id)} variant="primary" disabled={!canSend || model.stage !== "idle"} />
             <p className="mt-1 max-w-text text-step--1 text-muted">{R.answer.retryNote}</p>
           </div>
-          {!answered.mayHaveLanded ? (
+          {answered.state === "failed" && !answered.mayHaveLanded ? (
             <div>
               <Act label={R.answer.giveUp} busyLabel={R.answer.giveUp} run={() => model.giveUpAnswer(id)} variant="quiet" />
               <p className="mt-1 max-w-text text-step--1 text-muted">{R.answer.giveUpNote}</p>

@@ -65,12 +65,16 @@ export type FakeRequests = {
   readonly writes: { readonly by: string; readonly request: WriteRequest }[];
   /** The chain's height; tests move it. */
   height: number;
+  /** While set, reading the latest height fails (the explorer answers 404, which is not tried again). */
+  heightFails: boolean;
   /** A port for the account at `address`. */
   port(address: string): RequestsPort;
   /** Registers a name, as the names program holds it. */
   register(name: string, address: string, kind: AccountKind, field?: FieldOfWork): void;
   /** Puts raw values under a request's mappings, as anyone writing junk could not, to test bad entries. */
   plantBadAt(field: number): void;
+  /** Lists `account` in a request's answers with no answer stored under it, as a gap the reader must show. */
+  plantAnswerGap(request: string, account: string): void;
   /** The next writes by `address` end this way instead of landing. */
   failNext(address: string, ...results: WriteResult[]): void;
   readonly requests: Map<string, Req>;
@@ -112,7 +116,10 @@ export function fakeRequests(): FakeRequests {
     const base = `${NETWORKS.testnet.explorerBase}/testnet/`;
     const path = decodeURIComponent(url.startsWith(base) ? url.slice(base.length) : url.replace(/^.*\/testnet\//, ""));
     let body: unknown = null;
-    if (path === "block/height/latest") body = fake.height;
+    if (path === "block/height/latest") {
+      if (fake.heightFails) return new Response("not found", { status: 404 });
+      body = fake.height;
+    }
     else {
       const m = /^program\/([a-z0-9_]+\.aleo)\/mapping\/([a-z_]+)\/(.+)$/.exec(path);
       if (m) body = mappings.get(`${m[1]}/${m[2]}/${norm(m[3] as string)}`) ?? null;
@@ -188,6 +195,7 @@ export function fakeRequests(): FakeRequests {
     chain: { explorer, table: REQUESTS_LIVE },
     writes,
     height: 5_000_000,
+    heightFails: false,
     requests,
     port(address) {
       return requestsPort(async (request, onStage) => {
@@ -217,6 +225,12 @@ export function fakeRequests(): FakeRequests {
       set(REQUESTS_PROGRAM, "field_at", requestFieldSlotText(field, n) as string, `${key}field`);
       counts.field.set(field, n + 1);
       set(REQUESTS_PROGRAM, "field_count", lit(field, "u8"), lit(n + 1, "u32"));
+    },
+    plantAnswerGap(request, account) {
+      const n = answerCount.get(request) ?? 0;
+      set(REQUESTS_PROGRAM, "answer_at", answerSlotText(BigInt(request), n) as string, account);
+      answerCount.set(request, n + 1);
+      set(REQUESTS_PROGRAM, "answer_count", `${request}field`, lit(n + 1, "u32"));
     },
     failNext(address, ...results) {
       failures.set(address, [...(failures.get(address) ?? []), ...results]);

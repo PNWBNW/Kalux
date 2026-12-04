@@ -102,6 +102,13 @@ export function requestsOpen(chain: ChainContext): boolean {
   return table[REQUESTS_PROGRAM].present;
 }
 
+/**
+ * Whether a write may have reached the chain. "asking" counts: Shield was asked, and a tab that
+ * closed, reloaded or lost the result before it came back leaves the entry there. Such an entry is
+ * never forgotten and is always read from the chain, since it may hold the only copy of a secret.
+ */
+export const mayHaveLanded = (w: { readonly state: WriteState; readonly mayHaveLanded: boolean }): boolean => w.state === "on_chain" || w.state === "asking" || w.mayHaveLanded;
+
 const stateOf = (o: SendOutcome): { state: WriteState; problem: OutboxProblem | null; maybe: boolean } =>
   o.kind === "on_chain" ? { state: "on_chain", problem: null, maybe: true } : o.kind === "not_sent" ? { state: "failed", problem: o.problem, maybe: false } : { state: "failed", problem: "uncertain", maybe: true };
 
@@ -242,14 +249,40 @@ async function sendPost(deps: RequestsDeps, entry: MyRequest, call: Parameters<R
   return { ok: true, id: entry.id, outcome };
 }
 
-/** Sends a kept request again: the same secret, key and body, so it can only ever be one request. */
+/** Marks a kept request as on chain: its post landed, whatever this account was told. */
+async function markPosted(deps: RequestsDeps, id: string): Promise<void> {
+  await change(deps.session, (k) => {
+    const now = k.mine.find((x) => x.id === id);
+    return now ? { kept: withMine(k, { ...now, post: "on_chain", postProblem: null, mayHaveLanded: true }), value: null } : { kept: k, value: null };
+  });
+}
+
+/**
+ * Sends a kept request again: the same secret, key and body, so it can only ever be one request.
+ * The chain is read first: a post that landed while its result was lost is marked posted, never
+ * sent a second time (the program would refuse it, after the fee).
+ */
 export async function retryPost(deps: RequestsDeps, id: string, onStage?: (stage: SendStage) => void): Promise<Sent> {
   const fee = await privateFeeOrRefuse(deps);
   if (fee) return { ok: false, reason: fee };
+  const before = await loadKept(deps.session);
+  if (!before.ok) return before;
+  const was = before.kept.mine.find((x) => x.id === id);
+  if (!was || was.post === "on_chain") return { ok: false, reason: "no_entry" };
+  const there = await readRequest(deps.chain, BigInt(was.id), { fresh: true });
+  if (!there.ok) return { ok: false, reason: there.reason === "not_deployed" ? "not_live" : "unreadable" };
+  if (there.value !== null) {
+    await markPosted(deps, id);
+    return { ok: true, id, outcome: { kind: "on_chain" } };
+  }
+  const settings = await readRequestSettings(deps.chain, { fresh: true });
+  if (!settings.ok) return { ok: false, reason: settings.reason === "not_deployed" ? "not_live" : "unreadable" };
+  if (!settings.value.postingAllowed) return { ok: false, reason: "fee_set" };
   const ready = await change<MyRequest>(deps.session, (k) => {
     const m = k.mine.find((x) => x.id === id);
     if (!m || m.post === "on_chain") return { refused: "no_entry" };
-    const asking: MyRequest = { ...m, post: "asking", postProblem: null };
+    // An entry left "asking" was handed to Shield and its result lost: it may still land.
+    const asking: MyRequest = { ...m, post: "asking", postProblem: null, mayHaveLanded: m.mayHaveLanded || m.post === "asking" };
     return { kept: withMine(k, asking), value: asking };
   });
   if (!ready.ok) return ready;
@@ -263,25 +296,51 @@ export async function retryPost(deps: RequestsDeps, id: string, onStage?: (stage
   return sendPost(deps, m, call.value, onStage);
 }
 
-/** Forgets a request that surely never reached the chain. One that may have landed is kept: only its secret can close it. */
+/**
+ * Forgets a request that surely never reached the chain. One that may have landed, including one
+ * still "asking" (Shield was asked and the result is lost), is kept: only its secret can close it,
+ * and only its key's private halves open its answers.
+ */
 export async function giveUpPost(deps: RequestsDeps, id: string): Promise<{ ok: true } | { ok: false; reason: string }> {
   const done = await change(deps.session, (k) => {
     const m = k.mine.find((x) => x.id === id);
     if (!m) return { kept: k, value: null };
-    if (m.post === "on_chain" || m.mayHaveLanded) return { refused: "may_have_landed" };
+    if (mayHaveLanded({ state: m.post, mayHaveLanded: m.mayHaveLanded })) return { refused: "may_have_landed" };
     return { kept: withoutMine(k, id), value: null };
   });
   return done.ok ? { ok: true } : done;
 }
 
-/** Closes one of this account's requests: `close` with its secret, with a private fee. */
+/**
+ * Closes one of this account's requests: `close` with its secret, with a private fee. The chain is
+ * read first, so a request that is not there, or no longer open, is refused before Shield is asked.
+ */
 export async function closeRequest(deps: RequestsDeps, id: string, onStage?: (stage: SendStage) => void): Promise<Sent> {
   const fee = await privateFeeOrRefuse(deps);
   if (fee) return { ok: false, reason: fee };
+  const before = await loadKept(deps.session);
+  if (!before.ok) return before;
+  const was = before.kept.mine.find((x) => x.id === id);
+  if (!was) return { ok: false, reason: "no_entry" };
+  if (!mayHaveLanded({ state: was.post, mayHaveLanded: was.mayHaveLanded })) return { ok: false, reason: "not_posted" };
+  if (was.close === "on_chain") return { ok: false, reason: "closed" };
+  const there = await readRequest(deps.chain, BigInt(was.id), { fresh: true });
+  if (!there.ok) return { ok: false, reason: there.reason === "not_deployed" ? "not_live" : "unreadable" };
+  if (there.value === null) return { ok: false, reason: "not_posted" };
+  if (was.post !== "on_chain") await markPosted(deps, id);
+  if (there.value.stored !== "open") {
+    if (there.value.stored === "closed") {
+      await change(deps.session, (k) => {
+        const now = k.mine.find((x) => x.id === id);
+        return now ? { kept: withMine(k, { ...now, close: "on_chain", closeProblem: null }), value: null } : { kept: k, value: null };
+      });
+      return { ok: false, reason: "closed" };
+    }
+    return { ok: false, reason: "removed" };
+  }
   const ready = await change<MyRequest>(deps.session, (k) => {
     const m = k.mine.find((x) => x.id === id);
     if (!m) return { refused: "no_entry" };
-    if (m.post !== "on_chain" && !m.mayHaveLanded) return { refused: "not_posted" };
     if (m.close === "on_chain") return { refused: "closed" };
     const asking: MyRequest = { ...m, close: "asking", closeProblem: null };
     return { kept: withMine(k, asking), value: asking };
@@ -305,15 +364,26 @@ export async function closeRequest(deps: RequestsDeps, id: string, onStage?: (st
 
 export type ReadAnswer =
   | { readonly kind: "opened"; readonly business: string; readonly answeredAt: number; readonly answer: OpenedAnswer }
-  | { readonly kind: "unopened"; readonly business: string; readonly answeredAt: number; readonly reason: string };
+  | { readonly kind: "unopened"; readonly business: string; readonly answeredAt: number; readonly reason: string }
+  /** An entry of the answers list that did not read: listed at its place, never skipped. */
+  | { readonly kind: "gap"; readonly index: number; readonly business: string | null };
+
+/** How many answers are read at a time, newest first. */
+export const ANSWERS_PAGE_SIZE = 20;
 
 export type MineRow = {
   readonly kept: MyRequest;
-  /** What the chain says now: null when it could not be read, or the program is not live. */
-  readonly onChain: { readonly status: "open" | "expired" | "closed" | "removed" | "absent"; readonly expiresAt: number | null } | null;
+  /**
+   * What the chain says now: null when it could not be read, or the program is not live. "unread":
+   * the request is stored open but the chain's height did not read, so whether it has ended is not
+   * known just now.
+   */
+  readonly onChain: { readonly status: "open" | "expired" | "closed" | "removed" | "absent" | "unread"; readonly expiresAt: number | null } | null;
   readonly answers: readonly ReadAnswer[];
   /** How many answers the chain holds in all, when more than were read. */
   readonly answersTotal: number;
+  /** Where older answers start (readOlderAnswers), or null when every answer is read. */
+  readonly answersNext: number | null;
 };
 
 /**
@@ -328,35 +398,30 @@ export async function readMine(deps: RequestsDeps): Promise<{ ok: true; rows: Mi
   const height = live ? await deps.chain.explorer.latestHeight({ fresh: true }) : null;
   const rows: MineRow[] = [];
   const learned: { id: string; posted: boolean; closed: boolean }[] = [];
+  const none = { answers: [], answersTotal: 0, answersNext: null } as const;
   for (const m of read.kept.mine) {
-    if (!live || (m.post !== "on_chain" && !m.mayHaveLanded)) {
-      rows.push({ kept: m, onChain: null, answers: [], answersTotal: 0 });
+    if (!live || !mayHaveLanded({ state: m.post, mayHaveLanded: m.mayHaveLanded })) {
+      rows.push({ kept: m, onChain: null, ...none });
       continue;
     }
     const id = BigInt(m.id);
     const r = await readRequest(deps.chain, id, { fresh: true });
     if (!r.ok) {
-      rows.push({ kept: m, onChain: null, answers: [], answersTotal: 0 });
+      rows.push({ kept: m, onChain: null, ...none });
       continue;
     }
     if (r.value === null) {
-      rows.push({ kept: m, onChain: { status: "absent", expiresAt: null }, answers: [], answersTotal: 0 });
+      rows.push({ kept: m, onChain: { status: "absent", expiresAt: null }, ...none });
       continue;
     }
     const req = r.value;
-    const status = req.stored === "closed" ? "closed" : req.stored === "removed" ? "removed" : height && height.ok && height.value >= req.expiresAt ? "expired" : "open";
+    // Whether an open request has ended depends on the height: when it did not read, nothing is decided.
+    const status = req.stored === "closed" ? "closed" : req.stored === "removed" ? "removed" : !height || !height.ok ? "unread" : height.value >= req.expiresAt ? "expired" : "open";
     learned.push({ id: m.id, posted: m.post !== "on_chain", closed: req.stored === "closed" && m.close !== "on_chain" });
-    const page = await readAnswersPage(deps.chain, id, { size: 20, fresh: true });
-    const answers: ReadAnswer[] = [];
-    let total = 0;
-    if (page.ok) {
-      total = page.value.total;
-      for (const e of page.value.entries) {
-        if (e.kind === "gap") continue;
-        answers.push(await openOne(m, e.item));
-      }
-    }
-    rows.push({ kept: m, onChain: { status, expiresAt: req.expiresAt }, answers, answersTotal: total });
+    const page = await answersOf(deps, m);
+    // The chain holds it: posted, whatever this account was told when it was sent.
+    const kept: MyRequest = m.post === "on_chain" ? m : { ...m, post: "on_chain", postProblem: null, mayHaveLanded: true };
+    rows.push({ kept, onChain: { status, expiresAt: req.expiresAt }, answers: page.answers, answersTotal: page.total, answersNext: page.next });
   }
   if (learned.some((l) => l.posted || l.closed)) {
     await change(deps.session, (k) => {
@@ -370,6 +435,33 @@ export async function readMine(deps: RequestsDeps): Promise<{ ok: true; rows: Mi
     });
   }
   return { ok: true, rows };
+}
+
+/** One page of a kept request's answers, newest first, each opened, and every gap kept at its place. */
+async function answersOf(deps: Pick<RequestsDeps, "chain">, m: MyRequest, before?: number): Promise<{ answers: ReadAnswer[]; total: number; next: number | null; ok: boolean }> {
+  const page = await readAnswersPage(deps.chain, BigInt(m.id), { size: ANSWERS_PAGE_SIZE, fresh: true, ...(before !== undefined ? { before } : {}) });
+  if (!page.ok) return { answers: [], total: 0, next: null, ok: false };
+  const answers: ReadAnswer[] = [];
+  for (const e of page.value.entries) {
+    if (e.kind === "gap") {
+      // The answers list holds accounts; a gap whose account read names it.
+      answers.push({ kind: "gap", index: e.index, business: typeof e.id === "string" && e.id.startsWith("aleo1") ? e.id : null });
+      continue;
+    }
+    answers.push(await openOne(m, e.item));
+  }
+  return { answers, total: page.value.total, next: page.value.next, ok: true };
+}
+
+/** Older answers of one of this account's requests, from `before` (a row's `answersNext`). */
+export async function readOlderAnswers(deps: Pick<RequestsDeps, "chain" | "session">, id: string, before: number): Promise<{ ok: true; answers: ReadAnswer[]; next: number | null } | { ok: false; reason: string }> {
+  const read = await loadKept(deps.session);
+  if (!read.ok) return read;
+  const m = read.kept.mine.find((x) => x.id === id);
+  if (!m) return { ok: false, reason: "no_entry" };
+  if (!Number.isSafeInteger(before) || before < 0) return { ok: false, reason: "unreadable" };
+  const page = await answersOf(deps, m, before);
+  return page.ok ? { ok: true, answers: page.answers, next: page.next } : { ok: false, reason: "unreadable" };
 }
 
 async function openOne(m: MyRequest, a: ChainAnswer): Promise<ReadAnswer> {
@@ -484,7 +576,7 @@ export async function answerRequest(deps: RequestsDeps, id: string, typed: strin
     return { ok: false, reason: "already_answered" };
   }
   const sealed = await sealAnswer({ request: req.id, answerKey: req.answerKey, from, text: text.text });
-  if (!sealed.ok) return { ok: false, reason: sealed.reason };
+  if (!sealed.ok) return { ok: false, reason: sealed.reason === "bad_name" ? "no_name" : sealed.reason };
   const call = answerRequestInputs(req.id, sealed.reply);
   if (!call.ok) return { ok: false, reason: "too_long" };
   const entry: Answered = { request: id, title: read.text.title, state: "asking", problem: null, sealed: toBase64Url(sealed.reply), mayHaveLanded: false, at: deps.now() };
@@ -510,28 +602,66 @@ async function sendAnswer(deps: RequestsDeps, entry: Answered, call: Parameters<
   return { ok: true, id: entry.request, outcome };
 }
 
-/** Sends a kept answer again: the same sealed bytes, never a second seal. */
+/** Marks a kept answer with what the chain says of it. */
+async function settleAnswer(deps: RequestsDeps, id: string, to: Pick<Answered, "state" | "problem" | "mayHaveLanded">): Promise<void> {
+  await change(deps.session, (k) => {
+    const now = k.answered.find((a) => a.request === id);
+    return now ? { kept: withAnswered(k, { ...now, ...to, sealed: to.state === "on_chain" ? null : now.sealed }), value: null } : { kept: k, value: null };
+  });
+}
+
+/**
+ * Sends a kept answer again: the same sealed bytes, never a second seal. Every check answerRequest
+ * makes is made again first, so nothing is signed for an answer the program would refuse: one
+ * already on chain (it landed while its result was lost, or came from another device) is marked so
+ * and not sent; a request that is closed, removed, ended or outside this business's field is refused.
+ */
 export async function retryAnswer(deps: RequestsDeps, id: string, onStage?: (stage: SendStage) => void): Promise<Sent> {
+  if (deps.me.kind !== "business") return { ok: false, reason: "not_business" };
+  if (deps.me.name === null) return { ok: false, reason: "no_name" };
+  const before = await loadKept(deps.session);
+  if (!before.ok) return before;
+  const was = before.kept.answered.find((x) => x.request === id);
+  if (!was || was.state === "on_chain" || was.sealed === null) return { ok: false, reason: "no_entry" };
+  if (!/^[0-9]{1,80}$/.test(id)) return { ok: false, reason: "damaged" };
+  const given = await readAnswer(deps.chain, BigInt(id), deps.me.address, { fresh: true });
+  if (!given.ok) return { ok: false, reason: given.reason === "not_deployed" ? "not_live" : "unreadable" };
+  if (given.value !== null) {
+    await settleAnswer(deps, id, { state: "on_chain", problem: null, mayHaveLanded: true });
+    return { ok: false, reason: "already_answered" };
+  }
+  const read = await readOneRequest(deps, id);
+  if (!read.ok) return { ok: false, reason: read.reason === "unreadable_words" ? "unreadable" : read.reason };
+  const ended = read.request.stored !== "open" ? "closed" : !takesAnswers(read.request, read.height) ? "expired" : null;
+  if (ended) {
+    // Not on chain, and the request takes no more answers, now or later: nothing kept can land, so it may be given up.
+    await settleAnswer(deps, id, { state: "failed", problem: null, mayHaveLanded: false });
+    return { ok: false, reason: ended };
+  }
+  const field = await myField(deps);
+  if (!field.ok) return { ok: false, reason: field.reason };
+  if (field.code !== read.request.fieldOfWork) return { ok: false, reason: "outside_field" };
   const ready = await change<Answered>(deps.session, (k) => {
     const a = k.answered.find((x) => x.request === id);
     if (!a || a.state === "on_chain" || a.sealed === null) return { refused: "no_entry" };
-    const asking: Answered = { ...a, state: "asking", problem: null };
+    // An entry left "asking" was handed to Shield and its result lost: it may still land.
+    const asking: Answered = { ...a, state: "asking", problem: null, mayHaveLanded: a.mayHaveLanded || a.state === "asking" };
     return { kept: withAnswered(k, asking), value: asking };
   });
   if (!ready.ok) return ready;
   const reply = fromBase64Url(ready.value.sealed);
-  if (!reply || !/^[0-9]{1,80}$/.test(id)) return { ok: false, reason: "damaged" };
+  if (!reply) return { ok: false, reason: "damaged" };
   const call = answerRequestInputs(BigInt(id), reply);
   if (!call.ok) return { ok: false, reason: "damaged" };
   return sendAnswer(deps, ready.value, call.value, onStage);
 }
 
-/** Forgets an answer that surely never reached the chain, so the request can be answered afresh. */
+/** Forgets an answer that surely never reached the chain, so the request can be answered afresh. One still "asking" is kept. */
 export async function giveUpAnswer(deps: RequestsDeps, id: string): Promise<{ ok: true } | { ok: false; reason: string }> {
   const done = await change(deps.session, (k) => {
     const a = k.answered.find((x) => x.request === id);
     if (!a) return { kept: k, value: null };
-    if (a.state === "on_chain" || a.mayHaveLanded) return { refused: "may_have_landed" };
+    if (mayHaveLanded(a)) return { refused: "may_have_landed" };
     return { kept: withoutAnswered(k, id), value: null };
   });
   return done.ok ? { ok: true } : done;

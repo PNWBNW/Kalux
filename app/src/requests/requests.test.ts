@@ -1,22 +1,22 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { beforeEach, describe, expect, it } from "vitest";
-import { REPLY_BYTES, REQUESTS_PROGRAM, postRequestInputs } from "@kalux/chain";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { REPLY_BYTES, REQUESTS_PROGRAM, answerRequestInputs, nameKey, postRequestInputs, readAnswer, readRequest } from "@kalux/chain";
 import { type Name, cleanBlock } from "@kalux/core";
-import { exportKeyPair, generateKeyPair, hybridOffer, importKeyPair, newKemSeed } from "@kalux/crypto";
+import { exportKeyPair, generateKeyPair, hybridOffer, importKeyPair, newKemSeed, sealApplication } from "@kalux/crypto";
 import { unlockAccount } from "@kalux/vault";
 import { createFakeShield, sendWrite } from "@kalux/wallet";
 import { PASSPHRASE, scriptedExplorer } from "../account/test_support";
 import { refresh, sayHello } from "../messages/service";
 import { type Deps as MessagesDeps } from "../messages/service";
 import { fakeChain, me as messagesMe, namesTable } from "../messages/test_support";
-import { MAX_ANSWER_TEXT_BYTES, cleanAnswerText, openAnswer, sealAnswer } from "./answer_seal";
+import { ANSWER_KIND, MAX_ANSWER_TEXT_BYTES, answerContext, cleanAnswerText, openAnswer, sealAnswer } from "./answer_seal";
 import { packRequestBody } from "./body";
 import { REQUESTS_COLLECTION, parseKept } from "./kept";
-import { REQUEST_FEE, requestsPort } from "./port";
+import { REQUEST_FEE, type RequestsPort, requestsPort } from "./port";
 import { PRIVATE_HELLO_LINE, forwardPrivate, privateRequestText, sendPrivately } from "./private";
-import { answerRequest, closeRequest, draftRequest, giveUpPost, loadKept, myField, postRequest, readFieldPage, readMine, retryAnswer, retryPost } from "./service";
+import { answerRequest, closeRequest, draftRequest, giveUpAnswer, giveUpPost, loadKept, myField, postRequest, readFieldPage, readMine, readOlderAnswers, retryAnswer, retryPost } from "./service";
 import { FAILED_IN_WALLET, FN, type FakeRequests, type Party, UNKNOWN, fakeRequests, now, party, randomBytes } from "./test_support";
 
 // Customer requests over a fake requests program and names program, read back through chain's own
@@ -214,7 +214,7 @@ describe("answering", () => {
     const mine = await readMine(ana.deps);
     if (!mine.ok) throw new Error();
     const a = mine.rows[0]!.answers[0]!;
-    expect(a).toMatchObject({ kind: "opened", business: BEN, answer: { from: "ben-plumbing", nameChecked: true, text: "I can come Thursday morning. A washer is about 20 dollars." } });
+    expect(a).toMatchObject({ kind: "opened", business: BEN, answer: { from: "ben-plumbing", text: "I can come Thursday morning. A washer is about 20 dollars." } });
   });
 
   it("another account cannot open it, and the business keeps nothing that opens it after sending", async () => {
@@ -377,6 +377,229 @@ describe("the private-fee rule in the source", () => {
       expect(text, f).not.toMatch(/fee:\s*["']public["']/);
       expect(text, f).not.toMatch(/FeeChoice\s*=\s*["']public["']/);
     }
+  });
+});
+
+describe("a send whose result is lost (the tab closed, reloaded or lost Shield's answer)", () => {
+  /** A port that hands the call to the fake (so it lands) and never comes back, as when the tab goes away mid-send. */
+  const lostPort = (address: string): RequestsPort => {
+    const real = fake.port(address);
+    return {
+      send(call, onStage) {
+        void real.send(call, onStage);
+        return new Promise(() => {});
+      },
+    };
+  };
+
+  it("a post left asking is never forgotten, and reading the chain marks it posted", async () => {
+    void postRequest({ ...ana.deps, port: lostPort(ANA) }, LEAK, 14);
+    await vi.waitFor(() => expect(fake.requests.size).toBe(1));
+    const left = (await kept(ana)).mine[0]!;
+    expect(left).toMatchObject({ post: "asking", mayHaveLanded: false });
+    expect(await giveUpPost(ana.deps, left.id)).toEqual({ ok: false, reason: "may_have_landed" });
+    expect((await kept(ana)).mine).toHaveLength(1);
+    const mine = await readMine(ana.deps);
+    expect(mine.ok && mine.rows[0]!.onChain?.status).toBe("open");
+    expect(mine.ok && mine.rows[0]!.kept.post).toBe("on_chain");
+    expect((await kept(ana)).mine[0]).toMatchObject({ post: "on_chain", mayHaveLanded: true });
+    // Its secret is still here, so it still closes.
+    const closed = await closeRequest(ana.deps, left.id);
+    expect(closed.ok && closed.outcome.kind).toBe("on_chain");
+  });
+
+  it("a post left asking that did not land: a retry keeps it as may-have-landed, never forgettable", async () => {
+    const stuck = { ...ana.deps, port: { send: () => new Promise<never>(() => {}) } as RequestsPort };
+    void postRequest(stuck, LEAK, 14);
+    await vi.waitFor(async () => expect((await kept(ana)).mine).toHaveLength(1));
+    const left = (await kept(ana)).mine[0]!;
+    expect(await giveUpPost(ana.deps, left.id)).toEqual({ ok: false, reason: "may_have_landed" });
+    fake.failNext(ANA, FAILED_IN_WALLET);
+    await retryPost(ana.deps, left.id);
+    expect((await kept(ana)).mine[0]).toMatchObject({ post: "failed", mayHaveLanded: true });
+    expect(await giveUpPost(ana.deps, left.id)).toEqual({ ok: false, reason: "may_have_landed" });
+  });
+
+  it("an answer left asking is never given up, and a retry finds it on chain and sends nothing", async () => {
+    const id = await post();
+    void answerRequest({ ...ben.deps, port: lostPort(BEN) }, id, "Thursday works.");
+    await vi.waitFor(async () => {
+      const a = await readAnswer(fake.chain, BigInt(id), BEN, { fresh: true });
+      expect(a.ok && a.value).not.toBeNull();
+    });
+    expect((await kept(ben)).answered[0]).toMatchObject({ state: "asking", mayHaveLanded: false });
+    expect(await giveUpAnswer(ben.deps, id)).toEqual({ ok: false, reason: "may_have_landed" });
+    const writes = fake.writes.length;
+    expect(await retryAnswer(ben.deps, id)).toEqual({ ok: false, reason: "already_answered" });
+    expect(fake.writes).toHaveLength(writes);
+    expect((await kept(ben)).answered[0]).toMatchObject({ state: "on_chain", sealed: null, mayHaveLanded: true });
+  });
+});
+
+describe("retries and closing read the chain before Shield is asked", () => {
+  it("a post that landed but was reported uncertain is marked posted, never sent again", async () => {
+    // The fake applies the write, then the wallet reports it as uncertain.
+    const landedButUnsure: RequestsPort = {
+      async send(call, onStage) {
+        await fake.port(ANA).send(call, onStage);
+        return { kind: "maybe", detail: "time_limit" };
+      },
+    };
+    const out = await postRequest({ ...ana.deps, port: landedButUnsure }, LEAK, 14);
+    if (!out.ok) throw new Error(out.reason);
+    expect((await kept(ana)).mine[0]).toMatchObject({ post: "failed", postProblem: "uncertain", mayHaveLanded: true });
+    const posts = fake.writes.filter((w) => w.request.function === FN.post).length;
+    const again = await retryPost(ana.deps, out.id);
+    expect(again).toEqual({ ok: true, id: out.id, outcome: { kind: "on_chain" } });
+    expect(fake.writes.filter((w) => w.request.function === FN.post)).toHaveLength(posts);
+    expect((await kept(ana)).mine[0]).toMatchObject({ post: "on_chain", postProblem: null });
+  });
+
+  it("an answer that landed but was reported uncertain is not sent again, even past the request's end", async () => {
+    const id = await post(ana, LEAK, 1);
+    const landedButUnsure: RequestsPort = {
+      async send(call, onStage) {
+        await fake.port(BEN).send(call, onStage);
+        return { kind: "maybe", detail: "time_limit" };
+      },
+    };
+    await answerRequest({ ...ben.deps, port: landedButUnsure }, id, "Thursday works.");
+    fake.height += 3 * 28_800;
+    const answers = fake.writes.filter((w) => w.request.function === FN.answer).length;
+    expect(await retryAnswer(ben.deps, id)).toEqual({ ok: false, reason: "already_answered" });
+    expect(fake.writes.filter((w) => w.request.function === FN.answer)).toHaveLength(answers);
+  });
+
+  it("a failed answer to a request that has since ended or closed is refused before signing, and can then be given up", async () => {
+    const id = await post(ana, LEAK, 1);
+    fake.failNext(BEN, UNKNOWN);
+    await answerRequest(ben.deps, id, "Thursday works.");
+    expect((await kept(ben)).answered[0]).toMatchObject({ state: "failed", mayHaveLanded: true });
+    fake.height += 28_800;
+    const writes = fake.writes.length;
+    expect(await retryAnswer(ben.deps, id)).toEqual({ ok: false, reason: "expired" });
+    expect(fake.writes).toHaveLength(writes);
+    expect(await giveUpAnswer(ben.deps, id)).toEqual({ ok: true });
+
+    const id2 = await post(ana, { ...LEAK, title: "Closed one" });
+    fake.failNext(BEN, FAILED_IN_WALLET);
+    await answerRequest(ben.deps, id2, "Friday.");
+    await closeRequest(ana.deps, id2);
+    const before = fake.writes.length;
+    expect(await retryAnswer(ben.deps, id2)).toEqual({ ok: false, reason: "closed" });
+    expect(fake.writes).toHaveLength(before);
+  });
+
+  it("a retried answer from a business outside the field is refused before signing", async () => {
+    const id = await post();
+    fake.failNext(BEN, FAILED_IN_WALLET);
+    await answerRequest(ben.deps, id, "Thursday works.");
+    // Ben's name moves to roofing on chain.
+    fake.register("ben-plumbing", BEN, "business", "roofing");
+    const writes = fake.writes.length;
+    expect(await retryAnswer(ben.deps, id)).toEqual({ ok: false, reason: "outside_field" });
+    expect(fake.writes).toHaveLength(writes);
+  });
+
+  it("closing a request already closed (on another device) is refused before Shield is asked, and kept as closed", async () => {
+    const id = await post();
+    const elsewhere = await party(fake, ANA, "ana-k", "person");
+    // The other device holds the same secret: copy the kept entry there.
+    const entry = (await kept(ana)).mine[0]!;
+    await elsewhere.session.transaction(async (tx) => tx.write(REQUESTS_COLLECTION, { v: 1, mine: [entry], answered: [], private: [] }));
+    expect(await closeRequest(elsewhere.deps, id).then((r) => r.ok && r.outcome.kind)).toBe("on_chain");
+    const writes = fake.writes.length;
+    expect(await closeRequest(ana.deps, id)).toEqual({ ok: false, reason: "closed" });
+    expect(fake.writes).toHaveLength(writes);
+    expect((await kept(ana)).mine[0]).toMatchObject({ close: "on_chain" });
+  });
+
+  it("closing a request the chain does not hold is refused before Shield is asked", async () => {
+    fake.failNext(ANA, UNKNOWN);
+    const out = await postRequest(ana.deps, LEAK, 14);
+    if (!out.ok) throw new Error();
+    expect(await closeRequest(ana.deps, out.id)).toEqual({ ok: false, reason: "not_posted" });
+    expect(fake.writes).toHaveLength(1);
+  });
+});
+
+describe("reading a customer's requests", () => {
+  it("when the height does not read, an open request is not called open", async () => {
+    const id = await post(ana, LEAK, 1);
+    fake.height += 3 * 28_800;
+    fake.heightFails = true;
+    const mine = await readMine(ana.deps);
+    if (!mine.ok) throw new Error(mine.reason);
+    expect(mine.rows[0]!.onChain?.status).toBe("unread");
+    fake.heightFails = false;
+    const again = await readMine(ana.deps);
+    expect(again.ok && again.rows[0]!.onChain?.status).toBe("expired");
+    expect(id).toBeTruthy();
+  });
+
+  it("lists a gap in the answers at its place, and reads older answers past the first page", async () => {
+    const id = await post();
+    await answerRequest(ben.deps, id, "Oldest, and real.");
+    for (let i = 0; i < 21; i++) fake.plantAnswerGap(id, DUNE);
+    const mine = await readMine(ana.deps);
+    if (!mine.ok) throw new Error(mine.reason);
+    const row = mine.rows[0]!;
+    expect(row.answersTotal).toBe(22);
+    expect(row.answers).toHaveLength(20);
+    expect(row.answers.every((a) => a.kind === "gap" && a.business === DUNE)).toBe(true);
+    expect(row.answersNext).toBe(2);
+    const older = await readOlderAnswers(ana.deps, id, row.answersNext as number);
+    if (!older.ok) throw new Error(older.reason);
+    expect(older.next).toBeNull();
+    expect(older.answers.map((a) => a.kind)).toEqual(["gap", "opened"]);
+    expect(older.answers[1]).toMatchObject({ kind: "opened", business: BEN, answer: { text: "Oldest, and real." } });
+  });
+});
+
+describe("an answer is bound to the business that sent it", () => {
+  async function answerKeyOf(id: string): Promise<Uint8Array> {
+    const r = await readRequest(fake.chain, BigInt(id), { fresh: true });
+    if (!r.ok || r.value === null) throw new Error("no request");
+    return r.value.answerKey;
+  }
+
+  it("another business re-sending a reply it copied from the chain gets an answer that does not open", async () => {
+    const id = await post();
+    await answerRequest(ben.deps, id, "Ben here. Call 555 0100.");
+    const copied = await sealedOnChain(id, BEN);
+    const call = answerRequestInputs(BigInt(id), copied.sealed);
+    if (!call.ok) throw new Error();
+    expect(await cedar.deps.port.send(call.value)).toMatchObject({ kind: "on_chain" });
+    const mine = await readMine(ana.deps);
+    if (!mine.ok) throw new Error();
+    const byAccount = Object.fromEntries(mine.rows[0]!.answers.map((a) => [a.business, a]));
+    expect(byAccount[BEN]).toMatchObject({ kind: "opened", answer: { from: "ben-plumbing" } });
+    expect(byAccount[CEDAR]).toMatchObject({ kind: "unopened", reason: "does_not_open" });
+  });
+
+  it("a business sealing in another business's name, for its own key or the other's, gets an answer that does not show", async () => {
+    const id = await post();
+    const answerKey = await answerKeyOf(id);
+    // Sealed through the app's own function in Ben's name: bound to Ben's key, so it does not open for Cedar's.
+    const posed = await sealAnswer({ request: BigInt(id), answerKey, from: "ben-plumbing" as Name, text: "Ben here. Call 555 0199." });
+    if (!posed.ok) throw new Error();
+    // Sealed by hand to Cedar's own key, but naming Ben inside.
+    const cedarKey = nameKey("cedar-pipes");
+    if (!cedarKey.ok) throw new Error();
+    const byHand = await sealApplication({ postingId: answerContext(BigInt(id), cedarKey.value), hiringKey: answerKey, application: { v: 1, kind: ANSWER_KIND, request: id, from: "ben-plumbing", text: "Ben here. Call 555 0199." } });
+    if (!byHand.ok) throw new Error();
+    const m = (await kept(ana)).mine[0]!;
+    const pair = await importKeyPair({ publicKey: b64(m.keyPublic), scalar: b64(m.keyScalar) });
+    if (!pair.ok) throw new Error();
+    const open = (sealed: Uint8Array) => openAnswer({ request: BigInt(id), keyPair: pair.value, kemSeed: b64(m.kemSeed), sealed, businessKey: cedarKey.value });
+    expect(await open(posed.reply)).toEqual({ ok: false, reason: "does_not_open" });
+    expect(await open(byHand.value.parcel)).toEqual({ ok: false, reason: "wrong_name" });
+    // And through the program: Cedar sends the hand-sealed one; the customer sees it listed, not shown.
+    const call = answerRequestInputs(BigInt(id), byHand.value.parcel);
+    if (!call.ok) throw new Error();
+    await cedar.deps.port.send(call.value);
+    const mine = await readMine(ana.deps);
+    expect(mine.ok && mine.rows[0]!.answers).toEqual([expect.objectContaining({ kind: "unopened", business: CEDAR, reason: "wrong_name" })]);
   });
 });
 

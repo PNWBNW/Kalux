@@ -62,19 +62,21 @@ const ROWS: readonly MineRow[] = [
   {
     kept: MINE[0] as MyRequest,
     onChain: { status: "open", expiresAt: HEIGHT + 300_000 },
-    answersTotal: 2,
+    answersTotal: 23,
+    answersNext: 20,
     answers: [
       {
         kind: "opened",
         business: "aleo1lqmly7ez2k48ajf5hs92ulphaqr05qm4n8qwzj8v0yprmasgpqgsez59gg",
         answeredAt: HEIGHT - 4_000,
-        answer: { from: nm("sample-cedar-roofing"), nameChecked: true, text: "Sample answer. We can look at it on Thursday morning. Say hello in messages and we will set a time." },
+        answer: { from: nm("sample-cedar-roofing"), text: "Sample answer. We can look at it on Thursday morning. Say hello in messages and we will set a time." },
       },
       { kind: "unopened", business: "aleo1qnr4dkkvkgfqph0vzc3y6z2eu975wnpz2925ntjccd5cfqxtyu8sta57j8", answeredAt: HEIGHT - 2_000, reason: "does_not_open" },
+      { kind: "gap", index: 20, business: null },
     ],
   },
-  { kept: MINE[1] as MyRequest, onChain: { status: "closed", expiresAt: HEIGHT - 10_000 }, answersTotal: 0, answers: [] },
-  { kept: MINE[2] as MyRequest, onChain: null, answersTotal: 0, answers: [] },
+  { kept: MINE[1] as MyRequest, onChain: { status: "closed", expiresAt: HEIGHT - 10_000 }, answersTotal: 0, answersNext: null, answers: [] },
+  { kept: MINE[2] as MyRequest, onChain: null, answersTotal: 0, answersNext: null, answers: [] },
 ];
 
 const PRIVATE: readonly PrivateRequest[] = [
@@ -181,6 +183,7 @@ export function sampleModel(q: SampleQuery): RequestsModel {
     post: no,
     retryPost: no,
     giveUpPost: no,
+    olderAnswers: no,
     close: no,
     answer: no,
     retryAnswer: no,
