@@ -1,0 +1,393 @@
+// ---------------------------------------------------------------------------
+// What an account keeps in the vault: one collection per name, each with its
+// own schema (schema.ts).
+//
+// The vault seals one blob per collection name and seals a collection again
+// whenever it changes. So the collections are split by how they grow:
+//
+//   profile, settings, hidden, resume   small; change when the person edits them
+//   keys                                every secret, by purpose; changes when a key is made
+//   conversations                       a short line per conversation, for the list screen
+//   conversation.<id>                   one conversation: its state and newest messages
+//   conversation.<id>.<n>               page n of its older messages, written once
+//   postings                            this business's postings
+//   applicants.<ref>                    who applied to one posting
+//   applications                        this person's applications and applied markers
+//   drafts                              unsent work
+//
+// A new message rewrites its own conversation and the short index line, and
+// nothing else: not the other conversations, not the keys. A conversation's
+// collection holds at most 200 messages (MAX_KEPT_MESSAGES); older ones move
+// to pages that are never rewritten. The vault allows 2,048 collections an
+// account, so this app keeps at most 1,500 conversations and 200 postings,
+// which with their pages and applicant lists stays under it. (`pageOut` in
+// conversation.ts splits a conversation; MAX_PAGES caps the pages kept.)
+//
+// Secrets are kept as unpadded base64url text, inside the sealed collection.
+// ---------------------------------------------------------------------------
+
+import { PUBLIC_KEY_BYTES, fromBase64Url, isPublicKey } from "@kalux/crypto";
+import { type ApplicantList, parseApplicantList } from "./applicants";
+import { type Conversation, type Party, type StoredMessage, isAddress, parseConversation, parseStoredMessage } from "./conversation";
+import { type HelloStatus } from "./hello";
+import { type LocalId, type PostingId, isLocalId, isPostingId } from "./ids";
+import { type Name, isName } from "./names";
+import { type Result, fail, hasOnlyKeys, isRecord, ok } from "./result";
+import { type Resume, parseResumeFact } from "./resume";
+import { type Read, type Schema, firstVersion, readWith } from "./schema";
+import { type TextRule, isClean, textProblems } from "./text";
+import { ACCOUNT_KINDS, type AccountKind, FIELDS_OF_WORK, type FieldOfWork } from "./vocabulary";
+
+export const MAX_CONVERSATIONS = 1_500;
+export const MAX_MY_POSTINGS = 200;
+export const MAX_APPLICATIONS = 1_000;
+export const MAX_DRAFTS = 100;
+export const MAX_HIDDEN_NAMES = 1_000;
+/** The most pages of older messages kept for one conversation. */
+export const MAX_PAGES = 50;
+/** The most bytes of one value in a draft. */
+export const MAX_DRAFT_VALUE_BYTES = 20_000;
+
+const SECRET_BYTES = 32;
+const isB64 = (v: unknown, length: number): v is string => fromBase64Url(v)?.length === length;
+const isKeyText = (v: unknown): v is string => {
+  const b = fromBase64Url(v);
+  return b !== null && b.length === PUBLIC_KEY_BYTES && isPublicKey(b);
+};
+const isTime = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+const isText = (v: unknown, rule: TextRule): v is string => typeof v === "string" && isClean(v, rule) && textProblems("x", "x", v, rule).length === 0;
+const LINE_120: TextRule = { maxBytes: 120, required: false, multiline: false };
+
+/** Each element of a list through `parse`; "damaged" if any fails, the list is sparse, or it is longer than `max`. */
+function listOf<T>(raw: unknown, max: number, parse: (v: unknown) => T | null): T[] | null {
+  if (!Array.isArray(raw) || raw.length > max) return null;
+  const out: T[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    if (!Object.hasOwn(raw, i)) return null;
+    const v = parse(raw[i]);
+    if (v === null) return null;
+    out.push(v);
+  }
+  return out;
+}
+
+/** A plain object's entries, each key passing `key` and each value through `parse`. */
+function mapOf<T>(raw: unknown, max: number, key: (k: string) => boolean, parse: (v: unknown) => T | null): Record<string, T> | null {
+  if (!isRecord(raw)) return null;
+  const keys = Object.keys(raw);
+  if (keys.length > max) return null;
+  const out: Record<string, T> = Object.create(null) as Record<string, T>;
+  for (const k of keys) {
+    if (!key(k)) return null;
+    const v = parse(raw[k]);
+    if (v === null) return null;
+    out[k] = v;
+  }
+  return out;
+}
+
+const unique = (values: readonly string[]) => new Set(values).size === values.length;
+
+// ---- profile -------------------------------------------------------------------
+
+export type Profile = {
+  readonly v: 1;
+  readonly accountKind: AccountKind;
+  /** The registered name, once there is one. */
+  readonly name: Name | null;
+  readonly fieldOfWork: FieldOfWork;
+  readonly area: string;
+  readonly about: string;
+};
+export const PROFILE_ABOUT_BYTES = 1_500;
+
+export function parseProfile(raw: unknown): Result<Profile, "damaged"> {
+  if (!isRecord(raw) || !hasOnlyKeys(raw, ["v", "accountKind", "name", "fieldOfWork", "area", "about"]) || raw.v !== 1) return fail("damaged");
+  if (!ACCOUNT_KINDS.isKey(raw.accountKind) || !(raw.name === null || isName(raw.name)) || !FIELDS_OF_WORK.isKey(raw.fieldOfWork)) return fail("damaged");
+  if (!isText(raw.area, LINE_120) || !isText(raw.about, { maxBytes: PROFILE_ABOUT_BYTES, required: false, multiline: true })) return fail("damaged");
+  return ok({ v: 1, accountKind: raw.accountKind, name: raw.name, fieldOfWork: raw.fieldOfWork, area: raw.area, about: raw.about });
+}
+
+// ---- keys ------------------------------------------------------------------------
+
+/** A saved P-256 key pair (`exportKeyPair`): the public key and the private scalar, each as base64url. */
+export type StoredKeyPair = { readonly publicKey: string; readonly scalar: string };
+
+export type Keys = {
+  readonly v: 1;
+  /** The secret behind this account's applied markers (`appliedMarker`). */
+  readonly markerSecret: string | null;
+  /** A hiring key pair per posting of mine, by posting id. */
+  readonly hiring: Readonly<Record<string, StoredKeyPair>>;
+  /** My key pair for each hello, by conversation id. */
+  readonly hello: Readonly<Record<string, StoredKeyPair>>;
+  /** Pair keys, by the reference a conversation holds. */
+  readonly pairs: Readonly<Record<string, string>>;
+  /** Seeds of fact commitments (`commitFacts`), by a local reference. */
+  readonly factSeeds: Readonly<Record<string, string>>;
+};
+
+const pair = (v: unknown): StoredKeyPair | null =>
+  isRecord(v) && hasOnlyKeys(v, ["publicKey", "scalar"]) && isKeyText(v.publicKey) && isB64(v.scalar, SECRET_BYTES) ? { publicKey: v.publicKey, scalar: v.scalar } : null;
+const secret = (v: unknown): string | null => (isB64(v, SECRET_BYTES) ? v : null);
+
+export const emptyKeys = (): Keys => ({ v: 1, markerSecret: null, hiring: {}, hello: {}, pairs: {}, factSeeds: {} });
+
+export function parseKeys(raw: unknown): Result<Keys, "damaged"> {
+  if (!isRecord(raw) || !hasOnlyKeys(raw, ["v", "markerSecret", "hiring", "hello", "pairs", "factSeeds"]) || raw.v !== 1) return fail("damaged");
+  if (!(raw.markerSecret === null || isB64(raw.markerSecret, SECRET_BYTES))) return fail("damaged");
+  const hiring = mapOf(raw.hiring, MAX_MY_POSTINGS, isPostingId, pair);
+  const hello = mapOf(raw.hello, MAX_CONVERSATIONS, isLocalId, pair);
+  const pairs = mapOf(raw.pairs, MAX_CONVERSATIONS, isLocalId, secret);
+  const factSeeds = mapOf(raw.factSeeds, 64, isLocalId, secret);
+  if (!hiring || !hello || !pairs || !factSeeds) return fail("damaged");
+  return ok({ v: 1, markerSecret: raw.markerSecret, hiring, hello, pairs, factSeeds });
+}
+
+// ---- conversations (the index) -------------------------------------------------------
+
+export type ConversationLine = {
+  readonly id: LocalId;
+  readonly them: Party;
+  readonly postingId: PostingId | null;
+  readonly hello: HelloStatus;
+  readonly lastAt: number;
+  readonly unread: number;
+};
+export type ConversationIndex = { readonly v: 1; readonly entries: readonly ConversationLine[] };
+
+const line = (v: unknown): ConversationLine | null => {
+  if (!isRecord(v) || !hasOnlyKeys(v, ["id", "them", "postingId", "hello", "lastAt", "unread"])) return null;
+  const them = v.them;
+  if (!isLocalId(v.id) || !isRecord(them) || !hasOnlyKeys(them, ["name", "address"])) return null;
+  if (!(them.name === null || isName(them.name)) || !(them.address === null || isAddress(them.address))) return null;
+  if (!(v.postingId === null || isPostingId(v.postingId))) return null;
+  if (!["stranger", "requested", "connected", "blocked"].includes(v.hello as string) || !isTime(v.lastAt) || !isTime(v.unread)) return null;
+  return { id: v.id, them: { name: them.name, address: them.address }, postingId: v.postingId, hello: v.hello as HelloStatus, lastAt: v.lastAt, unread: v.unread };
+};
+
+export function parseConversationIndex(raw: unknown): Result<ConversationIndex, "damaged"> {
+  if (!isRecord(raw) || !hasOnlyKeys(raw, ["v", "entries"]) || raw.v !== 1) return fail("damaged");
+  const entries = listOf(raw.entries, MAX_CONVERSATIONS, line);
+  if (!entries || !unique(entries.map((e) => e.id))) return fail("damaged");
+  return ok({ v: 1, entries });
+}
+
+// ---- a page of older messages ---------------------------------------------------
+
+export type MessagePage = { readonly v: 1; readonly conversationId: LocalId; readonly page: number; readonly messages: readonly StoredMessage[] };
+
+export function parseMessagePage(raw: unknown): Result<MessagePage, "damaged"> {
+  if (!isRecord(raw) || !hasOnlyKeys(raw, ["v", "conversationId", "page", "messages"]) || raw.v !== 1) return fail("damaged");
+  if (!isLocalId(raw.conversationId) || !isTime(raw.page) || raw.page >= MAX_PAGES) return fail("damaged");
+  const messages = listOf(raw.messages, 1_000, (m) => {
+    const r = parseStoredMessage(m);
+    return r.ok ? r.value : null;
+  });
+  if (!messages) return fail("damaged");
+  return ok({ v: 1, conversationId: raw.conversationId, page: raw.page, messages });
+}
+
+// ---- postings of mine --------------------------------------------------------------
+
+export type MyPosting = {
+  /** The local reference its applicant list is kept under. */
+  readonly ref: LocalId;
+  readonly postingId: PostingId;
+  readonly title: string;
+  readonly createdAt: number;
+};
+export type MyPostings = { readonly v: 1; readonly entries: readonly MyPosting[] };
+
+export function parseMyPostings(raw: unknown): Result<MyPostings, "damaged"> {
+  if (!isRecord(raw) || !hasOnlyKeys(raw, ["v", "entries"]) || raw.v !== 1) return fail("damaged");
+  const entries = listOf(raw.entries, MAX_MY_POSTINGS, (p) =>
+    isRecord(p) &&
+    hasOnlyKeys(p, ["ref", "postingId", "title", "createdAt"]) &&
+    isLocalId(p.ref) &&
+    isPostingId(p.postingId) &&
+    isText(p.title, { maxBytes: 120, required: true, multiline: false }) &&
+    isTime(p.createdAt)
+      ? { ref: p.ref, postingId: p.postingId, title: p.title, createdAt: p.createdAt }
+      : null,
+  );
+  if (!entries || !unique(entries.map((e) => e.ref)) || !unique(entries.map((e) => e.postingId))) return fail("damaged");
+  return ok({ v: 1, entries });
+}
+
+// ---- applications of mine ---------------------------------------------------------
+
+export type MyApplication = { readonly postingId: PostingId; readonly conversationId: LocalId; readonly appliedAt: number };
+export type MyApplications = {
+  readonly v: 1;
+  readonly entries: readonly MyApplication[];
+  /** "I have applied" markers (`appliedMarker`), as base64url, one per posting applied to. */
+  readonly markers: readonly string[];
+};
+
+export function parseMyApplications(raw: unknown): Result<MyApplications, "damaged"> {
+  if (!isRecord(raw) || !hasOnlyKeys(raw, ["v", "entries", "markers"]) || raw.v !== 1) return fail("damaged");
+  const entries = listOf(raw.entries, MAX_APPLICATIONS, (a) =>
+    isRecord(a) && hasOnlyKeys(a, ["postingId", "conversationId", "appliedAt"]) && isPostingId(a.postingId) && isLocalId(a.conversationId) && isTime(a.appliedAt)
+      ? { postingId: a.postingId, conversationId: a.conversationId, appliedAt: a.appliedAt }
+      : null,
+  );
+  const markers = listOf(raw.markers, MAX_APPLICATIONS, (m) => (isB64(m, 32) ? m : null));
+  if (!entries || !markers || !unique(entries.map((e) => e.postingId)) || !unique(markers)) return fail("damaged");
+  return ok({ v: 1, entries, markers });
+}
+
+/** Whether a marker is already kept: the app's check before letting a person apply twice. */
+export const hasApplied = (applications: MyApplications, marker: string): boolean => applications.markers.includes(marker);
+
+// ---- drafts -----------------------------------------------------------------------
+
+export const DRAFT_KINDS = ["posting", "listing", "request", "message", "application", "resume"] as const;
+export type DraftKind = (typeof DRAFT_KINDS)[number];
+export type DraftValue = string | number | boolean | null;
+/** Unsent work, as the form held it. Not checked as the finished thing would be: a draft may be half done. */
+export type Draft = { readonly id: LocalId; readonly kind: DraftKind; readonly updatedAt: number; readonly fields: Readonly<Record<string, DraftValue>> };
+export type Drafts = { readonly v: 1; readonly entries: readonly Draft[] };
+
+const FIELD_NAME = /^[a-zA-Z][a-zA-Z0-9_.]{0,63}$/;
+const draftValue = (v: unknown): DraftValue | undefined => {
+  if (v === null || typeof v === "boolean") return v;
+  if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
+  if (typeof v === "string") return textProblems("x", "x", v, { maxBytes: MAX_DRAFT_VALUE_BYTES, required: false, multiline: true }).length === 0 ? v : undefined;
+  return undefined;
+};
+
+export function parseDrafts(raw: unknown): Result<Drafts, "damaged"> {
+  if (!isRecord(raw) || !hasOnlyKeys(raw, ["v", "entries"]) || raw.v !== 1) return fail("damaged");
+  const entries = listOf(raw.entries, MAX_DRAFTS, (d) => {
+    if (!isRecord(d) || !hasOnlyKeys(d, ["id", "kind", "updatedAt", "fields"]) || !isLocalId(d.id) || !isTime(d.updatedAt)) return null;
+    if (!(DRAFT_KINDS as readonly unknown[]).includes(d.kind)) return null;
+    const fields = mapOf(d.fields, 64, (k) => FIELD_NAME.test(k), (v) => {
+      const value = draftValue(v);
+      return value === undefined ? null : { value };
+    });
+    if (!fields) return null;
+    const plain: Record<string, DraftValue> = {};
+    for (const [k, { value }] of Object.entries(fields)) plain[k] = value;
+    return { id: d.id, kind: d.kind as DraftKind, updatedAt: d.updatedAt, fields: plain };
+  });
+  if (!entries || !unique(entries.map((e) => e.id))) return fail("damaged");
+  return ok({ v: 1, entries });
+}
+
+// ---- settings ----------------------------------------------------------------------
+
+export type Settings = {
+  readonly v: 1;
+  /** Show what will be signed and ask once more before each wallet prompt. */
+  readonly confirmBeforeSigning: boolean;
+  /** Warn when a name looks like one this account already talks to. */
+  readonly lookAlikeWarnings: boolean;
+  /** The area a new posting, listing or request starts with. */
+  readonly defaultArea: string;
+};
+
+export const DEFAULT_SETTINGS: Settings = { v: 1, confirmBeforeSigning: true, lookAlikeWarnings: true, defaultArea: "" };
+
+export function parseSettings(raw: unknown): Result<Settings, "damaged"> {
+  if (!isRecord(raw) || !hasOnlyKeys(raw, ["v", "confirmBeforeSigning", "lookAlikeWarnings", "defaultArea"]) || raw.v !== 1) return fail("damaged");
+  if (typeof raw.confirmBeforeSigning !== "boolean" || typeof raw.lookAlikeWarnings !== "boolean" || !isText(raw.defaultArea, LINE_120)) return fail("damaged");
+  return ok({ v: 1, confirmBeforeSigning: raw.confirmBeforeSigning, lookAlikeWarnings: raw.lookAlikeWarnings, defaultArea: raw.defaultArea });
+}
+
+// ---- the hide list ---------------------------------------------------------------------
+
+export type Hidden = { readonly v: 1; readonly names: readonly Name[] };
+
+export function parseHidden(raw: unknown): Result<Hidden, "damaged"> {
+  if (!isRecord(raw) || !hasOnlyKeys(raw, ["v", "names"]) || raw.v !== 1) return fail("damaged");
+  const names = listOf(raw.names, MAX_HIDDEN_NAMES, (n) => (isName(n) ? n : null));
+  if (!names || !unique(names)) return fail("damaged");
+  return ok({ v: 1, names });
+}
+
+export const isHidden = (hidden: Hidden, name: Name): boolean => hidden.names.includes(name);
+
+// ---- the resume -------------------------------------------------------------------------
+
+export type StoredResume = Resume & { readonly v: 1 };
+
+export function parseStoredResume(raw: unknown): Result<StoredResume, "damaged"> {
+  if (!isRecord(raw) || !hasOnlyKeys(raw, ["v", "facts"]) || raw.v !== 1) return fail("damaged");
+  const facts = listOf(raw.facts, 60, (f) => {
+    const r = parseResumeFact(f);
+    return r.ok ? r.value : null;
+  });
+  return facts ? ok({ v: 1, facts }) : fail("damaged");
+}
+
+// ---- names and routing ---------------------------------------------------------------------
+
+export const conversationCollection = (id: LocalId): string => `conversation.${id}`;
+export const conversationPageCollection = (id: LocalId, page: number): string => `conversation.${id}.${page}`;
+export const applicantsCollection = (postingRef: LocalId): string => `applicants.${postingRef}`;
+
+export type CollectionValue =
+  | { readonly kind: "profile"; readonly value: Profile }
+  | { readonly kind: "keys"; readonly value: Keys }
+  | { readonly kind: "conversations"; readonly value: ConversationIndex }
+  | { readonly kind: "conversation"; readonly value: Conversation }
+  | { readonly kind: "conversation_page"; readonly value: MessagePage }
+  | { readonly kind: "postings"; readonly value: MyPostings }
+  | { readonly kind: "applicants"; readonly value: ApplicantList }
+  | { readonly kind: "applications"; readonly value: MyApplications }
+  | { readonly kind: "drafts"; readonly value: Drafts }
+  | { readonly kind: "settings"; readonly value: Settings }
+  | { readonly kind: "hidden"; readonly value: Hidden }
+  | { readonly kind: "resume"; readonly value: StoredResume };
+
+/** The schema of every collection, at its current version. */
+export const SCHEMAS = {
+  profile: firstVersion(parseProfile),
+  keys: firstVersion(parseKeys),
+  conversations: firstVersion(parseConversationIndex),
+  conversation: firstVersion(parseConversation),
+  conversation_page: firstVersion(parseMessagePage),
+  postings: firstVersion(parseMyPostings),
+  applicants: firstVersion(parseApplicantList),
+  applications: firstVersion(parseMyApplications),
+  drafts: firstVersion(parseDrafts),
+  settings: firstVersion(parseSettings),
+  hidden: firstVersion(parseHidden),
+  resume: firstVersion(parseStoredResume),
+} as const satisfies Record<CollectionValue["kind"], Schema<unknown>>;
+
+const FIXED = ["profile", "keys", "conversations", "postings", "applications", "drafts", "settings", "hidden", "resume"] as const;
+const CONVERSATION = /^conversation\.([0-9a-f]{32})$/;
+const PAGE = /^conversation\.([0-9a-f]{32})\.(0|[1-9][0-9]?)$/;
+const APPLICANTS = /^applicants\.([0-9a-f]{32})$/;
+
+/** Which collection a name is, or null for a name this app does not use. */
+export function collectionKind(name: string): CollectionValue["kind"] | null {
+  if ((FIXED as readonly string[]).includes(name)) return name as CollectionValue["kind"];
+  if (CONVERSATION.test(name)) return "conversation";
+  const page = PAGE.exec(name);
+  if (page && Number(page[2]) < MAX_PAGES) return "conversation_page";
+  if (APPLICANTS.test(name)) return "applicants";
+  return null;
+}
+
+/**
+ * A collection read back from the vault under its name. Besides the schema's
+ * own check, the value must belong under that name: a conversation under its
+ * own id, a page under its conversation and number, an applicant list under
+ * no other name. Never throws.
+ */
+export function readCollection(name: string, raw: unknown): Read<CollectionValue> {
+  const kind = typeof name === "string" ? collectionKind(name) : null;
+  if (!kind) return { ok: false, reason: "unknown_name" };
+  const read = readWith(SCHEMAS[kind] as Schema<CollectionValue["value"]>, raw);
+  if (!read.ok) return read;
+  const value = read.value;
+  if (kind === "conversation" && name !== conversationCollection((value as Conversation).id)) return { ok: false, reason: "damaged" };
+  if (kind === "conversation_page") {
+    const p = value as MessagePage;
+    if (name !== conversationPageCollection(p.conversationId, p.page)) return { ok: false, reason: "damaged" };
+  }
+  return { ok: true, value: { kind, value } as CollectionValue, migrated: read.migrated };
+}
