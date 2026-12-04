@@ -166,7 +166,7 @@ export function foldName(name: string, one: "l" | "i" = "l"): string {
 export const withoutEdgeDigits = (name: string): string => name.replace(/^[0-9-]+/, "").replace(/[0-9-]+$/, "");
 
 /** Whether `longer` is `shorter` with one character added. */
-export function oneAdded(longer: string, shorter: string): boolean {
+function oneAdded(longer: string, shorter: string): boolean {
   if (longer.length !== shorter.length + 1) return false;
   let i = 0;
   while (i < shorter.length && longer[i] === shorter[i]) i++;

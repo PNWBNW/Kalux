@@ -94,6 +94,21 @@ const FAIR_NAMES = [
   "sofort-bakery", "tabby-and-tom", "cielo-azul-cafe", "brookfield-dental", "toast-bakery",
   "swish-basketball-camp", "pix-photo-studio", "mars-hill-coffee", "maple-street-bakery", "the-candle-shoppe", "automatic-transmission-repair",
   "blue-ridge-plumbing", "sunset-auto-repair", "golden-gate-tailors", "river-bend-farm",
+  // Words that begin or end with an impostor word, around a short form or a letter that reads as a digit.
+  "helping", "misprize", "helping-hands-cleaning",
+  // Trades that work on a brand's goods or know its rules: a trade word lets them name the brand.
+  "toyota-repair", "honda-specialist", "porsche-repair", "rolex-repair", "iphone-repair", "samsung-repair",
+  "shopify-developer", "quickbooks-bookkeeping", "google-ads-agency", "medicare-advisors",
+  "medicaid-planning-law", "social-security-lawyer", "samsung-repair-center", "bmw-parts-dealer",
+  // Brands that are also ordinary words, places, breeds or surnames ("~" in the list).
+  "visa-services", "us-visa-services", "polka-dot-boutique", "solana-beach-surf", "shiba-inu-rescue",
+  "cardano-farms", "merrill-construction", "schwab-roofing", "ferrari-pizzeria", "bosch-electric",
+  "heinz-bakery", "dupont-dental", "philips-hardware", "santander-cafe", "lloyds-farm", "barclays-pub",
+  "michelin-star-bistro", "signal-hill-cafe", "bumble-bee-daycare", "siemens-family-farm",
+  // Brands outside the sectors impostors use are not read out of the parts of a longer name.
+  "costco-crossing", "game-stop-cafe", "liberty-tax-prep", "dior-bridal", "gucci-nails",
+  // A security guard firm or a courier named after an ordinary-word brand: one service word is not enough.
+  "delta-security", "delta-delivery", "citadel-security-services",
 ];
 
 // Names that pose as a business of the list: refused by the app (business_names.ts or reserved.ts).
@@ -124,10 +139,33 @@ const IMPOSTOR_NAMES = [
   "zelle-payments", "cashapp-refund", "bank-of-america-alerts", "chase-careers", "target-careers",
   "delta-hiring", "shell-careers", "usdcx-support", "aleo-support", "shield-wallet-help", "leo-wallet",
   "fox-wallet-support",
+  // A short form written together with strong words after it.
+  "irsrefund", "uspshelp", "hsbcsupport", "dhlsupport", "citisupport", "hmrcrefund", "upsjobs", "hpsupport",
+  "bofalogin", "sbiverify",
+  // A short form with service words as whole parts.
+  "irs-tax-refund", "irs-gov", "usps-package",
+  // Words scams use beside a brand that is also an ordinary word.
+  "amazon-customer-service", "amazon-account", "amazon-fraud-alert", "amazon-giftcard", "amazon-gift-card",
+  "amazon-recruiter", "apple-account", "chase-fraud", "chase-alerts", "chase-secure", "chase-customer-service",
+  "stripe-account", "indeed-recruiter", "phantom-account", "delta-customer-care", "target-giveaway",
+  // The canonical, hyphenated form with an impostor word.
+  "wells-fargo-support", "bank-of-america-help", "cash-app-support", "social-security-help",
+  // Brands added after review.
+  "cra", "ato", "cra-refund", "aliexpress", "poshmark-support", "mercari", "vinted", "depop", "onlyfans",
+  "walletconnect", "interac-e-transfer", "signal", "signal-support", "heroku", "offerup", "redfin", "bumble",
 ];
 
-// Fair names the rule still refuses, on purpose: a run of whole parts spells a coined brand.
-const BLOCKED_ON_PURPOSE = ["linked-in-heart-counseling", "costco-crossing"];
+// Fair names the rule still refuses, on purpose (docs/RESERVED_NAMES.md lists the kinds).
+const BLOCKED_ON_PURPOSE = [
+  // A run of whole parts spells a coined brand of a sector impostors use.
+  "linked-in-heart-counseling", "key-bank-street-cafe", "pay-pal-pottery",
+  // An ordinary-word brand beside a strong word: a visa help center reads as Visa's help line.
+  "visa-help-center",
+  // A coined brand beside a service word.
+  "walmart-online",
+  // A single word that folds to a brand, as the whole name.
+  "goggle", "chasse", "shoppe", "automatic", "mig", "channel",
+];
 
 describe("the list of businesses", () => {
   it("holds thousands of valid names, sorted, each once", () => {
@@ -163,6 +201,12 @@ describe("the list of businesses", () => {
     expect(reservedBusinessNames()).not.toContain("hp");
     expect(reservedBusinessNames()).toContain("hp-support");
     expect(businessForms().filter((f) => f.form.length < 3).length).toBe(dropped.length);
+  });
+
+  it("builds impostor forms on the first form as people write it, hyphens and all", () => {
+    const names = new Set(reservedBusinessNames());
+    for (const n of ["wells-fargo-support", "wellsfargo-support", "bank-of-america-help", "bankofamerica-help", "bofa-help", "cash-app-support", "cashapp-support", "social-security-help", "royal-mail-help", "canada-post-help", "navy-federal-help", "capital-one-support", "american-express-help", "google-pay-help", "trust-wallet-help"])
+      expect(names.has(n), n).toBe(true);
   });
 
   it("covers the forms people type and the impostor forms of the imitated sectors", () => {
@@ -301,6 +345,15 @@ describe("nameRefusal", () => {
 
   it("leaves the app's own words to reserved.ts, unchanged", () => {
     for (const n of FAIR_NAMES) expect(reservedMatch(n) === null || nameRefusal(n)?.reason === "app", n).toBe(true);
+  });
+
+  it("answers a long name of many parts within budget", () => {
+    const worst = ["a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p", "a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a", "usps-help-support-desk-team-app"];
+    for (const n of worst) expect(n.length, n).toBeLessThanOrEqual(31);
+    nameRefusal("warm-up");
+    const start = performance.now();
+    for (let i = 0; i < 20; i++) for (const n of worst) nameRefusal(n);
+    expect((performance.now() - start) / (20 * worst.length)).toBeLessThan(5);
   });
 
   it("answers fast enough to run as a person types", () => {

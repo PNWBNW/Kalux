@@ -9,9 +9,10 @@
 //
 // THE LIST THE PROGRAM SEES
 //   Every valid form of every organisation, and for the sectors marked
-//   imitated, the impostor forms: an unhyphenated form (or the first form,
-//   when every form has a hyphen) followed by "-support", "-help",
-//   "-official", "-jobs", "-careers", "-hr" or "-pay". Forms under three
+//   imitated, the impostor forms: the first form (as people write it,
+//   "wells-fargo") and every form without a hyphen ("wellsfargo"), each
+//   followed by "-support", "-help", "-official", "-jobs", "-careers", "-hr"
+//   or "-pay". Forms under three
 //   characters are dropped (no such name can be registered); an impostor form
 //   over 31 characters is dropped too.
 //
@@ -39,23 +40,30 @@
 //     c. the whole name is a coined form of seven folded letters or more
 //        with two neighbouring letters swapped ("micorsoft");
 //     d. it is a form with only impostor words around it: at least one
-//        strong word ("chase-helpline", "delta-careers", "official-target",
-//        "applepayhelp"), or, for a form not marked "~", a service word
-//        ("usps-tracking", "walmart-online"); filler words never count
-//        alone ("the-target", "abc-inc"). See IMPOSTOR_WORDS. A form under
-//        five letters is found only when the words stand as whole parts
-//        ("irs-refund"), so "accounting" is not "account" and "ing";
+//        strong word, or two service words that say as much
+//        ("chase-helpline", "delta-careers", "official-target",
+//        "applepayhelp", "amazon-customer-service"), or, for a form not
+//        marked "~", a service word ("usps-tracking", "walmart-online");
+//        filler words never count alone ("the-target", "abc-inc"). See
+//        IMPOSTOR_WORDS. A form under five letters is found when the words
+//        stand as whole parts ("irs-refund"), or when strong words are
+//        written after it and it is spelled letter for letter
+//        ("irsrefund"); words written before it are not read, so
+//        "helping" is not "help" and "ing";
 //     e. a run of its whole parts, not the whole name, folds equal to a
-//        coined form ("paypal-refunds", "my-coin-base").
+//        coined form of an imitated sector ("paypal-refunds",
+//        "my-coin-base"), unless a part is a trade word (TRADE_WORDS:
+//        "iphone-repair", "medicare-advisors").
 //   So a bare word that is a famous brand is taken whole ("apple", "target",
 //   "delta"), and any honest addition leaves it free ("apple-orchard-farm",
 //   "target-practice-range", "delta-plumbing").
 //
 //   What the rule still refuses that a fair business might want: a run of
-//   parts that spells a coined brand ("costco-crossing", "linked-in-heart-
-//   counseling"), a bare word that folds equal to a form ("goggle" is
-//   google, "chasse" is chase, "mig" is mi6), and a coined brand as a part
-//   with service words ("walmart-online"). Ordinary words one letter away
+//   parts that spells a coined brand of an imitated sector with no trade
+//   word ("linked-in-heart-counseling", "key-bank-street-cafe"), a "~"
+//   brand beside a strong word ("visa-help-center"), a bare word that folds
+//   equal to a form ("goggle" is google, "chasse" is chase, "mig" is mi6),
+//   and a coined brand as a part with service words ("walmart-online"). Ordinary words one letter away
 //   from a brand stay free ("energy" beside "entergy", "general" beside
 //   "generali"): an English word list was run through the rule to find them,
 //   and brands that are ordinary words are marked "~".
@@ -111,11 +119,41 @@ export const IMPOSTOR_WORDS = {
     "refunds",
     "billing",
     "payroll",
+    "account",
+    "accounts",
+    "fraud",
+    "secure",
+    "recruiter",
+    "recruiters",
+    "recruitment",
+    "giveaway",
+    "prize",
+    "giftcard",
+    "giftcards",
+    "dispute",
+    "unlock",
+    "suspended",
+    "alert",
+    "alerts",
   ],
   strongPrefixes: ["official", "support", "help", "login", "verify"],
-  service: ["customer", "customers", "service", "services", "center", "centre", "desk", "team", "care", "online", "app", "account", "accounts", "delivery", "tracking", "alerts", "security", "claims", "rewards", "wallet"],
+  /** Two service words that together say as much as a strong word; they count on either side. */
+  strongPhrases: ["customer-service", "customer-services", "customer-care", "gift-card", "gift-cards"],
+  service: ["customer", "customers", "service", "services", "center", "centre", "desk", "team", "care", "online", "app", "delivery", "tracking", "security", "claims", "rewards", "wallet", "tax", "gov", "package"],
   filler: ["us", "usa", "inc", "hq", "my", "the", "real", "your", "our"],
 } as const;
+
+/**
+ * Words of a trade that works on a brand's goods or knows its rules ("toyota-repair",
+ * "shopify-developer", "medicare-advisors"). A name with one of these as a whole part is not refused
+ * for holding a coined brand as a run of its parts (rule e); impostor words still count (rule d).
+ */
+export const TRADE_WORDS: readonly string[] = [
+  "repair", "repairs", "parts", "specialist", "specialists", "detailing", "mechanic", "mechanics", "garage", "bodyshop",
+  "installer", "installers", "dealer", "dealers", "reseller", "resellers", "rentals", "developer", "developers",
+  "agency", "bookkeeping", "bookkeeper", "advisor", "advisors", "adviser", "advisers", "planning", "lawyer", "lawyers",
+  "attorney", "attorneys", "law",
+];
 
 /** What the app found: the name of the list it is, or the one it reads too close to (`exact` false). */
 export type BusinessMatch = { readonly entry: string; readonly exact: boolean };
@@ -136,11 +174,13 @@ function organisations(sector: BusinessSector): BusinessForm[][] {
   });
 }
 
-/** The impostor forms of one organisation, valid names only. */
+/**
+ * The impostor forms of one organisation, valid names only: built on its first form (the name as
+ * people write it, "wells-fargo") and on every form without a hyphen ("wellsfargo").
+ */
 function impostorForms(org: readonly BusinessForm[]): string[] {
-  const plain = org.filter((f) => !f.form.includes("-"));
-  const bases = plain.length > 0 ? plain : org.slice(0, 1);
-  return bases.flatMap((b) => BUSINESS_IMPOSTOR_SUFFIXES.map((s) => `${b.form}-${s}`)).filter((n) => isName(n));
+  const bases = [...new Set([...org.slice(0, 1), ...org.filter((f) => !f.form.includes("-"))].map((f) => f.form))];
+  return bases.flatMap((b) => BUSINESS_IMPOSTOR_SUFFIXES.map((s) => `${b}-${s}`)).filter((n) => isName(n));
 }
 
 type Built = {
@@ -230,7 +270,7 @@ const once = (s: string): string => s.replace(/(.)\1+/g, "$1");
 const iForL = (s: string): string => s.replaceAll("l", "i");
 
 type Forms = { readonly light: string; readonly folded: readonly string[] };
-type Target = { readonly word: string; readonly common: boolean; readonly coined: boolean; readonly light: string; readonly folded: string };
+type Target = { readonly word: string; readonly common: boolean; readonly coined: boolean; readonly light: string; readonly folded: string; readonly sector: string };
 
 /** How strongly the words around a form say the account speaks for its business. */
 type Strength = 0 | 1 | 2;
@@ -251,7 +291,7 @@ function formsOf(text: string): Forms[] {
 
 function targetOf(f: BusinessForm): Target {
   const folded = iForL(foldName(f.form));
-  return { word: f.form, common: f.common, coined: !f.common && folded.length >= COINED_MIN_LENGTH, light: lightFold(f.form), folded };
+  return { word: f.form, common: f.common, coined: !f.common && folded.length >= COINED_MIN_LENGTH, light: lightFold(f.form), folded, sector: f.sector };
 }
 
 type Index = {
@@ -263,6 +303,11 @@ type Index = {
   /** Coined targets of seven folded letters or more, by folded length, for the swap in rule c. */
   readonly longCoined: ReadonlyMap<number, readonly Target[]>;
   readonly words: { readonly suffixes: readonly (readonly [string, Strength])[]; readonly prefixes: readonly (readonly [string, Strength])[] };
+  /** Impostor words that are whole hyphen parts, by light form; phrases by their parts written together. */
+  readonly partWords: { readonly suffixes: ReadonlyMap<string, Strength>; readonly prefixes: ReadonlyMap<string, Strength> };
+  /** The sectors whose names impostors use most (`imitated` in the list). */
+  readonly imitated: ReadonlySet<string>;
+  readonly trade: ReadonlySet<string>;
 };
 
 let index: Index | null = null;
@@ -286,16 +331,28 @@ function indexOf(): Index {
     }
   }
   const fold = (w: string) => lightFold(w);
-  const either = [...IMPOSTOR_WORDS.service.map((w) => [fold(w), SERVICE] as const), ...IMPOSTOR_WORDS.filler.map((w) => [fold(w), FILLER] as const)];
+  const either = [
+    ...IMPOSTOR_WORDS.strongPhrases.map((w) => [fold(w), STRONG] as const),
+    ...IMPOSTOR_WORDS.service.map((w) => [fold(w), SERVICE] as const),
+    ...IMPOSTOR_WORDS.filler.map((w) => [fold(w), FILLER] as const),
+  ];
+  const suffixes = [...IMPOSTOR_WORDS.strongSuffixes.map((w) => [fold(w), STRONG] as const), ...either];
+  const prefixes = [...IMPOSTOR_WORDS.strongPrefixes.map((w) => [fold(w), STRONG] as const), ...either];
+  // The first strength given to a word wins, so a strong word is never read as a weaker one.
+  const byWord = (list: readonly (readonly [string, Strength])[]) => {
+    const m = new Map<string, Strength>();
+    for (const [w, k] of list) if (!m.has(w)) m.set(w, k);
+    return m;
+  };
   index = {
     exact: new Set(reservedBusinessNames()),
     byFolded,
     byLight,
     longCoined,
-    words: {
-      suffixes: [...IMPOSTOR_WORDS.strongSuffixes.map((w) => [fold(w), STRONG] as const), ...either],
-      prefixes: [...IMPOSTOR_WORDS.strongPrefixes.map((w) => [fold(w), STRONG] as const), ...either],
-    },
+    words: { suffixes, prefixes },
+    partWords: { suffixes: byWord(suffixes), prefixes: byWord(prefixes) },
+    imitated: new Set(BUSINESS_SECTORS.filter((s) => s.imitated).map((s) => s.key)),
+    trade: new Set(TRADE_WORDS),
   };
   return index;
 }
@@ -323,16 +380,19 @@ function nearTarget(forms: readonly Forms[], ix: Index): Target | null {
   return null;
 }
 
-/** What is left of a light form once impostor words are taken from either end, with the strongest word taken. */
-function cores(light: string, ix: Index): { core: string; strength: Strength }[] {
-  const out: { core: string; strength: Strength }[] = [];
-  const walk = (s: string, strength: Strength, depth: number) => {
-    if (depth > 0) out.push({ core: s, strength });
+/**
+ * What is left of a light form once impostor words are taken from either end, with the strongest
+ * word taken. `endsOnly` is true when every word was taken from the end, as in "irsrefund".
+ */
+function cores(light: string, ix: Index): { core: string; strength: Strength; endsOnly: boolean }[] {
+  const out: { core: string; strength: Strength; endsOnly: boolean }[] = [];
+  const walk = (s: string, strength: Strength, endsOnly: boolean, depth: number) => {
+    if (depth > 0) out.push({ core: s, strength, endsOnly });
     if (depth >= 4) return;
-    for (const [w, k] of ix.words.suffixes) if (s.length > w.length + 1 && s.endsWith(w)) walk(s.slice(0, -w.length), Math.max(strength, k) as Strength, depth + 1);
-    for (const [w, k] of ix.words.prefixes) if (s.length > w.length + 1 && s.startsWith(w)) walk(s.slice(w.length), Math.max(strength, k) as Strength, depth + 1);
+    for (const [w, k] of ix.words.suffixes) if (s.length > w.length + 1 && s.endsWith(w)) walk(s.slice(0, -w.length), Math.max(strength, k) as Strength, endsOnly, depth + 1);
+    for (const [w, k] of ix.words.prefixes) if (s.length > w.length + 1 && s.startsWith(w)) walk(s.slice(w.length), Math.max(strength, k) as Strength, false, depth + 1);
   };
-  walk(light, FILLER, 0);
+  walk(light, FILLER, true, 0);
   return out;
 }
 
@@ -343,14 +403,17 @@ function cores(light: string, ix: Index): { core: string; strength: Strength }[]
  */
 function partCores(parts: readonly string[], ix: Index): { core: string; strength: Strength }[] {
   const out: { core: string; strength: Strength }[] = [];
-  const strengthOf = (part: string, list: readonly (readonly [string, Strength])[]) => list.find(([w]) => w === part)?.[1];
   const walk = (from: number, to: number, strength: Strength, depth: number) => {
     if (depth > 0) out.push({ core: parts.slice(from, to).join(""), strength });
-    if (depth >= 4 || to - from < 2) return;
-    const last = strengthOf(parts[to - 1] ?? "", ix.words.suffixes);
-    if (last !== undefined) walk(from, to - 1, Math.max(strength, last) as Strength, depth + 1);
-    const first = strengthOf(parts[from] ?? "", ix.words.prefixes);
-    if (first !== undefined) walk(from + 1, to, Math.max(strength, first) as Strength, depth + 1);
+    if (depth >= 4) return;
+    // One whole part, or two ("customer-service"), as long as one part is left.
+    for (const n of [1, 2]) {
+      if (to - from <= n) break;
+      const last = ix.partWords.suffixes.get(parts.slice(to - n, to).join(""));
+      if (last !== undefined) walk(from, to - n, Math.max(strength, last) as Strength, depth + 1);
+      const first = ix.partWords.prefixes.get(parts.slice(from, from + n).join(""));
+      if (first !== undefined) walk(from + n, to, Math.max(strength, first) as Strength, depth + 1);
+    }
   };
   walk(0, parts.length, FILLER, 0);
   return out;
@@ -367,6 +430,15 @@ function longCoreTarget(core: string, ix: Index): Target | null {
 }
 
 /**
+ * The short form not marked "~" that a light core is, letter for letter ("irs" in "irsrefund"), or
+ * null. No digit is read as a letter here: "misprize" is a word, not "mi5" and "prize".
+ */
+function shortCoinedTarget(core: string, ix: Index): Target | null {
+  const t = ix.byLight.get(core);
+  return t && !t.common && t.word.replaceAll("-", "") === core ? t : null;
+}
+
+/**
  * The name of the list that `name` is, or reads too close to, or null when it is free of them all.
  * Takes the name as stored (see `names.ts`). The rule is at the top of this file.
  */
@@ -380,8 +452,10 @@ export function businessMatch(name: string): BusinessMatch | null {
 
   const counts = (strength: Strength, t: Target | null): t is Target => t !== null && (strength === STRONG || (strength === SERVICE && !t.common));
   for (const f of whole)
-    for (const { core, strength } of cores(f.light, ix)) {
-      const t = longCoreTarget(core, ix);
+    for (const { core, strength, endsOnly } of cores(f.light, ix)) {
+      // A short form is found written together with strong words after it only ("irsrefund",
+      // "hsbcsupport"); before it, too many words begin with one ("helping" is help and ing).
+      const t = longCoreTarget(core, ix) ?? (strength === STRONG && endsOnly ? shortCoinedTarget(core, ix) : null);
       if (counts(strength, t)) return { entry: t.word, exact: false };
     }
 
@@ -393,13 +467,15 @@ export function businessMatch(name: string): BusinessMatch | null {
       if (counts(strength, t)) return { entry: t.word, exact: false };
     }
   }
-  for (let i = 0; i < parts.length; i++)
-    for (let j = i + 1; j <= parts.length; j++) {
-      if (j - i === parts.length) continue;
-      const run = formsOf(parts.slice(i, j).join("-"));
-      const t = equalTarget(run, ix, true);
-      if (t) return { entry: t.word, exact: false };
-    }
+  // Rule e: only for the sectors impostors use, and not when the name names a trade.
+  if (!parts.some((p) => ix.trade.has(p)))
+    for (let i = 0; i < parts.length; i++)
+      for (let j = i + 1; j <= parts.length; j++) {
+        if (j - i === parts.length) continue;
+        const run = formsOf(parts.slice(i, j).join("-"));
+        const t = equalTarget(run, ix, true);
+        if (t && ix.imitated.has(t.sector)) return { entry: t.word, exact: false };
+      }
 
   return null;
 }
