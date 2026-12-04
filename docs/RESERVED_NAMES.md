@@ -38,7 +38,8 @@ without a hyphen (`wellsfargo-support`, `bofa-help`). An impostor form longer th
 left out. These seven endings are all the chain holds of impostor forms; every other look-alike is
 refused by the app only (next section but one).
 
-In all, 13,626 names, each once (2,971 forms and 10,655 impostor forms):
+In all, 13,626 business names, each once (2,971 forms and 10,655 impostor forms). With the app's
+own 52 words (next section) the chain holds 13,678:
 
 | Sector | Organisations | Names | Impostor forms | Reserved |
 |---|---:|---:|---:|---:|
@@ -72,8 +73,26 @@ In all, 13,626 names, each once (2,971 forms and 10,655 impostor forms):
 A name counts in the first sector it appears in. The counts come from `businessNameCounts()` in
 `packages/core/src/business_names.ts`, and the tests check they add up to the list.
 
-The app's own words (`kalux`, `admin`, `support` and the rest, in `reserved.ts`) are a separate
-list with their own rule, and are not repeated here.
+## The app's own words, on chain too
+
+The app's own words (`kalux`, `admin`, `support` and the rest, in `reserved.ts`) have their own
+look-alike rule in the app (`../packages/core/README.md`, "Reserved"). The app has always refused
+them; until this list, the chain did not, so anyone calling the names program directly after
+registration opens could have taken `kalux`, `support` or `verified`. The admin now reserves them
+first, exactly as written. There are 52, none of them on the business list:
+
+- the 34 reserved words: `kalux`, `hewn`, `admin`, `administrator`, `sysadmin`, `support`, `help`,
+  `helpdesk`, `helpcenter`, `info`, `official`, `security`, `team`, `staff`, `moderator`, `mod`,
+  `mods`, `system`, `root`, `wallet`, `shield`, `aleo`, `provable`, `verified`, `verify`, `trust`,
+  `safety`, `abuse`, `noreply`, `donotreply`, `postmaster`, `webmaster`, `billing`, `foundation`;
+- the 4 sound-alikes of the product's name: `calux`, `kaluks`, `kalucks`, `qalux`;
+- the product's name with the seven impostor endings the business list uses, with a hyphen
+  (`kalux-support`, `kalux-help`, `kalux-official`, `kalux-jobs`, `kalux-careers`, `kalux-hr`,
+  `kalux-pay`) and without (`kaluxsupport`, `kaluxhelp`, `kaluxofficial`, `kaluxjobs`,
+  `kaluxcareers`, `kaluxhr`, `kaluxpay`).
+
+As with the business list, the chain refuses only these exact forms: `kalux-pro` or `kaiux` can
+still be registered by calling the program directly, and only the app refuses them.
 
 ## What the chain refuses, and what only the app refuses
 
@@ -155,19 +174,25 @@ The admin reserves the list after deploying the names program, before names open
 it, so nobody can take one of these names while the list goes in; a name that is not reserved when
 registration opens can be taken by anyone calling the program directly.
 
-The program reserves up to 16 keys a call with `reserve_many` (#20), so the whole list of 13,626
-names is about 852 calls, each signed with the admin key: about 17 credits at the 0.019780 credits
-one call paid on a local devnode (`../programs/README.md`, measured before the registration gate
-was added, so a little different now). Joshua settled on 2026-12-04 to keep all 13,626 (PLAN.md,
+The program reserves up to 16 keys a call with `reserve_many` (#20), so the whole list of 13,678
+names (the app's 52 words and the 13,626 business names) is 855 calls (854 of 16 and a last one
+of 14), each signed with the admin key: about 17 credits at the 0.019780 credits one call paid on
+a local devnode (`../programs/README.md`, measured before the registration gate was added, so a
+little different now). Joshua settled on 2026-12-04 to keep all 13,626 business names (PLAN.md,
 decision 16). Registration stays closed until the admin opens it after the list is in, so nobody
 can take a listed name while the calls go out (`../programs/README.md`, "Registration starts
 closed").
 
-`businessReservationOrder()` gives the order: the forms of the most imitated sectors first, then
-the other sectors, then the impostor forms; within each sector, sorted. `reservationBatches(names,
-size)` cuts it into batches of 16 by default, the number `reserve_many` takes. Turning each name
-into what the program takes (its key, a hash, under decision 12) is `packages/chain`'s job
-(`nameKey`, `reserveManyInputs`), not this list's.
+`appReservationOrder()` (`packages/core/src/reservation_order.ts`) gives the order the admin sends:
+the app's 52 words first, which fill the first four calls (the fourth also takes the first 12
+business names), then the business list in `businessReservationOrder()` order: the forms of the
+most imitated sectors first, then the other sectors, then the impostor forms; within each sector,
+sorted. Each name appears once. `appReservationBatches()` cuts it into batches of 16 by default,
+the number `reserve_many` takes (`reservationBatches(names, size)` does the same for any list), and
+`checkReservationOrder(names)` checks a list read back against it: every name valid and given
+once, none missing or added, the app's words before any business name. Turning each name into what
+the program takes (its key, a hash, under decision 12) is `packages/chain`'s job (`nameKey`,
+`reserveManyInputs`), not this list's.
 
 ## How a real business gets its name
 

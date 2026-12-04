@@ -42,6 +42,7 @@ given (ids, times, the number of messages) and gives back only a value the vault
 | `schema.ts` | Versioned reading with migrations: `readWith` |
 | `collections.ts` | Every vault collection, its parser, and `readCollection` |
 | `result.ts` | `Result`, `ok`, `fail`, form problems |
+| `reservation_order.ts` | Every name the admin reserves on chain, in order: the app's own 52 words, then the business list; `appReservationOrder`, `appReservationBatches`, `checkReservationOrder` (`../../docs/RESERVED_NAMES.md`) |
 
 ## Names
 
