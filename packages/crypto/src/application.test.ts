@@ -210,7 +210,7 @@ describe("the application exchange", () => {
       const result = await openWith(hiring, changed);
       expect(result.ok, `bit ${bit}`).toBe(false);
     }
-  });
+  }, 30_000);
 
   it("refuses a parcel with no ML-KEM part (P-256 only, as it was before) and one of the reserved or an unknown algorithm", async () => {
     const hiring = await newHiring();

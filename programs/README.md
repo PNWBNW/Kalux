@@ -14,7 +14,7 @@ programs/
   kalux_names_v1/      src/main.leo, program.json, tests/, admin_tests/, signer_tests/, README.md
   kalux_letters_v1/    src/main.leo, program.json, tests/, signer_tests/, README.md
   kalux_jobs_v1/       as kalux_names_v1
-  testing/             two programs for the tests only, never deployed (see Tests)
+  testing/             three programs for the tests only, never deployed (see Tests)
   run_tests.py         runs every program's tests; CI runs it
 ```
 
@@ -219,9 +219,26 @@ record Page {              // one page of a longer message
 | `send` | `to: address`, `lookup: [field; 2]`, `length: u16`, `body: [field; 32]` | `(Letter, Letter)`: one owned by `to`, one owned by the signer (the sender's copy) | `to` is the zero address; `lookup` is all zeros; `length` is 0 or above 992 |
 | `send_page` | `to: address`, `lookup: [field; 2]`, `page: u8`, `pages: u8`, `length: u16`, `body: [field; 256]` | `Page` owned by `to` (no copy to the sender) | `to` is the zero address; `lookup` is all zeros; `pages` is 0 or above 16; `page` is not below `pages`; `length` is 0 or above 7,936 |
 | `send_many` | `to: [address; 8]`, `lookup: [field; 2]`, `length: u16`, `body: [field; 32]` | 8 `Letter`s, one owned by each `to[i]`, and a ninth owned by the signer | any `to[i]` is the zero address; `lookup` is all zeros; `length` is 0 or above 992 |
+| `hello` | `to: address`, `lookup: [field; 2]`, `length: u16`, `body: [field; 256]` | `(Hello, Hello)`: one owned by `to`, one owned by the signer (the sender's copy); both name the signer as `from` | `to` is the zero address; `lookup` is all zeros; `length` is 0 or above 7,936 |
+
+```
+record Hello {             // the first message of a conversation, the answer to it, or an application
+    owner: address,
+    from: address,         // the transaction's signer, set by the program
+    lookup: [field; 2],
+    length: u16,           // 1 to 7,936
+    body: [field; 256],
+}
+```
 
 - Nothing in a record's fields names its sender. A reader that needs to know who wrote must learn
   it from the envelope (only the two parties hold its key) or from what the wallet reports.
+- A `Hello` is the one record that does: `hello` sets `from` to the transaction's signer
+  (`std::ctx::signer()`), which no input chooses and which a program calling `hello` in the middle
+  does not change (tested directly, through `testing/kalux_party_letters`, and with another
+  signer). The app sends the first message of a conversation, its answer and an application this
+  way, and takes a hello as from a name only when `from` holds the name. The cost: the recipient
+  keeps a record, made by this program, proving which account sent it, so it cannot be denied.
 - `send_many` with fewer than eight recipients: the app fills the unused places with the
   signer's own address. Record owners are encrypted, so nothing on chain shows how many of the
   eight are real. Eight, not fifteen (16 outputs is the most a function may have): the measured
@@ -252,6 +269,9 @@ value fits each fee exactly).
 | `send_page` | 7,936 bytes, one record | 21,241 bytes | 0.090236 |
 | `send_many` | 992 bytes, nine records | 16,868 bytes | 0.056905 |
 
+`hello` (added 2026-12-04) has not been executed on a devnode; its fee is not measured. It carries
+as much as `send_page` and makes two records, so it will cost more than `send_page`.
+
 - **One short letter:** 992 bytes of sealed envelope. An envelope adds 29 bytes to the packed
   message (`packages/crypto`, `ENVELOPE_OVERHEAD`), so a packed message of up to 963 bytes fits.
 - **One page:** 7,936 bytes. **The largest letter:** 16 pages, 126,976 bytes.
@@ -273,6 +293,14 @@ expects by their lookup id, opens them with the conversation's key, and ignores 
 The public job board. Postings are public on purpose. Nothing about an applicant ever touches this
 program: an application is a sealed letter (`kalux_letters_v1`) to the posting's owner, sealed to
 the hiring key the posting carries.
+
+Since 2026-12-04 the hiring key is hybrid: the posting's `hiring_key` is its P-256 half, and the
+`hiring_kems` mapping (`PostingKey => HiringKem`, `{ alg: u8, length: u16, words: [field; 51] }`)
+holds its ML-KEM-768 encapsulation key under the same key. `post` and `update` take it as one
+more public input, `hiring_kem`, after `hiring_key`, and fail too when its `alg` is not 1 or its
+`length` is not exactly 1,184. 51 fields hold 1,581 bytes, room for ML-KEM-1024's 1,568. An
+application is sent with `kalux_letters_v1`'s `hello`, so it names the applicant's account
+(kalux_letters_v1, the bullet on `Hello`).
 
 ### Interface
 
@@ -428,6 +456,14 @@ well.
 `kalux_letters_v1`'s constraint count is mostly the 256-field `Page`: 2,288,642 of the
 4,194,304 a deployment allows.
 
+With `hello` and its `Hello` record (2026-12-04, `leo synthesize`, Leo 4.4.6), `kalux_letters_v1`
+counts 4,011,247 constraints of the 4,194,304 a deployment allows: 183,057 to spare, so the
+program has no room for another function of this size. Per function: `send` 219,966, `send_page`
+765,924, `send_many` 863,598, `hello` 1,346,108; the records' translations: `Letter` 62,882,
+`Page` 376,272, `Hello` 376,497. `kalux_jobs_v1` gained the `hiring_kems`
+mapping and the ML-KEM check in `post` and `update`; its size and constraints were not measured
+again. Neither deployment fee was measured again.
+
 ## What is public, and to whom
 
 Everyone can read every public mapping and every public input of every transaction, through any
@@ -460,6 +496,7 @@ kind, not a count.
 | Recipient, lookup id, length, page, pages, body | Private inputs and record fields | Nothing: inputs are encrypted for the transaction, records for their owner | The recipient (and the sender for its copy), through their view key |
 | The sender | The fee, when it is a public fee paid by the sender | The sender's account and the time of sending | Everyone. A private fee or a sponsor's fee hides it |
 | Who received a letter | Record owners are encrypted | Nothing | Only the owner's view key finds its records |
+| Who sent a hello | The `from` field of both `Hello` records | The signing account | The recipient and the sender (through their view keys), and whoever they show the record to. Not public on chain: the field is inside the encrypted records |
 
 There is no mapping, so nothing on chain counts anyone's letters.
 
@@ -472,6 +509,7 @@ There is no mapping, so nothing on chain counts anyone's letters.
 | A business's postings | `business_count`, `business_at`, `open_count` | How many postings a business made and has open | Everyone. A business's postings are public by nature; no person's activity is counted |
 | Moderation | `remove`'s input, the status | That the admin removed a posting, and when | Everyone |
 | Settings | `settings` | The open-posting cap and the fee setting | Everyone |
+| A posting's ML-KEM-768 encapsulation key | `hiring_kems`, `post` and `update` inputs | The ML-KEM half of the posting's hiring key; public, like the P-256 half | Everyone. Public on purpose: applicants seal to it |
 | Applicants | Nowhere | Nothing: applications are letters | Nobody |
 
 ## The admin
@@ -649,6 +687,11 @@ is tested").
 | `kalux_jobs_v1` | Admin functions | 20 | 9 | 11 |
 | All | | 209 | 56 | 153 |
 
+The table above was counted before the hello (2026-12-04). With it, `kalux_letters_v1` as deployed
+has 37 tests (12 must work, 25 must fail: `tests/test_kalux_letters_v1_hello.leo` and one more
+signer test), `kalux_jobs_v1` as deployed has 77 (13 and 64: `tests/test_kalux_jobs_v1_kem.leo`),
+and all programs 236 (63 and 173).
+
 What the test framework can and cannot do, found by trying it:
 
 - **On-chain code runs.** A test function returns `Final` and runs each call's on-chain part in
@@ -669,7 +712,7 @@ What the test framework can and cannot do, found by trying it:
 - **One caller per program per test, and never an account.** The test program is the caller of
   everything it calls, so it is one account, and a direct call from an account cannot be made:
   that is why the admin's functions need the second pass and the devnode (The admin). The second account in a test is a program in `testing/` that calls
-  kalux_names_v1 or kalux_jobs_v1 itself (`kalux_party_names`, `kalux_party_jobs`). They are test
+  kalux_names_v1 or kalux_jobs_v1 itself (`kalux_party_names`, `kalux_party_jobs`; `kalux_party_letters` calls kalux_letters_v1's `hello` the same way). They are test
   tools: never deployed, and not imported by anything that is.
 - **One signer per test.** `leo test` signs with its development account unless a test names a
   private key (`@test(private_key = "...")`). No key may be committed (K-05), so the tests that

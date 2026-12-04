@@ -265,6 +265,11 @@ is kept as a gap to look at again. A malformed message uses up its slot.
 | `drafts` | Unsent work | It is edited |
 | `setup` | Where the account stands in its setup steps: the recovery choice, the linked Shield account, what was put off | A step is taken |
 
+`keys` holds, by purpose: the marker secret, P-256 pairs for hiring (by posting) and for hellos (by
+conversation), pair keys, fact seeds, and the ML-KEM seeds (64 bytes) that make the post-quantum
+half of a hybrid key: `kemHiring` beside a posting's hiring pair, `kemHello` beside a hello's pair
+until its answer is in. A `keys` collection written before the ML-KEM seeds reads as having none.
+
 Split this way, a new message rewrites its own conversation and the index (one collection of short
 lines, up to 1,500 of them), never the keys or the other conversations; the vault also seals its
 head again on every write. Every collection carries `v`. `readCollection(name, raw)` parses strictly and
@@ -281,9 +286,10 @@ conversation or page kept under another's name reads as damaged. Every collectio
   (`stuff` from `staff`). Reserved words other than claim words count only as the whole name or
   beside filler words.
 - The name in an application, and the name and kind of account in a hello, are what the sender
-  wrote. Whether the sending account holds that name and kind on `kalux_names_v1` is for the chain
-  package to check; this package checks only that a hello comes from the address the conversation
-  is with.
+  wrote. Whether the sending account holds that name and kind on `kalux_names_v1` is for the app
+  to check, against the signer the letters program writes into a hello's record
+  (`app/src/messages`, `app/src/apply`); this package checks only that a hello comes from the
+  address the conversation is with.
 - Whether a name is reserved is checked when a hello or an application arrives, not when a stored
   message is read back, so a later change to the list never damages a kept conversation.
 - A gap older than the 64 kept is given up; its message, if it ever comes, is not read.

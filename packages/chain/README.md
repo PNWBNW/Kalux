@@ -545,6 +545,7 @@ No public state: nothing to read from the explorer. All inputs are private.
 | `sendInputs(to, lookupId, sealed)` | `to: address`, `lookup: [field; 2]`, `length: u16`, `body: [field; 32]` | `bad_address`, `zero_address`, `bad_lookup_id` (not 32 bytes), `zero_lookup_id`, `empty`, `too_long` (over 992) |
 | `sendPageInputs(to, lookupId, page, pages, bytes)` | `..., page: u8, pages: u8, length: u16, body: [field; 256]` | As `send`, and `bad_pages` (not 1 to 16), `page_out_of_range` (not 0 to pages - 1), `too_long` (over 7,936) |
 | `sendManyInputs(recipients, signer, lookupId, sealed)` | `to: [address; 8]`, then as `send` | `no_recipients`, `too_many_recipients` (over 8), and as `send` for each recipient and the signer. The unused places are the signer's own address |
+| `helloInputs(to, lookupId, bytes)` | `to: address`, `lookup: [field; 2]`, `length: u16`, `body: [field; 256]` | As `send`, and `too_long` over 7,936 (`HELLO_BYTES`) |
 
 The program has no on-chain code, so these refusals are all of its refusals. `splitPages(sealed)`
 cuts a message into pages of 7,936 bytes (refusing an empty one and one over 16 pages);
@@ -558,6 +559,12 @@ and refuses a record whose fields lie: `wrong_members` (a member missing, extra 
 `wrong_type` (a wrong type, or a data member marked public), `not_a_record` (no public `_nonce`),
 `bad_length` (0 or over the capacity), `bytes_past_length`, `nonzero_padding`,
 `field_out_of_range`, `bad_lookup_id`, `zero_lookup_id`, `bad_pages`, `page_out_of_range`.
+
+A `Hello` record (`HELLO_RECORD`: `owner`, `from`, `lookup`, `length`, `body` of 256 fields) reads
+as `{ kind: "signed_hello", owner, from, lookupId, bytes }`. Which record it is follows from its
+members (a Page has `page`, a Hello has `from`), and a `recordName` that disagrees is refused.
+`from` must be a private address; the program sets it to the transaction's signer, so it says
+which account sent the hello. A record with both `page` and `from` is `wrong_members`.
 
 `joinPages(pieces)` joins the pages of one message in any order. It refuses `no_pages`,
 `not_a_page`, `different_owners`, `different_lookup_ids`, `bad_pages` (a count not 1 to 16),
@@ -613,6 +620,19 @@ rule for amounts, which core's `payProblems` follows.
 | `removeInputs(poster, postingId)` (admin) | `bad_address`; an id that is neither a posting id nor a field from 1 up |
 | `setOpenCapInputs(cap)` (admin) | `bad_cap` (not 1 to 1,000) |
 | `setPostingFeeInputs(fee)` (admin) | `bad_fee` (not a u64) |
+
+**The hybrid hiring key** (2026-12-04). `postInputs(postingId, business, facts, body, hiringOffer,
+days)` and `updateInputs(postingId, facts, body, hiringOffer, days)` take the whole hybrid offer
+(crypto's `hybridOffer`: algorithm, P-256 key, ML-KEM encapsulation key). Its P-256 part must be
+the key the body carries and goes in `hiring_key`; its algorithm and encapsulation key go in
+`hiring_kem` (`HIRING_KEM_STRUCT`: `alg: u8`, `length: u16`, `words: [field; 51]`). An offer
+crypto does not accept (ML-KEM-768, algorithm 1, is the only one today) is refused.
+`decodeHiringKemValue` reads a `hiring_kems` value strictly (an accepted algorithm, its exact
+length from `HIRING_KEM_BYTES`, 51 fields, nothing past the length), and `hiringOfferOf` puts the
+two halves back together as one offer, checked by crypto. Every posting reader reads
+`hiring_kems` beside `postings` and `bodies`; a posting without it is `bad_value`
+(`hiring_kem_missing`), and a `ChainPosting` gains `hiringOffer`, the whole offer an application
+is sealed to.
 
 On chain only, which no builder can know: a posting fee setting other than 0, a signer that does
 not own the business name or whose name is not a business's, an id the signer already used, the
