@@ -178,6 +178,21 @@ describe("a reader refuses anything changed", () => {
   const commitment = newResumeCommitment(RESUME.facts.length, real);
   const d = made(RESUME, commitment, [1, 3, 4]);
   const otherFact = toBase64Url(encodeRecord({ kind: "skill", fields: { name: "Blueprint readinG" } }));
+  // Places are random: a moved fact, or one taken from another resume, must land on a place this
+  // disclosure does not show, or the reader refuses it as repeated_place first (also right, but
+  // not what these cases test).
+  const shown = new Set(d.facts.map((f) => f.place));
+  const freePlace = (from: number) => {
+    let p = (from + 1) % RESUME_PLACES;
+    while (shown.has(p)) p = (p + 1) % RESUME_PLACES;
+    return p;
+  };
+  const foreign = (() => {
+    for (;;) {
+      const f = made(RESUME, newResumeCommitment(RESUME.facts.length, real), [4]).facts[0]!;
+      if (!d.facts.slice(0, 2).some((g) => g.place === f.place)) return f;
+    }
+  })();
 
   it.each<[string, unknown, string]>([
     ["a fact's words", withFact(d, 2, (f) => ({ ...f, fact: otherFact })), "not_in_root"],
@@ -187,10 +202,10 @@ describe("a reader refuses anything changed", () => {
     ["a step of a path", withFact(d, 0, (f) => ({ ...f, path: f.path.map((p, i) => (i === 3 ? flip(p) : p)) })), "not_in_root"],
     ["a path with a step missing", withFact(d, 0, (f) => ({ ...f, path: f.path.slice(1) })), "not_in_root"],
     ["two steps of a path swapped", withFact(d, 0, (f) => ({ ...f, path: [f.path[1], f.path[0], ...f.path.slice(2)] })), "not_in_root"],
-    ["a fact moved to another place", withFact(d, 0, (f) => ({ ...f, place: (f.place + 1) % RESUME_PLACES })), "not_in_root"],
+    ["a fact moved to another place", withFact(d, 0, (f) => ({ ...f, place: freePlace(f.place) })), "not_in_root"],
     ["the root", { ...d, root: flip(d.root) }, "not_in_root"],
     ["a place shown twice", { ...d, facts: [d.facts[0], d.facts[0]] }, "repeated_place"],
-    ["a fact from another resume's disclosure", { ...d, facts: [...d.facts.slice(0, 2), made(RESUME, newResumeCommitment(RESUME.facts.length, real), [4]).facts[0]] }, "not_in_root"],
+    ["a fact from another resume's disclosure", { ...d, facts: [...d.facts.slice(0, 2), foreign] }, "not_in_root"],
   ])("%s", (_, changed, reason) => {
     expect(checkResumeDisclosure(changed)).toEqual({ ok: false, reason });
     if (typeof changed === "object") expect(checkResumeDisclosure(JSON.stringify(changed))).toEqual({ ok: false, reason });
