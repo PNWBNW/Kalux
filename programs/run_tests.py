@@ -39,6 +39,15 @@ until `open_registration` runs. The runner fails unless it finds GATE_LINE exact
      account, which signs, as `from`; and kalux_party_claim's `claim`, a third-party program that
      calls `hello` with bytes of its own, must be refused by the caller check.
 
+  5. For a program in DIRECT_FUNCTIONS (kalux_reviews_v1), whose functions a person signs each
+     take only a direct call (`assert_eq(std::ctx::caller(), std::ctx::signer());`, DIRECT_LINE):
+     as deployed (tests/, signer_tests/); called directly (direct_tests/), against a copy in which
+     that line also lets the folder's test programs and DIRECT_ACCOUNTS[program] call
+     (DIRECT_STAND_IN); its admin functions the same way (admin_tests/), with the admin check also
+     reading the signer; and `leo run` of DIRECT_RUN's function on the committed program, directly
+     (it must work) and through a program in the middle (refused by the caller check). The runner
+     fails unless it finds DIRECT_LINE exactly DIRECT_FUNCTIONS[program] times.
+
 For each pass it runs `leo test` and reads the summary line ("N tests run: P passed, F failed").
 A pass fails unless F is 0, P is N, and N is the number of @test functions in the files it ran,
 so a test that silently stops running fails the run too.
