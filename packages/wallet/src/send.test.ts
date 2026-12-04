@@ -386,9 +386,26 @@ describe("one write at a time per wallet", () => {
     await connected(fake);
     const a = sendWrite({ port: fake, explorer, clock: vc.clock }, REGISTER, { timeLimitMs: 1_000 });
     const b = sendWrite({ port: fake, explorer, clock: vc.clock }, REGISTER, { timeLimitMs: 1_000 });
-    expect(await drive(b, vc)).toEqual({ outcome: "refused", reason: "busy" });
+    // The first one started holds the wallet from its first step: the second is refused before
+    // either has read an edition or asked Shield, whichever edition check would finish first.
+    expect(await b).toEqual({ outcome: "refused", reason: "busy" });
+    expect(fake.calls.execute).toHaveLength(0);
+    await drive(new Promise<void>((resolve) => {
+      const look = () => (fake.calls.execute.length > 0 ? resolve() : setTimeout(look, 1));
+      look();
+    }), vc);
     expect(fake.calls.execute).toHaveLength(1);
     void a;
+  });
+
+  it("a write refused before asking frees the wallet for the next one", async () => {
+    const { fake, explorer, vc } = setup({ execute: [{ value: { transactionId: transactionId(1) } }] });
+    await connected(fake);
+    const c = new AbortController();
+    c.abort();
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, REGISTER, { signal: c.signal }), vc)).toEqual({ outcome: "refused", reason: "cancelled" });
+    expect(walletIsAsking(fake)).toBe(false);
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, REGISTER), vc)).toMatchObject({ outcome: "accepted" });
   });
 
   it("a wallet that has answered is free again, whatever it answered", async () => {

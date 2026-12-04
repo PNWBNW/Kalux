@@ -94,9 +94,9 @@ export async function drive<T>(promise: Promise<T>, vc: VirtualClock): Promise<T
     if (settled) break;
     if (!vc.fireNext()) {
       // Nothing on the virtual clock: give work outside it (WebCrypto runs on another thread)
-      // real time before deciding the promise is stuck: up to 5 s, which a loaded CI runner needs
+      // real time before deciding the promise is stuck: up to 3 s, which a loaded CI runner needs, and under vitest's 5 s test limit so a stuck promise fails with this error rather than a bare timeout
       // (200 short waits proved too few there).
-      const until = Date.now() + 5_000;
+      const until = Date.now() + 3_000;
       while (!settled && Date.now() < until) await new Promise<void>((r) => setTimeout(r, 2));
       await flush();
       if (settled) break;
