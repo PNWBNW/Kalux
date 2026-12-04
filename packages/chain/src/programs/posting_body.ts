@@ -31,6 +31,18 @@ const SLICE_BYTES = 256;
 /** A body ready for the program: the packed fields and length, and the body they hold (its hiring key goes in beside it). */
 export type ChainBody = Packed & { readonly decoded: PostingBody };
 
+/**
+ * The bodies `preparePostingBody` made, each with a copy of its hiring key. A builder accepts only
+ * these, so the fields it sends and the hiring key beside them always come from the same body.
+ */
+const PREPARED = new WeakMap<ChainBody, Uint8Array>();
+
+/** The hiring key of a body `preparePostingBody` made, or null for any other object. */
+export const preparedHiringKey = (body: ChainBody): Uint8Array | null => {
+  const key = typeof body === "object" && body !== null ? PREPARED.get(body) : undefined;
+  return key ? key.slice() : null;
+};
+
 export type PackBodyFailure = "bad_body" | "body_too_long";
 export type UnpackBodyFailure = "bad_packing" | "too_large" | BodyFailure;
 
@@ -116,7 +128,9 @@ export async function preparePostingBody(body: Uint8Array): Promise<Result<Chain
   if (packed.length > BODY_BYTES) return fail("body_too_long");
   const fields = packBytes(packed, BODY_FIELDS);
   if (!fields.ok) return fail("body_too_long");
-  return ok({ ...fields.value, decoded: decoded.value });
+  const prepared: ChainBody = Object.freeze({ fields: Object.freeze([...fields.value.fields]), length: fields.value.length, decoded: Object.freeze({ ...decoded.value, hiringKey: decoded.value.hiringKey.slice() }) });
+  PREPARED.set(prepared, decoded.value.hiringKey.slice());
+  return ok(prepared);
 }
 
 /** The posting body a program's `Body` holds: unpacked strictly, inflated within the limit, decoded by core. */

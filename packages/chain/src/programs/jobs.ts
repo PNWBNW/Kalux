@@ -47,7 +47,7 @@ import {
   structInput,
 } from "./binding";
 import { nameFromValue, nameInput, nameMappingKey } from "./name_key";
-import { BODY_BYTES, BODY_FIELDS, type ChainBody, readPostingBody } from "./posting_body";
+import { BODY_BYTES, BODY_FIELDS, type ChainBody, preparedHiringKey, readPostingBody } from "./posting_body";
 
 export const STATUS_OPEN = 1;
 export const STATUS_CLOSED = 2;
@@ -190,14 +190,17 @@ function factsInput(facts: PostingFacts, body: ChainBody): Result<string, JobsIn
   );
 }
 
-/** The hiring key and the body, checked: 48 fields, 1 to 1,488 bytes, nothing past the length, a key on the curve. */
+/** The hiring key and the body, checked: 48 fields, 1 to 1,488 bytes, nothing past the length, made by `preparePostingBody`. */
 function bodyInputs(body: ChainBody): Result<[string, string], JobsInputFailure> {
   if (typeof body !== "object" || body === null || !Array.isArray(body.fields) || body.fields.length !== BODY_FIELDS) return fail("bad_body");
   if (!isWhole(body.length, 1, BODY_BYTES)) return fail(body.length > BODY_BYTES ? "body_too_long" : "bad_body");
   for (const f of body.fields) if (typeof f !== "bigint" || f < 0n || f >= CHUNK_LIMIT) return fail("bad_body");
   const used = Math.ceil(body.length / 31);
   for (let i = used; i < BODY_FIELDS; i++) if (body.fields[i] !== 0n) return fail("bad_body");
-  const key = publicKeyToFields(body.decoded?.hiringKey);
+  // Only a body preparePostingBody made: the fields and the key beside them come from one body.
+  const hiringKey = preparedHiringKey(body);
+  if (hiringKey === null) return fail("bad_body");
+  const key = publicKeyToFields(hiringKey);
   if (!key.ok) return fail("bad_body");
   const words = structInput([
     ["length", { type: "u16", value: BigInt(body.length) }],
