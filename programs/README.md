@@ -812,9 +812,10 @@ development account as admin in a copy); it has not been deployed, even on a loc
 Constraints (variables) per function: `offer` 78,255 (92,651), `accept` 74,911 (94,493),
 `review` 73,519 (90,139), `revise` 72,500 (88,813), `reply` 33,718 (39,930), `withdraw` 29,532
 (39,744), `remove` 11,766 (16,406), `remove_reply` 11,766 (16,694), `set_offer_fee` 11,313
-(16,294); the records' translations: `JobOffer` 22,743, `OfferCopy` 22,672, `ReviewTicket`
-19,267, `Authored` 16,674, `JobAccepted` 16,070. With BHP256 in place of Poseidon2 for the job id,
-`offer` is 82,633 (98,674) and nothing else changes.
+(16,294); the records' translations: `JobOffer` 22,743 (27,874), `OfferCopy` 22,672 (27,782),
+`ReviewTicket` 19,267 (24,278), `Authored` 16,674 (21,414), `JobAccepted` 16,070 (20,749). With
+BHP256 in place of Poseidon2 for the job id, `offer` is 82,633 (98,674) and nothing else changes.
+Measured again on 2026-12-05 after `main` was merged in: the same numbers, 10,143 bytes compiled.
 
 ## What is public, and to whom
 
