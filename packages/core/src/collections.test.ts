@@ -4,6 +4,8 @@ import {
   DEFAULT_SETTINGS,
   FIXED_COLLECTIONS,
   MAX_FACT_SEEDS,
+  MAX_HELD_CREDENTIALS,
+  MAX_VOUCHED,
   MAX_CONVERSATIONS,
   MAX_MY_POSTINGS,
   MAX_PAGES,
@@ -12,6 +14,8 @@ import {
   SCHEMAS,
   VAULT_COLLECTION_LIMIT,
   applicantsCollection,
+  canAskForCredential,
+  canVouch,
   collectionKind,
   conversationCollection,
   conversationPageCollection,
@@ -19,6 +23,7 @@ import {
   hasApplied,
   isHidden,
   readCollection,
+  vouchedAfterKept,
 } from "./collections";
 import { PAGE_MESSAGES, receive, startWithHello } from "./conversation";
 import { validateCredentialFacts } from "./credential";
@@ -332,5 +337,77 @@ describe("fact seeds in the keys", () => {
 
   it("calls one more damage", () => {
     expect(readCollection("keys", { ...emptyKeys(), factSeeds: seeds(MAX_FACT_SEEDS + 1) })).toEqual({ ok: false, reason: "damaged" });
+  });
+});
+
+describe("credentials and vouched", () => {
+  const sample = () => json(credentialSamples());
+  type Entry = Record<string, unknown>;
+  const credentials = (entries: Entry[]) => readCollection("credentials", { v: 1, entries });
+  const vouched = (entries: Entry[]) => readCollection("vouched", { v: 1, entries });
+  const ask = () => sample().credentials.entries[0] as Entry;
+  const kept = () => sample().credentials.entries[1] as Entry;
+  const entry = () => sample().vouched.entries[0] as Entry;
+
+  it("take the twelve fixed collections from the pages' room", () => {
+    expect(FIXED_COLLECTIONS).toContain("credentials");
+    expect(FIXED_COLLECTIONS).toContain("vouched");
+    expect(MAX_HELD_CREDENTIALS).toBe(40);
+    expect(MAX_VOUCHED).toBe(500);
+  });
+
+  it("a worker keeps 40 credentials and asks together, and no more", () => {
+    const many = (n: number) => Array.from({ length: n }, () => ({ ...ask(), ref: localId() }));
+    const forty = credentials(many(40));
+    expect(forty.ok).toBe(true);
+    if (forty.ok && forty.value.kind === "credentials") expect(canAskForCredential(forty.value.value)).toBe(false);
+    const less = credentials(many(39));
+    if (less.ok && less.value.kind === "credentials") expect(canAskForCredential(less.value.value)).toBe(true);
+    expect(credentials(many(41))).toEqual({ ok: false, reason: "damaged" });
+  });
+
+  it("refuses an ask to oneself, a short secret, a kept id the opening does not lead to, and a credential kept twice", () => {
+    expect(credentials([{ ...ask(), issuer: WALLET }]).ok).toBe(false);
+    expect(credentials([{ ...ask(), secret: b64(31) }]).ok).toBe(false);
+    expect(credentials([{ ...kept(), id: "5" }]).ok).toBe(false);
+    expect(credentials([kept(), { ...kept(), ref: localId() }]).ok).toBe(false);
+    expect(credentials([{ ...kept(), opening: { ...(kept().opening as Entry), seed: b64(32, 1) } }]).ok).toBe(false);
+  });
+
+  it("a business keeps 500 entries, and the app refuses a vouch past them", () => {
+    const one = vouched([entry()]);
+    expect(one.ok).toBe(true);
+    if (one.ok && one.value.kind === "vouched") {
+      const list = one.value.value;
+      expect(canVouch(list)).toBe(true);
+      expect(canVouch({ v: 1, entries: Array.from({ length: MAX_VOUCHED }, () => list.entries[0] as never) })).toBe(false);
+    }
+  });
+
+  it("the seed goes when, and only when, the worker kept the opening", () => {
+    expect(vouched([{ ...entry(), seed: null }]).ok).toBe(false);
+    expect(vouched([{ ...entry(), stage: "kept" }]).ok).toBe(false);
+    expect(vouched([{ ...entry(), stage: "kept", seed: null }]).ok).toBe(true);
+  });
+
+  it("refuses an entry whose root, id or seed does not fit its records", () => {
+    expect(vouched([{ ...entry(), seed: b64(32, 1) }]).ok).toBe(false);
+    expect(vouched([{ ...entry(), id: "7" }]).ok).toBe(false);
+    expect(vouched([{ ...entry(), holder: b64(32, 1) }]).ok).toBe(false);
+    expect(vouched([{ ...entry(), facts: (entry().facts as string[]).slice(1) }]).ok).toBe(false);
+    expect(vouched([{ ...entry(), subject: BUSINESS }]).ok).toBe(false);
+    expect(vouched([entry(), { ...entry(), ref: localId() }]).ok).toBe(false);
+  });
+
+  it("credential_kept for this id removes the seed and nothing else; one for another id or from another account changes nothing", () => {
+    const read = vouched([entry()]);
+    if (!read.ok || read.value.kind !== "vouched") throw new Error("vouched");
+    const list = read.value.value;
+    const e = list.entries[0] as (typeof list.entries)[number];
+    const after = vouchedAfterKept(list, WALLET, e.id);
+    expect(after.entries[0]).toEqual({ ...e, seed: null, stage: "kept" });
+    expect(vouched(json(after.entries) as never).ok).toBe(true);
+    expect(vouchedAfterKept(list, WALLET, "12345")).toEqual(list);
+    expect(vouchedAfterKept(list, BUSINESS, e.id)).toEqual(list);
   });
 });

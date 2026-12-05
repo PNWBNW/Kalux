@@ -33,6 +33,9 @@ given (ids, times, the number of messages) and gives back only a value the vault
 | `request.ts` | `validateRequest`: someone asking for a service |
 | `resume.ts` | Resume facts, their groups for selective disclosure, `validateResume` |
 | `resume_disclosure.ts` | A resume committed as 64 places under one root; `discloseResume` shows chosen facts, `checkResumeDisclosure` is the reader's check (the format and what a reader learns are at the top of the file) |
+| `credential.ts` | A credential's words: its kinds, each kind's fields in place order, the 8 records, `validateCredentialFacts`, `credentialFactsOf`, the id as decimal text |
+| `credential_id.ts` | The holder commitment, the id kalux_credentials_v1 stores a credential under, `prepareCredential` (the business), the opening the worker keeps and `openDelivery` |
+| `credential_disclosure.ts` | `presentCredential` shows chosen places; the reader's check in two steps (`checkCredentialPresentation`, pure; `judgeCredential`, over what the app read from the chain) and `credentialWords` |
 | `message.ts` | Message kinds and bodies, `parseMessage`, `makeMessage` |
 | `slots.ts` | Which of the other side's counters to read next, and what was read |
 | `hello.ts` | The hello state machine |
@@ -172,6 +175,9 @@ no time; the order is the order this device read them in.
 | `withdraw` | `postingId`, `note` |
 | `hello` | `name`, `accountKind`, `publicKey` (base64url, 33 bytes), `line` |
 | `note` | `text`: written by this app for its own person, never sent |
+| `vouch_request` | `kind` (a credential kind), `holder` (the holder commitment, base64url, 32 bytes; never the secret behind it), `note` |
+| `credential` | `request` (the `vouch_request` it answers), `issuerName`, `seed` (base64url, 32 bytes), `facts` (8 records, base64url); only the outer shape is checked here, `openDelivery` does the rest |
+| `credential_kept` | `id` (decimal text, 1 to 2^248 - 1): the worker kept that credential, so the business may delete its seed |
 
 ## The hello
 
@@ -266,6 +272,8 @@ is kept as a gap to look at again. A malformed message uses up its slot.
 | `applications` | This person's applications and applied markers | They apply |
 | `drafts` | Unsent work | It is edited |
 | `setup` | Where the account stands in its setup steps: the recovery choice, the linked Shield account, what was put off | A step is taken |
+| `credentials` | A worker's asks for credentials (each with its secret) and the credentials kept (each opening and its id); 40 together at most | They ask, or keep one |
+| `vouched` | The credentials this business issued: the records, root, id and holder commitment, the seed until the worker kept the opening, and the stage; 500 at most | It vouches, or the worker keeps one |
 
 `keys` holds, by purpose: the marker secret, P-256 pairs for hiring (by posting) and for hellos (by
 conversation), pair keys, fact seeds, and the ML-KEM seeds (64 bytes) that make the post-quantum
@@ -280,6 +288,58 @@ conversation or page kept under another's name reads as damaged. Every collectio
 but `resume`, at version 2: it gained the commitment (the reference of its seed in `keys.factSeeds`
 and the place of each fact), and a version 1 resume reads as version 2 with none yet. `readWith`
 runs migrations from older versions, and never writes back.
+
+## Credentials
+
+A business's statement about work a person did for it, a licence or a skill it stands behind
+(the design is the work-history design of 2026-12-04; the program is `kalux_credentials_v1`). A
+credential is 8 places committed with crypto's `commitFacts` under a seed made for it alone: place
+0 the header (`credential_header`: the kind and the expiry its issuer wrote, or ""), then the
+kind's fields in a fixed order, one per place (`credential_field`: its name and value, "" when
+left empty), then blanks. An empty field is a field record, not a blank, so a reader shown an
+employment's empty `to` reads "still employed when issued, at block H"; a blank is never shown.
+
+| Kind | Places 1 to 7 |
+|---|---|
+| `employment` | role, from, to, place, hours (a kind of job), summary (1,000 bytes) |
+| `contract` | work (what was done), from, to, place, summary |
+| `licence` | name, number, issued, summary |
+| `skill` | skill, level (`beginner`, `competent`, `proficient`, `expert`), summary |
+
+Pay is not a field. The words are fixed at issue: to record an end date, the business replaces the
+credential and issues a new one.
+
+- **Holder commitment**: `taggedHash(CREDENTIAL_HOLDER, utf8(the worker's address), secret)`, the
+  secret 32 random bytes the worker's app makes for one ask and keeps. The business gets the
+  commitment in the `vouch_request`, never the secret.
+- **Id**: the first 31 bytes of `taggedHash(CREDENTIAL_ID, utf8(the issuer's address), the holder
+  commitment, the root)`, read as a little-endian number, so below 2^248. kalux_credentials_v1
+  stores the entry under `{ issuer: the signer, id }` and never computes the id; the program
+  refuses 0. An address goes in as its one text form (`aleo1` and 58 lower-case characters);
+  anything else is refused before hashing.
+- **The opening** (`kalux-credential`, `v` 1): the issuer, its name, the worker's account and
+  secret, the seed and the 8 records, kept in the worker's `credentials`. Whoever holds the seed
+  can show any fact; the business deletes its copy when the worker's `credential_kept` arrives
+  (`vouchedAfterKept`).
+- **A presentation** (`kalux-credential-shown`, `v` 1): the issuer, its name, the holder
+  commitment, the root and the places shown with their salts and 3-step paths, place 0 always
+  among them; never the seed. `bound` (the worker's account and secret) is added inside an
+  application or a conversation, and for a copy only when the worker turns it on; without it a
+  presentation names nobody.
+- **The reader's check**: `checkCredentialPresentation` refuses the whole presentation for a wrong
+  format, a member it does not know (a seed included), text past 16,000 characters, place 0 not
+  shown, nothing but place 0 shown, a place or a record shown twice, anything that does not lead
+  to the root, a place that does not hold its field, or `bound` that does not make the holder
+  commitment. The app reads the chain and `judgeCredential` refuses when there is no entry under
+  `{ issuer, id }` or its name key is not the given name's; it reports the status and its block,
+  who holds the name now, who the credential was issued to (set apart when bound to another
+  account than the sender, or not bound where the app always binds), a business subject, a
+  look-alike name, the admin's account or reservations, and the expiry. `credentialWords` says it:
+  "`<name>` says:" before the facts, "This is `<name>`'s word, no more." after them, and never that
+  anything is checked as true.
+
+Known answers for the holder commitment, the id and one whole credential are in
+`credential.test.ts`, derived outside this package.
 
 ## Known limits
 
@@ -302,7 +362,7 @@ runs migrations from older versions, and never writes back.
 - A duplicate message id is found only among the messages a conversation still keeps, not in its
   pages.
 - The posting body's size after compression is the chain package's to check.
-- Counting pages across all conversations, against the 338 the vault has room for, is the app's:
+- Counting pages across all conversations, against the 336 the vault has room for, is the app's:
   this package reads one collection at a time.
 
 ## Not here

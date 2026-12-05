@@ -366,7 +366,7 @@ export function judgeCredential(checked: CheckedPresentation, chain: CredentialC
     const status: CredentialReport["status"] =
       entry.status === CREDENTIAL_STATUS.active ? { state: "active" } : { state: entry.status === CREDENTIAL_STATUS.replaced ? "replaced" : "withdrawn", at: entry.changedAt };
     const nameNow: CredentialReport["nameNow"] =
-      chain.nameOwner === issuer ? "held_by_issuer" : chain.releasedBy === issuer ? "released_by_issuer" : chain.nameOwner !== null ? "held_by_other" : "not_held";
+      chain.nameOwner === issuer ? "held_by_issuer" : chain.nameOwner !== null ? "held_by_other" : chain.releasedBy === issuer ? "released_by_issuer" : "not_held";
     let holder: HolderReport;
     if (context.where === "pasted") holder = checked.subject ? { state: "named", subject: checked.subject } : { state: "someone" };
     else if (!checked.subject) holder = { state: "not_tied" };
