@@ -160,6 +160,20 @@ program test_kalux_marks_v1_holder.aleo {
 
     @test
     @should_fail
+    fn test_accept_kept_person_fails() -> Final {
+        // As test_reserved_path, the kept name registered as a person's: the mark was made while
+        // nobody held it, and the account's kind was not yet fixed. (Once kalux_names_v1's
+        // `register` refuses a kept name as a person's, the registration fails first.)
+        let f1: Final = kalux_marks_v1.aleo::add_marker(DEV);
+        let f2: Final = kalux_names_v1.aleo::reserve_for(KALUX_KEY, test_kalux_marks_v1_holder.aleo);
+        let f3: Final = kalux_marks_v1.aleo::mark(KALUX_KEY, test_kalux_marks_v1_holder.aleo, 5u8, 15u16, DOMAIN, 7field, 365u16);
+        let f4: Final = kalux_names_v1.aleo::register(KALUX, 2u8, 0u8);
+        let f5: Final = kalux_marks_v1.aleo::accept_mark();
+        return final { f1.run(); f2.run(); f3.run(); f4.run(); f5.run(); };
+    }
+
+    @test
+    @should_fail
     fn test_accept_no_mark_fails() -> Final {
         // As test_accept, without the mark.
         let f1: Final = kalux_marks_v1.aleo::add_marker(DEV);

@@ -10,7 +10,8 @@
 //
 // The real check (caller, not signer) is tested in ../tests/test_kalux_marks_v1_check.leo and
 // ../signer_tests/. Every test is one transaction at one block height (programs/README.md,
-// "Tests"), and that height is above 2, so 1 and 2 are past heights.
+// "Tests"), and that height is at least 2, so
+// `void_from` 1 or 2 is not above it.
 import kalux_marks_v1.aleo;
 import kalux_party_marks.aleo;
 

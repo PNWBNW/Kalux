@@ -11,6 +11,7 @@ K-12): it takes his admin key, which is never in a chat, a file or a log.
 | `kalux_listings_v1` | The directory of business listings | Listings, the directory's indexes, two settings |
 | `kalux_requests_v1` | Customers' requests, one field of work each, and businesses' sealed answers | Requests (no customer account), their answer keys, sealed answers and who gave them, the indexes, one setting |
 | `kalux_cards_v1` | The card each account gets | One entry per name key: holder, issue height, shown |
+| `kalux_marks_v1` | Business marks: what a marker the admin adds checked about a business name's account, accepted by its holder | Every mark (holder, marker, check bits, domain, evidence commitment, heights, who ended it) and every marker, by key and account |
 
 ```
 programs/
@@ -20,6 +21,7 @@ programs/
   kalux_listings_v1/   as kalux_names_v1
   kalux_requests_v1/   as kalux_names_v1
   kalux_cards_v1/      src/main.leo, program.json, tests/, README.md
+  kalux_marks_v1/      src/main.leo, program.json, tests/, signer_tests/, admin_tests/, marker_tests/, README.md
   testing/             programs for the tests only, never deployed (see Tests)
   run_tests.py         runs every program's tests; CI runs it
 ```
@@ -629,6 +631,100 @@ mapping cards: field => Card   // name key => the card
 - No admin function, no fee, no money. The constructor is `@admin`, so the admin can upgrade it
   during the beta.
 
+## kalux_marks_v1
+
+Business marks (`PLAN.md`, Later, "a verified business mark"; decided 2026-12-04). A mark is a
+public statement by a **marker**, an account the admin adds, that at a given block it checked some
+facts about the business account that holds a name, or for which the admin keeps it
+(`kalux_names_v1` `reserve_for`). It says what was checked, never more. The holder accepts it on
+chain before the app shows it. No fee, no fee setting, no money; nothing here moves funds.
+
+```
+struct Mark {
+    holder: address,     // the account the mark is for
+    by: address,         // the marker that made it
+    checks: u8,          // bits, below
+    domain_len: u16,     // 0 when neither domain bit is set; else 4 to 253
+    domain: [field; 9],  // the domain, lowercase ASCII, packed bytes (Encodings); 0 past the length
+    evidence: field,     // the salted commitment to the marker's record; never 0
+    marked_at: u32,      // block height
+    expires_at: u32,     // marked_at + days * 28,800
+    accepted_at: u32,    // 0 until the holder accepts it
+    ended_at: u32,       // 0 while it stands; the height it was ended
+    ended_by: address,   // the zero address while it stands; else who ended it
+}
+struct Marker { added_at: u32, void_from: u32 }  // void_from = 4294967295 while trusted
+
+mapping marks:   field   => Mark     // name key => its latest mark
+mapping markers: address => Marker   // marker account => when added, and from when its marks are void
+```
+
+**Check bits.** The app knows 1 (the business's website, `https://<domain>/.well-known/kalux.txt`,
+names this account), 2 (the DNS TXT record `_kalux.<domain>` names it), 4 (the marker judged the
+domain the organisation's own) and 8 (a business with this name is in a public business register).
+The program requires at least one bit; bit 4 only with bit 1 or 2; bits 1 and 2 only with a domain,
+and a domain only with bit 1 or 2. It accepts any other bit (16 to 128), so a new kind of check
+needs no upgrade; the app shows no mark holding a bit it does not know.
+
+**The evidence commitment** is the first 31 bytes of SHA3-256("KALUX::MARK_EVIDENCE::v1" || a
+32-byte random salt || the record), read as a field like a name key. The record (what the marker
+saw, how it read it, the business's contact) stays in the marker's own vault; the program checks
+only that the commitment is not 0.
+
+| Function | Inputs (all public) | Who | Fails when |
+|---|---|---|---|
+| `add_marker` | `marker: address` | The admin, directly | Not a direct call from the admin; `marker` is the zero address; `markers` already holds it, trusted or retired (an address is added once, ever) |
+| `retire_marker` | `marker: address`, `void_from: u32` | The admin, directly | Not a direct call from the admin; `marker` was never added; `void_from` is not below the stored one (it only moves earlier); `void_from` is above the current height |
+| `mark` | `key: field`, `account: address`, `checks: u8`, `domain_len: u16`, `domain: [field; 9]`, `evidence: field`, `days: u16` | A trusted marker, signing for itself | The caller is not the signer; the caller is not a trusted marker (`void_from` not MAX, or never added); `account` is the caller; `key` 0; `account` the zero address; `evidence` 0; `days` 0 or above 400; the check-bit rules; `domain_len` 1 to 3 or above 253; a domain field past the length's fields not 0. On chain: the key is held and not by `account` as a business name, or nobody holds it and `reserved_for[key]` is not `account`; `account_kind[account]` is person; the key's mark has not ended, has not expired, was made by another marker who is still trusted, and the caller is not the admin |
+| `unmark` | `key: field` | A trusted marker, signing for itself | The caller is not the signer; not a trusted marker; no mark for the key; it already ended; it was made by another marker who is still trusted, and the caller is not the admin |
+| `accept_mark` | none | The mark's holder, signing for itself | The caller is not the signer; it holds no name (`name_of[caller]`); its name is not a business name; no mark for its key; the mark's holder is another account; it is already accepted, ended, or expired (height at or above `expires_at`) |
+| `drop_mark` | none | The mark's holder, any caller | It holds no name; no mark for its key; the mark's holder is another account; it already ended |
+
+- **Signing for itself** (**chosen here**, from the design): `mark`, `unmark` and `accept_mark` read
+  the caller in one line and require it to equal `std::ctx::signer()`. A program is never a signer,
+  so no program can mark or accept, even one the admin adds by mistake, and a name a program holds
+  can never show a mark. `drop_mark` has no such check (the design's table lists none): it can only
+  end the caller's own mark, which harms nobody.
+- **The admin** is `std::ctx::program_owner()`. To mark or end at all it must add itself as a
+  marker; as the admin it may then also end or replace another trusted marker's mark. So a stolen
+  marker key can mark keys with no standing mark, and end or replace its own marks and retired
+  markers', never a standing mark of another trusted marker.
+- **A renewal is a new mark**: the same marker marks the key again, `accepted_at` goes back to 0,
+  and the holder accepts again.
+- **An end records only who ended it**: `ended_by` is the holder (dropped) or a marker (ended). No
+  reason is public; it is in the marker's evidence record. A marker can never mark its own
+  account, so the two never overlap.
+- **Retirement is permanent and reaches back**: `retire_marker` voids every mark and end the marker
+  made at or after `void_from`, with no write to `marks`; the app reads `markers` for that. A
+  retired marker's marks can be ended or replaced by any trusted marker.
+- **Nothing here decides whether a mark shows.** Expiry, a name changing hands, a retired marker and
+  an end by a key after it was voided all happen without a write to `marks`. The app shows a mark
+  only when its own rules (`markStanding`, packages/chain, slice M2) say so: accepted, not ended
+  (or ended by a voided marker), before `expires_at`, the shown account the holder and the current
+  owner of a business name, its marker trusted at `marked_at`, every bit known and the domain one
+  the app could have written.
+- **No name is an input** of the holder's functions: the key is read from `name_of[caller]`. `mark`
+  takes the key, never the name; the marker's app computes it from the name in the business's token.
+
+### How it is tested
+
+Three `leo test` passes and one `leo run` pass (`run_tests.py`; Tests):
+
+- **As deployed** (`tests/`, `signer_tests/`): every admin, marker and holder call made by a test
+  program or through `kalux_party_marks` is refused. As deployed no marker can be added from a test,
+  so these calls would fail on chain too; the run-directly pass shows the caller check is what
+  refuses them.
+- **The admin's functions** (`admin_tests/`): the admin check reads the signer, in this program and
+  in `kalux_names_v1`'s copy.
+- **Markers and holders** (`marker_tests/`): besides the admin swap, `MARKER_LINE` reads the signer
+  when the caller is a test program of `marker_tests/` (so the test program's calls are the
+  admin's), `MARKER_CHECK` also lets `kalux_party_marks` and `kalux_party_marks_two` through (two
+  markers that are not the admin), and `HOLDER_CHECK` also lets the test programs and those two
+  through (holders). One file runs as a throwaway signer that is never a marker.
+- **Run directly**: `leo run` on the committed program shows `mark`, `unmark` and `accept_mark`
+  passing their circuits for the signer and refused by `assert.eq self.caller self.signer` through
+  `kalux_party_marks`; `drop_mark` passes through it.
+
 ## Deployment sizes, measured
 
 From the same local devnode deployments:
@@ -641,6 +737,7 @@ From the same local devnode deployments:
 | `kalux_listings_v1` | 27.84 KB | 293,144 | Not measured |
 | `kalux_requests_v1` | 26.94 KB | 498,050 | Not measured |
 | `kalux_cards_v1` | 1.30 KB | 22,500 | Not measured |
+| `kalux_marks_v1` | 7.59 KB | 79,704 | Not measured |
 
 `kalux_letters_v1`'s row is from the deployment of 2026-12-04; its compiled program has not
 changed since. The `kalux_jobs_v1` row, and the names figures below, were measured on 2026-12-04
@@ -690,6 +787,12 @@ devnode, so no fee has been paid. Constraints per function: `kalux_listings_v1` 
 11,447, `set_listing_fee` 11,313; `kalux_requests_v1` `post` 233,428 and `close` 165,091 (SHA3-256
 of the secret), `answer` 76,452 (the 96-field reply), `remove` 11,766, `set_request_fee` 11,313;
 `kalux_cards_v1` `issue` and `set_shown` 11,250 each.
+
+`kalux_marks_v1` (`leo build` and `leo synthesize`, Leo 4.4.6, 2026-12-05; not deployed, even on a
+local devnode, so no fee paid): compiled program 7,777 bytes. Constraints and variables per
+function: `mark` 22,315 and 28,242, `retire_marker` 12,294 and 17,217, `add_marker` 11,785 and
+16,527, `unmark` 11,772 and 16,310, `accept_mark` 10,772 and 15,513, `drop_mark` 10,766 and 15,416.
+In all 79,704 constraints and 109,225 variables.
 
 ## What is public, and to whom
 
@@ -764,6 +867,18 @@ There is no mapping, so nothing on chain counts anyone's letters.
 |---|---|---|---|
 | A card | `cards` | That the account holding a name's key issued a card, at what height, and whether it shows it | Everyone. The name itself is never an input; the key can be matched to a name by guessing (Known limits) |
 
+### kalux_marks_v1
+
+| What | Where | What it reveals | To whom |
+|---|---|---|---|
+| A mark: holder, marker, check bits, domain, heights, who ended it | `marks`, `mark`'s inputs, the callers of `accept_mark`, `drop_mark` and `unmark` | That a marker made these checks about this account and name key, when, whether the holder accepted it, and whether a marker or the holder ended it | Everyone. Public on purpose |
+| Every marked business, as a list | `marks`, every `mark` transaction | Each marked business's account, name key and domain; the token on the domain gives the name. Decision 12 (names are not a public directory) does not hold for a marked name | Everyone |
+| The evidence commitment | `marks[key].evidence` | Nothing without the salt and the record | Everyone sees the number; only the marker, and whoever it shows the record to, can open it |
+| Markers | `markers`, `add_marker`'s and `retire_marker`'s inputs | Which accounts may mark, when each was added, and from when a retired one's marks and ends are void | Everyone |
+| Which marks a viewer checks | Reads of `marks`, `markers` and the names mappings | The keys and markers a viewer's app looked up | The explorer operator |
+
+Nothing counts anything: no number of marks per marker or per business (K-03).
+
 ## The admin
 
 Each program's constructor is `@admin(address = "...")`, and that annotation is the only place
@@ -788,6 +903,7 @@ Inside the programs the admin can do exactly this, and nothing else:
 | `kalux_listings_v1` | Remove a listing; set the cap of listed listings; set the listing fee | Edit a listing; publish under a business's name; withdraw a listing on its owner's behalf |
 | `kalux_requests_v1` | Remove a request; set the request fee | Edit or close a request; learn who posted it from the program; read an answer; answer for a business |
 | `kalux_cards_v1` | Nothing (it has no admin function) | Issue, switch or remove a card |
+| `kalux_marks_v1` | Add a marker account (once ever, itself included); retire one from a height on, and move that height earlier; once it has added itself as a marker, end or replace any mark | Make a mark or end one without adding itself as a marker; add back a retired marker; accept or drop a mark for a business; mark a person's name, or a key held by another account or kept for nobody; set a fee (there is no fee setting) |
 
 ### Direct calls only
 
@@ -894,6 +1010,7 @@ only").
    | `kalux_listings_v1/src/main.leo` | 292 | `@admin(address = ...)` |
    | `kalux_requests_v1/src/main.leo` | 286 | `@admin(address = ...)` |
    | `kalux_cards_v1/src/main.leo` | 68 | `@admin(address = ...)` |
+   | `kalux_marks_v1/src/main.leo` | 277 | `@admin(address = ...)` |
 
    Before deploying, run `python3 -I programs/run_tests.py --leo <path to leo 4.4.6>`, as CI
    does. The tests run with the development account's address in its place, in a temporary copy
@@ -931,6 +1048,12 @@ only").
    refused today, it would be 1 + 33 + 1,568 = 1,602. Both fit `kalux_requests_v1`'s `AnswerKey`
    of 1,612. Keep it so before deploying: `post` takes the key as an input, and an upgrade can
    never change a function's inputs.
+8. **`kalux_marks_v1`** imports `kalux_names_v1`, so it goes after it. It has not been deployed on
+   a local devnode: before deploying, run there, as for the others, the owner's direct
+   `add_marker` (accepted), a marker's direct `mark` (accepted), another account's `mark`
+   (rejected) and the holder's direct `accept_mark` (accepted), and read `marks` back. After
+   deploying, the admin adds the marker accounts; the admin account itself marks only if it adds
+   itself.
 
 ## Tests
 
@@ -959,6 +1082,9 @@ is tested").
 | `kalux_requests_v1` | As deployed | 41 | 11 | 30 |
 | `kalux_requests_v1` | Admin functions | 9 | 4 | 5 |
 | `kalux_cards_v1` | As deployed | 16 | 6 | 10 |
+| `kalux_marks_v1` | As deployed | 17 | 2 | 15 |
+| `kalux_marks_v1` | Admin functions | 12 | 4 | 8 |
+| `kalux_marks_v1` | Markers and holders | 81 | 29 | 52 |
 | All | | 331 | 94 | 237 |
 
 The table above was counted before the hello (2026-12-04). With it, `kalux_letters_v1` as deployed
@@ -980,6 +1106,10 @@ that line exactly once. **Run directly**: `leo run` on the committed program, no
 `claim` is refused by the caller check (`assert.eq self.caller self.signer`). With the check taken
 out (tried 2026-12-04), the calls in five must-fail tests go through, so those tests fail and so
 does the run.
+
+`kalux_marks_v1` (2026-12-05) adds the rows above and two more passes, not in the "All" row:
+**markers and holders** (`marker_tests/`) and **run directly** (`leo run`); see kalux_marks_v1,
+"How it is tested". Its party programs are `kalux_party_marks` and `kalux_party_marks_two`.
 
 What the test framework can and cannot do, found by trying it:
 
@@ -1082,3 +1212,10 @@ What the test framework can and cannot do, found by trying it:
   the node's REST interface a struct key is passed as a URL-encoded struct literal, for example
   `{poster: aleo1...,id: 1field}` (checked against the local devnode on 2026-12-04; not yet
   against a public explorer).
+- **A mark is only as good as its marker** (`kalux_marks_v1`). A stolen marker key can mark
+  businesses until the admin retires it; the program checks a domain's length only, not that it is
+  a domain or passes the app's marking policy, and leaves which marks show to the app.
+- **Marked businesses form a public list**: every mark's account, key and domain can be read by
+  anyone.
+- **Not covered by a test, for want of a second height** (`kalux_marks_v1`): a mark expiring, and
+  a mark on a name that changed hands after the 365-day hold.
