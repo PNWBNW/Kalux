@@ -6,8 +6,8 @@
 // A mark is a public statement by a marker (an account the admin names) that,
 // at one block, the marker checked one or more facts about the business
 // account that holds, or has been given, a name. The mark says what was
-// checked, never more. The program that stores marks is kalux_marks_v1; this
-// file holds what the app needs before and after it.
+// checked, never more. The program that will store marks is kalux_marks_v1
+// (being built); this file holds what the app needs before and after it.
 //
 // THE TOKEN
 //   One line, exactly:
@@ -38,7 +38,13 @@
 //   the list does not hold are refused. The name and the domain's first label
 //   must not match the business list (business_names.ts, businessMatch),
 //   unless the official-domain check is set and both are exact forms of one
-//   organisation's line of the list. A marker never marks its own account.
+//   organisation's line of the list. Neither may match the app's own reserved
+//   words (reserved.ts, reservedMatch: "kalux-official", "verified-by-kalux"),
+//   with no exemption. A marker never marks its own account.
+//
+//   The words below are given only for a domain that parses, passes the
+//   suffix rule and whose first label matches no reserved word of the app, so
+//   whatever bytes a mark holds, nothing else reaches the screen as a domain.
 //
 // THE EVIDENCE
 //   The marker's record of one check, kept in the marker's vault, never on a
@@ -48,7 +54,10 @@
 //                read as a little-endian unsigned integer (a field, like a name's key)
 //   where tag is TAGS.MARK_EVIDENCE and the salt is 32 random bytes kept with
 //   the record. The commitment shows the marker wrote that record before the
-//   mark, not that the record is true.
+//   mark, not that the record is true. A kept record is checked for its shape
+//   and its reads, never against the suffix list or the name lists: those
+//   move, and a later copy must not make a kept record unreadable. The marking
+//   rule is planMark's, run before the write.
 //
 // THE WORDS
 //   Each check bit has one sentence; the label reads "Domain checked:
@@ -62,9 +71,10 @@ import { businessMatch } from "./business_names";
 import { isAddress } from "./conversation";
 import { type Name, isName } from "./names";
 import { PRODUCT_NAME } from "./product";
+import { reservedMatch } from "./reserved";
 import { ICANN_SUFFIX_RULES, PRIVATE_SUFFIX_RULES } from "./public_suffix_list";
 import { type Checked, type Problem, type Result, checked, fail, hasOnlyKeys, isRecord, ok } from "./result";
-import { byteLength, cleanBlock, textProblems } from "./text";
+import { byteLength, cleanBlock, cleanLine, textProblems } from "./text";
 
 // ---------------------------------------------------------------------------
 // The token
@@ -273,6 +283,7 @@ export type MarkRefusal =
   | { readonly reason: "bad_checks"; readonly failure: MarkChecksFailure }
   | { readonly reason: "bad_domain"; readonly failure: MarkDomainFailure }
   | { readonly reason: SuffixRefusal }
+  | { readonly reason: "app_word"; readonly on: "name" | "domain"; readonly word: string }
   | { readonly reason: "look_alike"; readonly on: "name" | "domain"; readonly entry: string; readonly allowedWithOfficial: boolean };
 
 type FormIndex = ReadonlyMap<string, string>;
@@ -312,6 +323,11 @@ export function planMark(input: MarkPlanInput): Result<MarkPlan, MarkRefusal> {
   if (suffix) return fail({ reason: suffix });
 
   const label = parsed.value.split(".")[0] as string;
+  // The app's own words ("kalux-official", "verified-by-kalux"): never under a mark, with no exemption.
+  const nameWord = reservedMatch(name);
+  if (nameWord !== null) return fail({ reason: "app_word", on: "name", word: nameWord });
+  const labelWord = reservedMatch(label);
+  if (labelWord !== null) return fail({ reason: "app_word", on: "domain", word: labelWord });
   const onName = businessMatch(name);
   const onDomain = businessMatch(label);
   if (onName || onDomain) {
@@ -489,22 +505,42 @@ function dnsProblems(v: unknown, domain: MarkDomain, token: string): Problem<Evi
   const seen = new Set<string>();
   for (const a of v.answers as unknown[]) {
     if (!isRecord(a) || !hasOnlyKeys(a, ["resolver", "text"])) return bad("A resolver's answer is not in its shape.");
-    if (textProblems("dns", "A resolver", a.resolver, RESOLVER_RULE).length > 0) return bad("A resolver is named in one short line.");
-    if (seen.has(a.resolver as string)) return bad("Each resolver is a different one.");
-    seen.add(a.resolver as string);
+    if (textProblems("dns", "A resolver", a.resolver, RESOLVER_RULE).length > 0 || a.resolver !== cleanLine(a.resolver as string))
+      return bad("A resolver is named in one short line, in its kept form.");
+    // One resolver written in another case is still that resolver.
+    const resolver = (a.resolver as string).toLowerCase();
+    if (seen.has(resolver)) return bad("Each resolver is a different one.");
+    seen.add(resolver);
     if (!checkMarkDns(a.text, token).ok) return bad("A resolver's answer is not token records holding this token.");
   }
   return [];
 }
 
 /**
+ * A plain copy of plain data, each property read once: the record is checked and encoded from
+ * this copy, so the bytes committed to are the values that were checked, whatever the object given
+ * does when it is read again. Deeper than a record goes, or past the most resolvers, is left out.
+ */
+function plainCopy(value: unknown, depth = 0): unknown {
+  if (depth > 4) return undefined;
+  if (Array.isArray(value)) return (value as unknown[]).slice(0, MAX_MARK_RESOLVERS + 1).map((v) => plainCopy(v, depth + 1));
+  if (!isRecord(value)) return value;
+  const out: Record<string, unknown> = {};
+  // defineProperty, so a key named "__proto__" stays a key and is refused as an unknown one.
+  for (const key of Object.keys(value)) Object.defineProperty(out, key, { value: plainCopy(value[key], depth + 1), enumerable: true, writable: true, configurable: true });
+  return out;
+}
+
+/**
  * Checks an evidence record, from the marker's form or read back from the vault. Every field is
- * checked, and the reads against the token the network, name and account make.
+ * checked, and the reads against the token the network, name and account make. What comes back is
+ * a plain copy of what was checked, never the object given. The suffix rule and the name lists are
+ * not asked here (they move; a kept record must stay readable): `planMark` holds the marking rule.
  */
 export function checkMarkEvidence(value: unknown): Checked<MarkEvidence, EvidenceField> {
   const keys = ["v", "network", "name", "account", "marker", "checks", "domain", "height", "file", "dns", "register", "contact", "notes"];
-  if (!isRecord(value) || !hasOnlyKeys(value, keys) || value.v !== 1) return { ok: false, problems: [problem("record", "bad_format", "This is not a mark's evidence record.")] };
-  const e = value;
+  const e = plainCopy(value);
+  if (!isRecord(e) || !hasOnlyKeys(e, keys) || e.v !== 1) return { ok: false, problems: [problem("record", "bad_format", "This is not a mark's evidence record.")] };
   const problems: Problem<EvidenceField>[] = [];
   if (!isMarkNetwork(e.network)) problems.push(problem("network", "not_in_list", "The network is testnet or mainnet."));
   if (!isName(e.name)) problems.push(problem("name", "bad_format", "The name is not a valid name."));
@@ -545,7 +581,8 @@ export function checkMarkEvidence(value: unknown): Checked<MarkEvidence, Evidenc
  * Fields: network, name, account, marker, checks, height, domain ("" for none), register,
  * contact, notes; with bit 1, file_url, file_status, file_redirect ("" for none),
  * file_redirect_status (0 for none), file_text; with bit 2, dns_name, and for each resolver n
- * from 1, dns_resolver_n and dns_text_n. Text in NFC, integers as 64-bit.
+ * from 1, dns_resolver_n and dns_text_n. Text in NFC, integers as 64-bit. The bytes carry no
+ * version of their own (`v` is not a field): a version 2 record takes a new tag or kind.
  */
 export function encodeMarkEvidence(value: unknown): Result<Uint8Array, "bad_evidence"> {
   const c = checkMarkEvidence(value);
@@ -622,15 +659,30 @@ export const MARK_CHECK_SENTENCES: Readonly<Record<keyof typeof MARK_CHECKS, (do
 };
 
 /**
- * Each check of a mark as its sentence, in bit order. Null when the mark holds a bit the app has
- * no words for, or a domain bit with no domain: the app shows no such mark.
+ * The domain a mark may be shown with: null for a mark with none, undefined for text the app never
+ * shows as a domain. A mark's domain is whatever bytes its marker wrote, so it is read again here:
+ * it must parse, pass the suffix rule, and its first label must match no reserved word of the app.
+ */
+function shownDomain(domain: unknown): MarkDomain | null | undefined {
+  if (domain === null || domain === "") return null;
+  const parsed = parseMarkDomain(domain);
+  if (!parsed.ok || suffixRefusal(parsed.value) !== null) return undefined;
+  if (reservedMatch(parsed.value.split(".")[0] as string) !== null) return undefined;
+  return parsed.value;
+}
+
+/**
+ * Each check of a mark as its sentence, in bit order. Null when the app shows no such mark: a bit
+ * it has no words for, checks the program's rule refuses (a domain bit with no domain, a domain
+ * with no domain bit, bit 4 alone), or a domain that is not one a mark can be shown with.
  */
 export function markCheckSentences(checks: number, domain: string | null): string[] | null {
   if (!markChecksKnown(checks)) return null;
-  if ((checks & DOMAIN_BITS) !== 0 && !domain) return null;
+  const shown = shownDomain(domain);
+  if (shown === undefined || markChecksFailure(checks, shown !== null) !== null) return null;
   const out: string[] = [];
   for (const key of Object.keys(MARK_CHECKS) as (keyof typeof MARK_CHECKS)[])
-    if ((checks & MARK_CHECKS[key]) !== 0) out.push(MARK_CHECK_SENTENCES[key](domain ?? ""));
+    if ((checks & MARK_CHECKS[key]) !== 0) out.push(MARK_CHECK_SENTENCES[key](shown ?? ""));
   return out;
 }
 
@@ -653,15 +705,27 @@ export const MARK_ADMIN_KEPT = `The ${PRODUCT_NAME} admin kept this name for thi
 export const MARK_COULD_NOT_CHECK = "Could not check for a mark right now";
 /** Beside the commands a viewer can run. */
 export const MARK_LINE_GONE = "If the line is gone, the domain no longer says what it said when the mark was made.";
+/** Beside the commands too: a marker reads the file at the www address when the bare domain sends it there. */
+export const MARK_RUN_SECOND = "If the first command prints 301, 302, 307 or 308, run the second.";
+
+export type MarkCheckCommands = { readonly file: string; readonly fileWww: string; readonly dns: string };
+
+const curlFile = (url: string): string => `curl --proto '=https' -sS -w '\\n%{http_code} %{url_effective} %{redirect_url}\\n' ${url}`;
 
 /**
- * The commands to check a domain's token by hand: the file with no redirect followed and HTTPS
- * only, and the TXT record. The same commands a marker runs; give `resolver` to ask one resolver.
+ * The commands to check a domain's token by hand, in the order shown: the file at the bare domain,
+ * the file at its www address (the one redirect a marker follows), and the TXT record. Each file
+ * command follows no redirect, takes HTTPS only, and prints the status, the address read and where
+ * a redirect points. The same commands a marker runs; give `resolver` to ask one resolver. Null
+ * for anything that is not a mark's domain: the text goes into a command line, so nothing else may.
  */
-export function markCheckCommands(domain: MarkDomain, resolver?: string): { readonly file: string; readonly dns: string } {
+export function markCheckCommands(domain: unknown, resolver?: string): MarkCheckCommands | null {
+  const parsed = parseMarkDomain(domain);
+  if (!parsed.ok) return null;
   const at = resolver && /^[a-z0-9.:-]+$/i.test(resolver) ? ` @${resolver}` : "";
   return {
-    file: `curl --proto '=https' -sS -w '\\n%{http_code} %{url_effective}\\n' ${markFileUrl(domain)}`,
-    dns: `dig +short TXT ${markDnsName(domain)}${at}`,
+    file: curlFile(markFileUrl(parsed.value)),
+    fileWww: curlFile(markWwwFileUrl(parsed.value)),
+    dns: `dig +short TXT ${markDnsName(parsed.value)}${at}`,
   };
 }

@@ -81,6 +81,20 @@ def main() -> None:
         "file_redirect_status": 0,
         "file_text": t2,
     }
+    # No domain, the register check alone, text outside ASCII (given decomposed here, so the NFC
+    # step is what makes it match), the largest height.
+    three = {
+        "network": "testnet",
+        "name": "joes-plumbing",
+        "account": BUSINESS,
+        "marker": MARKER,
+        "checks": 8,
+        "height": 4294967295,
+        "domain": "",
+        "register": "Entry 7 in a public register",
+        "contact": "",
+        "notes": "Cafe\u0301 visit",
+    }
     salt1 = bytes(range(0, 32))
     salt2 = bytes(range(100, 132))
     r1, r2 = record("mark_evidence", one), record("mark_evidence", two)
@@ -89,6 +103,9 @@ def main() -> None:
     print("one commitment, salt two", commitment(salt2, r1))
     print("two record sha3", hashlib.sha3_256(r2).hexdigest(), len(r2))
     print("two commitment", commitment(salt2, r2))
+    r3 = record("mark_evidence", three)
+    print("three record sha3", hashlib.sha3_256(r3).hexdigest(), len(r3))
+    print("three commitment", commitment(salt1, r3))
 
 
 if __name__ == "__main__":

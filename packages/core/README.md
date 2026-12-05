@@ -310,8 +310,8 @@ runs migrations from older versions, and never writes back.
 ## The business mark
 
 A mark is a marker's public statement that, at one block, it checked facts about the business
-account holding a name (`kalux_marks_v1` stores it; this package has what needs no chain). The
-format is at the top of `business_mark.ts`.
+account holding a name (`kalux_marks_v1`, being built, will store it; this package has what needs
+no chain). The format is at the top of `business_mark.ts`.
 
 **The token.** One line, `kalux-mark v1 network=<testnet|mainnet> name=<name> account=<aleo1...>`,
 published as a line of `https://<domain>/.well-known/kalux.txt` or as a TXT record at
@@ -330,7 +330,9 @@ no all-digit last label. An `xn--` label is kept and shown as ASCII, never decod
 domain whose public suffix is in the list's ICANN section, by the list's own algorithm over both
 sections: `acme.github.io` (a shared host), `github.io` (a suffix itself), `shop.acme.com` (a
 subdomain) and a top label the list does not hold are refused. The list is pinned at commit
-`ac5bc7fb4ad642a1911190bed1d4d059e7db1ed0` of the list's repository (SHA-256 of the file
+`ac5bc7fb4ad642a1911190bed1d4d059e7db1ed0` of the list's repository
+(`https://raw.githubusercontent.com/publicsuffix/list/ac5bc7fb4ad642a1911190bed1d4d059e7db1ed0/public_suffix_list.dat`;
+SHA-256 of the file
 `6453d03fd10fc2eff28442cb5dd72371111d173f61c2eb618d23c5a080d630a0`, read 2026-12-05): 6,953 ICANN
 and 3,592 private rules, Unicode rules written as their `xn--` form. It is never read from the
 network; the index over it is built on first use. Moving the pin is a pull request of its own.
@@ -340,13 +342,24 @@ account, never the marker's own; checks that follow the program's rule, only bit
 a domain check always (D2 a); the domain and the suffix rule; and neither the name nor the
 domain's first label matching the business list (`businessMatch`), unless the official-domain
 check (4) is set and both are exact forms on one organisation's line of the list
-(`bank-of-america` with `bofa.com`). The name's key is chain's to compute from the name.
+(`bank-of-america` with `bofa.com`). Before that, neither may match the app's own reserved words
+(`reservedMatch`: `kalux-official`, `verified-by-kalux`, `admin`), with no exemption, so no label
+reads as the app speaking. That also refuses a mark for a name the admin kept (`kalux`) and for a
+domain whose first label is a reserved word (`aleo.org`); whether an exact word with check 4
+should pass, as an exact form of the business list does, is not decided. The name's key is chain's
+to compute from the name.
 
 **The evidence.** The marker's record of one check, kept in the marker's vault as a plain object
 (`MarkEvidence`, version 1): network, name, account, marker, checks, domain, height, the file read
 (address, status, the one redirect to `www.` with its status, text) with bit 1, the DNS read (name,
 2 to 4 resolvers and each answer) with bit 2, the register entry with bit 8 (and only then), the
-contact and notes. Its bytes are crypto's canonical record, kind `mark_evidence`. On chain only
+contact and notes. Each resolver is named in its kept form, and two names that differ only in
+case are one resolver. `checkMarkEvidence` gives back a plain copy of what it checked, and the
+bytes are made from that copy. It does not ask the suffix list or the name lists: those move, and
+a later copy must not make a kept record unreadable, so `planMark` is the rule before a write and
+the words below are the rule on screen. Its bytes are crypto's canonical record, kind
+`mark_evidence`; they carry no version of their own, so a version 2 record takes a new tag or
+kind. On chain only
 
 ```
 evidence = the first 31 bytes of SHA3-256( utf8(tag(MARK_EVIDENCE)) || salt(32) || record ),
@@ -354,13 +367,24 @@ evidence = the first 31 bytes of SHA3-256( utf8(tag(MARK_EVIDENCE)) || salt(32) 
 ```
 
 The salt is 32 random bytes the caller makes and keeps with the record. `scripts/mark_evidence_vectors.py`
-derives the test vectors on its own.
+derives the three test vectors on its own (a redirect and two resolvers; a mainnet record with
+three checks; no domain, with text outside ASCII).
 
 **The words.** One sentence per check bit, each starting "A marker named by the Kalux admin";
 the label "Domain checked: <domain>", a second line "Judged the organisation's own domain" with
 bit 4, "Found in a business register" for bit 8 alone; what a mark does not mean; the line for a
-name the admin kept for an account; the commands to check by hand. None says "verified",
-"trusted", "safe" or "official".
+name the admin kept for an account. None says "verified", "trusted", "safe" or "official". A
+mark's domain is whatever its marker wrote, so `markCheckSentences` and `markLabel` read it again
+and give nothing unless the checks follow the program's rule and the domain parses, passes the
+suffix rule and has a first label that matches no reserved word of the app. A page that shows a
+mark therefore loads the pinned list.
+
+**The commands.** `markCheckCommands` gives three, in the order shown: `curl` for the file at the
+bare domain, `curl` for the file at its `www.` address (the one redirect a marker follows), and
+`dig` for the TXT record. Each `curl` follows no redirect, takes HTTPS only, and prints the status,
+the address read and where a redirect points, which is what a marker writes into the record.
+Beside them: "If the first command prints 301, 302, 307 or 308, run the second." It gives nothing
+for text that is not a mark's domain, since the text goes into a command line.
 
 ## Not here
 

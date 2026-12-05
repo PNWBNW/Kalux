@@ -8,6 +8,8 @@ import {
   MARK_COULD_NOT_CHECK,
   MARK_DOES_NOT_MEAN,
   MARK_LINE_GONE,
+  MARK_REDIRECT_STATUSES,
+  MARK_RUN_SECOND,
   type MarkDomain,
   type MarkEvidence,
   checkMarkDns,
@@ -32,6 +34,7 @@ import {
 } from "./business_mark";
 import type { Name } from "./names";
 import { ICANN_SUFFIX_RULES, PRIVATE_SUFFIX_RULES, PUBLIC_SUFFIX_SOURCE } from "./public_suffix_list";
+import { reservedMatch } from "./reserved";
 
 // Test addresses used elsewhere in the tests. They protect nothing.
 const BUSINESS = "aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px";
@@ -249,6 +252,25 @@ describe("the marking rule", () => {
     expect(plan("chase-support", "chase-support.com", 5)).toMatchObject({ ok: false, reason: { reason: "look_alike", on: "name" } });
   });
 
+  it.each(["verified-by-kalux", "kalux-official", "kalux-verified", "kalux-support", "kalux", "admin", "aleo"])("refuses the app's own word %s as the domain's first label, whatever the checks", (label) => {
+    expect(reservedMatch(label)).not.toBeNull();
+    for (const checks of [1, 3, 5, 15])
+      expect(plan("joes-plumbing", `${label}.com`, checks)).toEqual({ ok: false, reason: { reason: "app_word", on: "domain", word: reservedMatch(label) } });
+  });
+
+  it("refuses the app's own words as the name, with any domain and with the same word as the domain", () => {
+    expect(plan("kalux-support", "joes-plumbing.com", 1)).toEqual({ ok: false, reason: { reason: "app_word", on: "name", word: "kalux-support" } });
+    expect(plan("kalux-admin", "kalux-admin.com", 1)).toMatchObject({ ok: false, reason: { reason: "app_word", on: "name" } });
+    // No exemption for an exact word with the official-domain check, unlike the business list.
+    expect(plan("kalux", "kalux.com", 5)).toEqual({ ok: false, reason: { reason: "app_word", on: "name", word: "kalux" } });
+    expect(plan("verified", "verified.com", 7)).toMatchObject({ ok: false, reason: { reason: "app_word", on: "name" } });
+  });
+
+  it("still takes a fair name that only holds a word of a trade", () => {
+    expect(plan("ace-security-services", "ace-security-services.com", 1).ok).toBe(true);
+    expect(plan("joes-plumbing", "medical-billing.com", 1).ok).toBe(true);
+  });
+
   it("allows an exact reserved match only with the official-domain check", () => {
     expect(plan("chase", "chase.com", 1)).toEqual({ ok: false, reason: { reason: "look_alike", on: "name", entry: "chase", allowedWithOfficial: true } });
     expect(plan("chase", "chase.com", 3)).toMatchObject({ ok: false, reason: { reason: "look_alike", allowedWithOfficial: true } });
@@ -306,7 +328,7 @@ describe("reading the TXT record", () => {
 });
 
 describe("the evidence record", () => {
-  // The two records of ../scripts/mark_evidence_vectors.py, which derives their values on its own.
+  // The records of ../scripts/mark_evidence_vectors.py, which derives their values on its own.
   const ONE: MarkEvidence = {
     v: 1,
     network: "testnet",
@@ -350,6 +372,22 @@ describe("the evidence record", () => {
     contact: "",
     notes: "",
   };
+  // No domain, the register check alone, text outside ASCII, the largest height.
+  const THREE: MarkEvidence = {
+    v: 1,
+    network: "testnet",
+    name: "joes-plumbing" as Name,
+    account: BUSINESS,
+    marker: MARKER,
+    checks: 8,
+    domain: null,
+    height: 4294967295,
+    file: null,
+    dns: null,
+    register: "Entry 7 in a public register",
+    contact: "",
+    notes: "Caf\u00e9 visit",
+  };
   const SALT_ONE = run(0, 32);
   const SALT_TWO = run(100, 32);
 
@@ -361,12 +399,25 @@ describe("the evidence record", () => {
     expect(toHex(sha3_256(one.value))).toBe("3d5844decee9c5bcc52b6178f09ac9209396deded725fc4adfabcf343a803221");
     expect(two.value.length).toBe(639);
     expect(toHex(sha3_256(two.value))).toBe("675f27827cd3bdcbd599884980bdb8a0e224d3a06ac3b423111aa788a1979822");
+    const three = encodeMarkEvidence(THREE);
+    if (!three.ok) throw new Error("did not encode");
+    expect(three.value.length).toBe(375);
+    expect(toHex(sha3_256(three.value))).toBe("ea14d466e1ef60c44cc32524d90525429faf2f5687f229f8f83daa3d5f58c9bd");
+  });
+
+  it("takes text outside ASCII only in NFC, so one text has one commitment", () => {
+    expect(THREE.notes).toBe("Caf\u00e9 visit".normalize("NFC"));
+    const decomposed = { ...THREE, notes: "Cafe\u0301 visit" };
+    expect(decomposed.notes.normalize("NFC")).toBe(THREE.notes);
+    expect(checkMarkEvidence(decomposed).ok).toBe(false);
+    expect(evidenceCommitment(SALT_ONE, decomposed)).toEqual({ ok: false, reason: "bad_evidence" });
   });
 
   it("commits to the fixed vectors", () => {
     expect(evidenceCommitment(SALT_ONE, ONE)).toEqual({ ok: true, value: 1111630175065631462873811856592232202559068404042702485302684215494996099n });
     expect(evidenceCommitment(SALT_TWO, ONE)).toEqual({ ok: true, value: 165046699532456681624566644668756439464291414348384688329055648045937678198n });
     expect(evidenceCommitment(SALT_TWO, TWO)).toEqual({ ok: true, value: 23972206803632015983502468131836042456300102783068885643077729325766217624n });
+    expect(evidenceCommitment(SALT_ONE, THREE)).toEqual({ ok: true, value: 264636141745257466184983190434300703849165907238893269426807490697829477532n });
   });
 
   it("is a field below 2^248, and changes with the salt or one changed byte", () => {
@@ -427,25 +478,106 @@ describe("the evidence record", () => {
     expect(fieldOf(value)).toContain(field);
   });
 
-  it("takes both fixed records", () => {
+  it("takes the fixed records", () => {
     expect(checkMarkEvidence(ONE).ok).toBe(true);
     expect(checkMarkEvidence(TWO).ok).toBe(true);
+    expect(checkMarkEvidence(THREE).ok).toBe(true);
   });
 
-  it("encodes the largest record it accepts", () => {
-    const lines = Math.floor(4096 / (TOKEN.length + 1));
+  const withResolvers = (first: string, second: string) => ({ ...ONE, dns: { ...ONE.dns, answers: [first, second].map((resolver) => ({ resolver, text: `"${TOKEN}"\n` })) } });
+
+  it.each([
+    ["a space after", "8.8.8.8", "8.8.8.8 "],
+    ["a space before", " 8.8.8.8", "8.8.8.8"],
+    ["another case", "dns.google", "DNS.GOOGLE"],
+    ["another case, mixed", "Dns.Google", "dns.google"],
+  ])("refuses one resolver written two ways: %s", (_, first, second) => {
+    expect(fieldOf(withResolvers(first, second))).toEqual(["dns"]);
+  });
+
+  it("refuses a resolver not in its kept form even beside a different one", () => {
+    expect(fieldOf(withResolvers("1.1.1.1", "8.8.8.8 "))).toEqual(["dns"]);
+    expect(fieldOf(withResolvers("1.1.1.1", "8.8.8.8"))).toEqual([]);
+    expect(fieldOf(withResolvers("dns.google", "one.one.one.one"))).toEqual([]);
+  });
+
+  it("gives back a plain copy of what it checked, never the object it was given", () => {
+    const c = checkMarkEvidence(ONE);
+    if (!c.ok) throw new Error("did not check");
+    expect(c.value).toEqual(ONE);
+    expect(c.value).not.toBe(ONE);
+    expect(c.value.file).not.toBe(ONE.file);
+    expect(c.value.dns).not.toBe(ONE.dns);
+    expect(c.value.dns?.answers).not.toBe(ONE.dns?.answers);
+    expect(c.value.dns?.answers[0]).not.toBe(ONE.dns?.answers[0]);
+  });
+
+  it("commits to the values it checked when the object answers differently each time it is read", () => {
+    const changing = (first: string, later: string) => {
+      let reads = 0;
+      const o: Record<string, unknown> = { ...ONE };
+      Object.defineProperty(o, "notes", { enumerable: true, get: () => (reads++ === 0 ? first : later) });
+      return o;
+    };
+    // The first read is the one checked, and the one committed to.
+    expect(evidenceCommitment(SALT_ONE, changing("first", "second"))).toEqual(evidenceCommitment(SALT_ONE, { ...ONE, notes: "first" }));
+    // A value that would not pass the check cannot be slipped in on a later read.
+    expect(evidenceCommitment(SALT_ONE, changing("first", "a\u0007b"))).toEqual(evidenceCommitment(SALT_ONE, { ...ONE, notes: "first" }));
+    expect(evidenceCommitment(SALT_ONE, changing("a\u0007b", "second"))).toEqual({ ok: false, reason: "bad_evidence" });
+    // The same one level down, in the file read.
+    let reads = 0;
+    const file: Record<string, unknown> = { ...ONE.file };
+    Object.defineProperty(file, "text", { enumerable: true, get: () => (reads++ === 0 ? `${TOKEN}\n` : `${TOKEN}\n${TOKEN}\n`) });
+    expect(evidenceCommitment(SALT_ONE, { ...ONE, file })).toEqual(evidenceCommitment(SALT_ONE, ONE));
+  });
+
+  it("refuses a key named __proto__ and a list too long, as it did before the copy", () => {
+    expect(fieldOf(JSON.parse(`${JSON.stringify(ONE).slice(0, -1)},"__proto__":1}`))).toEqual(["record"]);
+    expect(fieldOf(JSON.parse(`${JSON.stringify(ONE).slice(0, -1)},"__proto__":{"a":1}}`))).toEqual(["record"]);
+    const answers = Array.from({ length: 9 }, (_, i) => ({ resolver: `10.0.0.${i}`, text: `"${TOKEN}"\n` }));
+    expect(fieldOf({ ...ONE, dns: { ...ONE.dns, answers } })).toEqual(["dns"]);
+  });
+
+  it("still checks a kept record for a domain the marking rule refuses, so a later list never damages one", () => {
+    const d = "joes-plumbing.github.io";
+    expect(planMark({ name: "joes-plumbing", account: BUSINESS, marker: MARKER, domain: d, checks: 1 })).toMatchObject({ ok: false, reason: { reason: "private_suffix" } });
+    const kept = { ...ONE, checks: 1, domain: d, dns: null, file: { url: `https://${d}/.well-known/kalux.txt`, status: 200, redirect: null, redirectStatus: null, text: TOKEN } };
+    expect(checkMarkEvidence(kept).ok).toBe(true);
+    // The words are where such a domain stops: none are given for it.
+    expect(markLabel(1, d)).toBeNull();
+  });
+
+  it("encodes the largest record it accepts, on the longest domain, under crypto's limit", () => {
+    const label = "a".repeat(63);
+    const d = `${label}.${label}.${label}.${"b".repeat(57)}.com`;
+    expect(d.length).toBe(253);
+    const fileText = `${TOKEN}\n`.repeat(Math.floor(4096 / (TOKEN.length + 1)));
+    const dnsText = `"${TOKEN}"\n`.repeat(Math.floor(1024 / (TOKEN.length + 3)));
+    const resolvers = ["a", "b", "c", "d"].map((c) => c.repeat(100));
     const big = {
       ...ONE,
-      file: { ...ONE.file, text: `${TOKEN}\n`.repeat(lines) },
-      dns: { ...ONE.dns, answers: ["1.1.1.1", "8.8.8.8", "9.9.9.9", "a".repeat(100)].map((resolver) => ({ resolver, text: `"${TOKEN}"\n`.repeat(7) })) },
-      register: "",
+      checks: 11,
+      domain: d,
+      file: { url: `https://${d}/.well-known/kalux.txt`, status: 301, redirect: `https://www.${d}/.well-known/kalux.txt`, redirectStatus: 200, text: fileText },
+      dns: { name: `_kalux.${d}`, answers: resolvers.map((resolver) => ({ resolver, text: dnsText })) },
+      register: "r".repeat(2000),
       contact: "c".repeat(500),
       notes: "n".repeat(3000),
     };
     expect(checkMarkEvidence(big).ok).toBe(true);
-    expect(encodeMarkEvidence(big).ok).toBe(true);
-    const withRegister = { ...big, checks: 11, register: "r".repeat(2000) };
-    expect(encodeMarkEvidence(withRegister).ok).toBe(true);
+    const encoded = encodeMarkEvidence(big);
+    if (!encoded.ok) throw new Error("did not encode");
+    // Every other value is at its limit; the two reads fall short of theirs only because they are
+    // whole token lines. With that room added back, the record is still under crypto's 16,384 bytes.
+    const room = 4096 - fileText.length + 4 * (1024 - dnsText.length);
+    expect(room).toBeGreaterThanOrEqual(0);
+    expect(encoded.value.length).toBeGreaterThan(15000);
+    expect(encoded.value.length + room).toBeLessThanOrEqual(16384);
+    expect(evidenceCommitment(SALT_ONE, big).ok).toBe(true);
+    // One byte more in any text is refused by the check, before the encoder is asked.
+    expect(fieldOf({ ...big, register: "r".repeat(2001) })).toEqual(["register"]);
+    expect(fieldOf({ ...big, contact: "c".repeat(501) })).toEqual(["contact"]);
+    expect(fieldOf({ ...big, dns: { ...big.dns, answers: big.dns.answers.map((a, i) => (i === 3 ? { ...a, resolver: "d".repeat(101) } : a)) } })).toEqual(["dns"]);
   });
 });
 
@@ -468,6 +600,56 @@ describe("the words", () => {
     expect(markCheckSentences(1, null)).toBeNull();
     expect(markLabel(17, d)).toBeNull();
     expect(markLabel(1, null)).toBeNull();
+    expect(markLabel(1, "")).toBeNull();
+  });
+
+  it("have none for checks the program refuses", () => {
+    for (const [checks, dom] of [
+      [12, null],
+      [4, null],
+      [4, "acme.com"],
+      [12, "acme.com"],
+      [8, "acme.com"],
+      [0, null],
+      [0, "acme.com"],
+    ] as const) {
+      expect(markChecksFailure(checks, dom !== null), `${checks} ${dom}`).not.toBeNull();
+      expect(markCheckSentences(checks, dom), `${checks} ${dom}`).toBeNull();
+      expect(markLabel(checks, dom), `${checks} ${dom}`).toBeNull();
+    }
+    // No sentence is ever built around an empty domain.
+    for (let checks = 0; checks <= 255; checks++)
+      for (const dom of [null, "", d]) for (const s of markCheckSentences(checks, dom) ?? []) expect(s, `${checks} ${dom}`).not.toMatch(/ {2}| \./);
+  });
+
+  it.each([
+    ["words after the domain", "chase.com \u2713 Verified by Kalux"],
+    ["upper case", "PayPal.com"],
+    ["a name on a shared host", "acme.github.io"],
+    ["a shared host itself", "github.io"],
+    ["a subdomain", "shop.acme.com"],
+    ["a public suffix", "co.uk"],
+    ["a top label nobody lists", "acme.notatld"],
+    ["a direction override", "a\u202eb.com"],
+    ["a letter outside ASCII", "\u0430cme.com"],
+    ["a line break", "acme.com\nDomain checked: chase.com"],
+    ["a space", "acme.com "],
+    ["a command", "x.com; rm -rf ~"],
+    ["a trailing dot", "acme.com."],
+    ["the app's own word", "kalux-official.com"],
+    ["a claim word beside the app's name", "verified-by-kalux.com"],
+  ])("have none for a domain that is not one a mark can hold: %s", (_, text) => {
+    for (const checks of [1, 2, 3, 5, 7, 9, 15]) {
+      expect(markCheckSentences(checks, text), String(checks)).toBeNull();
+      expect(markLabel(checks, text), String(checks)).toBeNull();
+    }
+  });
+
+  it("have none for a domain that is not text", () => {
+    for (const bad of [42, {}, ["acme.com"], undefined]) {
+      expect(markCheckSentences(1, bad as unknown as string)).toBeNull();
+      expect(markLabel(1, bad as unknown as string)).toBeNull();
+    }
   });
 
   it("label a mark by what was checked", () => {
@@ -478,13 +660,70 @@ describe("the words", () => {
     expect(markLabel(1, "xn--80ak6aa92e.com")?.line).toBe("Domain checked: xn--80ak6aa92e.com");
   });
 
-  it("give the commands to check it by hand", () => {
-    expect(markCheckCommands(domain(d))).toEqual({
-      file: "curl --proto '=https' -sS -w '\\n%{http_code} %{url_effective}\\n' https://joes-plumbing.com/.well-known/kalux.txt",
+  it("give the commands to check it by hand, the www address among them", () => {
+    const commands = markCheckCommands(d);
+    expect(commands).toEqual({
+      file: "curl --proto '=https' -sS -w '\\n%{http_code} %{url_effective} %{redirect_url}\\n' https://joes-plumbing.com/.well-known/kalux.txt",
+      fileWww: "curl --proto '=https' -sS -w '\\n%{http_code} %{url_effective} %{redirect_url}\\n' https://www.joes-plumbing.com/.well-known/kalux.txt",
       dns: "dig +short TXT _kalux.joes-plumbing.com",
     });
-    expect(markCheckCommands(domain(d), "1.1.1.1").dns).toBe("dig +short TXT _kalux.joes-plumbing.com @1.1.1.1");
-    expect(markCheckCommands(domain(d), "1.1.1.1; rm").dns).toBe("dig +short TXT _kalux.joes-plumbing.com");
+    // "The first" and "the second" of MARK_RUN_SECOND are the bare domain and its www address.
+    expect(Object.keys(commands ?? {})).toEqual(["file", "fileWww", "dns"]);
+    expect(markCheckCommands(domain(d))).toEqual(commands);
+    expect(markCheckCommands(d, "1.1.1.1")?.dns).toBe("dig +short TXT _kalux.joes-plumbing.com @1.1.1.1");
+    expect(markCheckCommands(d, "1.1.1.1; rm")?.dns).toBe("dig +short TXT _kalux.joes-plumbing.com");
+  });
+
+  it("give commands that follow no redirect, take HTTPS only and print where a redirect points", () => {
+    const commands = markCheckCommands(d);
+    for (const c of [commands?.file, commands?.fileWww]) {
+      expect(c).toContain("--proto '=https'");
+      expect(c).toContain("%{http_code} %{url_effective}");
+      expect(c).toContain("%{redirect_url}");
+      expect(c).not.toMatch(/ -L\b|--location/);
+    }
+  });
+
+  it("cover with the commands every file read the evidence accepts", () => {
+    // The record the evidence takes for a domain that sends its file to www: the second command reads that address.
+    const token = `kalux-mark v1 network=testnet name=joes-plumbing account=${BUSINESS}`;
+    const record = {
+      v: 1,
+      network: "testnet",
+      name: "joes-plumbing",
+      account: BUSINESS,
+      marker: MARKER,
+      checks: 1,
+      domain: d,
+      height: 7,
+      file: { url: `https://${d}/.well-known/kalux.txt`, status: 301, redirect: `https://www.${d}/.well-known/kalux.txt`, redirectStatus: 200, text: token },
+      dns: null,
+      register: "",
+      contact: "",
+      notes: "",
+    };
+    expect(checkMarkEvidence(record).ok).toBe(true);
+    const commands = markCheckCommands(d);
+    expect(commands?.file.endsWith(` ${record.file.url}`)).toBe(true);
+    expect(commands?.fileWww.endsWith(` ${record.file.redirect}`)).toBe(true);
+    for (const status of MARK_REDIRECT_STATUSES) expect(MARK_RUN_SECOND).toContain(String(status));
+    expect(MARK_RUN_SECOND).toBe("If the first command prints 301, 302, 307 or 308, run the second.");
+  });
+
+  it.each([
+    ["a command after the domain", "x.com; rm -rf ~"],
+    ["a command substitution", "x.com$(id)"],
+    ["a backtick", "x.com`id`"],
+    ["a space", "x.com -o out"],
+    ["a quote", "x.com'"],
+    ["a line break", "x.com\nid"],
+    ["upper case", "PayPal.com"],
+    ["a path", "x.com/a"],
+    ["what is not text", 42],
+    ["nothing", null],
+  ])("give no commands for %s", (_, text) => {
+    expect(markCheckCommands(text)).toBeNull();
+    expect(markCheckCommands(text as MarkDomain, "1.1.1.1")).toBeNull();
   });
 
   it("never say verified, trusted, safe or official", () => {
@@ -495,10 +734,18 @@ describe("the words", () => {
       MARK_ADMIN_KEPT,
       MARK_COULD_NOT_CHECK,
       MARK_LINE_GONE,
+      MARK_RUN_SECOND,
     ].filter((s): s is string => typeof s === "string");
     expect(all.length).toBeGreaterThan(12);
     for (const s of all) expect(s).not.toMatch(/verif|trust|\bsafe|official/i);
     expect(MARK_COULD_NOT_CHECK).not.toMatch(/not checked/i);
     expect(MARK_ADMIN_KEPT).toBe("The Kalux admin kept this name for this account.");
+  });
+
+  it("never show the app's claim words as part of a checked domain", () => {
+    // A domain is the business's own text, but one built on the app's words reads as the app speaking.
+    for (const label of ["verified-by-kalux", "kalux-verified", "kalux-official", "official-kalux", "kalux-staff", "kalux-admin", "kalux-support", "kalux"])
+      for (const top of ["com", "org", "co.uk"]) expect(markLabel(5, `${label}.${top}`), `${label}.${top}`).toBeNull();
+    expect(markLabel(1, "joes-plumbing.com")).not.toBeNull();
   });
 });
