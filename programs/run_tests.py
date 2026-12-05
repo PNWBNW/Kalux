@@ -427,12 +427,12 @@ def run_one(leo: str, name: str) -> bool:
         ok = run_direct(leo, name) and ok
     if (ROOT / name / "admin_tests").is_dir():
         ok = run_admin(leo, name) and ok
-    if name in MARKER_FUNCTIONS:
-        ok = run_marker(leo, name) and ok
-        ok = run_marks_direct(leo, name) and ok
     elif ADMIN_FUNCTIONS[name]:
         print(f"{name}: FAIL - it has admin functions and no admin_tests/")
         ok = False
+    if name in MARKER_FUNCTIONS:
+        ok = run_marker(leo, name) and ok
+        ok = run_marks_direct(leo, name) and ok
     return ok
 
 
