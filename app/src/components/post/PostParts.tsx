@@ -14,8 +14,10 @@ import { PostingCard } from "../jobs/PostingCard";
 import { JOBS_PATHS, postingHref } from "../jobs/paths";
 import { Button, buttonClass } from "../ui/Button";
 import { SampleTag, VisibilityTag } from "../ui/Tag";
+import { lockKind } from "../../locks/hold";
 import { DAYS, POST, postRefusalText } from "./copy";
-import { type PostModel, type PostResult, usePostModel } from "./model";
+import { POST_ENDS } from "./ends_copy";
+import { type ClearResult, type PostModel, type PostResult, usePostModel } from "./model";
 import { POST_PATHS, closeHref, editHref } from "./paths";
 
 // The parts the posting pages share: the Sample label, the banners for a program not live or
@@ -119,13 +121,47 @@ export function actWords(act: "retry" | "discard", title: string, r: PostResult)
   return { words: r.kept ? POST.stage.discardedKept(title) : POST.stage.discarded(title), alert: false };
 }
 
+/** What the list says once Check and clear ends. */
+export function clearWords(title: string, r: ClearResult): { readonly words: string; readonly alert: boolean } {
+  if (r.ok) return { words: r.result === "cleared" ? POST_ENDS.givenUp.cleared(title) : POST_ENDS.givenUp.landed(title), alert: false };
+  if (r.reason === "may_still_land" && r.after !== undefined) return { words: POST_ENDS.givenUp.notYet(title, r.after), alert: false };
+  return { words: postRefusalText(r.reason), alert: true };
+}
+
+/** Whether this browser holds locks across tabs itself, read once the page is in the browser (the built page has no browser to ask). */
+function useLease(): boolean {
+  const [lease, setLease] = useState(false);
+  useEffect(() => setLease(lockKind() === "vault_lease"), []);
+  return lease;
+}
+
+/** A post given up that may still land: where it stands, how it is cleared, and Check and clear. */
+function GivenUpRow({ entry, model, busy, onClear }: { entry: SendEntry; model: PostModel; busy: boolean; onClear: () => void }) {
+  return (
+    <>
+      <p className="mt-1 max-w-text text-step--1">{entry.landBy === null ? POST_ENDS.givenUp.unbounded : POST_ENDS.givenUp.line(entry.landBy)}</p>
+      {entry.landBy !== null ? <p className="mt-1 max-w-text text-step--1 text-muted">{POST_ENDS.givenUp.how}</p> : null}
+      {entry.landBy !== null && model.jobsOpen ? (
+        <div className="mt-2">
+          <Button variant="secondary" aria-busy={busy ? true : undefined} aria-disabled={busy ? true : undefined} onClick={() => (busy ? undefined : onClear())}>
+            {busy ? POST_ENDS.givenUp.checking : POST_ENDS.givenUp.clear}
+          </Button>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 /**
  * The changes this account keeps that the chain does not have yet, each with Try again and Give up
- * once it has stopped. One polite live region speaks for the list: it says how the last Try again or
- * Give up ended, so a re-read does not announce every entry again.
+ * once it has stopped, and a post given up that may still land with Check and clear. One polite
+ * live region speaks for the list: it says how the last action ended, so a re-read does not
+ * announce every entry again.
  */
 export function PendingList({ model, only }: { model: PostModel; only?: PostingId }) {
   const [said, setSaid] = useState<{ readonly words: string; readonly alert: boolean } | null>(null);
+  const [clearing, setClearing] = useState<PostingId | null>(null);
+  const lease = useLease();
   const entries = (model.data?.sends.entries ?? []).filter((e) => only === undefined || e.postingId === only);
   if (entries.length === 0 && said === null) return null;
   const running = model.stage !== "idle";
@@ -135,15 +171,37 @@ export function PendingList({ model, only }: { model: PostModel; only?: PostingI
     const r = await (kind === "retry" ? model.retry(entry.postingId) : model.discard(entry.postingId));
     setSaid(actWords(kind, title, r));
   }
+  async function clear(entry: SendEntry) {
+    setSaid(null);
+    setClearing(entry.postingId);
+    const title = titleOf(model, entry);
+    try {
+      setSaid(clearWords(title, await model.clear(entry.postingId)));
+    } finally {
+      setClearing(null);
+    }
+  }
   return (
     <section aria-labelledby="pending-title" className="rounded-md border border-line bg-surface p-4 sm:p-5">
       <h2 id="pending-title" className="text-step-1 font-bold">
         {POST.yours.pendingHeading}
       </h2>
       <p className="mt-1 max-w-text text-step--1 text-muted">{POST.yours.pendingText}</p>
+      {lease ? <p className="mt-1 max-w-text text-step--1 text-muted">{POST_ENDS.oneTab.lease}</p> : null}
       {entries.length === 0 ? <p className="mt-3 text-step--1">{POST.yours.pendingNone}</p> : null}
       <ul className="mt-3 grid gap-3">
         {entries.map((e) => {
+          if (e.status === "given_up") {
+            return (
+              <li key={e.postingId} className="border-t border-line pt-3">
+                <p className="font-semibold [overflow-wrap:anywhere]">
+                  <span className="mr-2 inline-flex min-h-6 items-center rounded-sm border border-warning px-2 text-step--1 font-medium">{POST_ENDS.givenUp.tag}</span>
+                  <bdi dir="auto">{titleOf(model, e)}</bdi>
+                </p>
+                <GivenUpRow entry={e} model={model} busy={clearing === e.postingId} onClear={() => void clear(e)} />
+              </li>
+            );
+          }
           const stopped = e.status === "failed" || !running;
           return (
             <li key={e.postingId} className="border-t border-line pt-3">

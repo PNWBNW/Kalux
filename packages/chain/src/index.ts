@@ -13,12 +13,14 @@ export { FUNCTIONS, type FunctionName, type FunctionSpec, type InputEntry, type 
 export { type Clock, systemClock } from "./clock";
 export {
   type Absent,
+  type BlockTime,
   DEFAULT_BASE_DELAY_MS,
   DEFAULT_BREAKER_COOLDOWN_MS,
   DEFAULT_BREAKER_THRESHOLD,
   DEFAULT_CACHE_MS,
   DEFAULT_MAX_ATTEMPTS,
   DEFAULT_MAX_CACHE_ENTRIES,
+  DEFAULT_MAX_BLOCK_CONCURRENT,
   DEFAULT_MAX_CONCURRENT,
   DEFAULT_MAX_DELAY_MS,
   DEFAULT_MAX_RETRY_AFTER_MS,
@@ -26,6 +28,7 @@ export {
   type Explorer,
   type ExplorerOptions,
   type FetchLike,
+  MAX_BLOCK_TIMESTAMP,
   MAX_BODY_BYTES,
   type MappingValue,
   type ProgramEdition,
@@ -38,7 +41,7 @@ export {
   type TransactionStatus,
   createExplorer,
 } from "./explorer";
-export { type PathFailure, isIdentifier, isProgramId } from "./explorer_paths";
+export { MAX_HEIGHT, type PathFailure, isHeight, isIdentifier, isProgramId } from "./explorer_paths";
 export { backoffDelay, parseRetryAfter } from "./backoff";
 
 // The pinned-edition check

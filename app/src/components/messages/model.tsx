@@ -9,6 +9,7 @@ import type { LocalId } from "@kalux/core";
 import { type ShieldState, type UseWriteStage, useShield, useWrite } from "@kalux/wallet";
 import { useRouter } from "next/navigation";
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { holdLock } from "../../locks/hold";
 import type { Book } from "../../messages/book";
 import type { Me, Remembered, ScanReport } from "../../messages/incoming";
 import { chainLookup } from "../../messages/names_lookup";
@@ -119,6 +120,7 @@ export function LiveMessages({ children }: { children: ReactNode }) {
       random: randomBytes,
       refused: refused.current,
       remembered: remembered.current,
+      lock: holdLock(session),
     };
   }, [session, me, chain, writeSend, readRecords]);
 

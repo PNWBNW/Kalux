@@ -9,6 +9,7 @@ import type { ProfileCard } from "../../directory/card";
 import { EmptyState } from "../app/EmptyState";
 import { JobsFrame } from "../jobs/JobsFrame";
 import { DIRECTORY } from "./copy";
+import { BlockTimesProvider } from "../when/When";
 import { CardFaceView, DirectoryPageFrame, FailureBanner, NotLive, SampleNotice } from "./parts";
 import { DIRECTORY_PATHS } from "./paths";
 import { type OneState, useProfileCard } from "./reads";
@@ -56,7 +57,9 @@ function FromAddress() {
       <h1 className="text-step-4 font-extrabold [overflow-wrap:anywhere]">{DIRECTORY.profile.heading(name)}</h1>
       <p className="mt-3 max-w-lead text-step-1 text-muted">{DIRECTORY.profile.lead}</p>
       <div className="mt-8">
-        <ProfileBody state={source.chain === null ? { phase: "loading" } : state} onRetry={retry} />
+        <BlockTimesProvider chain={source.chain}>
+          <ProfileBody state={source.chain === null ? { phase: "loading" } : state} onRetry={retry} />
+        </BlockTimesProvider>
       </div>
     </>
   );

@@ -68,10 +68,13 @@ export const externalSlotName = (label: string): SlotName => {
   return `ext.${label}`;
 };
 
-function lines(vaultId: string, ...parts: string[]): Bytes {
+function linesAt(version: number, vaultId: string, ...parts: string[]): Bytes {
   if (!isVaultId(vaultId)) throw new VaultError("DAMAGED", "That is not an account id of this app");
-  return utf8([VAULT_FORMAT, `v${FORMAT_VERSION}`, vaultId, ...parts].join("\n"));
+  if (!Number.isSafeInteger(version) || version < 1) throw new VaultError("BAD_VALUE", "A format version is a whole number from 1");
+  return utf8([VAULT_FORMAT, `v${version}`, vaultId, ...parts].join("\n"));
 }
+
+const lines = (vaultId: string, ...parts: string[]): Bytes => linesAt(FORMAT_VERSION, vaultId, ...parts);
 
 /** Associated data of an account's head. */
 export const headAad = (vaultId: string): Bytes => lines(vaultId, "head");
@@ -84,6 +87,13 @@ export function dataAad(vaultId: string, collection: string): Bytes {
 
 /** Associated data of one wrapped copy of the data key. Also the HKDF info of a slot keyed by random material. */
 export const slotAad = (vaultId: string, slot: SlotName): Bytes => lines(vaultId, "slot", slot);
+
+/**
+ * Associated data of a passphrase slot as a later format version would bind it: the same lines
+ * with that version's number. Used only to check a passphrase against an account record a newer
+ * version wrote (accounts.ts), never to wrap.
+ */
+export const passphraseSlotAadAt = (version: number, vaultId: string): Bytes => linesAt(version, vaultId, "slot", "passphrase");
 
 /** The name every write of one account is serialised under, in this tab and across tabs. */
 export const lockName = (vaultId: string): string => `${VAULT_FORMAT}:${vaultId}`;

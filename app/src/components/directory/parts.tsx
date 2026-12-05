@@ -12,7 +12,8 @@ import type { WriteOutcome } from "../../directory/writes";
 import { EmptyState } from "../app/EmptyState";
 import { Banner } from "../app/Field";
 import { KaluxCard } from "../cards/KaluxCard";
-import { ago } from "../jobs/board";
+import { Ago, useCardSince } from "../when/When";
+import { WHEN } from "../when/copy";
 import { Reading } from "../jobs/parts";
 import { Button } from "../ui/Button";
 import { Chip, SampleTag } from "../ui/Tag";
@@ -143,7 +144,7 @@ export function ListingCard({ item, name, height, showStatus = false, actions }:
       </div>
       <p className="mt-auto flex items-start gap-1.5 pt-4 text-step--1 text-muted">
         <Clock aria-hidden="true" size={16} strokeWidth={1.75} className="mt-0.5 shrink-0" />
-        <span>{DIRECTORY.card.listed(ago(l.listedAt, height))}</span>
+        <Ago at={l.listedAt} height={height} render={DIRECTORY.card.listed} />
       </p>
       {actions ? <div className="mt-4 flex flex-wrap gap-2">{actions}</div> : null}
     </article>
@@ -279,8 +280,13 @@ export function RefreshButton({ phase, label, busyLabel, onRefresh }: { phase: L
   );
 }
 
-/** The card's face: the name, the kind of account and the block it was issued in. Nothing else. */
+/**
+ * The card's face: the name, the kind of account, since when and the block it was issued in.
+ * Nothing else. "Since when" is the date its block records once that is read; until then an
+ * estimate of how long ago, never a date.
+ */
 export function CardFaceView({ face, tag }: { face: CardFaceData; tag?: ReactNode }) {
+  const since = useCardSince(face.issuedAt);
   return (
     <div className="max-w-md">
       <KaluxCard
@@ -289,13 +295,16 @@ export function CardFaceView({ face, tag }: { face: CardFaceData; tag?: ReactNod
           name: face.name,
           rows: [
             { term: DIRECTORY.face.kind, value: DIRECTORY.face.kinds[face.kind] },
-            { term: DIRECTORY.face.since, value: DIRECTORY.face.atBlock(face.issuedAt) },
+            ...(since.words === null ? [] : [{ term: WHEN.card.since, value: since.words }]),
+            { term: WHEN.card.block, value: WHEN.card.blockNumber(face.issuedAt) },
           ],
           bound: DIRECTORY.face.bound,
         }}
         {...(tag ? { tag } : {})}
       />
-      <p className="mt-2 text-step--1 text-muted">{DIRECTORY.face.blockNote}</p>
+      <p className="mt-2 text-step--1 text-muted" data-when={since.time.kind}>
+        {since.note}
+      </p>
     </div>
   );
 }

@@ -20,6 +20,7 @@ import { ProfileBody } from "./ProfilePage";
 import { SAMPLE_ACCOUNTS, SAMPLE_HEIGHT, SAMPLE_BUSINESS_NAME, sampleDirectory, sampleListingId } from "./sample_directory";
 import { ListingForm, OwnList, WithdrawConfirm } from "./YourListingsPage";
 import { failureText } from "./parts";
+import { WHEN } from "../when/copy";
 import { listingHref, profileHref } from "./paths";
 
 // The directory pages' words and markup, checked without a browser: every string in copy.ts, and
@@ -228,12 +229,10 @@ describe("the directory pages' words", () => {
     expect(copy.DIRECTORY.ownCard.publicNote).toMatch(/does not erase/);
   });
 
-  it("says every time worked out from heights is an estimate, and the card names its block, not a month", () => {
-    for (const page of ["dirFirst", "listingOpen", "ownList"]) expect(readable(html[page] ?? ""), page).toContain(copy.DIRECTORY.timeNote);
-    // No block time is assumed: the chain's pace is not a fixed number of seconds.
-    expect(copy.DIRECTORY.timeNote).not.toMatch(/second/);
-    expect(readable(html.cardIssued ?? "")).toMatch(/At block [0-9,]+/);
-    expect(readable(html.cardIssued ?? "")).toContain(copy.DIRECTORY.face.blockNote);
+  it("says how times are worked out, and with no block time read the card names its block, not a month", () => {
+    for (const page of ["dirFirst", "listingOpen", "ownList"]) expect(readable(html[page] ?? ""), page).toContain(WHEN.note);
+    expect(readable(html.cardIssued ?? "")).toMatch(/Block [0-9,]+/);
+    expect(readable(html.cardIssued ?? "")).toContain(WHEN.card.blockOnlyNote);
     const months = /January|February|March|April|May|June|July|August|September|October|November|December/;
     for (const page of ["cardIssued", "listingOpen", "profileShown"]) expect(readable(html[page] ?? ""), page).not.toMatch(months);
   });
@@ -387,7 +386,9 @@ describe("the card", () => {
     const c = readable(html.cardIssued ?? "");
     expect(c).toContain(SAMPLE_BUSINESS_NAME);
     expect(c).toContain("Business");
-    expect(c).toContain(copy.DIRECTORY.face.since);
+    // Rendered with no block time and no chain height: the block, and no "since" at all.
+    expect(c).toContain(WHEN.card.block);
+    expect(c).not.toContain(WHEN.card.since);
     const rows = (html.cardIssued ?? "").match(/<dt/g) ?? [];
     expect(rows.length).toBe(2);
     expect(c).toContain(copy.DIRECTORY.ownCard.hide);

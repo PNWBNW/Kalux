@@ -13,7 +13,7 @@ import type { Network } from "./networks";
 import { type Result, fail, ok } from "./result";
 import { parseValue } from "./value";
 
-export type PathFailure = "bad_program_id" | "bad_identifier" | "bad_key" | "bad_transaction_id";
+export type PathFailure = "bad_program_id" | "bad_identifier" | "bad_key" | "bad_transaction_id" | "bad_height";
 
 /** An Aleo program id: a lowercase identifier and `.aleo`, the identifier at most 31 characters. */
 const PROGRAM_ID = /^[a-z][a-z0-9_]{0,30}\.aleo$/;
@@ -28,7 +28,8 @@ export type ReadPath =
   | { readonly kind: "program"; readonly path: string }
   | { readonly kind: "edition"; readonly path: string }
   | { readonly kind: "height"; readonly path: string }
-  | { readonly kind: "transaction"; readonly path: string };
+  | { readonly kind: "transaction"; readonly path: string }
+  | { readonly kind: "block"; readonly path: string };
 
 /**
  * A mapping key that is a struct of literals, in the one form this package sends:
@@ -87,6 +88,17 @@ export const heightPath = (): ReadPath => ({ kind: "height", path: "block/height
 
 export function transactionPath(id: string): Result<ReadPath, PathFailure> {
   return isTransactionId(id) ? ok({ kind: "transaction", path: `transaction/confirmed/${id}` }) : fail("bad_transaction_id");
+}
+
+/** The highest block height the explorer client reads: a u32, as the chain's heights are. */
+export const MAX_HEIGHT = 0xffff_ffff;
+
+/** Whether `height` is a block height this package reads: a whole number from 0 to MAX_HEIGHT. */
+export const isHeight = (height: unknown): height is number => typeof height === "number" && Number.isSafeInteger(height) && height >= 0 && height <= MAX_HEIGHT;
+
+/** One block, by its height. Only the digits of a checked height go into the address. */
+export function blockPath(height: number): Result<ReadPath, PathFailure> {
+  return isHeight(height) ? ok({ kind: "block", path: `block/${height}` }) : fail("bad_height");
 }
 
 /** The full address of a read on a network. */

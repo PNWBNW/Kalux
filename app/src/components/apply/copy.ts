@@ -93,7 +93,7 @@ export const APPLY = {
 
     applied: {
       title: "You applied to this posting",
-      text: "It is on chain. The business reads it when it next checks its applications. Replying to applications is being built; until then the business can say hello to your name in messages.",
+      text: "It is on chain. The business reads it when it next checks its applications, and can answer you in the conversation your application starts in messages.",
       state: "Where it stands",
       thread: "Open the conversation",
       all: "All your applications",

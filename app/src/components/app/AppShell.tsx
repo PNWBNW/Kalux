@@ -12,6 +12,9 @@ import { JOBS } from "../jobs/copy";
 import { JOBS_PATHS, safeBack } from "../jobs/paths";
 import { MESSAGES, MESSAGES_PATHS } from "../messages/copy";
 import { REQUESTS, REQUESTS_PATHS } from "../requests/copy";
+import { DIRECTORY_PATHS } from "../directory/paths";
+import { PLACES } from "../nav/copy";
+import { type Place as NavPlace, PlacesNav } from "../nav/PlacesNav";
 import { ThemeSwitch } from "../theme/ThemeSwitch";
 import { StateTag } from "../ui/Tag";
 import { Opening } from "./AppRoot";
@@ -65,11 +68,13 @@ export function AppShell({ place, children }: { place: Place; children: ReactNod
     }
   }
 
-  const links = [
+  // Messages and Profile last: on a phone they stay in the row and the others fold (nav/PlacesNav.tsx).
+  const links: NavPlace[] = [
     { href: PATHS.side, label: APP.links.side },
     { href: JOBS_PATHS.board, label: JOBS.nav },
-    { href: MESSAGES_PATHS.list, label: MESSAGES.link },
+    { href: DIRECTORY_PATHS.all, label: PLACES.directory, also: [DIRECTORY_PATHS.card, DIRECTORY_PATHS.profile] },
     { href: REQUESTS_PATHS.home, label: REQUESTS.nav },
+    { href: MESSAGES_PATHS.list, label: MESSAGES.link },
     { href: PATHS.account, label: APP.links.account },
   ];
 
@@ -101,26 +106,7 @@ export function AppShell({ place, children }: { place: Place; children: ReactNod
             ) : null}
           </div>
         </div>
-        {showPlaces ? (
-          <nav aria-label={APP.nav} className="border-t border-line">
-            <ul className="page flex flex-wrap gap-x-1">
-              {links.map((link) => {
-                const current = pathname.startsWith(link.href.slice(0, -1));
-                return (
-                  <li key={link.href}>
-                    <Link
-                      href={link.href}
-                      aria-current={current ? "page" : undefined}
-                      className="inline-flex min-h-11 items-center border-b-2 border-transparent px-3 text-step--1 font-semibold text-muted hover:text-primary aria-[current=page]:border-primary aria-[current=page]:text-text"
-                    >
-                      {link.label}
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          </nav>
-        ) : null}
+        {showPlaces ? <PlacesNav label={APP.nav} places={links} pathname={pathname} keep={2} /> : null}
       </header>
       <main id={MAIN_ID} tabIndex={-1} className="min-h-[60vh] outline-none">
         {moving ? <Opening /> : children}

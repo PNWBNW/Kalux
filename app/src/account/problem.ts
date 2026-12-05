@@ -14,8 +14,8 @@ import type { SessionProblem } from "./session_control";
 /** A problem met with the account open: the ones the setup page shows instead of a step. */
 export type OpenProblem = Exclude<SessionProblem, "still_remembered">;
 
-/** What the person can do next. */
-export type ProblemAction = "reload" | "log_out";
+/** What the person can do next. "back" returns to the login form; it is offered only there. */
+export type ProblemAction = "reload" | "log_out" | "back";
 
 export type ProblemScreen = {
   readonly problem: OpenProblem;
@@ -40,4 +40,24 @@ export function problemScreen(problem: SessionProblem | null): ProblemScreen | n
     default:
       return null;
   }
+}
+
+/**
+ * A problem met at login, before any account is open: the passphrase opened the account's key
+ * slot, but a newer version of this app saved the account and this version cannot open it.
+ */
+export type LoginProblem = "newer_version";
+
+export type LoginProblemScreen = {
+  readonly problem: LoginProblem;
+  /** Met on the login page: no account is open, so there is nothing to log out of. */
+  readonly atLogin: true;
+  /** Nothing stored was changed, and nothing will be: there is no way here to remove or replace it. */
+  readonly leftAsItIs: true;
+  readonly actions: readonly ProblemAction[];
+};
+
+/** The screen for a problem met at login. Reload to get the version that saved it, or go back to the form. */
+export function loginProblemScreen(problem: LoginProblem): LoginProblemScreen {
+  return { problem, atLogin: true, leftAsItIs: true, actions: ["reload", "back"] };
 }

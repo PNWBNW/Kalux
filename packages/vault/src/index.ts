@@ -36,6 +36,7 @@ export {
   type UnlockResult,
   type UnlockAllResult,
   type NoMatch,
+  type NewerVersion,
   type WeakPassphrase,
   createAccount,
   unlockAccount,

@@ -9,16 +9,19 @@ import { type ChainContext, type ChainPosting, JOBS_PROGRAM, NAMES_PROGRAM, prog
 import type { JobPosting, PostingId } from "@kalux/core";
 import { type UseWriteStage, useShield, useWrite } from "@kalux/wallet";
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import type { HoldLock } from "../../apply/service";
+import { holdLock } from "../../locks/hold";
 import type { Me } from "../../messages/incoming";
 import { chainLookup } from "../../messages/names_lookup";
 import { jobsPort } from "../../post/jobs_port";
-import { type Done, type PostDeps, type Standing, type Store, closeJob, deliver, discard, editJob, loadPostData, measureBody, postJob, readStanding, settle } from "../../post/service";
+import { type Done, type PostDeps, type Standing, type Store, clearGivenUp, closeJob, deliver, discard, editJob, loadPostData, measureBody, postJob, readStanding, settle } from "../../post/service";
 import { useAccount } from "../app/session";
 import { walletFor } from "../messages/model";
 
 /** How an action ended. `shown`: the outcome is already on the page, as the posting's own entry. */
 export type PostResult = { readonly ok: true; readonly postingId: PostingId; readonly kept?: boolean } | { readonly ok: false; readonly reason: string; readonly shown?: boolean };
+
+/** How clearing a given-up post ended: cleared, or it landed after all; or why not, with the height from which it can be cleared when it may still land. */
+export type ClearResult = { readonly ok: true; readonly result: "cleared" | "landed" } | { readonly ok: false; readonly reason: string; readonly after?: number };
 
 export type StandingState = { readonly phase: "idle" | "reading" | "ready" | "failed"; readonly standing: Standing | null; readonly reason: string | null };
 
@@ -49,6 +52,8 @@ export type PostModel = {
   close(postingId: PostingId): Promise<PostResult>;
   retry(postingId: PostingId): Promise<PostResult>;
   discard(postingId: PostingId): Promise<PostResult>;
+  /** Clears a given-up post once the chain shows it never landed. */
+  clear(postingId: PostingId): Promise<ClearResult>;
 };
 
 const Context = createContext<PostModel | null>(null);
@@ -65,19 +70,6 @@ export function jobsOpen(chain: ChainContext): boolean {
 }
 
 const randomBytes = (length: number) => crypto.getRandomValues(new Uint8Array(length));
-
-/** The browser's Web Locks, held across tabs and windows; undefined where the browser has none. */
-function webLock(): HoldLock | undefined {
-  const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
-  if (!locks) return undefined;
-  return async <T,>(name: string, run: () => Promise<T>) => {
-    let out: { held: true; value: T } | { held: false } = { held: false };
-    await locks.request(name, { ifAvailable: true }, async (lock) => {
-      if (lock !== null) out = { held: true, value: await run() };
-    });
-    return out;
-  };
-}
 
 /** A send's end as the pages take it: on chain, or why not (shown on the page as the entry when it was kept). */
 export const fromDone = (d: Done): PostResult =>
@@ -107,7 +99,7 @@ export function LivePost({ children }: { children: ReactNode }) {
   const { send: writeSend } = write;
   const deps: PostDeps | null = useMemo(() => {
     if (!session || !me) return null;
-    return { session, me, chain, jobs: jobsPort((r) => writeSend(r)), lookup: chainLookup(chain), now: () => Date.now(), random: randomBytes, lock: webLock() };
+    return { session, me, chain, jobs: jobsPort((r) => writeSend(r)), lookup: chainLookup(chain), now: () => Date.now(), random: randomBytes, lock: holdLock(session) };
   }, [session, me, chain, writeSend]);
 
   const reload = useCallback(async () => {
@@ -210,6 +202,17 @@ export function LivePost({ children }: { children: ReactNode }) {
         const r = await discard(d, id);
         return r.ok ? { ok: true, postingId: id, kept: r.kept } : r;
       }),
+    clear: async (id) => {
+      if (!deps) return { ok: false, reason: "not_ready" };
+      try {
+        return await clearGivenUp(deps, id);
+      } catch {
+        return { ok: false, reason: "unexpected" };
+      } finally {
+        await reload();
+        void checkStanding();
+      }
+    },
   };
 
   return <PostModelProvider value={model}>{children}</PostModelProvider>;

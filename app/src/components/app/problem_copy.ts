@@ -33,11 +33,29 @@ export const ACCOUNT_PROBLEM = {
     text: "Your account opened, but this browser would not read or write what is stored for it. It can do this in a private window, or when the device is out of space.",
     next: "Reload this page to try again. If it happens again, log out and try in an ordinary browser window.",
   },
+  /**
+   * Met on the login page, before anything opened. Shown only after the passphrase opened the
+   * account's key slot (packages/vault, accounts.ts), so "right" below is what the vault checked.
+   */
+  atLogin: {
+    newer_version: {
+      heading: "This account was saved by a newer version",
+      text: `Your username and passphrase are right, but this account was last saved by a newer version of ${PRODUCT_NAME} than this page, and this page cannot open it.`,
+      safe: "Nothing is lost. This page has changed nothing in your account and will not change anything in it.",
+      next: `A newer version of ${PRODUCT_NAME} saved this account in this browser, on this site. Reload this page to get that version, then log in again. If this page still cannot open it, this site has gone back to an older version for now: try again later. Your account stays as it is until then.`,
+    },
+  },
   actions: {
     reload: "Reload this page",
     log_out: "Log out",
     loggingOut: "Logging out",
+    back: "Back to log in",
   },
+  /** On the login page, beside the accounts that did open: the ones a newer version saved, by kind ("customer"). */
+  newerBeside: (kinds: string) =>
+    `Your ${kinds} account under this username was saved by a newer version of ${PRODUCT_NAME}, so this page cannot open it. Nothing in it is lost. Reload this page to get that version.`,
+  /** A saved-account file opened over an account a newer version saved on this device. */
+  newerOnDevice: `This device holds this account as saved by a newer version of ${PRODUCT_NAME}. The file was not opened, and nothing on this device was changed or replaced. Reload this page to get that version, then log in with your passphrase.`,
   /** For a saved-account file written by a newer version, in place of the login page's own line. */
   fileNewer: `This file was saved by a newer version of ${PRODUCT_NAME}, so this page cannot open it. Nothing was changed: the file and this device are as they were. Open the file with the newer version of ${PRODUCT_NAME}.`,
 } as const;

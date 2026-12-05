@@ -363,7 +363,7 @@ mapping settings:       u8           => u64      // OPEN_CAP (unset: 25), POSTIN
 
 | Function | Inputs (all public) | Output | Who | Fails when |
 |---|---|---|---|---|
-| `post` | `posting_id: field`, `business: field`, `facts: Facts`, `hiring_key: [field; 2]`, `days: u8`, `body: Body` | `Final` | The account that owns the business name in kalux_names_v1 | `posting_id` is 0; a fact out of range; a bad key shape; `days` not 1 to 30; `body.length` not 1 to 1,488; the posting fee setting is not 0; `business` has a bit set above its 31 bytes; the caller does not own the name with `business`'s key, or it is not a business name (0 or any field that is not a registered name finds nothing); the caller already used the id; the caller already holds the cap of open postings |
+| `post` | `posting_id: field`, `business: field`, `facts: Facts`, `hiring_key: [field; 2]`, `days: u8`, `body: Body`, `valid_until: u32` | `Final` | The account that owns the business name in kalux_names_v1 | The block height is past `valid_until`; `posting_id` is 0; a fact out of range; a bad key shape; `days` not 1 to 30; `body.length` not 1 to 1,488; the posting fee setting is not 0; `business` has a bit set above its 31 bytes; the caller does not own the name with `business`'s key, or it is not a business name (0 or any field that is not a registered name finds nothing); the caller already used the id; the caller already holds the cap of open postings |
 | `update` | `posting_id: field`, `facts: Facts`, `hiring_key: [field; 2]`, `days: u8`, `body: Body` | `Final` | The account that posted it, while it still owns the name | A fact out of range; a bad key shape; `days` not 1 to 30; `body.length` not 1 to 1,488; the caller has no posting with that id; it is not open, or has expired; the caller no longer owns the business name, or it is no longer a business name. It does not check `posting_id` against 0 (no posting has id 0, since `post` refuses it, so an id of 0 fails as no posting), the posting fee setting or the open-posting cap |
 | `close` | `posting_id: field` | `Final` | The account that posted it | The caller has no posting with that id; it is not open (an expired open posting can be closed) |
 | `remove` | `poster: address`, `posting_id: field` | `Final` | The admin, directly | Not a direct call from the admin; `poster` has no posting with that id; it is already removed |
@@ -383,6 +383,14 @@ mapping settings:       u8           => u64      // OPEN_CAP (unset: 25), POSTIN
   and `close` build it from their caller. Two accounts may use the same id, and no account can
   take an id first to make another account's `post` fail. The app knows the key before the
   transaction lands, for example to work out the application lookup id.
+- **The last block a post may land in** (`valid_until`, added 2026-12-04 before any deployment):
+  the post is refused in a block above it. A transaction can wait to be included for as long as
+  the network keeps it, and a post's fee is public with nothing spent that a second transaction
+  could use up, so without a bound an app that lost Shield's answer could never know a post would
+  not still land. With it, once the chain is past `valid_until` and the posting is not there,
+  that post never landed and never will. The app sets it about an hour of blocks after the
+  height it reads before asking Shield (`app/src/post/README.md`). `update` and `close` take no
+  bound: nothing kept in the vault depends on whether they land.
 - **Expiry**: `expires_at = height + days x 28,800`, so at most 30 days ahead. `update` sets it
   again from the height of the update, so a business keeps a posting up by updating it before it
   expires. An expired posting keeps status open until its owner closes it, and it **counts
@@ -525,7 +533,7 @@ So this program does not claim it. What it builds instead:
 | Only businesses in that field can answer | Yes, on chain | `answer` reads the caller's own name (`name_of`, then `info`) and requires a business name in the request's field. This sorts answers by field; it does not keep anyone out: a business name in any field is free, and a business can move its name to another field at once (release, then register it again), so one account can answer in every field (`test_answer_two_fields_hop`) |
 | Nothing names the customer | Yes, with one limit | The customer's account is never an input and never stored. A request is keyed by its id, a hash of a secret the customer's vault keeps; `post` and `close` take the secret as a private input. The transaction still shows who paid its fee when the fee is public. The app must send `post` and `close` with a private fee (packages/wallet FeeChoice "private") and must not fall back to a public one; a fee Shield sponsors names Shield's payer instead |
 | Only the customer can close it | Yes | `close` takes the same secret and recomputes the id in its circuit |
-| Answers are readable only by the customer | Not yet (the app's) | The request carries a public answer key made for it alone (sized for a hybrid key: P-256 and ML-KEM-1024); the business's app must seal its answer to that key (slice 12, being built). The program stores whatever bytes it is given |
+| Answers are readable only by the customer | Yes, in the app (#31), not on chain | The request carries a public answer key made for it alone (sized for a hybrid key up to P-256 and ML-KEM-1024). The app makes it as P-256 and ML-KEM-768 together, and the business's app seals its answer to it, bound to the key of the answering business's name, so a reply copied from another business does not open (`app/src/requests/README.md`). The program stores whatever bytes it is given and checks none of this |
 | A request's words are readable only by its field | **No** | Anyone who reads the chain can read a request's body. The app shows a request only on its field's board, and must tell the customer before posting that the words are public and keep anything that names them out of the body; details go in a conversation after a business answers |
 | Which business answered which request is hidden | **No** | The answering account and its name's key are stored with each answer |
 
@@ -581,8 +589,10 @@ a field from 1 to 2^248 - 1 (31 random bytes); anything else fails. The chain pa
 
 - **Sizes.** The answer key holds 1,612 bytes: one algorithm byte, a compressed P-256 key (33) and
   an ML-KEM-1024 encapsulation key (1,568) are 1,602, with 10 to spare. The program checks only
-  the length (33 to 1,612); the layout is the app's. A reply holds 2,976 bytes: for example an ML-KEM-1024
-  ciphertext (1,568) and 1,408 bytes of sealed message.
+  the length (33 to 1,612); the layout is the app's. The app sends crypto's hybrid offer with
+  ML-KEM-768: 1 + 33 + 1,184 = 1,218 bytes. A reply holds 2,976 bytes: for example an ML-KEM-1024
+  ciphertext (1,568) and 1,408 bytes of sealed message. The app's reply is the hybrid answer with
+  ML-KEM-768 (1,122 bytes) and then the sealed envelope.
 - **Expiry**: `expires_at = height + days x 28,800`; nothing extends it. An expired request takes no
   answers and keeps status open until the customer closes it; the app shows it as expired.
 - **One answer per account per request.** Answers are never edited or removed: after `remove`
@@ -1060,10 +1070,11 @@ only").
    to `reserve_for(key, its account)` (decision 13), and that account registers the name itself.
 6. **Record what was deployed** (program, edition, transaction) in the chain package's program
    table, which is what the app reads.
-7. **Confirm the answer key's size.** Confirm the handshake slice's answer-key layout (today
-   1 + 33 + 1,568 = 1,602 bytes) fits `kalux_requests_v1`'s `AnswerKey` of 1,612; if not, resize
-   it before deploying. `post` takes the key as an input, and an upgrade can never change a
-   function's inputs.
+7. **The answer key's size.** The app's answer key is crypto's hybrid offer, 1 + 33 + 1,184 =
+   1,218 bytes with ML-KEM-768 (#25, #31); with ML-KEM-1024, held as a second algorithm id and
+   refused today, it would be 1 + 33 + 1,568 = 1,602. Both fit `kalux_requests_v1`'s `AnswerKey`
+   of 1,612. Keep it so before deploying: `post` takes the key as an input, and an upgrade can
+   never change a function's inputs.
 8. **`kalux_reviews_v1`** imports `kalux_names_v1`, so it goes after it. It has not been deployed,
    even on a local devnode: first run there `offer`, `accept`, `review` and `reply` by direct call,
    `accept` after `accept_by` and `review` after `accept_by + REVIEW_WINDOW` (both must be refused;

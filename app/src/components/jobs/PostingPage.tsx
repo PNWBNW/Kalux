@@ -11,8 +11,11 @@ import { Banner } from "../app/Field";
 import { useAccount } from "../app/session";
 import { buttonClass } from "../ui/Button";
 import { ApplyArea } from "../apply/ApplyParts";
+import { RemovedPosting } from "../post/RemovedPosting";
 import { LiveApply } from "../apply/model";
-import { ago, endsIn, parsePostingQuery, payText } from "./board";
+import { Ago, BlockTimesProvider } from "../when/When";
+import { WHEN } from "../when/copy";
+import { endsIn, parsePostingQuery, payText } from "./board";
 import { JOBS } from "./copy";
 import { JobsFrame } from "./JobsFrame";
 import { FailureBanner, JobsPage, NotLive, SampleNotice } from "./parts";
@@ -22,7 +25,8 @@ import { type OneState, usePosting } from "./reads";
 import { SAMPLE_BUILD, useJobsSource } from "./source";
 
 // One posting, by the account that posted it and its id in the address. Anyone can open it. The
-// address is checked before anything is read; a removed posting is never shown. The application
+// address is checked before anything is read; a removed posting's words are never shown, except
+// its title to the business that posted it, with the applications it received. The application
 // parts (applying, or the applications a business received) are in ../apply.
 
 function Fact({ term, children, dir }: { term: string; children: ReactNode; dir?: "auto" }) {
@@ -96,8 +100,12 @@ export function PostingDetail({ posting, signedIn, applyOpen = false }: { postin
             <Fact term={JOBS.posting.fieldOfWork}>{labelOf.fieldOfWork(p.fieldOfWork)}</Fact>
             <Fact term={JOBS.posting.pay}>{pay ?? JOBS.card.noPay}</Fact>
             <Fact term={JOBS.posting.statusLabel}>{JOBS.posting.status[posting.status]}</Fact>
-            <Fact term={JOBS.posting.posted}>{ago(posting.postedAt, posting.height)}</Fact>
-            {posting.updatedAt !== posting.postedAt ? <Fact term={JOBS.posting.updated}>{ago(posting.updatedAt, posting.height)}</Fact> : null}
+            <Fact term={JOBS.posting.posted}>
+              <Ago at={posting.postedAt} height={posting.height} withDate />
+            </Fact>
+            {posting.updatedAt !== posting.postedAt ? <Fact term={JOBS.posting.updated}>
+                <Ago at={posting.updatedAt} height={posting.height} withDate />
+              </Fact> : null}
             {posting.status === "open" ? <Fact term={JOBS.posting.closes}>{endsIn(posting.expiresAt, posting.height)}</Fact> : null}
             <Fact term={JOBS.posting.poster}>
               <span className="font-mono text-step--1 break-all">{posting.key.poster}</span>
@@ -106,7 +114,7 @@ export function PostingDetail({ posting, signedIn, applyOpen = false }: { postin
               <span className="font-mono text-step--1 break-all">{posting.key.id}</span>
             </Fact>
           </dl>
-          <p className="mt-3 text-step--1 text-muted">{JOBS.timeNote}</p>
+          <p className="mt-3 text-step--1 text-muted">{WHEN.note}</p>
         </section>
       </div>
     </article>
@@ -139,7 +147,8 @@ export function PostingBody({ state, onRetry, signedIn }: { state: OneState; onR
     );
   }
   if (state.posting === null) return <EmptyState title={JOBS.posting.none.title} line={JOBS.posting.none.line} />;
-  if (state.posting.status === "removed") return <EmptyState title={JOBS.posting.removed.title} line={JOBS.posting.removed.line} />;
+  // Removed: only "removed" for anyone else; the business that posted it still reaches its applications.
+  if (state.posting.status === "removed") return <RemovedPosting posting={state.posting} />;
   return <PostingDetail posting={state.posting} signedIn={signedIn} />;
 }
 
@@ -162,7 +171,7 @@ function FromAddress() {
   if (!query.ok) return <BadLink problem={query.problem} />;
   const body = <PostingBody state={source.chain === null ? { phase: "loading" } : state} onRetry={retry} signedIn={account.status === "in"} />;
   // With an open account, the application parts read and send through the live model.
-  return account.status === "in" ? <LiveApply>{body}</LiveApply> : body;
+  return <BlockTimesProvider chain={source.chain}>{account.status === "in" ? <LiveApply>{body}</LiveApply> : body}</BlockTimesProvider>;
 }
 
 function Posting() {

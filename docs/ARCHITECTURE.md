@@ -109,12 +109,14 @@ Written and tested, not deployed (`programs/README.md` has each one's contract):
   answers by field and keeps nobody out: business names are free in any field). The customer's
   account is never stored: a request's id is the SHA3-256 of a secret the customer's vault keeps
   (`KALUX::REQUEST_ID::v1`), and `post` and `close` take that secret as a private input; the app
-  must send both with a private fee, since a public fee names the payer. The business's app must
-  seal its answer to a one-time public key the request carries (room for P-256 and ML-KEM-1024;
-  being built, the program stores whatever bytes it is given). A request's words are not sealed:
+  must send both with a private fee, since a public fee names the payer. The business's app seals
+  its answer to a one-time public key the request carries: built in the app (#31), P-256 and
+  ML-KEM-768 together, bound to the key of the answering business's name (the program has room
+  for ML-KEM-1024 and stores whatever bytes it is given). A request's words are not sealed:
   without a server there is no key only a field's businesses could hold, so anyone can read them,
   and which business answered is public (Joshua, 2026-12-04). For something sensitive the customer
-  sends a private request instead: a sealed letter to each business they pick, never on the board.
+  sends a private request instead (#31): a signed hello to each business they pick, then the words
+  sealed in that conversation once the business answers it, never on the board.
 - `kalux_cards_v1`: one entry per name key (holder, issue height, shown), issued and switched only
   by the account holding the name, read from `name_of`; no name is ever an input and nothing is
   counted.
@@ -126,10 +128,11 @@ network is simply absent, and the app hides what depends on it.
 
 A message is a private record (Aleo's lock) holding bytes sealed again under a key only the two
 parties hold (the conversation's lock): AES-256-GCM, key from HKDF-SHA256 over a pair key agreed
-by P-256 key exchange. Where the next message will be is a hash of the pair key and a counter, so
-only the two can find it. A third, post-quantum layer (ML-KEM-1024) is planned.
+by a hybrid key exchange, P-256 and ML-KEM-768 together. Where the next message will be is a hash
+of the pair key and a counter, so only the two can find it. The outer lock, the record sealed to
+the recipient's Aleo account, is not post-quantum.
 
-Built since (2026-12-04): the post-quantum layer, with ML-KEM-768. Every pair key is hybrid, P-256
+Built 2026-12-04 (#25): the post-quantum part, with ML-KEM-768. Every pair key is hybrid, P-256
 key exchange and ML-KEM-768 together (`packages/crypto/src/hybrid.ts`), so reading a conversation
 takes breaking both; there is no form without ML-KEM. ML-KEM-1024 is held as a second algorithm id,
 refused today. The first message (the hello, carrying the offer) and the answer go through the
@@ -192,7 +195,16 @@ again first looks for it: the change on chain (an edit counts only once the post
 still reach a block it signs nothing, for 15 minutes after Shield was asked unless the explorer
 says how it ended; after that it can send again, and a second copy that lands pays a second fee.
 Give up deletes the seeds, the line and the entry,
-unless the send may have landed; then the seeds and the line are kept. An edit sends the same
+unless the send may have landed; then the seeds and the line are kept, and the post is "given up".
+Every post names the last block it may land in (`valid_until`, 1,200 blocks after the height read
+before Shield is asked; `kalux_jobs_v1` refuses it later). Once the chain is more than 100 blocks
+past the last such block of any try, the posting is not there (read twice) and no transaction id
+Shield gave for a try reads as accepted, it never landed, and the
+business can clear it: only then are its seeds deleted. A posting the administrator removed keeps
+its seeds too, and its page shows the business that posted it the applications it received. Each
+send, and its giving up, holds a lock per entry across tabs (the browser's Web Locks, or a lease in
+the vault where there are none) and checks in its vault transaction that the entry is still as it
+read it, so two tabs do not send one change twice. An edit sends the same
 hiring key again, so one set of seeds opens every application to the posting; a device without
 the key cannot edit, but can close. Closing is permanent on chain; the key and the line stay in
 the vault, so applications received before or after the close still open. The details are in
@@ -215,8 +227,14 @@ page. A listing's words are core's listing body
 
 The card is `kalux_cards_v1`'s one public entry per name key: the account that issued it, the
 height and whether it is shown. A profile (`/profile/?name=`) draws it only when it is shown and
-its issuer still holds the name; it shows the name, the kind of account and the block it was
-issued in (not a date: the app does not read block times yet). Issuing, showing and hiding are public and permanent, and the card page says so before
+its issuer still holds the name; it shows the name, the kind of account, the block it was
+issued in and, once that block's own timestamp is read from the explorer (`blockTime`), its date;
+until then an estimate of how long ago from heights, never a date. Posted and listed times come
+from block timestamps the same way (`app/src/components/when/`), each height read once and kept
+for the tab. Block reads have two places of their own in the explorer client and never count
+toward its pause, a read is stopped when the page that wanted it is left, and a block time later
+than the device's clock (by more than 10 minutes) or earlier than the network's first block is
+not kept: the page stays on the estimate. Issuing, showing and hiding are public and permanent, and the card page says so before
 anything is signed. "Contact" on a listing calls the messages slice's `startConversation`. The
 logic is in `app/src/directory/` (its README has the details).
 

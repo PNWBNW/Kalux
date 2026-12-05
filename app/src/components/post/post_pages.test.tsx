@@ -10,6 +10,7 @@ import { EMPTY_FORM, centsOf, checkForm, dollarsOf, formOf } from "../../post/fo
 import { EM_DASH, FISHING, readable, spoken, strings } from "../copy_rules";
 import { SAMPLE_ACCOUNTS, SAMPLE_HEIGHT, SAMPLE_POSTINGS, sampleChain, sampleId } from "../jobs/sample_board";
 import * as copy from "./copy";
+import { POST_ENDS } from "./ends_copy";
 import { type PostModel, PostModelProvider, fromDone, jobsOpen } from "./model";
 import { CloseBody, EditBody, PostJobBody } from "./PostPages";
 import { CloseConfirm, Done, PendingList, PostForm, PostingActions, PostTools, actWords, daysLeft, entryWords, previewPosting } from "./PostParts";
@@ -209,10 +210,11 @@ describe("with the jobs program present", () => {
     expect(t).toContain(P.stage.retry);
     expect(t).toContain(P.stage.discard);
     expect(t).toContain(P.stage.discardPost);
-    // While Shield is asking in this tab, every entry says so, and its buttons wait.
+    // While Shield is asking in this tab, every entry says so, and its buttons that send or give up
+    // wait. Check and clear only reads the chain, so it does not.
     const a = readable(html.asking!);
     expect(a).toContain(P.stage.asking);
-    for (const b of html.asking!.matchAll(/<button\b([^>]*)>/g)) expect(b[1]).toContain('disabled=""');
+    for (const b of html.asking!.matchAll(/<button\b([^>]*)>([^<]*)</g)) if (b[2] !== POST_ENDS.givenUp.clear) expect(b[1]).toContain('disabled=""');
     const entry = model.data!.sends.entries[0]!;
     expect(entryWords({ ...entry, status: "failed", problem: "refused", detail: "over_cap" }, "idle")).toBe(`${P.stage.failed}. ${P.refusal.over_cap}`);
     expect(entryWords({ ...entry, status: "waiting", problem: null }, "following")).toBe(P.stage.following);

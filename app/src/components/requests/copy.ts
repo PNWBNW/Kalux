@@ -304,6 +304,7 @@ export const REQUESTS = {
     not_ready: "Your account is still opening. Try again in a moment.",
     closed_programs: "This opens when the programs are live. Nothing was sent.",
     unexpected: "Something went wrong. Nothing more was done.",
+    in_progress: "This is being sent, closed or given up from another tab or window. Nothing more was done here.",
   } as Record<string, string>,
 
   toProblem: {

@@ -19,8 +19,12 @@
 //      before which no read of this client sends anything. And after `breakerThreshold` failed
 //      attempts in a row (network errors, timeouts, 5xx), across every read, the client sends
 //      nothing for `breakerCooldownMs`: reads in that time end at once as "unavailable".
+//      Block reads (a block's time) are the exception on two counts: they wait for places of
+//      their own (`maxBlockConcurrent`), and their attempts never count toward that pause. A block
+//      is a large answer only a page's dates need, so slow block reads never hold up or pause
+//      the reads a page works from. They still wait out a pause or a hold like every read.
 //   7. A JSON null where a value would be is "absent", not a failure. So is a 404 for a program,
-//      its edition or a transaction, which the explorer answers when it has none. For a mapping
+//      its edition, a transaction or a block, which the explorer answers when it has none. For a mapping
 //      value and the block height a 404 is "http_error": the explorer answers an unset key with
 //      null, so a 404 there means something else went wrong. A body of another shape is
 //      "bad_body", and so is one over MAX_BODY_BYTES, which stops being read at that point.
@@ -28,7 +32,7 @@
 import { isTransactionId } from "./address";
 import { backoffDelay, parseRetryAfter } from "./backoff";
 import { type Clock, systemClock } from "./clock";
-import { type PathFailure, type ReadPath, editionPath, heightPath, mappingPath, programPath, transactionPath, urlOf } from "./explorer_paths";
+import { type PathFailure, type ReadPath, blockPath, editionPath, heightPath, isHeight, mappingPath, programPath, transactionPath, urlOf } from "./explorer_paths";
 import { createLimiter } from "./limiter";
 import { NETWORKS, type Network, type NetworkName } from "./networks";
 import { createReadCache } from "./read_cache";
@@ -72,6 +76,11 @@ export type ProgramText = Absent | { readonly present: true; readonly text: stri
 export type ProgramEdition = Absent | { readonly present: true; readonly edition: number };
 /** A transaction once it is in a block: accepted, or rejected (its fee still paid). Absent until then, and for one that was aborted or never sent. */
 export type TransactionStatus = Absent | { readonly present: true; readonly status: "accepted" | "rejected"; readonly type: "execute" | "deploy" | "fee" };
+/**
+ * When a block was made: its height and the timestamp in its header, in whole seconds since
+ * 1970-01-01 UTC, as the block itself records it. Absent for a height the network has not reached.
+ */
+export type BlockTime = Absent | { readonly present: true; readonly height: number; readonly timestamp: number };
 
 export type ReadOptions = {
   readonly signal?: AbortSignal;
@@ -94,8 +103,10 @@ export type ExplorerOptions = {
   readonly baseDelayMs?: number;
   readonly maxDelayMs?: number;
   readonly maxRetryAfterMs?: number;
-  /** Requests in flight at once, across every read of this client. */
+  /** Requests in flight at once, across every read of this client except block reads. */
   readonly maxConcurrent?: number;
+  /** Block reads in flight at once; they have places of their own, apart from `maxConcurrent`. */
+  readonly maxBlockConcurrent?: number;
   /** Failed attempts in a row, across every read, after which the client pauses. */
   readonly breakerThreshold?: number;
   /** How long that pause lasts, in milliseconds. */
@@ -117,6 +128,8 @@ export type Explorer = {
   latestHeight(options?: ReadOptions): Promise<ReadResult<number>>;
   /** Whether a transaction is in a block, and how it ended. */
   transactionStatus(transactionId: string, options?: ReadOptions): Promise<ReadResult<TransactionStatus>>;
+  /** When the block at `height` was made, from its header. */
+  blockTime(height: number, options?: ReadOptions): Promise<ReadResult<BlockTime>>;
   /** Forget every cached answer. */
   clearCache(): void;
 };
@@ -127,6 +140,7 @@ export const DEFAULT_BASE_DELAY_MS = 500;
 export const DEFAULT_MAX_DELAY_MS = 8_000;
 export const DEFAULT_MAX_RETRY_AFTER_MS = 30_000;
 export const DEFAULT_MAX_CONCURRENT = 6;
+export const DEFAULT_MAX_BLOCK_CONCURRENT = 2;
 export const DEFAULT_MAX_CACHE_ENTRIES = 500;
 export const DEFAULT_BREAKER_THRESHOLD = 8;
 export const DEFAULT_BREAKER_COOLDOWN_MS = 10_000;
@@ -136,8 +150,11 @@ export const DEFAULT_CACHE_MS: Readonly<Record<ReadKind, number>> = Object.freez
   edition: 30_000,
   height: 1_000,
   transaction: 3_000,
+  // A block's header never changes once the block is in the chain. An absent block (a height not
+  // reached yet) is never cached: it will be there in a few seconds.
+  block: 60 * 60_000,
 });
-/** The longest body read, in bytes; a program's text is at most about 2 million. */
+/** The longest body read, in bytes; a program's text is at most about 2 million, and a block was 140 to 230 thousand on 2026-12-04. */
 export const MAX_BODY_BYTES = 4 * 1024 * 1024;
 
 type Decoded<T> = { readonly ok: true; readonly value: T } | { readonly ok: false };
@@ -168,7 +185,7 @@ function count(name: string, value: number | undefined, fallback: number): numbe
   return v;
 }
 
-const ABSENT_ON_404: ReadonlySet<ReadKind> = new Set<ReadKind>(["program", "edition", "transaction"]);
+const ABSENT_ON_404: ReadonlySet<ReadKind> = new Set<ReadKind>(["program", "edition", "transaction", "block"]);
 
 const cancelBody = (response: Response): void => {
   try {
@@ -250,6 +267,7 @@ export function createExplorer(options: ExplorerOptions): Explorer {
   const backoff = { baseDelayMs: positive("baseDelayMs", options.baseDelayMs, DEFAULT_BASE_DELAY_MS), maxDelayMs: positive("maxDelayMs", options.maxDelayMs, DEFAULT_MAX_DELAY_MS) };
   const maxRetryAfterMs = positive("maxRetryAfterMs", options.maxRetryAfterMs, DEFAULT_MAX_RETRY_AFTER_MS, true);
   const limiter = createLimiter(count("maxConcurrent", options.maxConcurrent, DEFAULT_MAX_CONCURRENT));
+  const blockLimiter = createLimiter(count("maxBlockConcurrent", options.maxBlockConcurrent, DEFAULT_MAX_BLOCK_CONCURRENT));
   const cache = createReadCache<unknown>(count("maxCacheEntries", options.maxCacheEntries, DEFAULT_MAX_CACHE_ENTRIES));
   const breakerThreshold = count("breakerThreshold", options.breakerThreshold, DEFAULT_BREAKER_THRESHOLD);
   const breakerCooldownMs = positive("breakerCooldownMs", options.breakerCooldownMs, DEFAULT_BREAKER_COOLDOWN_MS);
@@ -342,7 +360,7 @@ export function createExplorer(options: ExplorerOptions): Explorer {
    * place's release, or a failure when the client is pausing, when the explorer asked for a wait
    * beyond the cap, or when the signal aborts. `sent` is how many requests this read has made.
    */
-  async function admit(signal: AbortSignal, sent: number): Promise<(() => void) | ReadFailure> {
+  async function admit(kind: ReadKind, signal: AbortSignal, sent: number): Promise<(() => void) | ReadFailure> {
     for (;;) {
       const now = clock.now();
       if (now < pausedUntil) return failure("unavailable", sent, { retryAfterMs: pausedUntil - now });
@@ -353,7 +371,7 @@ export function createExplorer(options: ExplorerOptions): Explorer {
         if (signal.aborted) return failure("aborted", sent);
         continue;
       }
-      const release = await limiter.acquire(signal);
+      const release = await (kind === "block" ? blockLimiter : limiter).acquire(signal);
       if (!release) return failure("aborted", sent);
       // The wait for a place may have outlasted a pause or a hold set meanwhile.
       const later = clock.now();
@@ -365,8 +383,9 @@ export function createExplorer(options: ExplorerOptions): Explorer {
     }
   }
 
-  /** Counts an attempt's outcome toward the client-wide pause. */
-  function record(outcome: Attempt): void {
+  /** Counts an attempt's outcome toward the client-wide pause. A block read's never counts. */
+  function record(kind: ReadKind, outcome: Attempt): void {
+    if (kind === "block") return;
     if (outcome.kind === "done") {
       failuresInRow = 0;
       return;
@@ -384,7 +403,7 @@ export function createExplorer(options: ExplorerOptions): Explorer {
   /** Every attempt of one read, with the waits between them. */
   async function run<T>(path: ReadPath, decode: Decoder<T>, signal: AbortSignal): Promise<ReadResult<unknown>> {
     for (let n = 1; ; n++) {
-      const release = await admit(signal, n - 1);
+      const release = await admit(path.kind, signal, n - 1);
       if (typeof release !== "function") return release;
       let outcome: Attempt;
       try {
@@ -392,7 +411,7 @@ export function createExplorer(options: ExplorerOptions): Explorer {
       } finally {
         release();
       }
-      record(outcome);
+      record(path.kind, outcome);
       if (outcome.kind === "done") return outcome.result.ok ? outcome.result : { ...outcome.result, attempts: n };
       const extra = { ...(outcome.status === undefined ? {} : { status: outcome.status }), ...(outcome.kind === "retry" && outcome.retryAfterMs !== undefined ? { retryAfterMs: outcome.retryAfterMs } : {}) };
       if (outcome.kind === "stop") return failure(outcome.reason, n, extra);
@@ -459,7 +478,7 @@ export function createExplorer(options: ExplorerOptions): Explorer {
       };
       shared.promise = run(path, decode, controller.signal).then(
         (result) => {
-          if (result.ok && cacheMs[path.kind] > 0 && seq > track.written) {
+          if (result.ok && cacheMs[path.kind] > 0 && seq > track.written && !(path.kind === "block" && isAbsent(result.value))) {
             track.written = seq;
             cache.set(key, result.value, clock.now() + cacheMs[path.kind]);
           }
@@ -485,11 +504,14 @@ export function createExplorer(options: ExplorerOptions): Explorer {
     programEdition: (programId, opts) => read(editionPath(programId), decodeEdition, opts),
     latestHeight: (opts) => read({ ok: true, value: heightPath() }, decodeHeight, opts),
     transactionStatus: (id, opts) => read(isTransactionId(id) ? transactionPath(id) : { ok: false, reason: "bad_transaction_id" }, decodeTransaction, opts),
+    blockTime: (height, opts) => read(blockPath(height), decodeBlockTime(height, network), opts),
     clearCache: () => cache.clear(),
   };
 }
 
 // What each read expects the explorer's JSON to be (checked against the live explorer, README).
+
+const isAbsent = (value: unknown): boolean => typeof value === "object" && value !== null && (value as { present?: unknown }).present === false;
 
 function decodeMapping(json: unknown): Decoded<MappingValue> {
   if (json === null) return yes(ABSENT);
@@ -519,4 +541,30 @@ function decodeTransaction(json: unknown): Decoded<TransactionStatus> {
   if (status !== "accepted" && status !== "rejected") return no;
   if (type !== "execute" && type !== "deploy" && type !== "fee") return no;
   return yes({ present: true, status, type });
+}
+
+/**
+ * The latest block timestamp taken as real: 2100-01-01 UTC. The earliest is the network's own
+ * genesis timestamp (`Network.genesisTimestamp`). Outside them the answer is not a block of this
+ * network. A time inside them can still be in the future; the caller compares it with its clock.
+ */
+export const MAX_BLOCK_TIMESTAMP = 4_102_444_800;
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * A block as the explorer sends it: an object whose `header.metadata` holds `network`, `height` and
+ * `timestamp` (whole seconds). The network must be the client's and the height the one asked for,
+ * so an answer for another block or another network is never taken for this one. Everything else
+ * in the block is ignored.
+ */
+function decodeBlockTime(height: number, net: Network): Decoder<BlockTime> {
+  return (json) => {
+    if (json === null) return yes(ABSENT);
+    if (!isObject(json) || !isObject(json.header) || !isObject(json.header.metadata)) return no;
+    const { network, height: at, timestamp } = json.header.metadata;
+    if (network !== net.networkId || !isHeight(at) || at !== height) return no;
+    if (typeof timestamp !== "number" || !Number.isSafeInteger(timestamp) || timestamp < net.genesisTimestamp || timestamp > MAX_BLOCK_TIMESTAMP) return no;
+    return yes({ present: true, height, timestamp });
+  };
 }

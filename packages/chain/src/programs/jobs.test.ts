@@ -34,6 +34,8 @@ const STRUCTS = leoStructs(leoSource("kalux_jobs_v1"));
 /** P-256's base point G, compressed (FIPS 186-4, D.1.2.3; y is odd). */
 const G = Uint8Array.from(Buffer.from("036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296", "hex"));
 /** 31 bytes 02 01 00 ... 00, so the field is 0x0102 = 258. */
+/** The last block a post may land in, as the tests send it. */
+const VALID_UNTIL = 123_456;
 const ID = parsePostingId(`0201${"00".repeat(29)}`).ok ? (`0201${"00".repeat(29)}` as PostingId) : (null as never);
 const FACTS: PostingFacts = { fieldOfWork: "plumbing", jobKind: "full-time", placeType: "on-site", pay: { type: "hourly", minCents: 2500, maxCents: 3500 } };
 const FACTS_TEXT = "{ work_kind: 1u8, place: 1u8, pay_type: 1u8, pay_min: 2500u64, pay_max: 3500u64, field_of_work: 4u8 }";
@@ -160,12 +162,12 @@ describe("the posting body on chain", () => {
 });
 
 describe("the builders", () => {
-  it("post: the id, the business, the facts, the key, the days and the body, exactly", async () => {
+  it("post: the id, the business, the facts, the key, the days, the body and the last block it may land in, exactly", async () => {
     const body = await chainBody();
     const packed = await pack(bodyBytes());
     // The body is short, so deflating it does not pay and it is stored: 0x00 then the body.
     expect(packed[0]).toBe(0);
-    const r = postInputs(ID, "abc", FACTS, body, OFFER, 30);
+    const r = postInputs(ID, "abc", FACTS, body, OFFER, 30, VALID_UNTIL);
     const keyFields = handFields(G, 2);
     expect(keyFields[1]).toBe(`${0xc2 + 0x96 * 256}field`);
     expect(r).toEqual({
@@ -181,6 +183,7 @@ describe("the builders", () => {
           `{ alg: 1u8, length: 1184u16, words: [${handFields(EK, 51).join(", ")}] }`,
           "30u8",
           `{ length: ${packed.length}u16, words: [${handFields(packed, 48).join(", ")}] }`,
+          "123456u32",
         ],
       },
     });
@@ -220,10 +223,13 @@ describe("the builders", () => {
 
   it("refuse what the program refuses before its on-chain code", async () => {
     const body = await chainBody();
-    expect(postInputs(`00${"00".repeat(30)}` as PostingId, "abc", FACTS, body, OFFER, 5)).toEqual({ ok: false, reason: "bad_posting_id" });
-    expect(postInputs("xyz" as PostingId, "abc", FACTS, body, OFFER, 5)).toEqual({ ok: false, reason: "bad_posting_id" });
-    expect(postInputs(ID, "ab", FACTS, body, OFFER, 5)).toEqual({ ok: false, reason: "bad_name" });
-    for (const days of [0, 31, 1.5, -1, Number.NaN]) expect(postInputs(ID, "abc", FACTS, body, OFFER, days)).toEqual({ ok: false, reason: "bad_days" });
+    expect(postInputs(`00${"00".repeat(30)}` as PostingId, "abc", FACTS, body, OFFER, 5, VALID_UNTIL)).toEqual({ ok: false, reason: "bad_posting_id" });
+    expect(postInputs("xyz" as PostingId, "abc", FACTS, body, OFFER, 5, VALID_UNTIL)).toEqual({ ok: false, reason: "bad_posting_id" });
+    expect(postInputs(ID, "ab", FACTS, body, OFFER, 5, VALID_UNTIL)).toEqual({ ok: false, reason: "bad_name" });
+    for (const days of [0, 31, 1.5, -1, Number.NaN]) expect(postInputs(ID, "abc", FACTS, body, OFFER, days, VALID_UNTIL)).toEqual({ ok: false, reason: "bad_days" });
+    for (const until of [-1, 1.5, 2 ** 32, Number.NaN, Number.POSITIVE_INFINITY]) expect(postInputs(ID, "abc", FACTS, body, OFFER, 5, until)).toEqual({ ok: false, reason: "bad_valid_until" });
+    expect(postInputs(ID, "abc", FACTS, body, OFFER, 5, 0).ok).toBe(true);
+    expect(postInputs(ID, "abc", FACTS, body, OFFER, 5, 2 ** 32 - 1).ok).toBe(true);
     expect(updateInputs(ID, FACTS, body, OFFER, 31)).toEqual({ ok: false, reason: "bad_days" });
     const badFacts: unknown[] = [
       { ...FACTS, pay: { type: "hourly", minCents: 3500, maxCents: 2500 } },
@@ -234,26 +240,26 @@ describe("the builders", () => {
       { ...FACTS, jobKind: "gig" },
       { ...FACTS, placeType: "moon" },
     ];
-    for (const f of badFacts) expect(postInputs(ID, "abc", f as PostingFacts, body, OFFER, 5)).toEqual({ ok: false, reason: "bad_facts" });
+    for (const f of badFacts) expect(postInputs(ID, "abc", f as PostingFacts, body, OFFER, 5, VALID_UNTIL)).toEqual({ ok: false, reason: "bad_facts" });
     const remote = await chainBody({ title: "Job", location: "", description: "Remote work." });
-    expect(postInputs(ID, "abc", FACTS, remote, OFFER, 5)).toEqual({ ok: false, reason: "location_required" });
-    expect(postInputs(ID, "abc", { ...FACTS, placeType: "remote" }, remote, OFFER, 5).ok).toBe(true);
+    expect(postInputs(ID, "abc", FACTS, remote, OFFER, 5, VALID_UNTIL)).toEqual({ ok: false, reason: "location_required" });
+    expect(postInputs(ID, "abc", { ...FACTS, placeType: "remote" }, remote, OFFER, 5, VALID_UNTIL).ok).toBe(true);
     const fields = [...body.fields];
     fields[47] = 1n;
-    expect(postInputs(ID, "abc", FACTS, { ...body, fields }, OFFER, 5)).toEqual({ ok: false, reason: "bad_body" });
-    expect(postInputs(ID, "abc", FACTS, { ...body, length: 0 }, OFFER, 5)).toEqual({ ok: false, reason: "bad_body" });
-    expect(postInputs(ID, "abc", FACTS, { ...body, length: 1489 }, OFFER, 5)).toEqual({ ok: false, reason: "body_too_long" });
-    expect(postInputs(ID, "abc", FACTS, { ...body, fields: body.fields.slice(1) }, OFFER, 5)).toEqual({ ok: false, reason: "bad_body" });
+    expect(postInputs(ID, "abc", FACTS, { ...body, fields }, OFFER, 5, VALID_UNTIL)).toEqual({ ok: false, reason: "bad_body" });
+    expect(postInputs(ID, "abc", FACTS, { ...body, length: 0 }, OFFER, 5, VALID_UNTIL)).toEqual({ ok: false, reason: "bad_body" });
+    expect(postInputs(ID, "abc", FACTS, { ...body, length: 1489 }, OFFER, 5, VALID_UNTIL)).toEqual({ ok: false, reason: "body_too_long" });
+    expect(postInputs(ID, "abc", FACTS, { ...body, fields: body.fields.slice(1) }, OFFER, 5, VALID_UNTIL)).toEqual({ ok: false, reason: "bad_body" });
     // A body put together by hand, even from a prepared one's parts, is refused: its key and fields could disagree.
-    expect(postInputs(ID, "abc", FACTS, { ...body, decoded: { ...body.decoded, hiringKey: new Uint8Array(33).fill(5) } }, OFFER, 5)).toEqual({ ok: false, reason: "bad_body" });
-    expect(postInputs(ID, "abc", FACTS, { ...body }, OFFER, 5)).toEqual({ ok: false, reason: "bad_body" });
+    expect(postInputs(ID, "abc", FACTS, { ...body, decoded: { ...body.decoded, hiringKey: new Uint8Array(33).fill(5) } }, OFFER, 5, VALID_UNTIL)).toEqual({ ok: false, reason: "bad_body" });
+    expect(postInputs(ID, "abc", FACTS, { ...body }, OFFER, 5, VALID_UNTIL)).toEqual({ ok: false, reason: "bad_body" });
     expect(Object.isFrozen(body) && Object.isFrozen(body.fields)).toBe(true);
     // The hiring key must be a hybrid offer crypto accepts, whose P-256 part is the body's key.
     const reserved = OFFER.slice();
     reserved[0] = 2;
     const otherP256 = hybridOffer(Uint8Array.from(Buffer.from("026b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296", "hex")), new Uint8Array(64).fill(9));
     for (const offer of [G, OFFER.subarray(0, 34), OFFER.subarray(0, -1), reserved, otherP256, new Uint8Array(OFFER.length), "x" as never]) {
-      expect(postInputs(ID, "abc", FACTS, body, offer, 5)).toEqual({ ok: false, reason: "bad_hiring_key" });
+      expect(postInputs(ID, "abc", FACTS, body, offer, 5, VALID_UNTIL)).toEqual({ ok: false, reason: "bad_hiring_key" });
       expect(updateInputs(ID, FACTS, body, offer, 5)).toEqual({ ok: false, reason: "bad_hiring_key" });
     }
     expect(removeInputs("aleo1xyz", ID)).toEqual({ ok: false, reason: "bad_address" });
