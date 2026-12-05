@@ -226,7 +226,7 @@ page. A listing's words are core's listing body
 (`packages/core/src/listing_body.ts`), deflated when that makes it shorter, and it must fit the program's body.
 
 The card is `kalux_cards_v1`'s one public entry per name key: the account that issued it, the
-height and whether it is shown. A profile (`/profile/?name=`) draws it only when it is shown and
+height and whether it is shown. A profile (`/profile/#name=`) draws it only when it is shown and
 its issuer still holds the name; it shows the name, the kind of account, the block it was
 issued in and, once that block's own timestamp is read from the explorer (`blockTime`), its date;
 until then an estimate of how long ago from heights, never a date. Posted and listed times come
@@ -263,3 +263,18 @@ details are in `app/src/requests/README.md`.
 
 An application carries it as its body's `disclosure` (or null), inside the sealed parcel; the room
 it takes in one hello record is counted before sealing (`app/src/apply/room.ts`).
+
+## Identifiers in the address
+
+A static host logs each request's path and query, with the visitor's IP address. So no link the
+app builds carries an identifier there: a posting's poster and id, a listing's, a request's id, a
+conversation's, a profile's name and the log-in page's way back all go after `#`
+(`/jobs/posting/#poster=…&id=…`), which browsers never send. Every builder goes through
+`app/src/components/address/fragment.ts`, and every page reads its identifiers back through
+`useAddress` there: it follows the fragment when it is edited, on Back and Forward, and on the
+app's own links to the same page, without a reload, and starts the page's body afresh for the new
+item. A link written before this rule, with the identifiers in the query, opens the same item and
+its address is replaced with the fragment form, without a new history entry; the host saw that
+first request, and no request after it carries them. The skip link moves focus without writing
+`#main` over the fragment. A test walks every builder and refuses any identifier in a path or
+query, and scans the app's source for one that writes `?id=`, `?name=`, `?poster=` or `?back=`.
