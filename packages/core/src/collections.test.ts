@@ -21,6 +21,8 @@ import {
   readCollection,
 } from "./collections";
 import { PAGE_MESSAGES, receive, startWithHello } from "./conversation";
+import { validateCredentialFacts } from "./credential";
+import { credentialOpening, holderCommitment, prepareCredential } from "./credential_id";
 import { makeMessage } from "./message";
 import type { Name } from "./names";
 import { type Schema, firstVersion, readWith } from "./schema";
@@ -28,6 +30,7 @@ import { fail, isRecord, ok } from "./result";
 import { localId, messageId, postingId } from "./test_support";
 
 const WALLET = "aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px";
+const BUSINESS = "aleo1z0hm7szzffq864307fvz3hc69xnyaqzy7dftdjcrf0lgnsc5my8sjuwd5z";
 const b64 = (n: number, fill = 7) => toBase64Url(new Uint8Array(n).fill(fill));
 const json = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 
@@ -67,6 +70,48 @@ async function samples(): Promise<Record<string, unknown>> {
     hidden: { v: 1, names: ["spam-co"] },
     resume: { v: 2, facts: [{ kind: "skill", fields: { name: "Roofing" } }], commitment: { seed: localId(), places: [37] } },
     setup: { v: 1, recovery: "made", wallet: WALLET, walletLater: false, nameLater: true },
+    ...credentialSamples(),
+  };
+}
+
+/** A worker's two entries (an ask and a kept credential) and the business's entry for the same credential. */
+function credentialSamples() {
+  const secret = new Uint8Array(32).fill(21);
+  const holder = holderCommitment(WALLET, secret);
+  const facts = validateCredentialFacts({ kind: "skill", fields: { skill: "Slate roofing", level: "expert" } });
+  if (!holder.ok || !facts.ok) throw new Error("credential sample");
+  const made = prepareCredential({ issuer: BUSINESS, issuerName: "ridge-homes", subject: WALLET, holder: holder.value, facts: facts.value, seed: new Uint8Array(32).fill(22) });
+  if (!made.ok) throw new Error("credential sample");
+  const opening = credentialOpening({ ...made.value, secret, records: made.value.records });
+  const conv = localId();
+  const base = { conversationId: conv, request: messageId() };
+  return {
+    credentials: {
+      v: 1,
+      entries: [
+        { state: "asked", ref: localId(), ...base, kind: "employment", issuer: BUSINESS, subject: WALLET, secret: b64(32, 23), askedAt: 7 },
+        { state: "kept", ref: localId(), ...base, opening, id: made.value.id.toString(), keptAt: 8 },
+      ],
+    },
+    vouched: {
+      v: 1,
+      entries: [
+        {
+          ref: localId(),
+          ...base,
+          issuer: BUSINESS,
+          issuerName: "ridge-homes",
+          subject: WALLET,
+          holder: toBase64Url(holder.value),
+          root: toBase64Url(made.value.root),
+          id: made.value.id.toString(),
+          facts: opening.facts,
+          seed: toBase64Url(made.value.seed),
+          stage: "delivered",
+          createdAt: 6,
+        },
+      ],
+    },
   };
 }
 
@@ -215,7 +260,7 @@ describe("names", () => {
   });
 
   it("the most collections this app makes fit the vault's limit", () => {
-    expect(MAX_TOTAL_PAGES).toBe(338);
+    expect(MAX_TOTAL_PAGES).toBe(336);
     expect(FIXED_COLLECTIONS.length + MAX_CONVERSATIONS + MAX_MY_POSTINGS + MAX_TOTAL_PAGES).toBe(VAULT_COLLECTION_LIMIT);
   });
 

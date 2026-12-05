@@ -14,7 +14,8 @@
 // place a message before one already read.
 // ---------------------------------------------------------------------------
 
-import { type JsonObject, MAX_MESSAGE_BYTES, PUBLIC_KEY_BYTES, fromBase64Url, isPublicKey } from "@kalux/crypto";
+import { type JsonObject, MAX_MESSAGE_BYTES, MAX_RECORD_BYTES, PUBLIC_KEY_BYTES, fromBase64Url, isPublicKey } from "@kalux/crypto";
+import { CREDENTIAL_PLACES, type CredentialKind, isCredentialIdText, isCredentialKind } from "./credential";
 import { type MessageId, type PostingId, isMessageId, isPostingId } from "./ids";
 import { type Name, isName } from "./names";
 import { type Result, fail, hasOnlyKeys, isRecord, ok } from "./result";
@@ -47,6 +48,9 @@ export const MESSAGE_KINDS = [
   "withdraw",
   "hello",
   "note",
+  "vouch_request",
+  "credential",
+  "credential_kept",
 ] as const;
 export type MessageKind = (typeof MESSAGE_KINDS)[number];
 
@@ -74,6 +78,19 @@ export type MessageBody = {
   /** A public key as unpadded base64url of its 33 bytes. */
   hello: { readonly name: Name; readonly accountKind: AccountKind; readonly publicKey: string; readonly line: string };
   note: { readonly text: string };
+  /**
+   * A worker asks the business for a credential (credential_id.ts): the kind, the holder
+   * commitment (32 bytes, base64url) and never the secret behind it, and a note.
+   */
+  vouch_request: { readonly kind: CredentialKind; readonly holder: string; readonly note: string };
+  /**
+   * The business sends the opening's parts the worker does not have: the business name it issued
+   * under, the seed and the 8 records (base64url), answering the `vouch_request` with id `request`.
+   * Only the outer shape is checked here; the worker's app runs `openDelivery` on it.
+   */
+  credential: { readonly request: MessageId; readonly issuerName: Name; readonly seed: string; readonly facts: readonly string[] };
+  /** The worker kept the credential with this id (decimal text): the business's app may delete its seed. */
+  credential_kept: { readonly id: string };
 };
 
 export type Message<K extends MessageKind = MessageKind> = K extends MessageKind
@@ -91,6 +108,14 @@ function isPublicKeyText(v: unknown): v is string {
   const bytes = fromBase64Url(v);
   return bytes !== null && bytes.length === PUBLIC_KEY_BYTES && isPublicKey(bytes);
 }
+
+/** Base64url text of exactly `length` bytes. */
+const isB64 = (v: unknown, length: number): v is string => fromBase64Url(v)?.length === length;
+/** Base64url text of one record's bytes, at most a record's limit. */
+const isRecordText = (v: unknown): v is string => {
+  const bytes = fromBase64Url(v);
+  return bytes !== null && bytes.length > 0 && bytes.length <= MAX_RECORD_BYTES;
+};
 
 /** An attached disclosure's outer shape: null, or one JSON object (never an array). */
 const isAttachment = (v: unknown): boolean => v === null || isRecord(v);
@@ -123,6 +148,16 @@ const BODY: { readonly [K in MessageKind]: (b: Record<string, unknown>) => boole
     isPublicKeyText(b.publicKey) &&
     isText(b.line, line(MAX_HELLO_LINE_BYTES, false)),
   note: (b) => hasOnlyKeys(b, ["text"]) && isText(b.text, line(MAX_SYSTEM_NOTE_BYTES, true)),
+  vouch_request: (b) => hasOnlyKeys(b, ["kind", "holder", "note"]) && isCredentialKind(b.kind) && isB64(b.holder, 32) && isText(b.note, NOTE),
+  credential: (b) =>
+    hasOnlyKeys(b, ["request", "issuerName", "seed", "facts"]) &&
+    isMessageId(b.request) &&
+    isName(b.issuerName) &&
+    isB64(b.seed, 32) &&
+    Array.isArray(b.facts) &&
+    b.facts.length === CREDENTIAL_PLACES &&
+    Array.from({ length: CREDENTIAL_PLACES }, (_, i) => i).every((i) => Object.hasOwn(b.facts as unknown[], i) && isRecordText((b.facts as unknown[])[i])),
+  credential_kept: (b) => hasOnlyKeys(b, ["id"]) && isCredentialIdText(b.id),
 };
 
 export const isMessageKind = (k: unknown): k is MessageKind => typeof k === "string" && (MESSAGE_KINDS as readonly string[]).includes(k);

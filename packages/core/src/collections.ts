@@ -15,6 +15,8 @@
 //   applicants.<ref>                    who applied to one posting
 //   applications                        this person's applications and applied markers
 //   drafts                              unsent work
+//   credentials                         a worker's credentials and the asks for them
+//   vouched                             the credentials this business issued
 //
 // A new message rewrites its own conversation and the index (one collection
 // of short lines, up to MAX_CONVERSATIONS of them, to update the time and the
@@ -24,9 +26,9 @@
 // the oldest 200 move to a page that is never rewritten (`pageOut` in
 // conversation.ts), so every page holds 200.
 //
-// The vault allows 2,048 collections an account. The ten fixed collections,
+// The vault allows 2,048 collections an account. The twelve fixed collections,
 // at most 1,500 conversations and an applicant list for each of at most 200
-// postings come to 1,710, which leaves 338 for pages of older messages, for
+// postings come to 1,712, which leaves 336 for pages of older messages, for
 // all conversations together (MAX_TOTAL_PAGES). MAX_PAGES caps one
 // conversation. Counting pages across conversations, and dropping the oldest
 // when the total is reached, is the app's job: this module reads one
@@ -35,11 +37,13 @@
 // Secrets are kept as unpadded base64url text, inside the sealed collection.
 // ---------------------------------------------------------------------------
 
-import { KEM_SEED_BYTES, PUBLIC_KEY_BYTES, fromBase64Url, isPublicKey } from "@kalux/crypto";
+import { KEM_SEED_BYTES, PUBLIC_KEY_BYTES, commitFacts, equalBytes, fromBase64Url, isPublicKey } from "@kalux/crypto";
 import { type ApplicantList, parseApplicantList } from "./applicants";
+import { type CredentialKind, credentialFactsOf, isCredentialIdText, isCredentialKind, parseCredentialIdText } from "./credential";
+import { type CredentialOpening, credentialId, credentialOpening, parseCredentialOpening, recordsFromText } from "./credential_id";
 import { type Conversation, PAGE_MESSAGES, type Party, type StoredMessage, isAddress, parseConversation, parseStoredMessage } from "./conversation";
 import { type HelloStatus } from "./hello";
-import { type LocalId, type PostingId, isLocalId, isPostingId } from "./ids";
+import { type LocalId, type MessageId, type PostingId, isLocalId, isMessageId, isPostingId } from "./ids";
 import { type Name, isName } from "./names";
 import { type Result, fail, hasOnlyKeys, isRecord, ok } from "./result";
 import { MAX_RESUME_FACTS, MAX_RESUME_TEXT_BYTES, type Resume, factTextBytes, parseResumeFact } from "./resume";
@@ -398,6 +402,170 @@ export function parseSetupRecord(raw: unknown): Result<SetupRecord, "damaged"> {
   return ok({ v: 1, recovery: raw.recovery as RecoveryChoice | null, wallet: raw.wallet, walletLater: raw.walletLater, nameLater: raw.nameLater });
 }
 
+// ---- credentials (the worker's) ------------------------------------------------------------
+
+/** The most credentials and pending asks a worker keeps, together. */
+export const MAX_HELD_CREDENTIALS = 40;
+
+/** An ask sent, waiting for the business's credential: the secret behind its holder commitment, never sent. */
+export type CredentialAsk = {
+  readonly state: "asked";
+  readonly ref: LocalId;
+  readonly conversationId: LocalId;
+  /** The `vouch_request` message's id. */
+  readonly request: MessageId;
+  readonly kind: CredentialKind;
+  /** The business's account: the conversation's other side. */
+  readonly issuer: string;
+  /** This account's address when it asked. */
+  readonly subject: string;
+  /** base64url of the 32-byte secret. */
+  readonly secret: string;
+  readonly askedAt: number;
+};
+
+/** A credential the worker kept: its opening, and its id as decimal text. */
+export type KeptCredential = {
+  readonly state: "kept";
+  readonly ref: LocalId;
+  readonly conversationId: LocalId;
+  readonly request: MessageId;
+  readonly opening: CredentialOpening;
+  readonly id: string;
+  readonly keptAt: number;
+};
+
+export type HeldCredential = CredentialAsk | KeptCredential;
+export type HeldCredentials = { readonly v: 1; readonly entries: readonly HeldCredential[] };
+
+const heldCredential = (e: unknown): HeldCredential | null => {
+  if (!isRecord(e)) return null;
+  if (e.state === "asked") {
+    if (!hasOnlyKeys(e, ["state", "ref", "conversationId", "request", "kind", "issuer", "subject", "secret", "askedAt"])) return null;
+    if (!isLocalId(e.ref) || !isLocalId(e.conversationId) || !isMessageId(e.request) || !isCredentialKind(e.kind)) return null;
+    if (!isAddress(e.issuer) || !isAddress(e.subject) || e.issuer === e.subject || !isB64(e.secret, SECRET_BYTES) || !isTime(e.askedAt)) return null;
+    return { state: "asked", ref: e.ref, conversationId: e.conversationId, request: e.request, kind: e.kind, issuer: e.issuer, subject: e.subject, secret: e.secret, askedAt: e.askedAt };
+  }
+  if (e.state === "kept") {
+    if (!hasOnlyKeys(e, ["state", "ref", "conversationId", "request", "opening", "id", "keptAt"])) return null;
+    if (!isLocalId(e.ref) || !isLocalId(e.conversationId) || !isMessageId(e.request) || !isCredentialIdText(e.id) || !isTime(e.keptAt)) return null;
+    const opened = parseCredentialOpening(e.opening);
+    // The id kept must be the one the opening leads to.
+    if (!opened.ok || opened.value.id !== parseCredentialIdText(e.id)) return null;
+    return { state: "kept", ref: e.ref, conversationId: e.conversationId, request: e.request, opening: credentialOpening(opened.value), id: e.id, keptAt: e.keptAt };
+  }
+  return null;
+};
+
+export function parseHeldCredentials(raw: unknown): Result<HeldCredentials, "damaged"> {
+  if (!isRecord(raw) || !hasOnlyKeys(raw, ["v", "entries"]) || raw.v !== 1) return fail("damaged");
+  const entries = listOf(raw.entries, MAX_HELD_CREDENTIALS, heldCredential);
+  if (!entries || !unique(entries.map((e) => e.ref))) return fail("damaged");
+  const kept = entries.flatMap((e) => (e.state === "kept" ? [`${e.opening.issuer}:${e.id}`] : []));
+  if (!unique(kept)) return fail("damaged");
+  return ok({ v: 1, entries });
+}
+
+/** Whether a worker may ask for one more credential: asks and kept credentials count together. */
+export const canAskForCredential = (held: HeldCredentials): boolean => held.entries.length < MAX_HELD_CREDENTIALS;
+
+// ---- vouched (the business's) ---------------------------------------------------------------
+
+/** The most credentials a business keeps in its list. Past it the app refuses a new vouch until old entries are cleared (clearing touches nothing on chain). */
+export const MAX_VOUCHED = 500;
+
+/**
+ * Where a vouch stands: written to the vault before Shield is asked ("saved"), seen on chain
+ * ("issued"), the opening sent to the worker ("delivered"), and the worker's `credential_kept`
+ * received ("kept"), when the seed is deleted.
+ */
+export const VOUCH_STAGES = ["saved", "issued", "delivered", "kept"] as const;
+export type VouchStage = (typeof VOUCH_STAGES)[number];
+
+/** One credential this business issued, or is issuing. It never holds the worker's secret. */
+export type VouchedEntry = {
+  readonly ref: LocalId;
+  readonly conversationId: LocalId;
+  /** The `vouch_request` it answers. */
+  readonly request: MessageId;
+  readonly issuer: string;
+  readonly issuerName: Name;
+  /** The conversation's other account. */
+  readonly subject: string;
+  /** The holder commitment the ask carried, base64url. */
+  readonly holder: string;
+  /** The facts' root, base64url. */
+  readonly root: string;
+  /** The id as decimal text. */
+  readonly id: string;
+  /** The 8 records, base64url: what the business said, kept to show it and to replace it. */
+  readonly facts: readonly string[];
+  /** base64url of the seed, until the worker says it kept the opening; then null. */
+  readonly seed: string | null;
+  readonly stage: VouchStage;
+  readonly createdAt: number;
+};
+export type Vouched = { readonly v: 1; readonly entries: readonly VouchedEntry[] };
+
+const vouchedEntry = (e: unknown): VouchedEntry | null => {
+  if (!isRecord(e)) return null;
+  const members = ["ref", "conversationId", "request", "issuer", "issuerName", "subject", "holder", "root", "id", "facts", "seed", "stage", "createdAt"];
+  if (!hasOnlyKeys(e, members)) return null;
+  if (!isLocalId(e.ref) || !isLocalId(e.conversationId) || !isMessageId(e.request) || !isTime(e.createdAt)) return null;
+  if (!isAddress(e.issuer) || !isAddress(e.subject) || e.issuer === e.subject || !isName(e.issuerName)) return null;
+  if (!isB64(e.holder, SECRET_BYTES) || !isB64(e.root, SECRET_BYTES) || !isCredentialIdText(e.id)) return null;
+  if (!(VOUCH_STAGES as readonly unknown[]).includes(e.stage)) return null;
+  // The seed is deleted when, and only when, the worker kept the opening.
+  if (e.stage === "kept" ? e.seed !== null : !isB64(e.seed, SECRET_BYTES)) return null;
+  const records = recordsFromText(e.facts);
+  if (records === null) return null;
+  const holder = fromBase64Url(e.holder) as Uint8Array;
+  const root = fromBase64Url(e.root) as Uint8Array;
+  // The id kept is the one the issuer, the holder commitment and the root lead to.
+  const id = credentialId(e.issuer, holder, root);
+  if (!id.ok || id.value !== parseCredentialIdText(e.id)) return null;
+  // The records must be a credential's and, while the seed is kept, lead to the root.
+  if (!credentialFactsOf(records.decoded).ok) return null;
+  if (e.seed !== null && !equalBytes(commitFacts(records.decoded, fromBase64Url(e.seed) as Uint8Array).root, root)) return null;
+  return {
+    ref: e.ref,
+    conversationId: e.conversationId,
+    request: e.request,
+    issuer: e.issuer,
+    issuerName: e.issuerName,
+    subject: e.subject,
+    holder: e.holder,
+    root: e.root,
+    id: e.id,
+    facts: [...(e.facts as string[])],
+    seed: e.seed as string | null,
+    stage: e.stage as VouchStage,
+    createdAt: e.createdAt,
+  };
+};
+
+export function parseVouched(raw: unknown): Result<Vouched, "damaged"> {
+  if (!isRecord(raw) || !hasOnlyKeys(raw, ["v", "entries"]) || raw.v !== 1) return fail("damaged");
+  const entries = listOf(raw.entries, MAX_VOUCHED, vouchedEntry);
+  if (!entries || !unique(entries.map((e) => e.ref)) || !unique(entries.map((e) => `${e.issuer}:${e.id}`))) return fail("damaged");
+  return ok({ v: 1, entries });
+}
+
+/** Whether the business may vouch once more. */
+export const canVouch = (vouched: Vouched): boolean => vouched.entries.length < MAX_VOUCHED;
+
+/**
+ * The list after the worker's `credential_kept` for `id` arrives from `subject`: that entry, and
+ * only that one, loses its seed and is marked kept. An id this list does not hold for that
+ * subject changes nothing.
+ */
+export function vouchedAfterKept(vouched: Vouched, subject: string, id: string): Vouched {
+  return {
+    v: 1,
+    entries: vouched.entries.map((e) => (e.id === id && e.subject === subject && e.stage !== "kept" ? { ...e, seed: null, stage: "kept" as const } : e)),
+  };
+}
+
 // ---- names and routing ---------------------------------------------------------------------
 
 export const conversationCollection = (id: LocalId): string => `conversation.${id}`;
@@ -417,7 +585,9 @@ export type CollectionValue =
   | { readonly kind: "settings"; readonly value: Settings }
   | { readonly kind: "hidden"; readonly value: Hidden }
   | { readonly kind: "resume"; readonly value: StoredResume }
-  | { readonly kind: "setup"; readonly value: SetupRecord };
+  | { readonly kind: "setup"; readonly value: SetupRecord }
+  | { readonly kind: "credentials"; readonly value: HeldCredentials }
+  | { readonly kind: "vouched"; readonly value: Vouched };
 
 /** The schema of every collection, at its current version. */
 export const SCHEMAS = {
@@ -434,10 +604,12 @@ export const SCHEMAS = {
   hidden: firstVersion(parseHidden),
   resume: { version: 2, parse: parseStoredResume, migrations: { 1: resumeToV2 } } as Schema<StoredResume>,
   setup: firstVersion(parseSetupRecord),
+  credentials: firstVersion(parseHeldCredentials),
+  vouched: firstVersion(parseVouched),
 } as const satisfies Record<CollectionValue["kind"], Schema<unknown>>;
 
 /** The collections every account may have one of, by these names. */
-export const FIXED_COLLECTIONS = ["profile", "keys", "conversations", "postings", "applications", "drafts", "settings", "hidden", "resume", "setup"] as const;
+export const FIXED_COLLECTIONS = ["profile", "keys", "conversations", "postings", "applications", "drafts", "settings", "hidden", "resume", "setup", "credentials", "vouched"] as const;
 const FIXED = FIXED_COLLECTIONS;
 
 /** The pages of older messages the vault has room for, across every conversation. */

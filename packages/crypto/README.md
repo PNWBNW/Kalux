@@ -74,6 +74,8 @@ a value is built gets a new tag, never an edit under the old one.
 | `FACT_SALT` | The salt of one fact |
 | `FACT_LEAF` | One salted fact |
 | `MERKLE_LEAF`, `MERKLE_NODE`, `MERKLE_ROOT` | The three kinds of hash in a Merkle tree |
+| `CREDENTIAL_HOLDER` | A worker's holder commitment: their account's address text and a 32-byte secret (`@kalux/core`, `credential.ts`) |
+| `CREDENTIAL_ID` | A credential's id: the issuer's address text, the holder commitment and the facts' root (`@kalux/core`, `credential.ts`) |
 
 ### SHA3-256
 

@@ -1,4 +1,5 @@
-import { MAX_MESSAGE_BYTES, open, seal, toBase64Url } from "@kalux/crypto";
+import { MAX_MESSAGE_BYTES, encodeRecord, open, seal, toBase64Url } from "@kalux/crypto";
+import { CREDENTIAL_SUMMARY_BYTES, credentialRecords } from "./credential";
 import { describe, expect, it } from "vitest";
 import {
   MAX_NOTE_BYTES,
@@ -29,6 +30,15 @@ function oneFactDisclosure(): Record<string, unknown> {
 }
 const DISCLOSURE = oneFactDisclosure();
 
+/** The 8 records of a small credential, and of the longest one, as a `credential` message carries them. */
+const recordsText = (summary: string) =>
+  credentialRecords({ kind: "employment", expires: "", fields: { role: "Site lead", from: "2024-03", to: "", place: "", hours: "full-time", summary } }).map((r) =>
+    toBase64Url(encodeRecord(r)),
+  );
+const FACTS = recordsText("");
+const LONGEST_FACTS = recordsText("\u00e9".repeat(CREDENTIAL_SUMMARY_BYTES / 2));
+const HOLDER = toBase64Url(new Uint8Array(32).fill(4));
+
 /** One valid body for each kind. */
 export const BODIES: { readonly [K in MessageKind]: unknown } = {
   text: { text: "Hello there." },
@@ -41,6 +51,9 @@ export const BODIES: { readonly [K in MessageKind]: unknown } = {
   withdraw: { postingId: pid, note: "" },
   hello: { name: "ridge-homes", accountKind: "business", publicKey: toBase64Url(BASE_POINT), line: "We saw your request." },
   note: { text: "The posting was closed." },
+  vouch_request: { kind: "employment", holder: HOLDER, note: "Could you vouch for my two years on site?" },
+  credential: { request: messageId(5), issuerName: "ridge-homes", seed: HOLDER, facts: FACTS },
+  credential_kept: { id: "123456789" },
 };
 
 const wire = (kind: MessageKind, body: unknown = BODIES[kind], over: Record<string, unknown> = {}) => ({ v: 1, id: messageId(1), kind, body, ...over });
@@ -145,7 +158,7 @@ describe("postingOf", () => {
     for (const kind of MESSAGE_KINDS) {
       const r = parseMessage(wire(kind));
       if (!r.ok) throw new Error(kind);
-      expect(postingOf(r.value)).toBe(["text", "hello", "note"].includes(kind) ? null : pid);
+      expect(postingOf(r.value)).toBe(["text", "hello", "note", "vouch_request", "credential", "credential_kept"].includes(kind) ? null : pid);
     }
   });
 });
@@ -166,6 +179,9 @@ describe("sizes fit the envelope", () => {
       withdraw: { postingId: pid, note: q(MAX_NOTE_BYTES) },
       hello: { name: "a".repeat(31), accountKind: "business", publicKey: toBase64Url(BASE_POINT), line: q(300) },
       note: { text: q(500) },
+      vouch_request: { kind: "employment", holder: HOLDER, note: q(MAX_NOTE_BYTES) },
+      credential: { request: messageId(5), issuerName: "a".repeat(31), seed: HOLDER, facts: LONGEST_FACTS },
+      credential_kept: { id: ((1n << 248n) - 1n).toString() },
     };
     for (const kind of MESSAGE_KINDS) {
       const raw = wire(kind, largest[kind]);
@@ -182,5 +198,26 @@ describe("sizes fit the envelope", () => {
     const opened = await open(pairKey, { writer: "low", counter: 0 }, sealed.envelope);
     expect(opened.ok).toBe(true);
     if (opened.ok) expect(parseMessage(opened.value)).toEqual({ ok: true, value: raw });
+  });
+});
+
+describe("the credential kinds", () => {
+  it.each([
+    ["a vouch_request of no kind", wire("vouch_request", { ...(BODIES.vouch_request as object), kind: "reference" })],
+    ["a vouch_request whose holder is 31 bytes", wire("vouch_request", { ...(BODIES.vouch_request as object), holder: toBase64Url(new Uint8Array(31)) })],
+    ["a vouch_request carrying a secret too", wire("vouch_request", { ...(BODIES.vouch_request as object), secret: HOLDER })],
+    ["a credential with 7 records", wire("credential", { ...(BODIES.credential as object), facts: FACTS.slice(0, 7) })],
+    ["a credential with 9 records", wire("credential", { ...(BODIES.credential as object), facts: [...FACTS, FACTS[0]] })],
+    ["a credential with a hole among its records", wire("credential", { ...(BODIES.credential as object), facts: Object.assign(new Array(8), FACTS.slice(0, 7)) })],
+    ["a credential whose record is not base64url", wire("credential", { ...(BODIES.credential as object), facts: [...FACTS.slice(0, 7), "!!"] })],
+    ["a credential with a short seed", wire("credential", { ...(BODIES.credential as object), seed: toBase64Url(new Uint8Array(16)) })],
+    ["a credential under a name that is not valid", wire("credential", { ...(BODIES.credential as object), issuerName: "Ridge Homes" })],
+    ["a credential naming no request", wire("credential", { ...(BODIES.credential as object), request: "x" })],
+    ["a credential_kept with id 0", wire("credential_kept", { id: "0" })],
+    ["a credential_kept with a leading zero", wire("credential_kept", { id: "0123" })],
+    ["a credential_kept with an id of 2^248", wire("credential_kept", { id: (1n << 248n).toString() })],
+    ["a credential_kept with a number, not text", wire("credential_kept", { id: 123 })],
+  ])("refuses %s", (_, raw) => {
+    expect(parseMessage(raw)).toEqual({ ok: false, reason: "bad_body" });
   });
 });
