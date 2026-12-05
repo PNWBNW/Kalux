@@ -98,7 +98,7 @@ describe("every link builder", () => {
   const RULES: ReadonlyArray<{ what: string; re: RegExp }> = [
     // "?key=", or "&key=" after a "?" with no "#" between.
     { what: "an identifier in a query", re: new RegExp(`\\?([^#\\s"'\`]*&)?(${keys})=`) },
-    { what: "a query written or read through a URL", re: /\bsearchParams\b|useSearchParams|new URLSearchParams\(|\.search\b/ },
+    { what: "a query written or read through a URL", re: /\bsearchParams\b|useSearchParams|new URLSearchParams\(|\.search\s*=(?!=)|location\.search\b/ },
     { what: "a query opened after a value in a template", re: /\$\{[^}]*\}\?(?![.?])/ },
     { what: "a text that opens a query", re: /["'`]\?(?!["'`]\s*[,)\]])/ },
     { what: "a query after a path", re: /\/\?[A-Za-z$"'`]/ },
@@ -138,6 +138,8 @@ describe("every link builder", () => {
       'export const profileLink = (n) => "/profile/" + n;',
       'const where = "/messages/thread/?" + q;',
       "const params = useSearchParams();",
+      "const id = new URL(window.location.href).searchParams.get(\"id\");",
+      "const q = window.location.search;",
       "export const threadHref = (id: string) => `${p}#id=${id}`;",
     ]) {
       expect(broken(bad), bad).not.toEqual([]);
@@ -149,6 +151,8 @@ describe("every link builder", () => {
       'if (path.includes("?") || path.includes("#")) throw new Error("no");',
       "// `/jobs/posting/?poster=…` is how it was written before\nconst x = 1;",
       "<Link href={JOBS_PATHS.board}>",
+      // A word search is no query: only the address's own `search` is refused.
+      "const at = text.search(/x/); const shown = rows.filter((r) => r.title.includes(filters.search));",
     ]) {
       expect(broken(fine), fine).toEqual([]);
     }
