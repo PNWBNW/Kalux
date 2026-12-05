@@ -118,7 +118,7 @@ describe("every link builder", () => {
   };
   const sources = walk(root).filter((p) => !relative(root, p).startsWith(join("components", "address")));
 
-  it("the scan catches a query or a path identifier however it is spelled", () => {
+  it("the scan refuses a query or a path identifier however it is spelled", () => {
     for (const bad of [
       // The builders as they were written before this rule.
       "`${REQUESTS_PATHS.one}?id=${id}`",
@@ -266,7 +266,7 @@ describe("a link with the identifiers in the query", () => {
   });
 });
 
-// The hook itself needs a browser (scripts/check_fragment.mjs). These are its two parts that do not.
+// `useAddress` itself needs a browser (scripts/check_fragment.mjs). These are its two parts that do not.
 describe("following the address without a reload", () => {
   function fakeWindow(href: string) {
     const listeners = new Map<string, Set<() => void>>();

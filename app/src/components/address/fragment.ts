@@ -3,14 +3,14 @@
 // never which posting, listing, request, conversation or name, nor who was looking for it. The
 // explorer is another host, and it still sees each key a page reads (docs/ARCHITECTURE.md, "Names
 // are keys, not a directory"). Every link builder in the app writes its identifiers through
-// `fragmentHref`, and every page reads them back through `addressOf` (or the hook in
+// `fragmentHref`, and every page reads them back through `addressOf` (or `useAddress` in
 // ./useAddress.ts).
 //
 // No page reads an identifier from the query. A link with the identifiers after "?" names nothing
 // to the page that opens it, which says the link does not name an item and reads nothing from the
 // network. The app was not hosted before this rule, so no link in that form was given out.
 //
-// Pure: no window, no React. The hook is in ./useAddress.ts.
+// Pure: no window, no React. `useAddress` is in ./useAddress.ts.
 
 /**
  * Every key a link builder may write. Each one names something (a posting's poster, an id, a

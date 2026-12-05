@@ -5,9 +5,9 @@
 // refuses any link on this site that carries a query, or that goes to a path the app has no page
 // for (an identifier in the path).
 //
-// And the address a page is given: the hook reads the browser's, and these tests have no browser
+// And the address a page is given: `useAddress` reads the browser's, and these tests have no browser
 // (scripts/check_fragment.mjs is the check that has one). A page test puts `useGivenAddress` in
-// the hook's place and renders its page `at` an address, to hold that the page opens what the
+// its place and renders its page `at` an address, to hold that the page opens what the
 // fragment names and nothing the query does.
 
 import { existsSync, readdirSync, statSync } from "node:fs";
@@ -17,7 +17,7 @@ import { type AddressParams, addressOf } from "./fragment";
 
 const given: { href: string | null } = { href: null };
 
-/** Stands in for `useAddress` in a page test: the address `at` gave, read as the hook reads it. */
+/** Stands in for `useAddress` in a page test: the address `at` gave, read as `useAddress` reads it. */
 export const useGivenAddress = (): AddressParams | null => (given.href === null ? null : addressOf(given.href));
 
 /** What `render` gives with the page at this address on the site (`/jobs/posting/#poster=…`). */

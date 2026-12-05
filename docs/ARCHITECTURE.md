@@ -278,5 +278,5 @@ item. No page reads an identifier from the query: a link with its identifiers af
 nothing, and the page says so and reads nothing from the network. The skip link moves focus
 without writing `#main` over the fragment. A test walks every builder and refuses any identifier
 in a path or query, scans the app's source for anything that writes or reads before `#`, and each
-page's test checks the links it renders. The hook's following of the address is checked in a
+page's test checks the links it renders. That `useAddress` follows the address is checked in a
 browser by `scripts/check_fragment.mjs`, which CI does not run yet.

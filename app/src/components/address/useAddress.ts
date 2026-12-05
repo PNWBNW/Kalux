@@ -12,10 +12,10 @@ import { type AddressParams, addressOf } from "./fragment";
 //   `useSearchParams()` object on every change of address, the fragment included, which is the
 //   signal; the query itself is not read.
 //
-// The hook calls `useSearchParams`, so a page that uses it renders it inside a Suspense boundary,
+// `useAddress` calls `useSearchParams`, so a page that uses it renders it inside a Suspense boundary,
 // as the pages did before: the static export then renders it in the browser only.
 
-/** What the hook needs of a window: its address, and the two events that say it changed. */
+/** What `useAddress` needs of a window: its address, and the two events that say it changed. */
 export type AddressWindow = {
   readonly location: { readonly href: string };
   addEventListener(type: "hashchange" | "popstate", listener: () => void): void;
