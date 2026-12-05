@@ -38,6 +38,26 @@ until `open_registration` runs. The runner fails unless it finds GATE_LINE exact
      with no line changed: `hello` called directly must give two records naming the development
      account, which signs, as `from`; and kalux_party_claim's `claim`, a third-party program that
      calls `hello` with bytes of its own, must be refused by the caller check.
+  5. The markers' and holders' functions, if the program has marker_tests/ (kalux_marks_v1):
+     `mark` and `unmark` read their caller in one line (MARKER_LINE) and require it to be the
+     signer (MARKER_CHECK), and `accept_mark` requires its caller to be the signer (HOLDER_CHECK),
+     so as deployed every call from a test program is refused. In this pass the copy changes
+     those lines only: MARKER_LINE reads the signer when the caller is one of the test programs
+     of marker_tests/ (so this test program's calls are the development account's, the admin's),
+     MARKER_CHECK also lets kalux_party_marks and kalux_party_marks_two through (two marker
+     accounts that are not the admin), and HOLDER_CHECK also lets the test programs and those two
+     through (holder accounts). The admin check reads the signer, as in pass 2, in the program and
+     in kalux_names_v1's copy, so the tests can add markers and call `reserve_for`. Only
+     marker_tests/ runs; a file there with OTHER_SIGNER_PRIVATE_KEY gets a throwaway key, as in
+     pass 1. The runner fails unless it finds MARKER_LINE and MARKER_CHECK exactly
+     MARKER_FUNCTIONS[program] times and HOLDER_CHECK exactly once. kalux_marks_v1's admin pass
+     also swaps kalux_names_v1's admin line, so its admin tests can call names' admin functions.
+  6. Run directly, for kalux_marks_v1: `leo run` (no proof, no network, no on-chain part) on the
+     committed program, with no line changed: `mark`, `unmark` and `accept_mark` called directly
+     by the development account must pass their circuits, and the same three called through
+     kalux_party_marks must be refused by the caller check (HELLO_REFUSED); `drop_mark`, which
+     takes any caller, must pass through kalux_party_marks, so the party itself is not what
+     refuses.
 
 For each pass it runs `leo test` and reads the summary line ("N tests run: P passed, F failed").
 A pass fails unless F is 0, P is N, and N is the number of @test functions in the files it ran,
@@ -66,6 +86,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 PROGRAMS = ["kalux_names_v1", "kalux_letters_v1", "kalux_jobs_v1"]
 PROGRAMS += ["kalux_listings_v1", "kalux_requests_v1", "kalux_cards_v1"]
+PROGRAMS += ["kalux_marks_v1"]
 PLACEHOLDER = "OTHER_SIGNER_PRIVATE_KEY"
 # The public address of the development account `leo test` uses by default. Public: it is printed
 # in Leo's own documentation, so it must never administer a deployed program.
@@ -84,11 +105,21 @@ ADMIN_CHECK = "assert_eq(admin_caller, std::ctx::program_owner());"
 # How many admin functions each program has; each holds ADMIN_LINE and ADMIN_CHECK once.
 ADMIN_FUNCTIONS = {"kalux_names_v1": 6, "kalux_letters_v1": 0, "kalux_jobs_v1": 3}
 ADMIN_FUNCTIONS |= {"kalux_listings_v1": 3, "kalux_requests_v1": 2, "kalux_cards_v1": 0}
+ADMIN_FUNCTIONS |= {"kalux_marks_v1": 2}
 # kalux_letters_v1's `hello` takes only a direct call from the signer; in pass 3 the copy also
 # lets the test programs of hello_tests/ call (each `{program}` below is one of them).
 HELLO_PROGRAM = "kalux_letters_v1"
 HELLO_LINE = "assert_eq(std::ctx::caller(), signer);"
 HELLO_STAND_IN = "assert(std::ctx::caller() == signer{programs});"
+# kalux_marks_v1's marker and holder checks, and what pass 5 makes of them in the copy.
+MARKER_FUNCTIONS = {"kalux_marks_v1": 2}
+MARKER_LINE = "let marker_caller: address = std::ctx::caller();"
+MARKER_LINE_TEST = "let marker_caller: address = ({tests}) ? std::ctx::signer() : std::ctx::caller();"
+MARKER_CHECK = "assert_eq(marker_caller, std::ctx::signer());"
+MARKER_STAND_IN = "assert(marker_caller == std::ctx::signer(){programs});"
+HOLDER_CHECK = "assert_eq(holder, std::ctx::signer());"
+HOLDER_STAND_IN = "assert(holder == std::ctx::signer(){programs});"
+MARKER_PARTIES = ["kalux_party_marks", "kalux_party_marks_two"]
 TEST_PROGRAM = re.compile(r"^program (test_[a-z0-9_]+)\.aleo \{", re.M)
 # Pass 4: who `leo run` signs as (the development account), and what it must print.
 HELLO_RUN_TO = "aleo1ncruukxn5w0rk5hk657y8pheajyhzz2e757p08sc9cn2ygts0yzqjzs37e"
@@ -190,6 +221,8 @@ def run_deployed(leo: str, name: str) -> bool:
             return False
         if name == HELLO_PROGRAM and not hello_line_once(name, (program / "src" / "main.leo").read_text()):
             return False
+        if name in MARKER_FUNCTIONS and not check_marker_lines(name, (program / "src" / "main.leo").read_text()):
+            return False
         tests = program / "tests"
         signer_tests = program / "signer_tests"
         if signer_tests.is_dir():
@@ -213,6 +246,8 @@ def run_admin(leo: str, name: str) -> bool:
         if not check_admin_lines(name, text):
             return False
         main.write_text(text.replace(ADMIN_LINE, ADMIN_LINE_TEST))
+        if name in MARKER_FUNCTIONS and not names_admin_by_signer(program.parent):
+            return False
         tests = program / "tests"
         for old in tests.glob("*.leo"):
             old.unlink()
@@ -295,6 +330,92 @@ def run_direct(leo: str, name: str) -> bool:
         return ok
 
 
+def check_marker_lines(name: str, text: str) -> bool:
+    """True when the program holds MARKER_LINE and MARKER_CHECK once per marker function, and
+    HOLDER_CHECK once (no stand-in)."""
+    want = MARKER_FUNCTIONS[name]
+    lines, checks, holder = text.count(MARKER_LINE), text.count(MARKER_CHECK), text.count(HOLDER_CHECK)
+    if lines != want or checks != want or holder != 1 or "? std::ctx::signer()" in text:
+        print(f"{name}: FAIL - expected the marker check in {want} functions and the holder check once,"
+              f" found {lines} caller lines, {checks} checks and {holder} holder checks")
+        return False
+    return True
+
+
+def names_admin_by_signer(copy: Path) -> bool:
+    """In a copy of programs/, makes kalux_names_v1's admin check read the signer (as pass 2 does
+    for the program under test), so a test of another program can call `reserve_for`."""
+    main = copy / GATE_PROGRAM / "src" / "main.leo"
+    text = main.read_text()
+    if not check_admin_lines(GATE_PROGRAM, text):
+        return False
+    main.write_text(text.replace(ADMIN_LINE, ADMIN_LINE_TEST))
+    return True
+
+
+def run_marker(leo: str, name: str) -> bool:
+    """Pass 5: marker_tests/ against a copy whose marker, holder and admin checks let the test
+    programs and the two parties stand in for accounts (module docstring)."""
+    with tempfile.TemporaryDirectory(prefix="kalux-leo-") as tmp:
+        tmp_path = Path(tmp)
+        copy = copy_programs(tmp_path)
+        program = copy / name
+        main = program / "src" / "main.leo"
+        text = main.read_text()
+        if not check_admin_lines(name, text) or not check_marker_lines(name, text):
+            return False
+        marker_tests = program / "marker_tests"
+        tests = sorted({m for p in marker_tests.glob("*.leo") for m in TEST_PROGRAM.findall(p.read_text())})
+        if not tests:
+            print(f"{name}: FAIL - marker_tests/ names no test program")
+            return False
+        is_test = " || ".join(f"std::ctx::caller() == {n}.aleo" for n in tests)
+        parties = "".join(f" || marker_caller == {n}.aleo" for n in MARKER_PARTIES)
+        holders = "".join(f" || holder == {n}.aleo" for n in tests + MARKER_PARTIES)
+        text = text.replace(ADMIN_LINE, ADMIN_LINE_TEST)
+        text = text.replace(MARKER_LINE, MARKER_LINE_TEST.format(tests=is_test))
+        text = text.replace(MARKER_CHECK, MARKER_STAND_IN.format(programs=parties))
+        text = text.replace(HOLDER_CHECK, HOLDER_STAND_IN.format(programs=holders))
+        main.write_text(text)
+        if not names_admin_by_signer(copy):
+            return False
+        for old in (program / "tests").glob("*.leo"):
+            old.unlink()
+        fill_signer(leo, marker_tests, program / "tests", tmp_path)
+        return leo_test(leo, f"{name} (markers and holders)", program)
+
+
+def run_marks_direct(leo: str, name: str) -> bool:
+    """Pass 6: kalux_marks_v1's committed caller checks, run directly and through a program."""
+    with tempfile.TemporaryDirectory(prefix="kalux-leo-") as tmp:
+        copy = copy_programs(Path(tmp))
+        program = copy / name
+        if not check_marker_lines(name, (program / "src" / "main.leo").read_text()):
+            return False
+        party = copy / "testing" / MARKER_PARTIES[0]
+        domain = "[" + ", ".join(["568219563017521155689319463241212769field"] + ["0field"] * 8) + "]"
+        calls = {
+            "mark": ["1field", HELLO_RUN_TO, "1u8", "15u16", domain, "7field", "365u16"],
+            "unmark": ["1field"],
+            "accept_mark": [],
+        }
+        print(f"===== {name}: leo run =====")
+        ok = True
+        for fn, args in calls.items():
+            code, out = leo_run(leo, program, [fn, *args])
+            direct = code == 0 and f"function_name: {fn}," in out
+            code, out = leo_run(leo, party, [fn, *args])
+            refused = code != 0 and HELLO_REFUSED in out
+            print(f"{fn} called directly by the signer: {'passes its circuit' if direct else 'FAIL'};"
+                  f" through {MARKER_PARTIES[0]}: {'refused by the caller check' if refused else 'FAIL'}")
+            ok = ok and direct and refused
+        code, out = leo_run(leo, party, ["drop_mark"])
+        print(f"drop_mark through {MARKER_PARTIES[0]}: {'passes its circuit' if code == 0 else 'FAIL'}")
+        ok = ok and code == 0
+        print(f"{name} (run directly): {'PASS' if ok else 'FAIL'}")
+        return ok
+
+
 def run_one(leo: str, name: str) -> bool:
     ok = run_deployed(leo, name)
     if (ROOT / name / "hello_tests").is_dir():
@@ -306,6 +427,9 @@ def run_one(leo: str, name: str) -> bool:
         ok = run_direct(leo, name) and ok
     if (ROOT / name / "admin_tests").is_dir():
         ok = run_admin(leo, name) and ok
+    if name in MARKER_FUNCTIONS:
+        ok = run_marker(leo, name) and ok
+        ok = run_marks_direct(leo, name) and ok
     elif ADMIN_FUNCTIONS[name]:
         print(f"{name}: FAIL - it has admin functions and no admin_tests/")
         ok = False
