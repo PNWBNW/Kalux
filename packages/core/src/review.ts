@@ -2,11 +2,11 @@
 // A review of a business, and the business's reply: their words, stars and
 // tags, and the heights a job offer runs by.
 //
-// A review is written with a ticket the reviews program gives an account that
-// accepted a job offer from the business. On chain it is public: stars (1 to
-// 5), one byte of tags, and its words, packed into at most 992 bytes (32
-// fields of 31 bytes, one letter's size). A reply is the same words, never
-// empty.
+// A review is written with a ticket the reviews program (`kalux_reviews_v1`,
+// not deployed yet) gives an account that accepted a job offer from the
+// business. On chain it is public: stars (1 to 5), one byte of tags, and its
+// words, packed into at most 992 bytes (32 fields of 31 bytes, one letter's
+// size). A reply is the same words, never empty.
 //
 // The words, as bytes:
 //
@@ -203,11 +203,13 @@ function detailProblem<F extends string>(field: F, detail: PersonalDetail | null
 
 /**
  * A review as the form gave it: stars 1 to 5, tags from the list, words of up to 1,500 bytes with
- * no personal detail. Whether the words fit 992 bytes once packed is `packReviewWords`' to say.
+ * no personal detail (words left out are no words). Whether the words fit 992 bytes once packed is
+ * `packReviewWords`' to say.
  */
 export function validateReview(raw: ReviewInput): Checked<ReviewDraft, ReviewField> {
   const input: ReviewInput = isRecord(raw) ? raw : {};
-  const words = typeof input.words === "string" ? cleanBlock(input.words) : input.words;
+  // Words are optional: a form that leaves them out gives a rating alone.
+  const words = input.words === undefined ? "" : typeof input.words === "string" ? cleanBlock(input.words) : input.words;
   const problems: Problem<ReviewField>[] = [];
   if (!isStars(input.stars)) problems.push({ field: "stars", code: "out_of_range", message: "Choose from one to five stars." });
   const tagByte = tagsToByte(input.tags ?? []);

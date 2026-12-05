@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
 // The two vault collections behind job offers and reviews (collections.ts
-// routes them; the reviews program is `kalux_reviews_v1`):
+// routes them; the reviews program is `kalux_reviews_v1`, not deployed yet):
 //
 //   jobs      offered: the job offers this business made. Each is written
 //             before Shield is asked to send it, with the nonce (31 random
@@ -24,6 +24,16 @@
 //
 // A job id is a field of the reviews program, kept as its decimal text. The
 // app never computes one: both sides read it from their records.
+//
+// Words are kept by their shape only (the text rule: kept form, size, no
+// refused character). The personal-detail check is not run here: it is a
+// check of common forms that later versions may tighten, and a collection a
+// later version cannot read would lock the account out of every review and
+// reply in it. The check runs where words are written (`validateReview`,
+// `validateReply`), each time they are packed to send (`packReviewWords`,
+// `packReplyWords`) and when words are read off chain. So kept words may hold
+// a detail a later version finds: they are still read, and packing them again
+// refuses them ("personal_detail").
 // ---------------------------------------------------------------------------
 
 import { fromBase64Url } from "@kalux/crypto";
@@ -31,7 +41,6 @@ import { isAddress } from "./conversation";
 import { type LocalId, isLocalId } from "./ids";
 import { type Result, fail, hasOnlyKeys, isRecord, ok } from "./result";
 import { type OfferDays, REPLY_WORDS_RULE, REVIEW_WORDS_RULE, isAcceptBy, isOfferDays, isStars, isWrittenTagByte } from "./review";
-import { findPersonalDetail } from "./personal_details";
 import { type TextRule, isClean, textProblems } from "./text";
 
 export const MAX_OFFERED_JOBS = 1_000;
@@ -51,8 +60,8 @@ export const isJobId = (v: unknown): v is string => typeof v === "string" && DEC
 const isTime = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 const isBytes = (v: unknown, n: number): v is string => fromBase64Url(v)?.length === n;
 const isNonce = (v: unknown): v is string => isBytes(v, JOB_NONCE_BYTES) && (fromBase64Url(v) as Uint8Array).some((b) => b !== 0);
-const isWords = (v: unknown, rule: TextRule): v is string =>
-  typeof v === "string" && isClean(v, rule) && textProblems("x", "x", v, rule).length === 0 && findPersonalDetail(v) === null;
+/** Words by their shape only; see the top of this file for why the personal-detail check is not run here. */
+const isWords = (v: unknown, rule: TextRule): v is string => typeof v === "string" && isClean(v, rule) && textProblems("x", "x", v, rule).length === 0;
 const isRevision = (v: unknown): v is 0 | 1 => v === 0 || v === 1;
 const unique = (values: readonly string[]) => new Set(values).size === values.length;
 
@@ -149,7 +158,7 @@ export type WrittenReview = {
   readonly stars: number;
   /** The tags' byte, as sent: only bits of the list. */
   readonly tags: number;
-  /** In its kept form; may be empty (a rating alone). Empty once withdrawn. */
+  /** In its kept form; may be empty (a rating alone). Empty once withdrawn. Not checked for personal details here: pack them to send. */
   readonly words: string;
   /** 0 for the review, 1 once revised. */
   readonly revision: 0 | 1;
@@ -176,7 +185,7 @@ function writtenReview(v: unknown): WrittenReview | null {
   if (!isRecord(v) || !hasOnlyKeys(v, ["job", "business", "acceptBy", "stars", "tags", "words", "revision", "withdrawn", "onChain", "at"])) return null;
   if (!isJobId(v.job) || !isAddress(v.business) || !isAcceptBy(v.acceptBy) || !isRevision(v.revision)) return null;
   if (typeof v.withdrawn !== "boolean" || typeof v.onChain !== "boolean" || !isTime(v.at)) return null;
-  // A withdrawn review keeps nothing of what it said; a shown one has its stars, tags and words.
+  // A withdrawn review keeps nothing of what it said; a shown one has its stars, tags and words (by their shape).
   if (v.withdrawn) {
     if (v.stars !== 0 || v.tags !== 0 || v.words !== "") return null;
   } else if (!isStars(v.stars) || !isWrittenTagByte(v.tags) || !isWords(v.words, REVIEW_WORDS_RULE)) return null;

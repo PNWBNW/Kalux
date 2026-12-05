@@ -314,8 +314,8 @@ runs migrations from older versions, and never writes back.
 
 ## Reviews
 
-A review is written with a ticket the reviews program (`kalux_reviews_v1`) gives an account that
-accepted a job offer from a business. Everything in it is public for good. The page's words for
+A review is written with a ticket the reviews program (`kalux_reviews_v1`, not deployed yet) gives
+an account that accepted a job offer from a business. Everything in it is public for good. The page's words for
 it are "From an account that accepted a job offer from this business": that is all a review
 proves.
 
@@ -364,25 +364,45 @@ a u32; this app sets nothing past `LAST_ACCEPT_BY`, the whole day before it.
 words that hold one. It finds common written forms: `name@domain.tld` (spaces around the @
 allowed), the at and dot spelled out (`name at domain dot com`, `name (at) domain (dot) com`);
 phone numbers of 8 to 15 digits after a `+`, of 10 to 15 digits, or of 7 to 9 in the groups
-numbers are written in (`555-1234`, `612 345 678`), but not dates, two years or an amount after a
+numbers are written in (`555-1234`, `612 345 678`), with a space allowed beside a dot, hyphen or
+slash between groups (`555 - 123 - 4567`), but not dates, two years or an amount after a
 currency sign; a house number, up to three words and a kind of street (`12 Alder Street`, `5 Oak
 Way`, `40 rue du Bac`), a street then its number (`Hauptstrasse 5`, `Calle Mayor 12`), and an
-apartment, suite or post office box with a number. The problem it gives names the words it read.
+apartment, suite or post office box with a number. The problem it gives names the words it read,
+as they were written.
+
+The finders read a folded copy of the words, so a detail typed another way is still found: a
+no-break space or a narrow one is a space; an en dash, a figure dash or a minus sign is a hyphen;
+the digits of any script, and fullwidth letters, digits and signs, are their plain forms (NFKC);
+and characters that draw nothing (a variation selector, a zero-width joiner) are left out. Only
+the copy is folded: the words themselves are kept and sent as written.
+
+The check runs when words are written (the forms), each time they are packed to send, and when
+words are read off chain. The `reviews` vault collection does not run it: it keeps words by
+their shape only (kept form, size, no refused character), so a later version that finds more
+never makes a kept review or reply unreadable. Words kept by an earlier version may then hold a
+detail this version finds; packing them to send refuses them (`personal_detail`).
 
 **It is a check that finds common forms, not a guarantee.** It does not find:
 
 - a number or an address written out in words ("five five five, one two three four");
-- a phone number of fewer than 7 digits, or of 7 to 9 digits in an unusual grouping;
+- a phone number of fewer than 7 digits, of 7 to 9 digits in an unusual grouping, of two groups
+  with a space beside their separator ("555 - 1234", which reads as a range), or split over
+  lines;
 - a street address without a house number before the street ("Main Street"), or one whose
   street is a plain English word in lower case ("12 old mill road");
 - an email address spelled out in a form not listed above, or with an uncommon ending after a
-  bare " at ".
+  bare " at ";
+- a detail written with letters that only look alike (a letter O for a zero, a letter of
+  another script inside "street").
 
 And it refuses some fair words: a number, then words, then "street" or "avenue" ("3 best street
-tacos"), "found them at example.com" (read as an email address), and a 3-4 digit pair such as
-"call 555 1234" or "450 1200". The writer puts them another way. A determined writer can always
-get a detail past it: the review page must say so (it is not built yet), and the admin's
-`remove` is what stands behind it.
+tacos"); a website after " at " ("found them at example.com", "met them at kalux.app", read as
+an email address); a 3-4 digit pair ("450 1200", "450-1200"); and three or more short groups of
+digits, such as "10/10/10/10", sizes ("100 - 200 - 300") or an invoice number such as
+2026-12-04-001. The writer puts them another way. A determined writer can always get a detail
+past it: the review page must say so (it is not built yet), and `remove` in the reviews program,
+once deployed, is what stands behind it.
 
 ## Not here
 

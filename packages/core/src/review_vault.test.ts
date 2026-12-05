@@ -1,7 +1,8 @@
 import { toBase64Url } from "@kalux/crypto";
 import { describe, expect, it } from "vitest";
 import { readCollection } from "./collections";
-import { JOB_DAY_BLOCKS, LAST_ACCEPT_BY } from "./review";
+import { findPersonalDetail } from "./personal_details";
+import { JOB_DAY_BLOCKS, LAST_ACCEPT_BY, packReplyWords, packReviewWords } from "./review";
 import { EMPTY_JOBS, EMPTY_REVIEWS, JOB_FIELD_MODULUS, MAX_OFFERED_JOBS, isJobId, parseJobs, parseReviews } from "./review_vault";
 import { localId } from "./test_support";
 
@@ -40,6 +41,14 @@ const written = (over: Record<string, unknown> = {}) => ({
 const reply = (over: Record<string, unknown> = {}) => ({ job: "12345", revision: 0, words: "Thank you.", onChain: true, at: 13, ...over });
 
 describe("job ids", () => {
+  it("are below the modulus of Aleo's field, worked out from the curve and not copied", () => {
+    // The scalar field of BLS12-377: r = x^4 - x^2 + 1 for the curve's parameter x. The chain
+    // package keeps the same number as FIELD_MODULUS; core cannot import it, so this is the tie.
+    const x = 0x8508c00000000001n;
+    expect(JOB_FIELD_MODULUS).toBe(x ** 4n - x ** 2n + 1n);
+    expect(JOB_FIELD_MODULUS.toString(2).length).toBe(253);
+  });
+
   it("are the decimal text of a field element", () => {
     for (const v of ["0", "1", "12345", (JOB_FIELD_MODULUS - 1n).toString()]) expect(isJobId(v)).toBe(true);
     for (const v of [JOB_FIELD_MODULUS.toString(), "01", "-1", "1field", "", 12345, null]) expect(isJobId(v)).toBe(false);
@@ -93,16 +102,38 @@ describe("the reviews collection", () => {
     ["stars out of range", { written: [written({ stars: 6 })] }],
     ["a tag bit not in the list", { written: [written({ tags: 0b0100_0000 })] }],
     ["words not in their kept form", { written: [written({ words: " Good. " })] }],
-    ["words with a phone number", { written: [written({ words: "Call 555-123-4567" })] }],
+    ["words with a character that draws nothing", { written: [written({ words: "Good\u200b work." })] }],
+    ["words past 1,500 bytes", { written: [written({ words: "x".repeat(1_501) })] }],
+    ["words that are not text", { written: [written({ words: 7 })] }],
     ["a withdrawn review that kept its words", { written: [written({ withdrawn: true, stars: 0, tags: 0 })] }],
     ["a withdrawn review that kept its stars", { written: [written({ withdrawn: true, words: "", tags: 0 })] }],
     ["a revision of 2", { written: [written({ revision: 2 })] }],
     ["two reviews of one job", { written: [written(), written()] }],
     ["an empty reply", { replies: [reply({ words: "" })] }],
-    ["a reply with an email address", { replies: [reply({ words: "Write to sam@example.com" })] }],
+    ["a reply not in its kept form", { replies: [reply({ words: "Thank you.\r\n" })] }],
     ["two replies to one revision", { replies: [reply(), reply({ words: "Again." })] }],
     ["a business that is not an address", { written: [written({ business: "sam" })] }],
   ])("is damaged with %s", (_, over) => {
     expect(parseReviews({ ...EMPTY_REVIEWS, ...(over as object) })).toEqual({ ok: false, reason: "damaged" });
+  });
+
+  // The personal-detail check finds common forms and later versions may tighten it. Words an earlier
+  // version kept must still read, or one review would make every review and reply unreadable and
+  // the account could no longer revise or withdraw any of them. The check runs when words are
+  // written and each time they are packed to send, not here.
+  it("reads words a personal-detail check would refuse, and packing them to send still refuses them", async () => {
+    const kept = ["Call 555-123-4567", "Write to sam@example.com", "We came to 12 Alder Street.", "Call 555 - 123 - 4567", "Call me on 555\u00a0123\u00a04567"];
+    for (const words of kept) expect(findPersonalDetail(words), words).not.toBeNull();
+    const value = {
+      v: 1,
+      written: [written(), ...kept.map((words, i) => written({ job: String(100 + i), words }))],
+      replies: [reply(), ...kept.map((words, i) => reply({ job: String(100 + i), words }))],
+    };
+    expect(parseReviews(value)).toEqual({ ok: true, value });
+    expect(readCollection("reviews", value)).toEqual({ ok: true, value: { kind: "reviews", value }, migrated: false });
+    for (const words of kept) {
+      expect(await packReviewWords(words)).toEqual({ ok: false, reason: "personal_detail" });
+      expect(await packReplyWords(words)).toEqual({ ok: false, reason: "personal_detail" });
+    }
   });
 });

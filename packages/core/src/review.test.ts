@@ -162,6 +162,37 @@ describe("a review's words on chain", () => {
     expect(await readReviewWords(Uint8Array.of(0, 2, 0x61))).toEqual({ ok: false, reason: "unsupported_version" });
     expect(await readReviewWords(Uint8Array.of(0, 1, ...utf8("Call 555-123-4567")))).toEqual({ ok: false, reason: "personal_detail" });
   });
+
+  // Each of these passes the text rule, and before the finders read a folded copy each was taken by
+  // the form, packed and read back: a no-break space, a narrow no-break space, spaced hyphens, en
+  // dashes, fullwidth and Arabic-Indic digits, a fullwidth @, a variation selector, a fullwidth
+  // house number, a capital house letter, and a local part that starts with a sign.
+  it.each([
+    "Great job. Call me on 555\u00a0123\u00a04567",
+    "Super travail, appelez 06\u202f12\u202f34\u202f56\u202f78",
+    "Great job. Call 555 - 123 - 4567",
+    "Great job. Call 555\u2013123\u20134567",
+    "Great job. Call \uff15\uff15\uff15-\uff11\uff12\uff13-\uff14\uff15\uff16\uff17",
+    "Great job. Call \u0665\u0665\u0665\u0661\u0662\u0663\u0664\u0665\u0666\u0667",
+    "Great job. Mail john\uff20example.com",
+    "Great job. Mail john\ufe0f@example.com",
+    "Great job. I am at \uff11\uff12 Alder Street",
+    "Great job. I live at 22B Baker Road",
+    "Great job. Mail _john@example.com",
+  ])("refuses a detail typed another way, in the form, when packed and when read: %j", async (text) => {
+    expect(text.normalize("NFC")).toBe(text);
+    const form = validateReview({ stars: 5, words: text });
+    expect(form.ok).toBe(false);
+    if (!form.ok) expect(form.problems.map((p) => [p.field, p.code])).toEqual([["words", "bad_format"]]);
+    expect(validateReply({ words: text }).ok).toBe(false);
+    expect(await packReviewWords(text)).toEqual({ ok: false, reason: "personal_detail" });
+    expect(await packReplyWords(text)).toEqual({ ok: false, reason: "personal_detail" });
+    expect(encodeReviewWords(text)).toEqual({ ok: false, reason: "personal_detail" });
+    // As another writer could have put them on chain: stored, and deflated.
+    const inner = Uint8Array.of(1, ...utf8(text));
+    expect(await readReviewWords(Uint8Array.of(0, ...inner))).toEqual({ ok: false, reason: "personal_detail" });
+    expect(await readReplyWords(Uint8Array.of(1, ...u32be(inner.length), ...deflateRawSync(inner)))).toEqual({ ok: false, reason: "personal_detail" });
+  });
 });
 
 describe("a reply's words on chain", () => {
@@ -187,8 +218,16 @@ describe("the forms", () => {
     });
   });
 
-  it("take a rating alone", () => {
+  it("take a rating alone, with the words empty or left out", () => {
     expect(validateReview({ stars: 3, words: "" })).toEqual({ ok: true, value: { stars: 3, tags: [], tagByte: 0, words: "" } });
+    expect(validateReview({ stars: 5 })).toEqual({ ok: true, value: { stars: 5, tags: [], tagByte: 0, words: "" } });
+    expect(validateReview({ stars: 5, tags: ["tidy"], words: undefined })).toEqual({ ok: true, value: { stars: 5, tags: ["tidy"], tagByte: 0b10, words: "" } });
+    // Words that are there and are not text are still refused, and a reply's words are never optional.
+    const notText = validateReview({ stars: 5, words: 7 });
+    expect(notText.ok).toBe(false);
+    if (!notText.ok) expect(notText.problems.map((p) => [p.field, p.code])).toEqual([["words", "required"]]);
+    expect(validateReview({ stars: 5, words: null }).ok).toBe(false);
+    expect(validateReply({}).ok).toBe(false);
   });
 
   it("say what is wrong with each field", () => {
