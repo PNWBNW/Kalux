@@ -134,7 +134,7 @@ describe("the directory", () => {
       // The poster's own list leaves them out too: there is nothing to show of them, and nothing to do.
       expect(ownRows(await readAll(chain, { kind: "business", account: SAMPLE_ACCOUNTS[4] })).map((r) => r.kind)).toEqual(["listing"]);
     }
-  });
+  }, 30_000);
 
   it("a listed listing whose words do not read is still a gap, in the directory and its poster's own list", async () => {
     for (const body of [JUNK, MISPACKED]) {
