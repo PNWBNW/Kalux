@@ -86,6 +86,21 @@ describe("appReservationBatches", () => {
   });
 });
 
+describe("the lists handed out cannot be changed", () => {
+  it("refuses a push into the order or the app's words, and the next call is unchanged", () => {
+    const before = appReservationOrder().length;
+    expect(() => (appReservationOrder() as string[]).push("kalux-mutated")).toThrow(TypeError);
+    expect(() => ((appReservationOrder() as string[])[0] = "kalux-mutated")).toThrow(TypeError);
+    expect(() => (appReservedWords() as string[]).push("kalux-mutated")).toThrow(TypeError);
+    expect(appReservationOrder().length).toBe(before);
+    expect(appReservationOrder()[0]).toBe("kalux");
+    expect(appReservedWords()).toEqual(APP_WORDS);
+    const batches = appReservationBatches();
+    expect(batches.ok && batches.value.flat().includes("kalux-mutated")).toBe(false);
+    expect(checkReservationOrder([...appReservationOrder(), "kalux-mutated"]).ok).toBe(false);
+  });
+});
+
 describe("checkReservationOrder", () => {
   const order = appReservationOrder();
 
@@ -115,6 +130,15 @@ describe("checkReservationOrder", () => {
   it("refuses an app word placed after a business name", () => {
     const moved = [...order.filter((n) => n !== "verified"), "verified"];
     expect(checkReservationOrder(moved)).toEqual({ ok: false, reason: { problem: "app_word_late", name: "verified" } });
+  });
+
+  it("refuses what is not a list, and a list holding something other than names, without throwing", () => {
+    for (const bad of [null, undefined, {}, { names: [...order] }, "kalux", 42]) {
+      expect(checkReservationOrder(bad)).toEqual({ ok: false, reason: { problem: "not_a_list" } });
+    }
+    expect(checkReservationOrder([...order, 7])).toEqual({ ok: false, reason: { problem: "invalid_name", name: "7" } });
+    expect(checkReservationOrder([null, ...order])).toEqual({ ok: false, reason: { problem: "invalid_name", name: "null" } });
+    expect(checkReservationOrder([Object.create(null), ...order])).toEqual({ ok: false, reason: { problem: "invalid_name", name: "object" } });
   });
 
   it("accepts the app's words in another order, as long as they all come first", () => {

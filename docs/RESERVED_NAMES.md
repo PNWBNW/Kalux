@@ -39,7 +39,7 @@ left out. These seven endings are all the chain holds of impostor forms; every o
 refused by the app only (next section but one).
 
 In all, 13,626 business names, each once (2,971 forms and 10,655 impostor forms). With the app's
-own 52 words (next section) the chain holds 13,678:
+own 52 words (next section), the list the admin reserves holds 13,678:
 
 | Sector | Organisations | Names | Impostor forms | Reserved |
 |---|---:|---:|---:|---:|
@@ -77,9 +77,10 @@ A name counts in the first sector it appears in. The counts come from `businessN
 
 The app's own words (`kalux`, `admin`, `support` and the rest, in `reserved.ts`) have their own
 look-alike rule in the app (`../packages/core/README.md`, "Reserved"). The app has always refused
-them; until this list, the chain did not, so anyone calling the names program directly after
-registration opens could have taken `kalux`, `support` or `verified`. The admin now reserves them
-first, exactly as written. There are 52, none of them on the business list:
+them; until this list, the chain would not have: anyone calling the names program directly after
+registration opens could take `kalux`, `support` or `verified`. The admin is to reserve them
+first, exactly as written, before opening registration (not yet done: no program is deployed).
+There are 52, none of them on the business list:
 
 - the 34 reserved words: `kalux`, `hewn`, `admin`, `administrator`, `sysadmin`, `support`, `help`,
   `helpdesk`, `helpcenter`, `info`, `official`, `security`, `team`, `staff`, `moderator`, `mod`,
@@ -190,9 +191,9 @@ most imitated sectors first, then the other sectors, then the impostor forms; wi
 sorted. Each name appears once. `appReservationBatches()` cuts it into batches of 16 by default,
 the number `reserve_many` takes (`reservationBatches(names, size)` does the same for any list), and
 `checkReservationOrder(names)` checks a list read back against it: every name valid and given
-once, none missing or added, the app's words before any business name. Turning each name into what
-the program takes (its key, a hash, under decision 12) is `packages/chain`'s job (`nameKey`,
-`reserveManyInputs`), not this list's.
+once, none missing or added, the app's words before any business name; what is not a list is
+refused, not thrown on. Turning each name into what the program takes (its key, a hash, under
+decision 12) is `packages/chain`'s job (`nameKey`, `reserveManyInputs`), not this list's.
 
 ## How a real business gets its name
 
