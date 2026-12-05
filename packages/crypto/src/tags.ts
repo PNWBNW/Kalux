@@ -54,6 +54,8 @@ export const TAGS = {
   MERKLE_NODE: "KALUX::MERKLE_NODE::v1",
   /** The root of a Merkle tree, with its leaf count. */
   MERKLE_ROOT: "KALUX::MERKLE_ROOT::v1",
+  /** Prefix of a business mark's evidence commitment, hashed with SHA3-256 (not `taggedHash`): `@kalux/core`, business_mark.ts. */
+  MARK_EVIDENCE: "KALUX::MARK_EVIDENCE::v1",
 } as const;
 
 export type TagName = keyof typeof TAGS;
