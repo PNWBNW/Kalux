@@ -1,14 +1,14 @@
 // Identifiers in the address go after "#", never in the path or the query. A browser never sends
-// the part after "#" to the host, so a static host's request logs see which page was opened but
-// never which posting, listing, request, conversation or name, nor who was looking for it. Every
-// link builder in the app writes its identifiers through `fragmentHref`, and every page reads them
-// back through `addressOf` (or the hook in ./useAddress.ts).
+// the part after "#" to the site's host, so that host's request logs see which page was opened but
+// never which posting, listing, request, conversation or name, nor who was looking for it. The
+// explorer is another host, and it still sees each key a page reads (docs/ARCHITECTURE.md, "Names
+// are keys, not a directory"). Every link builder in the app writes its identifiers through
+// `fragmentHref`, and every page reads them back through `addressOf` (or the hook in
+// ./useAddress.ts).
 //
-// Links written before this rule carried the identifiers in the query, after "?".
-// They still open the right page: `addressOf` reads such a link as if it had been written the new
-// way, and `movedToFragment` gives the address to put in the address bar instead, so the
-// identifiers leave the query after the first load. The host saw that first request; nothing can
-// take that back, and no request after it carries them.
+// No page reads an identifier from the query. A link with the identifiers after "?" names nothing
+// to the page that opens it, which says the link does not name an item and reads nothing from the
+// network. The app was not hosted before this rule, so no link in that form was given out.
 //
 // Pure: no window, no React. The hook is in ./useAddress.ts.
 
@@ -22,9 +22,6 @@ export type AddressKey = (typeof ADDRESS_KEYS)[number];
 
 /** What a page reads its identifiers from: the fragment, parsed. */
 export type AddressParams = { get(name: string): string | null };
-
-/** Changes a value read from an old link before it moves to the fragment; null drops it. */
-export type Rewrite = (key: AddressKey, value: string) => string | null;
 
 const BASE = "https://kalux.invalid";
 
@@ -49,45 +46,16 @@ export function fragmentParams(hash: string): URLSearchParams {
   return new URLSearchParams(hash.startsWith("#") ? hash.slice(1) : hash);
 }
 
-function parse(href: string): URL | null {
+/**
+ * The identifiers a page at `href` reads: its fragment and nothing else. Whatever the query holds
+ * is left unread, so an identifier written there opens nothing.
+ */
+export function addressOf(href: string): URLSearchParams {
+  let url: URL;
   try {
-    return new URL(href, BASE);
+    url = new URL(href, BASE);
   } catch {
-    return null;
+    return new URLSearchParams();
   }
-}
-
-/**
- * The same address with the page's identifiers moved from the query to the fragment, as a path
- * (`/jobs/posting/#poster=…&id=…`), or null when the query holds none of `keys`. When the fragment
- * already names the item, the fragment wins and the query's copies are only removed. Other query
- * keys (none in the app's own links) stay where they are.
- */
-export function movedToFragment(href: string, keys: readonly AddressKey[], rewrite?: Rewrite): string | null {
-  const url = parse(href);
-  if (url === null) return null;
-  const found = keys.filter((k) => url.searchParams.has(k));
-  if (found.length === 0) return null;
-  const fragment = fragmentParams(url.hash);
-  const fragmentNames = keys.some((k) => fragment.has(k));
-  for (const key of found) {
-    const value = url.searchParams.get(key) ?? "";
-    url.searchParams.delete(key);
-    if (fragmentNames) continue;
-    const kept = rewrite ? rewrite(key, value) : value;
-    if (kept !== null) fragment.set(key, kept);
-  }
-  const text = fragment.toString();
-  return `${url.pathname}${url.search}${text === "" ? "" : `#${text}`}`;
-}
-
-/**
- * The identifiers a page at `href` reads: its fragment, after any old-form query has been moved
- * there (`movedToFragment`). A page opened from an old link therefore reads the same thing before
- * and after its address is replaced.
- */
-export function addressOf(href: string, keys: readonly AddressKey[], rewrite?: Rewrite): URLSearchParams {
-  const moved = movedToFragment(href, keys, rewrite);
-  const url = parse(moved ?? href);
-  return url === null ? new URLSearchParams() : fragmentParams(url.hash);
+  return fragmentParams(url.hash);
 }

@@ -7,8 +7,7 @@ import { useShield } from "@kalux/wallet";
 import { type ReactNode, useEffect, useState } from "react";
 import { PLACE_PATHS, type Place, placeRedirect } from "../../account/setup";
 import { LogoRow } from "../brand/Logo";
-import { type Rewrite, addressOf } from "../address/fragment";
-import { useMoveToFragment } from "../address/useAddress";
+import { addressOf } from "../address/fragment";
 import { SkipLink } from "../layout/SkipLink";
 import { JOBS } from "../jobs/copy";
 import { JOBS_PATHS, safeBack } from "../jobs/paths";
@@ -33,12 +32,6 @@ export const PATHS = PLACE_PATHS;
 
 const MAIN_ID = "main";
 
-// The log-in page's `back`, after "#": the posting to come back to. A link written before that rule
-// carried it in the query; it is moved to the fragment, rebuilt by safeBack, or dropped.
-const BACK_KEYS = ["back"] as const;
-const backRewrite: Rewrite = (_key, value) => safeBack(value);
-const NO_KEYS = [] as const;
-
 function useKeepInPlace(place: Place): boolean {
   const account = useAccount();
   const router = useRouter();
@@ -48,11 +41,11 @@ function useKeepInPlace(place: Place): boolean {
   useEffect(() => {
     if (!to) return;
     // Logging in from a posting's Apply panel comes back to that posting, once setup is done.
-    // Only a posting's page on this site is taken (safeBack); anything else goes on as usual.
-    const back = place === "out" && account.status === "in" && account.step === "done" ? safeBack(addressOf(window.location.href, BACK_KEYS, backRewrite).get("back")) : null;
+    // The posting is named in the log-in page's `back`, after "#". Only a posting's page on this
+    // site is taken (safeBack); anything else goes on as usual.
+    const back = place === "out" && account.status === "in" && account.step === "done" ? safeBack(addressOf(window.location.href).get("back")) : null;
     router.replace(back ?? to);
   }, [to, router, place, account.status, account.step]);
-  useMoveToFragment(place === "out" ? BACK_KEYS : NO_KEYS, backRewrite);
   return account.status === "loading" || to !== null;
 }
 

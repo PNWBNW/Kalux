@@ -234,7 +234,7 @@ export type ListingQuery =
   | { readonly ok: true; readonly poster: string; readonly id: bigint }
   | { readonly ok: false; readonly problem: "missing" | "bad_poster" | "bad_id" };
 
-/** The poster and id from a listing page's query, checked before anything is read. */
+/** The poster and id a listing page's address names after "#", checked before anything is read. */
 export function parseListingQuery(params: { get(name: string): string | null } | null): ListingQuery {
   const poster = params?.get("poster") ?? null;
   const id = params?.get("id") ?? null;

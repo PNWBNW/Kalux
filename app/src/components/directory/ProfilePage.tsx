@@ -11,7 +11,7 @@ import { DIRECTORY } from "./copy";
 import { BlockTimesProvider } from "../when/When";
 import { CardFaceView, DirectoryPageFrame, FailureBanner, NotLive, SampleNotice } from "./parts";
 import { useAddress } from "../address/useAddress";
-import { DIRECTORY_PATHS, PROFILE_KEYS } from "./paths";
+import { DIRECTORY_PATHS } from "./paths";
 import { type OneState, useProfileCard } from "./reads";
 import { SAMPLE_BUILD, useDirectorySource } from "./source";
 
@@ -47,8 +47,8 @@ export function ProfileBody({ state, onRetry }: { state: OneState<ProfileCard>; 
 
 // The name after "#" in the address. Another name there (a link, Back, or an edit of the
 // address) starts the profile afresh, with nothing kept from the one before.
-function FromAddress() {
-  const address = useAddress(PROFILE_KEYS);
+export function ProfileFromAddress() {
+  const address = useAddress();
   if (address === null) return null;
   const parsed = normalizeName(address.get("name") ?? "");
   const name = parsed.ok ? parsed.value : null;
@@ -81,7 +81,7 @@ function Profile() {
         {DIRECTORY.listing.back}
       </Link>
       <Suspense fallback={null}>
-        <FromAddress />
+        <ProfileFromAddress />
       </Suspense>
     </DirectoryPageFrame>
   );

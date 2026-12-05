@@ -17,7 +17,7 @@ import { POST, postRefusalText } from "./copy";
 import { LivePost, type PostModel, usePostModel } from "./model";
 import { CloseConfirm, Done, PendingList, PostForm, SampleMark, SendBanners, StandingLine, daysLeft } from "./PostParts";
 import { useAddress } from "../address/useAddress";
-import { POST_ID_KEYS, postingIdIn } from "./paths";
+import { postingIdIn } from "./paths";
 
 // The three posting pages: "Post a job", "Edit the posting" and "Close the posting". Each needs a
 // business's open account, and reads and sends through the posting model (model.tsx). With the
@@ -208,8 +208,8 @@ export function CloseBody({ id }: { id: PostingId | null }) {
 
 // The posting id after "#" in the address. Another id there (a link, Back, or an edit of the
 // address) starts the page afresh: a half-filled form for one posting never carries over to another.
-function FromAddress({ page }: { page: "edit" | "close" }) {
-  const address = useAddress(POST_ID_KEYS);
+export function PostFromAddress({ page }: { page: "edit" | "close" }) {
+  const address = useAddress();
   if (address === null) return null;
   const id = postingIdIn(address);
   return page === "edit" ? <EditBody key={id ?? ""} id={id} /> : <CloseBody key={id ?? ""} id={id} />;
@@ -241,7 +241,7 @@ export function EditPostingPage() {
   return (
     <Frame>
       <Suspense fallback={null}>
-        <FromAddress page="edit" />
+        <PostFromAddress page="edit" />
       </Suspense>
     </Frame>
   );
@@ -251,7 +251,7 @@ export function ClosePostingPage() {
   return (
     <Frame>
       <Suspense fallback={null}>
-        <FromAddress page="close" />
+        <PostFromAddress page="close" />
       </Suspense>
     </Frame>
   );

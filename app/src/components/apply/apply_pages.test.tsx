@@ -9,6 +9,7 @@ import { scriptedExplorer } from "../../account/test_support";
 import { EM_DASH, FISHING, readable, spoken, strings } from "../copy_rules";
 import { PostingDetail } from "../jobs/PostingPage";
 import { logInFor, postingHref, safeBack } from "../jobs/paths";
+import { linkProblems } from "../address/test_support";
 import { programOpen } from "../messages/model";
 import { ApplicationsBody } from "./ApplicationsPage";
 import * as copy from "./copy";
@@ -439,14 +440,20 @@ describe("the pages' markup", () => {
   });
 });
 
+describe("the pages' links", () => {
+  it("none carries a query or goes to a path the app has no page for", () => {
+    expect(Object.keys(html).length).toBeGreaterThan(10);
+    for (const [page, h] of Object.entries(html)) expect(linkProblems(h), page).toEqual([]);
+    expect(Object.values(html).join("")).toMatch(/href="\/login\/?#back=%2Fjobs%2Fposting%2F%23poster%3D/);
+  });
+});
+
 describe("coming back after logging in", () => {
   const p = samplePosting(SAMPLE_PICK.form);
   it("takes only a posting's page on this site, rebuilt from its checked parts", () => {
     expect(safeBack(postingHref(p.key))).toBe(postingHref(p.key));
     expect(safeBack(new URLSearchParams(new URL(logInFor(p.key, "/login/"), "https://x.invalid").hash.slice(1)).get("back"))).toBe(postingHref(p.key));
     expect(safeBack(`/jobs/posting#poster=${p.key.poster}&id=${p.key.id}`)).toBe(postingHref(p.key));
-    // A link written before identifiers moved after "#": still taken, and given back in the new form.
-    expect(safeBack(`/jobs/posting?poster=${p.key.poster}&id=${p.key.id}`)).toBe(postingHref(p.key));
     expect(postingHref(p.key)).toMatch(/^\/jobs\/posting\/#poster=/);
   });
 
@@ -468,6 +475,10 @@ describe("coming back after logging in", () => {
       `/jobs/posting/#poster=aleo1bad&id=${p.key.id}`,
       `/jobs/posting/#poster=${p.key.poster}&id=00`,
       `/jobs/yours/#poster=${p.key.poster}&id=${p.key.id}`,
+      // The posting named in a query names nothing: only what is after "#" is read.
+      `/jobs/posting?poster=${p.key.poster}&id=${p.key.id}`,
+      `/jobs/posting/?poster=${p.key.poster}&id=${p.key.id}`,
+      `/jobs/posting/?poster=${p.key.poster}#id=${p.key.id}`,
     ]) {
       expect(safeBack(bad), String(bad)).toBeNull();
     }

@@ -25,7 +25,7 @@ import { programOpen } from "../messages/model";
 import { Button, buttonClass } from "../ui/Button";
 import { DIRECTORY } from "./copy";
 import { CardFaceView, DirectoryPageFrame, FailureBanner, NotLive, SampleNotice, StatusMark, TakingMark, fieldLabel } from "./parts";
-import { DIRECTORY_PATHS, LISTING_KEYS, profileHref } from "./paths";
+import { DIRECTORY_PATHS, profileHref } from "./paths";
 import { type OneState, useListing, useProfileCard } from "./reads";
 import { SAMPLE_BUILD, useDirectorySource } from "./source";
 
@@ -279,8 +279,8 @@ function LiveContact({ business }: { business: string }) {
 
 // The listing named after "#" in the address. Another listing named there (a link, Back, or an
 // edit of the address) starts its page afresh, with nothing kept from the one before.
-function FromAddress() {
-  const address = useAddress(LISTING_KEYS);
+export function ListingFromAddress() {
+  const address = useAddress();
   if (address === null) return null;
   const query = parseListingQuery(address);
   return <ListingAt key={query.ok ? `${query.poster}#${query.id}` : query.problem} query={query} />;
@@ -313,7 +313,7 @@ function Listing() {
         {DIRECTORY.listing.back}
       </Link>
       <Suspense fallback={null}>
-        <FromAddress />
+        <ListingFromAddress />
       </Suspense>
     </DirectoryPageFrame>
   );

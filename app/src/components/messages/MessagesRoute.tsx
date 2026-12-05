@@ -3,8 +3,7 @@
 import { type ReactNode, Suspense } from "react";
 import { useAddress } from "../address/useAddress";
 import { AppShell } from "../app/AppShell";
-import { THREAD_KEYS } from "./copy";
-import { MessagesList, StartConversation, ThreadView, idFromQuery } from "./MessagesPages";
+import { MessagesList, StartConversation, ThreadView, idFromAddress } from "./MessagesPages";
 import { LiveMessages } from "./model";
 
 // The three messages routes, each on the open account (LiveMessages). Nothing here imports the
@@ -39,9 +38,9 @@ export function StartConversationRoute() {
  * the address) opens that conversation afresh, with nothing kept from the one before.
  */
 export function Thread() {
-  const address = useAddress(THREAD_KEYS);
+  const address = useAddress();
   if (address === null) return null;
-  const id = idFromQuery(address.get("id"));
+  const id = idFromAddress(address.get("id"));
   return <ThreadView key={id ?? ""} id={id} />;
 }
 

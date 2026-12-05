@@ -19,7 +19,7 @@ import { type PostingQuery, endsIn, parsePostingQuery, payText } from "./board";
 import { JOBS } from "./copy";
 import { JobsFrame } from "./JobsFrame";
 import { FailureBanner, JobsPage, NotLive, SampleNotice } from "./parts";
-import { JOBS_PATHS, POSTING_KEYS } from "./paths";
+import { JOBS_PATHS } from "./paths";
 import { StatusMark, labelOf } from "./PostingCard";
 import { type OneState, usePosting } from "./reads";
 import { SAMPLE_BUILD, useJobsSource } from "./source";
@@ -164,8 +164,8 @@ export function BadLink({ problem }: { problem: "missing" | "bad_poster" | "bad_
 
 // The posting named after "#" in the address. Another posting named there (a link, Back, or an
 // edit of the address) starts its page afresh, with nothing kept from the one before.
-function FromAddress() {
-  const address = useAddress(POSTING_KEYS);
+export function PostingFromAddress() {
+  const address = useAddress();
   if (address === null) return null;
   const query = parsePostingQuery(address);
   return <PostingAt key={query.ok ? `${query.poster}#${query.id}` : query.problem} query={query} />;
@@ -194,7 +194,7 @@ function Posting() {
         {JOBS.posting.back}
       </Link>
       <Suspense fallback={null}>
-        <FromAddress />
+        <PostingFromAddress />
       </Suspense>
     </JobsPage>
   );
