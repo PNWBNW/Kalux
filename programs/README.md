@@ -1016,6 +1016,12 @@ that line exactly once. **Run directly**: `leo run` on the committed program, no
 out (tried 2026-12-04), the calls in five must-fail tests go through, so those tests fail and so
 does the run.
 
+With the kept names and the currency (before the one deployment, 2026-12-06), `kalux_names_v1`'s
+admin pass has 45 tests (18 must work, 27 must fail: `admin_tests/test_kalux_names_v1_admin_kept.leo`),
+and `kalux_jobs_v1` as deployed has 99 (20 and 79: `tests/test_kalux_jobs_v1_currency.leo`, 15
+tests, and 7 more in `tests/test_kalux_jobs_v1_kem.leo` for ML-KEM-1024). The six programs
+together have 397 tests (114 must work, 283 must fail).
+
 What the test framework can and cannot do, found by trying it:
 
 - **On-chain code runs.** A test function returns `Final` and runs each call's on-chain part in

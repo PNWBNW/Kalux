@@ -239,6 +239,25 @@ program test_kalux_jobs_v1_kem.aleo {
         return final { f1.run(); f2.run(); f3.run(); };
     }
 
+    @test
+    @should_fail
+    fn test_kem_alg_three_1024_fails() -> Final {
+        // test_kem_1024_kept_with_posting with only the algorithm changed: ML-KEM-1024's length
+        // does not carry an algorithm this program does not accept.
+        let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
+        let f2: Final = kalux_jobs_v1.aleo::post(1field, ACME, kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, currency: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 }, KEY, kalux_jobs_v1.aleo::HiringKem { alg: 3u8, length: 1568u16, words: [FULL; 51] }, 5u8, kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] });
+        return final { f1.run(); f2.run(); };
+    }
+
+    @test
+    @should_fail
+    fn test_kem_alg_zero_1024_fails() -> Final {
+        // The same, with no algorithm named.
+        let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
+        let f2: Final = kalux_jobs_v1.aleo::post(1field, ACME, kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, currency: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 }, KEY, kalux_jobs_v1.aleo::HiringKem { alg: 0u8, length: 1568u16, words: [FULL; 51] }, 5u8, kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] });
+        return final { f1.run(); f2.run(); };
+    }
+
     @noupgrade
     constructor() {}
 }

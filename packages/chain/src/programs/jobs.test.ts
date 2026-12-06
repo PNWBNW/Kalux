@@ -1,5 +1,8 @@
 import { type PostingFacts, type PostingId, encodePostingBody, parsePostingId } from "@kalux/core";
 import { hybridOffer, pack, toHex } from "@kalux/crypto";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { mappingPath } from "../explorer_paths";
 import { buildProgramTable } from "../program_table";
@@ -188,6 +191,11 @@ describe("the builders", () => {
       },
     });
     if (r.ok) expectConforms(JOBS_FUNCTIONS.post, r.value.inputs, STRUCTS);
+  });
+
+  it("the README's worked example shows the facts literal the builder sends", () => {
+    const readme = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "README.md"), "utf8");
+    expect(readme).toContain(`| \`facts\` | \`${FACTS_TEXT}\` |`);
   });
 
   it("pay goes on chain as core's code, which is the program's: an hour 1, a day 2, a year 5, the whole job 6, not shown 0", async () => {
