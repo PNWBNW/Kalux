@@ -42,6 +42,7 @@ given (ids, times, the number of messages) and gives back only a value the vault
 | `schema.ts` | Versioned reading with migrations: `readWith` |
 | `collections.ts` | Every vault collection, its parser, and `readCollection` |
 | `result.ts` | `Result`, `ok`, `fail`, form problems |
+| `reservation_order.ts` | Every name the admin reserves on chain, in order: the app's own 52 words, then the business list; `appReservationOrder`, `appReservationBatches`, `checkReservationOrder` (`../../docs/RESERVED_NAMES.md`) |
 | `review.ts` | A review's stars and tags, review and reply words as bytes (`packReviewWords`, `readReviewWords`, `packReplyWords`, `readReplyWords`), `validateReview`, `validateReply`, a job offer's deadline (`acceptByFor`) |
 | `personal_details.ts` | `findPersonalDetail`: a street address, email address or phone number in public words |
 | `review_vault.ts` | The `jobs` and `reviews` vault collections: `parseJobs`, `parseReviews` |

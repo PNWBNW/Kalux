@@ -9,13 +9,17 @@ import { MAX_ANSWER_TEXT_BYTES } from "../../requests/answer_seal";
 import { MAX_PRIVATE_TO } from "../../requests/kept";
 import type { PrivateTo } from "../../requests/kept";
 import { REQUEST_MAX_DAYS } from "@kalux/chain";
+import { fragmentHref } from "../address/fragment";
 
 const n = (x: number) => x.toLocaleString("en-US");
 
 export const REQUESTS_PATHS = { home: "/requests/", new: "/requests/new/", one: "/requests/request/" } as const;
 
-/** A request's own page, by its id in decimal. */
-export const requestHref = (id: string) => `${REQUESTS_PATHS.one}?id=${id}`;
+/** The key of a request page's address. */
+export const REQUEST_KEYS = ["id"] as const;
+
+/** A request's own page, by its id in decimal, after "#". */
+export const requestHref = (id: string) => fragmentHref(REQUESTS_PATHS.one, { id });
 
 export const REQUESTS = {
   nav: "Requests",
