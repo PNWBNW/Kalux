@@ -15,6 +15,9 @@ Third-party material kept in this repository:
 
 - The BIP-39 English word list (`packages/vault/src/passphrase_words.ts`), copied as data from
   @scure/bip39 2.4.0, MIT licence, copyright (c) 2022 Patricio Palladino, Paul Miller (paulmillr.com).
+- The Public Suffix List (`packages/core/src/public_suffix_list.ts`), its rules copied as data from
+  github.com/publicsuffix/list at commit ac5bc7fb4ad642a1911190bed1d4d059e7db1ed0, Mozilla Public
+  License 2.0 (https://mozilla.org/MPL/2.0/). That file stays under the MPL.
 
 Libraries installed from npm keep their own licences; `pnpm licenses list` prints them.
 
