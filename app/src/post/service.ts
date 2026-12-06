@@ -484,6 +484,7 @@ const sameText = (a: JobPosting, b: JobPosting) =>
   a.jobKind === b.jobKind &&
   a.placeType === b.placeType &&
   a.pay.type === b.pay.type &&
+  a.pay.currency === b.pay.currency &&
   a.pay.minCents === b.pay.minCents &&
   a.pay.maxCents === b.pay.maxCents;
 

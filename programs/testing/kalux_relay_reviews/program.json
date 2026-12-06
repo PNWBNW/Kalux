@@ -1,0 +1,15 @@
+{
+  "program": "kalux_relay_reviews.aleo",
+  "version": "0.1.0",
+  "description": "Test only, never deployed: a program in the middle that passes calls on to kalux_reviews_v1, which must refuse them.",
+  "license": "SEE LICENSE IN LICENSE",
+  "leo": "4.4.6",
+  "dependencies": [
+    {
+      "name": "kalux_reviews_v1.aleo",
+      "location": "local",
+      "path": "../../kalux_reviews_v1"
+    }
+  ],
+  "dev_dependencies": null
+}

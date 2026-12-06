@@ -47,6 +47,7 @@ function posting(over: Record<string, unknown> = {}): JobPosting {
     jobKind: "full-time",
     placeType: "on-site",
     payType: "hourly",
+    currency: "usd",
     payMin: 2800,
     payMax: 3600,
     ...over,

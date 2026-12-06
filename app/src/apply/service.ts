@@ -61,7 +61,9 @@ import {
 } from "@kalux/core";
 import {
   APPLICATION_OVERHEAD,
+  HYBRID_ALG,
   KEM_SEED_BYTES,
+  hybridOfferBytes,
   concatBytes,
   MARKER_SECRET_BYTES,
   applicationLookupId,
@@ -203,7 +205,19 @@ const DRAFT_ID = newMessageId({ random: () => Uint8Array.from({ length: 16 }, (_
 
 // ---- What will be sent ------------------------------------------------------------------------
 
-export type DraftRefusal = "not_a_worker" | "no_name" | "own_posting" | "closed" | "expired" | "removed" | "name_not_held" | "name_unchecked" | "too_long" | "bad_note";
+export type DraftRefusal =
+  | "not_a_worker"
+  | "no_name"
+  | "own_posting"
+  | "closed"
+  | "expired"
+  | "removed"
+  | "name_not_held"
+  | "name_unchecked"
+  /** The posting's hiring key uses ML-KEM-1024 (alg 2): kalux_jobs_v1 takes it, this app cannot seal to it yet. */
+  | "hiring_key_not_supported"
+  | "too_long"
+  | "bad_note";
 
 /** Why the chosen resume facts could not be attached. Nothing is sealed. */
 export type FactsRefusal =
@@ -248,6 +262,9 @@ export function draftApplication(me: Me, posting: PostingToApply, input: DraftIn
   if (!takesApplications(posting.status)) return { ok: false, reason: posting.status === "open" ? "closed" : posting.status };
   if (posting.businessName === "not_held") return { ok: false, reason: "name_not_held" };
   if (posting.businessName === "unchecked") return { ok: false, reason: "name_unchecked" };
+  // Only ML-KEM-768 hiring keys are sealed to; a posting with an ML-KEM-1024 key is read, never applied to.
+  // (A key that is neither is refused later, as bad_hiring_key, before anything is sealed.)
+  if (isMlKem1024Offer(posting.hiringOffer)) return { ok: false, reason: "hiring_key_not_supported" };
   const body = bodyOf(posting.postingId, me.name, input);
   const made = makeMessage(DRAFT_ID, "application", body);
   if (!made.ok) return { ok: false, reason: made.reason === "too_large" ? "too_long" : "bad_note" };
@@ -256,6 +273,10 @@ export function draftApplication(me: Me, posting: PostingToApply, input: DraftIn
   if (largest > HELLO_BYTES) return { ok: false, reason: "too_long" };
   return { ok: true, draft: { body: made.value.body, largest, calls: 1 } };
 }
+
+/** Whether a whole hiring key is an ML-KEM-1024 one (alg 2, at its length): kalux_jobs_v1 takes it, this app does not seal to it yet. */
+export const isMlKem1024Offer = (offer: Uint8Array): boolean =>
+  offer[0] === HYBRID_ALG.P256_ML_KEM_1024 && offer.length === hybridOfferBytes(HYBRID_ALG.P256_ML_KEM_1024);
 
 // ---- Applying ---------------------------------------------------------------------------------
 
