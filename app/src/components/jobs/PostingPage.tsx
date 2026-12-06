@@ -2,7 +2,6 @@
 
 import { ArrowLeft, Globe } from "lucide-react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { type ReactNode, Suspense } from "react";
 import type { ChainPosting } from "@kalux/chain";
 import { PATHS } from "../app/AppShell";
@@ -15,7 +14,8 @@ import { RemovedPosting } from "../post/RemovedPosting";
 import { LiveApply } from "../apply/model";
 import { Ago, BlockTimesProvider } from "../when/When";
 import { WHEN } from "../when/copy";
-import { endsIn, parsePostingQuery, payText } from "./board";
+import { useAddress } from "../address/useAddress";
+import { type PostingQuery, endsIn, parsePostingQuery, payText } from "./board";
 import { JOBS } from "./copy";
 import { JobsFrame } from "./JobsFrame";
 import { FailureBanner, JobsPage, NotLive, SampleNotice } from "./parts";
@@ -162,9 +162,16 @@ export function BadLink({ problem }: { problem: "missing" | "bad_poster" | "bad_
   );
 }
 
-function FromAddress() {
-  const params = useSearchParams();
-  const query = parsePostingQuery(params);
+// The posting named after "#" in the address. Another posting named there (a link, Back, or an
+// edit of the address) starts its page afresh, with nothing kept from the one before.
+export function PostingFromAddress() {
+  const address = useAddress();
+  if (address === null) return null;
+  const query = parsePostingQuery(address);
+  return <PostingAt key={query.ok ? `${query.poster}#${query.id}` : query.problem} query={query} />;
+}
+
+function PostingAt({ query }: { query: PostingQuery }) {
   const source = useJobsSource();
   const account = useAccount();
   const { state, retry } = usePosting(source.chain, query.ok ? query.poster : null, query.ok ? query.id : null);
@@ -187,7 +194,7 @@ function Posting() {
         {JOBS.posting.back}
       </Link>
       <Suspense fallback={null}>
-        <FromAddress />
+        <PostingFromAddress />
       </Suspense>
     </JobsPage>
   );

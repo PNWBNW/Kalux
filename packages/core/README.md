@@ -45,6 +45,12 @@ given (ids, times, the number of messages) and gives back only a value the vault
 | `schema.ts` | Versioned reading with migrations: `readWith` |
 | `collections.ts` | Every vault collection, its parser, and `readCollection` |
 | `result.ts` | `Result`, `ok`, `fail`, form problems |
+| `reservation_order.ts` | Every name the admin reserves on chain, in order: the app's own 52 words, then the business list; `appReservationOrder`, `appReservationBatches`, `checkReservationOrder` (`../../docs/RESERVED_NAMES.md`) |
+| `review.ts` | A review's stars and tags, review and reply words as bytes (`packReviewWords`, `readReviewWords`, `packReplyWords`, `readReplyWords`), `validateReview`, `validateReply`, a job offer's deadline (`acceptByFor`) |
+| `personal_details.ts` | `findPersonalDetail`: a street address, email address or phone number in public words |
+| `review_vault.ts` | The `jobs` and `reviews` vault collections: `parseJobs`, `parseReviews` |
+| `business_mark.ts` | The business mark without the chain: the token (`markToken`, `parseMarkToken`), the domain (`parseMarkDomain`), the public suffix rule (`publicSuffix`, `suffixRefusal`), the marking rule (`planMark`), reading the token file and TXT record (`checkMarkFile`, `checkMarkDns`), the evidence record and its commitment (`checkMarkEvidence`, `encodeMarkEvidence`, `evidenceCommitment`), and the words for each check |
+| `public_suffix_list.ts` | The Public Suffix List's rules, pinned at one commit, as data (MPL 2.0, its notice at the top). Written by `scripts/public_suffix_list.py`, never by hand |
 
 ## Names
 
@@ -129,8 +135,10 @@ posting statuses.
 | Read window | 8 counters, from the next unread one | Each counter looked at is one read of the chain |
 | Gaps remembered | 64 | Older gaps are given up |
 | Messages in a conversation's collection | 400 at most; 200 after `pageOut` | Then the oldest 200 move to a page that is never rewritten, so every page holds 200 |
-| Conversations | 1,500; postings 200; pages 336 in all, 50 per conversation | The vault holds 2,048 collections an account |
+| Conversations | 1,500; postings 200; pages 334 in all, 50 per conversation | The vault holds 2,048 collections an account |
 | Applicants on one posting | 1,000 | |
+| Review and reply words | 1,500 bytes of text; at most 992 bytes packed | 992 bytes is the reviews program's `TEXT_BYTES` (32 fields); up to 990 bytes of text always fit |
+| Job offers kept | 1,000 made, 1,000 received; reviews written 1,000, replies 2,000 | Each list is one collection, sealed again on every change |
 
 Byte limits are on UTF-8 after the text is in its kept form: NFC, no blank space at either end,
 `\r\n` made `\n` in multi-line fields. Refused in every field, checked by code point: control
@@ -272,6 +280,8 @@ is kept as a gap to look at again. A malformed message uses up its slot.
 | `applications` | This person's applications and applied markers | They apply |
 | `drafts` | Unsent work | It is edited |
 | `setup` | Where the account stands in its setup steps: the recovery choice, the linked Shield account, what was put off | A step is taken |
+| `jobs` | Job offers this business made (with each offer's nonce and `about`, kept before Shield is asked) and job offers this account received | An offer is made, read or accepted |
+| `reviews` | Reviews this account wrote, by job id, and replies this business sent, one per job and revision | A review or reply is written, revised or withdrawn, or seen on chain |
 | `credentials` | A worker's asks for credentials (each with its secret) and the credentials kept (each opening and its id); 40 together at most | They ask, or keep one |
 | `vouched` | The credentials this business issued: the records, root, id, the lock the ask carried and the holder commitment made from it, the seed until the worker kept the opening, and the stage; 500 at most | It vouches, or the worker keeps one |
 
@@ -389,7 +399,7 @@ test file.
 - A duplicate message id is found only among the messages a conversation still keeps, not in its
   pages.
 - The posting body's size after compression is the chain package's to check.
-- Counting pages across all conversations, against the 336 the vault has room for, is the app's:
+- Counting pages across all conversations, against the 334 the vault has room for, is the app's:
   this package reads one collection at a time.
 - An address is checked for its shape only (`aleo1` and 58 lower-case bech32 characters), never
   its checksum: this package has no bech32m. A string of the right shape that is no account is
@@ -406,6 +416,180 @@ test file.
   and would keep its seed. The outbox and the sealed envelope are outside this package.
 - An end before its start is refused wherever a credential's 8 records are read together, and by
   a reader shown both months. A reader shown only one of the two cannot tell.
+
+## Reviews
+
+A review is written with a ticket the reviews program (`kalux_reviews_v1`, not deployed yet) gives
+an account that accepted a job offer from a business. Everything in it is public for good. The page's words for
+it are "From an account that accepted a job offer from this business": that is all a review
+proves.
+
+**Stars** are a whole number from 1 to 5, as the program checks. **Tags** are one byte, a bit
+each; the bits never move once given:
+
+| Bit | Tag |
+|---|---|
+| 0 | `on-time`: On time |
+| 1 | `tidy`: Left things tidy |
+| 2 | `clear-communication`: Communicated clearly |
+| 3 | `fair-price`: Fair price |
+| 4 | `good-work`: Good work |
+| 5 | `would-hire-again`: Would hire again |
+| 6, 7 | Not given yet |
+
+The program does not check the tag byte. This app writes only bits of the list (`tagsToByte`);
+a reader ignores bits it does not know (`tagsFromByte`), so a later version can add a tag.
+
+**Words**, a review's and a reply's alike:
+
+```
+words   = (no bytes)                     no words: a rating alone; a review only, never a reply
+        | pack(0x01 ‖ text UTF-8)        crypto's pack: 0x00 ‖ bytes stored, or
+                                           0x01 ‖ u32be(len) ‖ deflate-raw(bytes), when shorter
+```
+
+The text is in its kept form, several lines, at most 1,500 bytes, with no personal detail
+(below). Packed, it must fit 992 bytes (`REVIEW_TEXT_BYTES`): up to 990 bytes of text always fit
+stored, longer text only when it deflates to 992 bytes or fewer (`packReviewWords` says
+`too_long` otherwise). The program holds them as `Text { length: u16, words: [field; 32] }`; the
+chain package cuts the bytes into fields. Reading refuses anything this app would not write from
+some text, and words holding a personal detail as `personal_detail`, so a page can say why it
+shows a gap. Another encoder's deflate stream for the same text reads the same.
+
+**A job offer's deadline** (`accept_by`) is a whole day (a multiple of 28,800 blocks) 7, 14 or 30
+days ahead: `acceptByFor(height, days)` gives the first whole day at least that many days after
+the height. A review can be written up to 365 days of blocks after the deadline
+(`reviewOpenUntil`). `MAX_ACCEPT_BY` (4,284,455,295) is the program's, so the window cannot pass
+a u32; this app sets nothing past `LAST_ACCEPT_BY`, the whole day before it.
+
+## Personal details in public words
+
+`findPersonalDetail` looks for a street address, an email address and a phone number, and
+`validateReview`, `validateReply`, `packReviewWords`, `packReplyWords` and the readers refuse
+words that hold one. It finds common written forms: `name@domain.tld` (spaces around the @
+allowed), the at and dot spelled out (`name at domain dot com`, `name (at) domain (dot) com`);
+phone numbers of 8 to 15 digits after a `+`, of 10 to 15 digits, or of 7 to 9 in the groups
+numbers are written in (`555-1234`, `612 345 678`), with a space allowed beside a dot, hyphen or
+slash between groups (`555 - 123 - 4567`), but not dates, two years or an amount after a
+currency sign; a house number, up to three words and a kind of street (`12 Alder Street`, `5 Oak
+Way`, `40 rue du Bac`), a street then its number (`Hauptstrasse 5`, `Calle Mayor 12`), and an
+apartment, suite or post office box with a number. The problem it gives names the words it read,
+as they were written.
+
+The finders read a folded copy of the words, so a detail typed another way is still found: a
+no-break space or a narrow one is a space; an en dash, a figure dash or a minus sign is a hyphen;
+the digits of any script, and fullwidth letters, digits and signs, are their plain forms (NFKC);
+and characters that draw nothing (a variation selector, a zero-width joiner) are left out. Only
+the copy is folded: the words themselves are kept and sent as written.
+
+The check runs when words are written (the forms), each time they are packed to send, and when
+words are read off chain. The `reviews` vault collection does not run it: it keeps words by
+their shape only (kept form, size, no refused character), so a later version that finds more
+never makes a kept review or reply unreadable. Words kept by an earlier version may then hold a
+detail this version finds; packing them to send refuses them (`personal_detail`).
+
+**It is a check that finds common forms, not a guarantee.** It does not find:
+
+- a number or an address written out in words ("five five five, one two three four");
+- a phone number of fewer than 7 digits, of 7 to 9 digits in an unusual grouping, of two groups
+  with a space beside their separator ("555 - 1234", which reads as a range), or split over
+  lines;
+- a street address without a house number before the street ("Main Street"), or one whose
+  street is a plain English word in lower case ("12 old mill road");
+- an email address spelled out in a form not listed above, or with an uncommon ending after a
+  bare " at ";
+- a detail written with letters that only look alike (a letter O for a zero, a letter of
+  another script inside "street").
+
+And it refuses some fair words: a number, then words, then "street" or "avenue" ("3 best street
+tacos"); a website after " at " ("found them at example.com", "met them at kalux.app", read as
+an email address); a 3-4 digit pair ("450 1200", "450-1200"); and three or more short groups of
+digits, such as "10/10/10/10", sizes ("100 - 200 - 300") or an invoice number such as
+2026-12-04-001. The writer puts them another way. A determined writer can always get a detail
+past it: the review page must say so (it is not built yet), and `remove` in the reviews program,
+once deployed, is what stands behind it.
+## The business mark
+
+A mark is a marker's public statement that, at one block, it checked facts about the business
+account holding a name (`kalux_marks_v1`, being built, will store it; this package has what needs
+no chain). The format is at the top of `business_mark.ts`.
+
+**The token.** One line, `kalux-mark v1 network=<testnet|mainnet> name=<name> account=<aleo1...>`,
+published as a line of `https://<domain>/.well-known/kalux.txt` or as a TXT record at
+`_kalux.<domain>`. `parseMarkToken` takes only the exact line `markToken` writes. The file check
+takes a file only when every line is a token line ("\n" or "\r\n" between them, one line break
+allowed at the end, 4,096 bytes at most) and one is the expected line; an HTML page or a page any
+address answers with is refused. The DNS check reads what `dig +short TXT` printed, joining the
+quoted strings of one record, with the same rule per record. The address in a token is checked
+for its shape here; chain's `isAddress` also checks its checksum and point.
+
+**The domain.** Lowercase ASCII, 4 to 253 bytes, at least two labels of 1 to 63 of `a` to `z`,
+`0` to `9` and the hyphen, no hyphen at a label's ends, no ACE prefix but `xn--`, no trailing dot,
+no all-digit last label. An `xn--` label is kept and shown as ASCII, never decoded.
+
+**The public suffix rule** (the mark design's D16). A mark's domain must be exactly a registrable
+domain whose public suffix is in the list's ICANN section, by the list's own algorithm over both
+sections: `acme.github.io` (a shared host), `github.io` (a suffix itself), `shop.acme.com` (a
+subdomain) and a top label the list does not hold are refused. The list is pinned at commit
+`ac5bc7fb4ad642a1911190bed1d4d059e7db1ed0` of the list's repository
+(`https://raw.githubusercontent.com/publicsuffix/list/ac5bc7fb4ad642a1911190bed1d4d059e7db1ed0/public_suffix_list.dat`;
+SHA-256 of the file
+`6453d03fd10fc2eff28442cb5dd72371111d173f61c2eb618d23c5a080d630a0`, read 2026-12-05): 6,953 ICANN
+and 3,592 private rules, Unicode rules written as their `xn--` form. It is never read from the
+network; the index over it is built on first use. Moving the pin is a pull request of its own.
+
+**The marking rule.** `planMark` is what a marker's page runs before any write: a valid name and
+account, never the marker's own; checks that follow the program's rule, only bits with words, and
+a domain check always (D2 a); the domain and the suffix rule; and neither the name nor the
+domain's first label matching the business list (`businessMatch`), unless the official-domain
+check (4) is set and both are exact forms on one organisation's line of the list
+(`bank-of-america` with `bofa.com`). Before that, neither may match the app's own reserved words
+(`reservedMatch`: `kalux-official`, `verified-by-kalux`, `admin`), so no label reads as the app
+speaking. One case is left to the business rule alone: a name and a first label that are exact
+forms on one organisation's line. Five listed organisations read near an app word (`truist` is one
+letter from `trust`; also Trust Wallet, Shield Wallet, E-Verify and the Aleo Foundation), and they
+pass with check 4 like any other on the list; a test holds the eight forms this covers. A reserved
+word on no line of the list has no exemption: no mark for a name the admin kept (`kalux`) or for a
+domain whose first label is a reserved word (`aleo.org`). Whether such a word with check 4 should
+pass is not decided. The name's key is chain's to compute from the name.
+
+**The evidence.** The marker's record of one check, kept in the marker's vault as a plain object
+(`MarkEvidence`, version 1): network, name, account, marker, checks, domain, height, the file read
+(address, status, the one redirect to `www.` with its status, text) with bit 1, the DNS read (name,
+2 to 4 resolvers and each answer) with bit 2, the register entry with bit 8 (and only then), the
+contact and notes. Each resolver is named in its kept form, and two names that differ only in
+case are one resolver. `checkMarkEvidence` gives back a plain copy of what it checked, and the
+bytes are made from that copy. It does not ask the suffix list or the name lists: those move, and
+a later copy must not make a kept record unreadable, so `planMark` is the rule before a write and
+the words below are the rule on screen. Its bytes are crypto's canonical record, kind
+`mark_evidence`; they carry no version of their own, so a version 2 record takes a new tag or
+kind. On chain only
+
+```
+evidence = the first 31 bytes of SHA3-256( utf8(tag(MARK_EVIDENCE)) || salt(32) || record ),
+           read as a little-endian unsigned integer
+```
+
+The salt is 32 random bytes the caller makes and keeps with the record. `scripts/mark_evidence_vectors.py`
+derives the three test vectors on its own (a redirect and two resolvers; a mainnet record with
+three checks; no domain, with text outside ASCII).
+
+**The words.** One sentence per check bit, each starting "A marker named by the Kalux admin";
+the label "Domain checked: <domain>", a second line "Judged the organisation's own domain" with
+bit 4, "Found in a business register" for bit 8 alone; what a mark does not mean; the line for a
+name the admin kept for an account. None says "verified", "trusted", "safe" or "official". A
+mark's domain is whatever its marker wrote, so `markCheckSentences` and `markLabel` read it again
+and give nothing unless the checks follow the program's rule and the domain parses, passes the
+suffix rule and has a first label that matches no reserved word of the app (or, with check 4, is
+an exact form of the business list, as in `planMark`). A page that shows a mark therefore loads
+the pinned list.
+
+**The commands.** `markCheckCommands` gives three, in the order shown: `curl` for the file at the
+bare domain, `curl` for the file at its `www.` address (the one redirect a marker follows), and
+`dig` for the TXT record. Each `curl` follows no redirect, takes HTTPS only, and prints the status,
+the address read and where a redirect points, which is what a marker writes into the record.
+Beside them: "If the first command prints 301, 302, 307 or 308, run the second." It gives nothing
+for text that is not a mark's domain, since the text goes into a command line.
 
 ## Not here
 

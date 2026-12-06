@@ -75,6 +75,16 @@ async function samples(): Promise<Record<string, unknown>> {
     hidden: { v: 1, names: ["spam-co"] },
     resume: { v: 2, facts: [{ kind: "skill", fields: { name: "Roofing" } }], commitment: { seed: localId(), places: [37] } },
     setup: { v: 1, recovery: "made", wallet: WALLET, walletLater: false, nameLater: true },
+    jobs: {
+      v: 1,
+      offered: [{ ref: localId(), conversationId: convId, customer: WALLET, nonce: b64(31, 9), about: b64(32, 3), days: 14, acceptBy: 28_800 * 200, job: "77", accepted: true, at: 6 }],
+      received: [{ job: "78", conversationId: localId(), business: WALLET, about: b64(32, 4), acceptBy: 28_800 * 201, stage: "accepted", at: 7 }],
+    },
+    reviews: {
+      v: 1,
+      written: [{ job: "78", business: WALLET, acceptBy: 28_800 * 201, stars: 5, tags: 3, words: "On time and tidy.", revision: 0, withdrawn: false, onChain: true, at: 8 }],
+      replies: [{ job: "77", revision: 0, words: "Thank you.", onChain: false, at: 9 }],
+    },
     ...credentialSamples(),
   };
 }
@@ -267,7 +277,7 @@ describe("names", () => {
   });
 
   it("the most collections this app makes fit the vault's limit", () => {
-    expect(MAX_TOTAL_PAGES).toBe(336);
+    expect(MAX_TOTAL_PAGES).toBe(334);
     expect(FIXED_COLLECTIONS.length + MAX_CONVERSATIONS + MAX_MY_POSTINGS + MAX_TOTAL_PAGES).toBe(VAULT_COLLECTION_LIMIT);
   });
 

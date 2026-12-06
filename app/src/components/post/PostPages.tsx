@@ -2,7 +2,6 @@
 
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { type ReactNode, Suspense, useCallback, useEffect, useState } from "react";
 import type { ChainPosting } from "@kalux/chain";
 import type { PostingId } from "@kalux/core";
@@ -17,6 +16,7 @@ import { buttonClass } from "../ui/Button";
 import { POST, postRefusalText } from "./copy";
 import { LivePost, type PostModel, usePostModel } from "./model";
 import { CloseConfirm, Done, PendingList, PostForm, SampleMark, SendBanners, StandingLine, daysLeft } from "./PostParts";
+import { useAddress } from "../address/useAddress";
 import { postingIdIn } from "./paths";
 
 // The three posting pages: "Post a job", "Edit the posting" and "Close the posting". Each needs a
@@ -206,9 +206,13 @@ export function CloseBody({ id }: { id: PostingId | null }) {
   );
 }
 
-function FromAddress({ page }: { page: "edit" | "close" }) {
-  const id = postingIdIn(useSearchParams());
-  return page === "edit" ? <EditBody id={id} /> : <CloseBody id={id} />;
+// The posting id after "#" in the address. Another id there (a link, Back, or an edit of the
+// address) starts the page afresh: a half-filled form for one posting never carries over to another.
+export function PostFromAddress({ page }: { page: "edit" | "close" }) {
+  const address = useAddress();
+  if (address === null) return null;
+  const id = postingIdIn(address);
+  return page === "edit" ? <EditBody key={id ?? ""} id={id} /> : <CloseBody key={id ?? ""} id={id} />;
 }
 
 function Frame({ children }: { children: ReactNode }) {
@@ -237,7 +241,7 @@ export function EditPostingPage() {
   return (
     <Frame>
       <Suspense fallback={null}>
-        <FromAddress page="edit" />
+        <PostFromAddress page="edit" />
       </Suspense>
     </Frame>
   );
@@ -247,7 +251,7 @@ export function ClosePostingPage() {
   return (
     <Frame>
       <Suspense fallback={null}>
-        <FromAddress page="close" />
+        <PostFromAddress page="close" />
       </Suspense>
     </Frame>
   );

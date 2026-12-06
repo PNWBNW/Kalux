@@ -15,6 +15,8 @@
 //   applicants.<ref>                    who applied to one posting
 //   applications                        this person's applications and applied markers
 //   drafts                              unsent work
+//   jobs                                job offers made and received (review_vault.ts)
+//   reviews                             reviews written and replies sent (review_vault.ts)
 //   credentials                         a worker's credentials and the asks for them
 //   vouched                             the credentials this business issued
 //
@@ -26,9 +28,9 @@
 // the oldest 200 move to a page that is never rewritten (`pageOut` in
 // conversation.ts), so every page holds 200.
 //
-// The vault allows 2,048 collections an account. The twelve fixed collections,
+// The vault allows 2,048 collections an account. The fourteen fixed collections,
 // at most 1,500 conversations and an applicant list for each of at most 200
-// postings come to 1,712, which leaves 336 for pages of older messages, for
+// postings come to 1,714, which leaves 334 for pages of older messages, for
 // all conversations together (MAX_TOTAL_PAGES). MAX_PAGES caps one
 // conversation. Counting pages across conversations, and dropping the oldest
 // when the total is reached, is the app's job: this module reads one
@@ -48,6 +50,7 @@ import { type Name, isName } from "./names";
 import { type Result, fail, hasOnlyKeys, isRecord, ok } from "./result";
 import { MAX_RESUME_FACTS, MAX_RESUME_TEXT_BYTES, type Resume, factTextBytes, parseResumeFact } from "./resume";
 import { isPlaces } from "./resume_disclosure";
+import { type Jobs, type Reviews, parseJobs, parseReviews } from "./review_vault";
 import { type Read, type Schema, firstVersion, readWith } from "./schema";
 import { type TextRule, isClean, textProblems } from "./text";
 import { ACCOUNT_KINDS, type AccountKind, FIELDS_OF_WORK, type FieldOfWork } from "./vocabulary";
@@ -602,6 +605,8 @@ export type CollectionValue =
   | { readonly kind: "hidden"; readonly value: Hidden }
   | { readonly kind: "resume"; readonly value: StoredResume }
   | { readonly kind: "setup"; readonly value: SetupRecord }
+  | { readonly kind: "jobs"; readonly value: Jobs }
+  | { readonly kind: "reviews"; readonly value: Reviews }
   | { readonly kind: "credentials"; readonly value: HeldCredentials }
   | { readonly kind: "vouched"; readonly value: Vouched };
 
@@ -620,12 +625,14 @@ export const SCHEMAS = {
   hidden: firstVersion(parseHidden),
   resume: { version: 2, parse: parseStoredResume, migrations: { 1: resumeToV2 } } as Schema<StoredResume>,
   setup: firstVersion(parseSetupRecord),
+  jobs: firstVersion(parseJobs),
+  reviews: firstVersion(parseReviews),
   credentials: firstVersion(parseHeldCredentials),
   vouched: firstVersion(parseVouched),
 } as const satisfies Record<CollectionValue["kind"], Schema<unknown>>;
 
 /** The collections every account may have one of, by these names. */
-export const FIXED_COLLECTIONS = ["profile", "keys", "conversations", "postings", "applications", "drafts", "settings", "hidden", "resume", "setup", "credentials", "vouched"] as const;
+export const FIXED_COLLECTIONS = ["profile", "keys", "conversations", "postings", "applications", "drafts", "settings", "hidden", "resume", "setup", "jobs", "reviews", "credentials", "vouched"] as const;
 const FIXED = FIXED_COLLECTIONS;
 
 /** The pages of older messages the vault has room for, across every conversation. */

@@ -549,8 +549,8 @@ export function ThreadView({ id }: { id: LocalId | null }) {
   );
 }
 
-/** The id in the page's query, or null when it is not one. */
-export function idFromQuery(value: string | null): LocalId | null {
+/** The id a conversation page's address names after "#", or null when it is not one. */
+export function idFromAddress(value: string | null): LocalId | null {
   const parsed = parseLocalId(value);
   return parsed.ok ? parsed.value : null;
 }
