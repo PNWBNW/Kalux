@@ -6,9 +6,12 @@
 //      the function table of @kalux/chain and not one only the program's admin may run (unless
 //      the caller says it is the admin), every program the call touches present in this
 //      network's program table from @kalux/chain, each input a well-formed value of the right
-//      shape (inputs.ts), a fee choice.
+//      shape (inputs.ts), a fee choice. When the function takes a record, that input is the
+//      record's plaintext, checked against the record the function table gives (inputs.ts), and
+//      the fee must be private: a public fee would name the account spending the record, and
+//      nothing here ever falls back to one.
 //   2. No other write is waiting on the same wallet, and the wallet is connected, on this app's
-//      network.
+//      network. A record's plaintext must name the connected account as its owner.
 //   3. The pinned-edition check of @kalux/chain (checkEditions) reads every program the call
 //      touches from the explorer, fresh, and compares its edition and the SHA-256 of its text with
 //      the table. A difference, or a read that fails, refuses the write. The check runs before
@@ -42,10 +45,11 @@ import {
   deployedProgramId,
   functionSpec,
   isProgramName,
+  isRecordShape,
   programTable,
 } from "@kalux/chain";
 import { type FeeChoice, isFeeChoice, privateFeeFor } from "./fee";
-import { type InputProblem, checkInputs } from "./inputs";
+import { type InputProblem, type RecordInput, checkInputs } from "./inputs";
 import { type ShieldPort, addressOf, onNetwork } from "./port";
 import { type FollowOptions, type FollowResult, followTransaction } from "./send_follow";
 import { shortMessage, walletRefusal } from "./wallet_errors";
@@ -60,8 +64,12 @@ export type WriteRequest<P extends ProgramName = ProgramName> = P extends Progra
 type ProgramRequest<P extends ProgramName> = {
   readonly program: P;
   readonly function: FunctionName<P>;
-  /** Each input as an Aleo value in the one-line form @kalux/chain's formatValue writes. */
+  /**
+   * Each input as an Aleo value in the one-line form @kalux/chain's formatValue writes. A record
+   * input is the record's plaintext as Shield handed it out, unchanged.
+   */
   readonly inputs: readonly string[];
+  /** How the fee is paid. A call that takes a record is sent with "private" only. */
   readonly fee: FeeChoice;
   /**
    * Every program the call touches: what it imports, calls or reads. The program itself and what
@@ -79,6 +87,12 @@ export type Refusal =
   | { readonly reason: "wrong_input_count"; readonly expected: number; readonly found: number }
   | { readonly reason: "bad_input"; readonly index: number; readonly name: string; readonly problem: InputProblem }
   | { readonly reason: "bad_fee_choice" }
+  /** The function table gives this function more than one record input, or a record of another program. */
+  | { readonly reason: "bad_record_spec"; readonly function: string; readonly problem: "more_than_one_record" | "another_program" }
+  /** The call takes a record and the fee choice was public. */
+  | { readonly reason: "private_fee_only"; readonly function: string }
+  /** The record's plaintext names another account than the connected one as its owner. */
+  | { readonly reason: "record_not_owned"; readonly index: number; readonly name: string }
   | { readonly reason: "not_connected" }
   | { readonly reason: "wrong_network"; readonly expected: string; readonly found: string }
   | { readonly reason: "edition_mismatch"; readonly problems: readonly EditionProblem[] }
@@ -164,7 +178,7 @@ export function checkRequest(
   request: WriteRequest,
   network: Network | NetworkName,
   options: CheckOptions = {},
-): Refusal | { readonly reason: null; readonly programs: readonly ProgramName[]; readonly request: CheckedRequest } {
+): Refusal | { readonly reason: null; readonly programs: readonly ProgramName[]; readonly request: CheckedRequest; readonly record: RecordInput | null } {
   const snap = snapshotOf(request);
   if (snap === null) return { reason: "unknown_program", program: "" };
   if (!isProgramName(snap.program)) return { reason: "unknown_program", program: String(snap.program) };
@@ -174,6 +188,9 @@ export function checkRequest(
   const spec = functionSpec(program, fn);
   if (!spec) return { reason: "unknown_function", function: fn };
   if (spec.admin && options.allowAdmin !== true) return { reason: "admin_only", function: fn };
+  const recordShapes = spec.inputs.map(([, shape]) => shape).filter(isRecordShape);
+  if (recordShapes.length > 1) return { reason: "bad_record_spec", function: fn, problem: "more_than_one_record" };
+  if (recordShapes.some((shape) => shape.program !== program)) return { reason: "bad_record_spec", function: fn, problem: "another_program" };
   const touches = snap.touches;
   if (!Array.isArray(touches)) return { reason: "unknown_program", program: "" };
   for (const p of touches) if (!isProgramName(p)) return { reason: "unknown_program", program: String(p) };
@@ -188,8 +205,10 @@ export function checkRequest(
       : { reason: "bad_input", index: inputs.index, name: inputs.name, problem: inputs.problem };
   }
   if (!isFeeChoice(snap.fee)) return { reason: "bad_fee_choice" };
+  // Spending a record with a public fee would name the spending account beside the call.
+  if (recordShapes.length > 0 && snap.fee !== "private") return { reason: "private_fee_only", function: fn };
   const checked: CheckedRequest = Object.freeze({ program, function: fn, inputs: snap.inputs as readonly string[], fee: snap.fee });
-  return { reason: null, programs, request: checked };
+  return { reason: null, programs, request: checked, record: inputs.record ?? null };
 }
 
 /**
@@ -293,6 +312,9 @@ export async function sendWrite(deps: WriteDeps, request: WriteRequest, options:
     claim = deps.port;
     const before = walletCheck(deps.port, deps);
     if (before.reason !== null) return refused(before);
+    // A record of another account cannot be spent from this one. The account is checked again
+    // after the edition check (account_changed), so the owner stays the connected account.
+    if (shape.record !== null && shape.record.owner !== before.address) return refused({ reason: "record_not_owned", index: shape.record.index, name: shape.record.name });
     if (signal?.aborted) return refused({ reason: "cancelled" });
 
     const editions = await checkEditions(deps.explorer, shape.programs, signal ? { signal } : {});

@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { FUNCTIONS, functionNames, functionSpec, leoType } from "./function_table";
+import { FUNCTIONS, type FunctionSpec, functionNames, functionSpec, inputSpecs, isRecordShape, leoType } from "./function_table";
 import { PROGRAM_NAMES, type ProgramName } from "./program_names";
 
 const PROGRAMS = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "programs");
@@ -54,6 +54,21 @@ function structs(text: string): Map<string, [string, string][]> {
   return found;
 }
 
+/** Each record a program declares: its members as written, a visibility word included, so a member declared public never matches a record shape. */
+function records(text: string): Map<string, [string, string][]> {
+  const code = text.replace(/\/\/[^\n]*/g, "");
+  const found = new Map<string, [string, string][]>();
+  for (const m of code.matchAll(/record (\w+) \{([^}]*)\}/g)) {
+    const members = m[2]!
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((s) => s.split(/:\s*/).map((x) => x.trim()) as [string, string]);
+    found.set(m[1]!, members);
+  }
+  return found;
+}
+
 describe("the function table matches the programs", () => {
   for (const program of PROGRAM_NAMES) {
     const text = source(program);
@@ -66,6 +81,7 @@ describe("the function table matches the programs", () => {
 
     const fns = entryFunctions(text);
     const structMap = structs(text);
+    const recordMap = records(text);
 
     it(`${program}: the same entry functions`, () => {
       expect(fns.length).toBeGreaterThan(0);
@@ -80,7 +96,13 @@ describe("the function table matches the programs", () => {
           if (typeof shape === "object" && "struct" in shape) {
             expect(shape.members.map(([n, s]) => [n, leoType(s)])).toEqual(structMap.get(shape.struct));
           }
+          // A record input is one of the program's own records, with the members the program declares after `owner`.
+          if (isRecordShape(shape)) {
+            expect(shape.program).toBe(program);
+            expect([["owner", "address"], ...shape.members.map(([n, s]) => [n, leoType(s)])]).toEqual(recordMap.get(shape.record));
+          }
         }
+        expect(spec.inputs.filter(([, shape]) => isRecordShape(shape)).length).toBeLessThanOrEqual(1);
         expect(fn.visibilities).toEqual(spec.inputs.map(([, , v]) => v ?? spec.visibility));
         expect(spec.admin).toBe(/std::ctx::program_owner\(\)/.test(fn.body));
         const others = PROGRAM_NAMES.filter((p) => p !== program && fn.body.includes(`${p}.aleo`));
@@ -94,6 +116,28 @@ describe("the function table matches the programs", () => {
     expect(functionSpec("kalux_names_v1", "toString")).toBeNull();
     expect(functionSpec("kalux_names_v1", "__proto__")).toBeNull();
     expect(functionSpec("nope" as ProgramName, "register")).toBeNull();
+  });
+
+  it("reads a record input as the record's name, private whatever the function's visibility", () => {
+    // A made-up record of a made-up program: no program of this app takes a record yet.
+    const TICKET = { record: "Ticket", program: "kalux_tickets_v1" as ProgramName, members: [["job", "field"], ["seats", { array: "u8", length: 2 }]] } as const;
+    const spec: FunctionSpec = { inputs: [["ticket", TICKET], ["stars", "u8"], ["note", "field", "private"]], visibility: "public", admin: false, touches: [] };
+    expect(isRecordShape(TICKET)).toBe(true);
+    expect(isRecordShape("field")).toBe(false);
+    expect(isRecordShape({ array: "field", length: 2 })).toBe(false);
+    expect(isRecordShape({ struct: "Body", members: [["record", "field"]] })).toBe(false);
+    expect(leoType(TICKET)).toBe("Ticket");
+    expect(inputSpecs(spec)).toEqual([
+      { name: "ticket", type: "Ticket", visibility: "private" },
+      { name: "stars", type: "u8", visibility: "public" },
+      { name: "note", type: "field", visibility: "private" },
+    ]);
+  });
+
+  it("reads each record a program declares, a visibility word kept", () => {
+    const text = "program x.aleo {\n    record Ticket {\n        owner: address,\n        job: field, // the job\n        public seats: [u8; 2],\n    }\n}\n";
+    expect([...records(text)]).toEqual([["Ticket", [["owner", "address"], ["job", "field"], ["public seats", "[u8; 2]"]]]]);
+    expect(records(source("kalux_letters_v1")!).get("Letter")).toEqual([["owner", "address"], ["lookup", "[field; 2]"], ["length", "u16"], ["body", "[field; 32]"]]);
   });
 
   it("has an entry for every program in the program table", () => {

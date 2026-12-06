@@ -12,16 +12,17 @@ export { type ShieldPort, addressOf, onNetwork, walletNetworkOf } from "./port";
 export { type CheckOptions, type CheckedRequest, type Refusal, type RefusalReason, type WriteDeps, type WriteOptions, type WriteRequest, type WriteResult, type WriteStage, checkRequest, sendWrite, walletIsAsking, whenWalletAnswers } from "./send";
 export { DEFAULT_FIRST_DELAY_MS, DEFAULT_MAX_DELAY_MS, DEFAULT_TIME_LIMIT_MS, DEFAULT_WALLET_TIMEOUT_MS, type FollowDeps, type FollowOptions, type FollowResult, type UnknownWhy, followTransaction } from "./send_follow";
 // The function table lives in @kalux/chain (rule K-09); handed on here so a caller of the write path needs one import.
-export { FUNCTIONS, type FunctionName, type FunctionSpec, type InputShape, functionNames, functionSpec } from "@kalux/chain";
-export { type InputCheck, type InputProblem, checkInputs, fitsShape } from "./inputs";
+export { FUNCTIONS, type FunctionName, type FunctionSpec, type InputShape, type RecordShape, functionNames, functionSpec, isRecordShape } from "@kalux/chain";
+export { type InputCheck, type InputProblem, type RecordInput, type RecordTextCheck, checkInputs, checkRecordText, fitsShape } from "./inputs";
+export { RECORD_REFUSAL_WORDS, recordRefusalWords } from "./record_words";
 export { FEE_CHOICES, type FeeChoice, isFeeChoice } from "./fee";
 
 // Signing a message, reading records
 export { type SignResult, signMessage } from "./sign";
-export { type RecordStatus, type RecordsOptions, type RecordsResult, readRecords } from "./records";
+export { type RecordStatus, type RecordsOptions, type RecordsResult, readRecords, spendableRecords } from "./records";
 
 // React
 export { ShieldProvider, type ShieldProviderProps, type UseShield, type UseWrite, type UseWriteStage, useShield, useWrite } from "./provider";
 
 // The fake wallet, for tests
-export { type FakeCalls, type FakeScript, type FakeShield, type Scripted, createFakeShield } from "./fake_wallet";
+export { type FakeCalls, type FakeRecord, type FakeScript, type FakeShield, type HeldRecord, type Scripted, createFakeShield } from "./fake_wallet";
