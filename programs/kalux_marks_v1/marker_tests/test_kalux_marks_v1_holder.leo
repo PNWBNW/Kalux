@@ -184,8 +184,9 @@ program test_kalux_marks_v1_holder.aleo {
     @should_fail
     fn test_accept_kept_person_fails() -> Final {
         // As test_reserved_path, the kept name registered as a person's: the mark was made while
-        // nobody held it, and the account's kind was not yet fixed. (Once kalux_names_v1's
-        // `register` refuses a kept name as a person's, the registration fails first.)
+        // nobody held it, and the account's kind was not yet fixed. kalux_names_v1's `register`
+        // now refuses a kept name as a person's, so the registration fails first; the kind check
+        // in `accept_mark` stays as a second refusal, in case that program changes.
         let f1: Final = kalux_marks_v1.aleo::add_marker(DEV);
         let f2: Final = kalux_names_v1.aleo::reserve_for(KALUX_KEY, test_kalux_marks_v1_holder.aleo);
         let f3: Final = kalux_marks_v1.aleo::mark(KALUX_KEY, test_kalux_marks_v1_holder.aleo, 5u8, 15u16, DOMAIN, 7field, 365u16);

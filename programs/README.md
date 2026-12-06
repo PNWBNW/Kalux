@@ -1314,5 +1314,5 @@ What the test framework can and cannot do, found by trying it:
   that changed hands after the 365-day hold; and the height at which an end stops counting. Every
   test retires the marker from height 1, far below the end, so neither an end at exactly
   `void_from` (it does not count) nor an end below it (it counts) is tried; with `<=` made `<` in
-  `no_end_counts` every test still passes (tried 2026-12-06). Before deploying, step 8. Expiry is
+  `no_end_counts` every test still passes (tried 2026-12-06). Before deploying, step 9. Expiry is
   covered by the expiry pass, with a day of 0 blocks (kalux_marks_v1, "How it is tested").

@@ -71,11 +71,13 @@ directly and are refused by the caller check (`assert.eq self.caller self.signer
 Not covered by a Leo test, for want of a second height: a mark whose name changed hands after the
 365-day hold, and the height at which an end stops counting (every test retires the marker from
 height 1, far below the end, so neither an end at exactly `void_from`, which does not count, nor
-one below it, which counts, is tried; [Before deploying](../README.md#before-deploying), step 8,
+one below it, which counts, is tried; [Before deploying](../README.md#before-deploying), step 9,
 has both for the local devnode). Three asserts in `mark` have a second
 refusal behind them while `kalux_names_v1` is as it is (key 0, the zero address, the held name's
 kind): take one out and the name check or the account's kind still refuses the call, so no test
-turns on them alone. They stay, in case that program changes. The app's display rules (`markStanding`) are app code.
+turns on them alone. The same holds for the kind check in `accept_mark`, now that
+`kalux_names_v1`'s `register` refuses a kept name as a person's (#42). They stay, in case that
+program changes. The app's display rules (`markStanding`) are app code.
 
 ## Before deploying
 
