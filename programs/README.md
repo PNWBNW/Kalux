@@ -1083,7 +1083,7 @@ only").
    (rejected) and the holder's direct `accept_mark` (accepted), and read `marks` back. Two more
    that need a second height, which no Leo test has: a marker ends a mark and is retired from a
    height above that end, and the holder's `drop_mark` is then refused (the end counts); retired
-   from the end's own height, it is accepted. After
+   again, from the end's own height, and `drop_mark` is accepted. After
    deploying, the admin adds the marker accounts; the admin account itself marks only if it adds
    itself.
 
@@ -1258,6 +1258,8 @@ What the test framework can and cannot do, found by trying it:
   ended a mark before its holder accepted it, `accept_mark` stays refused after the admin voids
   that key; a trusted marker marks the name again.
 - **Not covered by a Leo test, for want of a second height** (`kalux_marks_v1`): a mark on a name
-  that changed hands after the 365-day hold; and an end made below its marker's `void_from`, which
-  counts (every test's end is at the height `void_from` cannot exceed). Expiry is covered by the
-  expiry pass, with a day of 0 blocks (kalux_marks_v1, "How it is tested").
+  that changed hands after the 365-day hold; and the height at which an end stops counting. Every
+  test retires the marker from height 1, far below the end, so neither an end at exactly
+  `void_from` (it does not count) nor an end below it (it counts) is tried; with `<=` made `<` in
+  `no_end_counts` every test still passes (tried 2026-12-06). Before deploying, step 8. Expiry is
+  covered by the expiry pass, with a day of 0 blocks (kalux_marks_v1, "How it is tested").

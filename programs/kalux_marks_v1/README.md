@@ -69,8 +69,10 @@ directly and are refused by the caller check (`assert.eq self.caller self.signer
 `kalux_party_marks`, while `drop_mark` passes through it.
 
 Not covered by a Leo test, for want of a second height: a mark whose name changed hands after the
-365-day hold, and an end made at a height below its marker's `void_from`, which counts (in a test
-the end is at the one height, and `void_from` cannot be above it). Three asserts in `mark` have a second
+365-day hold, and the height at which an end stops counting (every test retires the marker from
+height 1, far below the end, so neither an end at exactly `void_from`, which does not count, nor
+one below it, which counts, is tried; [Before deploying](../README.md#before-deploying), step 8,
+has both for the local devnode). Three asserts in `mark` have a second
 refusal behind them while `kalux_names_v1` is as it is (key 0, the zero address, the held name's
 kind): take one out and the name check or the account's kind still refuses the call, so no test
 turns on them alone. They stay, in case that program changes. The app's display rules (`markStanding`) are app code.
