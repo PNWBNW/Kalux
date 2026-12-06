@@ -83,6 +83,12 @@ nothing else changes. The runner then calls the committed `post` and `update` wi
 line changed: called directly they run and name the signer as the poster, and through
 `kalux_party_opportunities` they are refused by the caller check.
 
+A must-fail test only says that something failed. With every check of the program taken out of
+a copy but the caller check and the admin check (tried 2026-12-06), 104 of the 122 must-fail
+tests of `direct_tests/` and `admin_tests/` fail, because their calls go through. The other 18
+are refused without a check of their own: a missing opportunity, an open count that cannot go
+below 0, or the admin check that was left in ([`../README.md`](../README.md#tests)).
+
 Not covered by a test, for want of a second height: an opportunity expiring (`update` refused
 from `expires_at` on), and the height a status change records.
 

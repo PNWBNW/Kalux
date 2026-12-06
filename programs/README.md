@@ -1147,7 +1147,13 @@ signer, and kalux_names_v1's admin check reading the signer too, so two tests ca
 The runner fails unless it finds the caller check exactly twice. **Run directly**: `leo run` on
 the committed program, nothing changed: `post` and `update` called by the signer run and name it
 as the poster, and the same calls through `kalux_party_opportunities` are refused by the caller
-check (`assert.eq self.caller self.signer`).
+check (`assert.eq self.caller self.signer`). With every check of the program taken out of a copy
+but the caller check and the admin check (tried 2026-12-06), the calls of 104 of the 122
+must-fail tests of `direct_tests/` and `admin_tests/` go through, so those tests fail and so does
+the run. The other 18 are refused without a check of their own: seven find no opportunity under
+the caller's key or the poster named (another account's, an unknown id, id 0), two lower an
+open count that is already 0 (`close` twice, `close` after `remove`), and nine are the admin
+check, which was left in.
 
 What the test framework can and cannot do, found by trying it:
 
