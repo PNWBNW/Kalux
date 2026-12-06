@@ -24,7 +24,8 @@ given (ids, times, the number of messages) and gives back only a value the vault
 | `vocabulary.ts` | The closed lists: kinds of account, fields of work, kinds of job, places, pay types |
 | `text.ts` | Byte length, the characters refused, the kept form of text (`cleanLine`, `cleanBlock`) |
 | `ids.ts` | Posting ids (31 bytes), local ids (16 bytes), message ids |
-| `pay.ts` | A posting's pay range and its checks |
+| `currency.ts` | The currency code table every program that shows money shares (0 none, 1 US dollars in cents, 2 USDCx, 3 to 255 held), what the programs accept and the forms offer today, `formatAmount` |
+| `pay.ts` | A posting's pay range (type, currency, amounts) and its checks |
 | `posting.ts` | `validateJobPosting`, the posting's public facts as codes and back |
 | `posting_body.ts` | The posting body's bytes: `encodePostingBody`, `decodePostingBody`; a whole posting off chain: `parsePosting` |
 | `posting_status.ts` | `postingStatus`: open, closed, expired or removed |

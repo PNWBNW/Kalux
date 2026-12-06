@@ -508,7 +508,7 @@ describe("the sample never ships", () => {
     expect(exported.length).toBeGreaterThan(10);
     for (const path of exported) {
       const text = readFileSync(path, "utf8");
-      for (const mark of ["SAMPLE-FIXTURE-APPLY", "sample-ana", "sample-jon-b", "sample-kim-r", "sample-bo-t", "Sample: I can start next Monday", "Sample Pine Builders", "Sample Company 24", "Sample: stair building"]) expect(text.includes(mark), `${path}: ${mark}`).toBe(false);
+      for (const mark of ["SAMPLE-FIXTURE-APPLY", "sample-ana", "sample-jon-b", "sample-kim-r", "sample-bo-t", "Sample: I can start next Monday", "Sample Pine Builders", "Sample Company 24", "Sample: stair building", "Sample: Records clerk"]) expect(text.includes(mark), `${path}: ${mark}`).toBe(false);
     }
   });
 });

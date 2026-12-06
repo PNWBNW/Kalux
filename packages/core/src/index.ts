@@ -12,6 +12,7 @@ export * from "./codes";
 export * from "./vocabulary";
 export * from "./text";
 export * from "./ids";
+export * from "./currency";
 export * from "./pay";
 export * from "./posting";
 export * from "./posting_body";

@@ -1,0 +1,26 @@
+{
+  "program": "kalux_reviews_v1.aleo",
+  "version": "0.1.0",
+  "description": "Reviews from an account that accepted a job offer from the business: offer, accept, one review per job, one reply per revision. No fee in v1, no money.",
+  "license": "SEE LICENSE IN LICENSE",
+  "leo": "4.4.6",
+  "dependencies": [
+    {
+      "name": "kalux_names_v1.aleo",
+      "location": "local",
+      "path": "../kalux_names_v1"
+    }
+  ],
+  "dev_dependencies": [
+    {
+      "name": "kalux_party_reviews.aleo",
+      "location": "local",
+      "path": "../testing/kalux_party_reviews"
+    },
+    {
+      "name": "kalux_relay_reviews.aleo",
+      "location": "local",
+      "path": "../testing/kalux_relay_reviews"
+    }
+  ]
+}

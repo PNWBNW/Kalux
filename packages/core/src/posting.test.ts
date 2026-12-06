@@ -13,6 +13,7 @@ const good: JobPostingInput = {
   jobKind: "apprenticeship",
   placeType: "on-site",
   payType: "hourly",
+  currency: "usd",
   payMin: 2_200,
   payMax: 2_800,
 };
@@ -42,7 +43,7 @@ describe("validateJobPosting", () => {
         fieldOfWork: "electrical",
         jobKind: "apprenticeship",
         placeType: "on-site",
-        pay: { type: "hourly", minCents: 2_200, maxCents: 2_800 },
+        pay: { type: "hourly", currency: "usd", minCents: 2_200, maxCents: 2_800 },
       },
     });
   });
@@ -74,7 +75,12 @@ describe("validateJobPosting", () => {
     ["pay as text", { ...good, payMax: "2800" }, [["payMax", "out_of_range"]]],
     ["the lowest above the highest", { ...good, payMin: 3_000 }, [["payMax", "min_above_max"]]],
     ["an amount past the largest safe number", { ...good, payMax: MAX_PAY_CENTS + 1 }, [["payMax", "out_of_range"]]],
-    ["amounts with pay not shown", { ...good, payType: "not-shown" }, [["payMin", "pay_mismatch"]]],
+    ["amounts with pay not shown", { ...good, payType: "not-shown", currency: undefined }, [["payMin", "pay_mismatch"]]],
+    ["a currency with pay not shown", { ...good, payType: "not-shown", payMin: undefined, payMax: undefined }, [["currency", "pay_mismatch"]]],
+    ["no currency with pay shown", { ...good, currency: undefined }, [["currency", "required"]]],
+    ["USDCx, held for now", { ...good, currency: "usdcx" }, [["currency", "not_in_list"]]],
+    ["a currency given as a code", { ...good, currency: 1 }, [["currency", "not_in_list"]]],
+    ["a currency the table does not have", { ...good, currency: "eur" }, [["currency", "not_in_list"]]],
   ])("refuses %s", (_, input, expected) => {
     expect(problemsOf(input)).toEqual(expected);
   });
@@ -91,8 +97,10 @@ describe("validateJobPosting", () => {
   });
 
   it("needs no location for remote work, and no amounts when pay is not shown", () => {
-    const r = validateJobPosting({ ...good, location: "", placeType: "remote", payType: "not-shown", payMin: undefined, payMax: undefined });
-    expect(r.ok && r.value.pay).toEqual({ type: "not-shown", minCents: 0, maxCents: 0 });
+    const r = validateJobPosting({ ...good, location: "", placeType: "remote", payType: "not-shown", currency: undefined, payMin: undefined, payMax: undefined });
+    expect(r.ok && r.value.pay).toEqual({ type: "not-shown", currency: "none", minCents: 0, maxCents: 0 });
+    const none = validateJobPosting({ ...good, payType: "not-shown", currency: "none", payMin: undefined, payMax: undefined });
+    expect(none.ok && none.value.pay).toEqual({ type: "not-shown", currency: "none", minCents: 0, maxCents: 0 });
     expect(r.ok && r.value.location).toBe("");
   });
 
@@ -128,33 +136,52 @@ describe("pay", () => {
   // max >= min and max >= 1. Every type but 0 follows the same rule.
   it("follows the program's rule for every type", () => {
     for (const type of ["hourly", "daily", "weekly", "monthly", "yearly", "whole-job"] as const) {
-      expect(payProblems(type, 0, 1)).toEqual([]);
-      expect(payProblems(type, 5, 5)).toEqual([]);
-      expect(payProblems(type, 1, MAX_PAY_CENTS)).toEqual([]);
-      expect(payProblems(type, 0, 0)[0]).toMatchObject({ field: "payMax", code: "out_of_range" });
-      expect(payProblems(type, 6, 5)[0]).toMatchObject({ field: "payMax", code: "min_above_max" });
-      expect(payProblems(type, 1, MAX_PAY_CENTS + 1)[0]?.code).toBe("out_of_range");
+      expect(payProblems(type, "usd", 0, 1)).toEqual([]);
+      expect(payProblems(type, "usd", 5, 5)).toEqual([]);
+      expect(payProblems(type, "usd", 1, MAX_PAY_CENTS)).toEqual([]);
+      expect(payProblems(type, "usd", 0, 0)[0]).toMatchObject({ field: "payMax", code: "out_of_range" });
+      expect(payProblems(type, "usd", 6, 5)[0]).toMatchObject({ field: "payMax", code: "min_above_max" });
+      expect(payProblems(type, "usd", 1, MAX_PAY_CENTS + 1)[0]?.code).toBe("out_of_range");
     }
-    expect(payProblems("not-shown", 0, 0)).toEqual([]);
-    expect(payProblems("not-shown", undefined, undefined)).toEqual([]);
-    expect(payProblems("not-shown", 0, 1)[0]?.code).toBe("pay_mismatch");
+    expect(payProblems("not-shown", "none", 0, 0)).toEqual([]);
+    expect(payProblems("not-shown", undefined, undefined, undefined)).toEqual([]);
+    expect(payProblems("not-shown", "none", 0, 1)[0]?.code).toBe("pay_mismatch");
+  });
+
+  // The program's rule for the currency (facts_ok): pay not shown has currency 0, pay shown has 1.
+  it("needs a currency with pay shown, and none with pay not shown", () => {
+    expect(payProblems("hourly", undefined, 1, 2)).toEqual([expect.objectContaining({ field: "currency", code: "required" })]);
+    expect(payProblems("hourly", "none", 1, 2)).toEqual([expect.objectContaining({ field: "currency", code: "required" })]);
+    expect(payProblems("hourly", "usdcx", 1, 2)).toEqual([expect.objectContaining({ field: "currency", code: "not_in_list" })]);
+    expect(payProblems("hourly", "eur", 1, 2)).toEqual([expect.objectContaining({ field: "currency", code: "not_in_list" })]);
+    expect(payProblems("hourly", 1, 1, 2)).toEqual([expect.objectContaining({ field: "currency", code: "not_in_list" })]);
+    expect(payProblems("not-shown", "usd", 0, 0)).toEqual([expect.objectContaining({ field: "currency", code: "pay_mismatch" })]);
+    expect(payProblems("not-shown", "usdcx", undefined, undefined)).toEqual([expect.objectContaining({ field: "currency", code: "pay_mismatch" })]);
   });
 
   it("reads a range from codes, and refuses a bad one without throwing", () => {
-    expect(payFromCodes(1, 100, 200)).toEqual({ ok: true, value: { type: "hourly", minCents: 100, maxCents: 200 } });
-    expect(payFromCodes(0, 0, 0)).toEqual({ ok: true, value: { type: "not-shown", minCents: 0, maxCents: 0 } });
-    expect(payFromCodes(6, 0, 50_000)).toEqual({ ok: true, value: { type: "whole-job", minCents: 0, maxCents: 50_000 } });
-    expect(payFromCodes(5, 5_000_000, 6_000_000)).toEqual({ ok: true, value: { type: "yearly", minCents: 5_000_000, maxCents: 6_000_000 } });
-    for (const [t, lo, hi] of [
-      [7, 1, 2],
-      [1, 0, 0],
-      [1, 200, 100],
-      [0, 5, 5],
-      [2, 1, 1e18],
-      [1, -5, 5],
-      ["1", 1, 2],
+    expect(payFromCodes(1, 1, 100, 200)).toEqual({ ok: true, value: { type: "hourly", currency: "usd", minCents: 100, maxCents: 200 } });
+    expect(payFromCodes(0, 0, 0, 0)).toEqual({ ok: true, value: { type: "not-shown", currency: "none", minCents: 0, maxCents: 0 } });
+    expect(payFromCodes(6, 1, 0, 50_000)).toEqual({ ok: true, value: { type: "whole-job", currency: "usd", minCents: 0, maxCents: 50_000 } });
+    expect(payFromCodes(5, 1, 5_000_000, 6_000_000)).toEqual({ ok: true, value: { type: "yearly", currency: "usd", minCents: 5_000_000, maxCents: 6_000_000 } });
+    for (const [t, c, lo, hi] of [
+      [7, 1, 1, 2],
+      [1, 1, 0, 0],
+      [1, 1, 200, 100],
+      [0, 0, 5, 5],
+      [2, 1, 1, 1e18],
+      [1, 1, -5, 5],
+      ["1", 1, 1, 2],
+      // The currency, as the program's facts_ok holds it.
+      [0, 1, 0, 0],
+      [1, 0, 1, 2],
+      [1, 2, 1, 2],
+      [1, 3, 1, 2],
+      [1, 255, 1, 2],
+      [1, "1", 1, 2],
+      [1, undefined, 1, 2],
     ] as const)
-      expect(payFromCodes(t, lo, hi).ok).toBe(false);
+      expect(payFromCodes(t, c, lo, hi).ok).toBe(false);
   });
 });
 
@@ -163,12 +190,12 @@ describe("posting facts as codes", () => {
     const r = validateJobPosting(good);
     if (!r.ok) throw new Error("expected a posting");
     const codes = postingFactCodes(r.value);
-    expect(codes).toEqual({ fieldOfWork: 3, jobKind: 6, placeType: 1, payType: 1, payMinCents: 2_200, payMaxCents: 2_800 });
+    expect(codes).toEqual({ fieldOfWork: 3, jobKind: 6, placeType: 1, payType: 1, currency: 1, payMinCents: 2_200, payMaxCents: 2_800 });
     expect(parsePostingFacts(codes)).toEqual({ ok: true, value: { fieldOfWork: "electrical", jobKind: "apprenticeship", placeType: "on-site", pay: r.value.pay } });
   });
 
   it("refuse each bad value with its own reason, never throwing", () => {
-    const codes = { fieldOfWork: 3, jobKind: 6, placeType: 1, payType: 1, payMinCents: 2_200, payMaxCents: 2_800 };
+    const codes = { fieldOfWork: 3, jobKind: 6, placeType: 1, payType: 1, currency: 1, payMinCents: 2_200, payMaxCents: 2_800 };
     expect(parsePostingFacts({ ...codes, fieldOfWork: 0 })).toEqual({ ok: false, reason: "bad_field_of_work" });
     expect(parsePostingFacts({ ...codes, fieldOfWork: 200 })).toEqual({ ok: false, reason: "bad_field_of_work" });
     expect(parsePostingFacts({ ...codes, jobKind: 0 })).toEqual({ ok: false, reason: "bad_job_kind" });
@@ -176,14 +203,17 @@ describe("posting facts as codes", () => {
     expect(parsePostingFacts({ ...codes, payMaxCents: 2 ** 53 })).toEqual({ ok: false, reason: "bad_pay" });
     expect(parsePostingFacts({ ...codes, payType: 7 })).toEqual({ ok: false, reason: "bad_pay" });
     expect(parsePostingFacts({ ...codes, payType: 1, payMinCents: 0, payMaxCents: 0 })).toEqual({ ok: false, reason: "bad_pay" });
+    expect(parsePostingFacts({ ...codes, currency: 0 })).toEqual({ ok: false, reason: "bad_pay" });
+    expect(parsePostingFacts({ ...codes, currency: 2 })).toEqual({ ok: false, reason: "bad_pay" });
+    expect(parsePostingFacts({ ...codes, payType: 0, payMinCents: 0, payMaxCents: 0 })).toEqual({ ok: false, reason: "bad_pay" });
     for (const v of [null, undefined, 3, "x", [], new Date(0)]) expect(parsePostingFacts(v)).toEqual({ ok: false, reason: "malformed" });
   });
 
   it("let a board read good postings past a bad one", () => {
     const rows = [
-      { fieldOfWork: 3, jobKind: 1, placeType: 1, payType: 0, payMinCents: 0, payMaxCents: 0 },
-      { fieldOfWork: 3, jobKind: 1, placeType: 1, payType: 1, payMinCents: 10, payMaxCents: 5 },
-      { fieldOfWork: 4, jobKind: 2, placeType: 2, payType: 2, payMinCents: 1, payMaxCents: 2 },
+      { fieldOfWork: 3, jobKind: 1, placeType: 1, payType: 0, currency: 0, payMinCents: 0, payMaxCents: 0 },
+      { fieldOfWork: 3, jobKind: 1, placeType: 1, payType: 1, currency: 1, payMinCents: 10, payMaxCents: 5 },
+      { fieldOfWork: 4, jobKind: 2, placeType: 2, payType: 2, currency: 1, payMinCents: 1, payMaxCents: 2 },
     ];
     expect(rows.map((r) => parsePostingFacts(r).ok)).toEqual([true, false, true]);
   });

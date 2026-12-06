@@ -642,7 +642,10 @@ length.
 week, 4 a month, 5 a year, 6 for the whole job (the comment on `Facts.pay_type`). The builders send
 core's code as it is and the readers hand the stored code to core. `contract.test.ts` compares
 core's list with the program's comment, code for code and word for word, and checks the program's
-rule for amounts, which core's `payProblems` follows.
+rule for amounts, which core's `payProblems` follows. The currency code beside it (`currency`,
+after `pay_type`) is core's `CURRENCIES`: 0 with pay not shown, 1 (US dollars in cents) with pay
+shown, as the program's `facts_ok` holds it (core's `currencyFits`). The builders refuse any other
+pairing (`bad_facts`), and a reader refuses a posting that holds one (`bad_pay`).
 
 | Builder | Refuses |
 |---|---|
@@ -659,12 +662,15 @@ days)` and `updateInputs(postingId, facts, body, hiringOffer, days)` take the wh
 the key the body carries and goes in `hiring_key`; its algorithm and encapsulation key go in
 `hiring_kem` (`HIRING_KEM_STRUCT`: `alg: u8`, `length: u16`, `words: [field; 51]`). An offer
 crypto does not accept (ML-KEM-768, algorithm 1, is the only one today) is refused.
-`decodeHiringKemValue` reads a `hiring_kems` value strictly (an accepted algorithm, its exact
-length from `HIRING_KEM_BYTES`, 51 fields, nothing past the length), and `hiringOfferOf` puts the
-two halves back together as one offer, checked by crypto. Every posting reader reads
-`hiring_kems` beside `postings` and `bodies`; a posting without it is `bad_value`
-(`hiring_kem_missing`), and a `ChainPosting` gains `hiringOffer`, the whole offer an application
-is sealed to.
+`decodeHiringKemValue` reads a `hiring_kems` value strictly (an algorithm the program accepts, its
+exact length from `HIRING_KEM_BYTES`, 51 fields, nothing past the length), and `hiringOfferOf` puts
+the two halves back together as one offer. With algorithm 1 (ML-KEM-768) the offer is checked by
+crypto. The program also accepts algorithm 2 (ML-KEM-1024) at exactly 1,568 bytes, which crypto
+holds back: such a value is read, checked for its length only (no modulus check), marked
+`hiringAlg` 2, and never sealed to (`HIRING_ALGS_SEALABLE` is algorithm 1 alone), and the builders
+still refuse to send one. Every posting reader reads `hiring_kems` beside `postings` and `bodies`;
+a posting without it is `bad_value` (`hiring_kem_missing`), and a `ChainPosting` gains
+`hiringOffer`, the whole offer an application is sealed to, and `hiringAlg`.
 
 **The last block a post may land in** (2026-12-04). `postInputs` takes `validUntil`, the `u32`
 `valid_until` input of the program's `post`: its finalize refuses the post in any block above it.
@@ -724,7 +730,7 @@ description `Fix pipes.`; the hiring key P-256's base point G,
 |---|---|---|
 | `posting_id` | `258field` | Bytes `02 01 00 ...` little-endian: 2 + 1 x 256 |
 | `business` | `6513249field` | `abc` (A name) |
-| `facts` | `{ work_kind: 1u8, place: 1u8, pay_type: 1u8, pay_min: 2500u64, pay_max: 3500u64, field_of_work: 4u8 }` | core's codes, which are the program's (hourly is 1); pay in cents |
+| `facts` | `{ work_kind: 1u8, place: 1u8, pay_type: 1u8, currency: 1u8, pay_min: 2500u64, pay_max: 3500u64, field_of_work: 4u8 }` | core's codes, which are the program's (hourly is 1; US dollars is 1); pay in cents |
 | `hiring_key` | `[270053397362966495300949915226743512402512341894075368621953994829241740035field, 38594field]` | Bytes 0 to 30 of the key, then `0xc2 + 0x96 x 256` |
 | `days` | `30u8` | |
 | `body` | `{ length: 66u16, words: [122310213324991771625904378220412862814619631123398102531899419714266530048field, 186292812791646289871191300523236817486504639584434965760763486260747737304field, 779314544field, 0field, ... 45 more 0field] }` | The 65-byte body, too short for deflate to pay, stored: `0x00` then the body, 66 bytes in 3 fields; the last field is `pes.` (`0x2e736570`) |

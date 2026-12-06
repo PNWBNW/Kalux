@@ -12,6 +12,7 @@ K-12): it takes his admin key, which is never in a chat, a file or a log.
 | `kalux_requests_v1` | Customers' requests, one field of work each, and businesses' sealed answers | Requests (no customer account), their answer keys, sealed answers and who gave them, the indexes, one setting |
 | `kalux_cards_v1` | The card each account gets | One entry per name key: holder, issue height, shown |
 | `kalux_credentials_v1` | A business's word about work a person did for it | One entry per credential: the issuing account and an opaque id, the key of the issuer's business name, a status and two heights. Nothing about the person or the words |
+| `kalux_reviews_v1` | Reviews from an account that accepted a job offer from the business | Each review (business account, heights, revision, status, stars, tags, words), the business's reply, a per-business index, one setting. No customer account |
 
 ```
 programs/
@@ -22,6 +23,7 @@ programs/
   kalux_requests_v1/   as kalux_names_v1
   kalux_cards_v1/      src/main.leo, program.json, tests/, README.md
   kalux_credentials_v1/ src/main.leo, program.json, tests/, direct_tests/, README.md
+  kalux_reviews_v1/    src/main.leo, program.json, tests/, signer_tests/, direct_tests/, admin_tests/, README.md
   testing/             programs for the tests only, never deployed (see Tests)
   run_tests.py         runs every program's tests; CI runs it
 ```
@@ -133,7 +135,11 @@ Rules it holds:
   kind for good: **only one of the plain reservations can ever be used by the admin**, and the
   others are only blocked.
 - **A name reserved for one account** (`reserve_for`, `PLAN.md` decision 13): only that account
-  may register it; for everyone else it is reserved. This is how a well-known business gets the
+  may register it, and only as a business: `register` refuses it as a person's name, even from
+  that account (since 2026-12-04, one assert in `register`'s on-chain code;
+  `admin_tests/test_kalux_names_v1_admin_kept.leo`). For everyone else it is reserved. The assert
+  covers the kept key only: the account it was kept for can still register another name as a
+  person first, which fixes its kind, and the kept name then stays unregistered. This is how a well-known business gets the
   name kept back for it, once the admin has checked who it is. `reserve_for` replaces a plain
   reservation of the key, under the same rules (nobody holds it, no release hold covers it), and
   `unreserve` clears either kind. The reservation stays after that account registers the name, so
@@ -173,7 +179,7 @@ mapping registration_open: u8 => bool       // 0u8 => true once the admin has op
 
 | Function | Inputs | Output | Who | Fails when |
 |---|---|---|---|---|
-| `register` | `name: field` (private), `kind: u8`, `field_of_work: u8` | `Final` | Anyone; the caller becomes the owner | Registration is not open yet; the name breaks the rule above; `kind` is not 1 or 2; a business with field of work 0 or a person with any other; the key is reserved, reserved for another account, taken, or inside another account's hold; the caller holds a name; the caller's kind is the other one |
+| `register` | `name: field` (private), `kind: u8`, `field_of_work: u8` | `Final` | Anyone; the caller becomes the owner | Registration is not open yet; the name breaks the rule above; `kind` is not 1 or 2; a business with field of work 0 or a person with any other; the key is reserved, reserved for another account, reserved for the caller and `kind` is not 1 (business), taken, or inside another account's hold; the caller holds a name; the caller's kind is the other one |
 | `release` | none | `Final` | The owner | The caller holds no name |
 | `open_registration` | none | `Final` | The admin, directly | Not a direct call from the admin (a second call changes nothing) |
 | `reserve` | `key: field` | `Final` | The admin, directly | Not a direct call from the admin; the key is 0; someone holds it; it was released less than 365 days ago; it is reserved for one account |
@@ -312,9 +318,13 @@ the hiring key the posting carries.
 
 Since 2026-12-04 the hiring key is hybrid: the posting's `hiring_key` is its P-256 half, and the
 `hiring_kems` mapping (`PostingKey => HiringKem`, `{ alg: u8, length: u16, words: [field; 51] }`)
-holds its ML-KEM-768 encapsulation key under the same key. `post` and `update` take it as one
-more public input, `hiring_kem`, after `hiring_key`, and fail too when its `alg` is not 1 or its
-`length` is not exactly 1,184. 51 fields hold 1,581 bytes, room for ML-KEM-1024's 1,568. An
+holds its ML-KEM encapsulation key under the same key. `post` and `update` take it as one
+more public input, `hiring_kem`, after `hiring_key`, and fail too unless it is `alg` 1 with
+`length` exactly 1,184 (ML-KEM-768) or `alg` 2 with `length` exactly 1,568 (ML-KEM-1024, accepted
+since 2026-12-04, deploy-once D4, so a later app can move to it without an upgrade). 51 fields
+hold 1,581 bytes. The app seals applications with ML-KEM-768 only for now: it shows a posting
+with an ML-KEM-1024 key and says applying to it is not open in this app yet, and refuses to seal
+to it (`hiring_key_not_supported`). An
 application is sent with `kalux_letters_v1`'s `hello`, so it names the applicant's account
 (kalux_letters_v1, the bullet on `Hello`).
 
@@ -323,14 +333,17 @@ application is sent with `kalux_letters_v1`'s `hello`, so it names the applicant
 Constants: `KIND_BUSINESS = 1u8` (kalux_names_v1's), statuses `OPEN = 1u8`, `CLOSED = 2u8`,
 `REMOVED = 3u8`, `BLOCKS_PER_DAY = 28_800u32`, `MAX_DAYS = 30u8`, `BODY_BYTES = 1488u16`
 (48 fields), settings keys `OPEN_CAP = 0u8` and `POSTING_FEE = 1u8`, `DEFAULT_OPEN_CAP = 25u64`,
-`MAX_OPEN_CAP = 1000u64`.
+`MAX_OPEN_CAP = 1000u64`, the hiring key's `KEM_ML_KEM_768 = 1u8` (`KEM_768_BYTES = 1184u16`) and
+`KEM_ML_KEM_1024 = 2u8` (`KEM_1024_BYTES = 1568u16`), and the currencies `facts_ok` accepts,
+`CURRENCY_NONE = 0u8` and `CURRENCY_USD_CENTS = 1u8`.
 
 ```
 struct Facts {
     work_kind: u8,      // 1 full-time, 2 part-time, 3 seasonal, 4 contract, 5 temporary, 6 apprenticeship
     place: u8,          // 1 on site, 2 remote, 3 hybrid
     pay_type: u8,       // 0 not shown, 1 an hour, 2 a day, 3 a week, 4 a month, 5 a year, 6 for the whole job
-    pay_min: u64,       // smallest unit of the currency the app shows; 0 when pay_type is 0
+    currency: u8,       // 0 none (exactly when pay_type is 0), 1 US dollars in cents; 2 USDCx and 3 to 255 held (refused)
+    pay_min: u64,       // in the currency's smallest unit; 0 when pay_type is 0
     pay_max: u64,       // at least pay_min and at least 1 when pay_type is not 0; 0 when it is
     field_of_work: u8,  // 1 to 255
 }
@@ -339,7 +352,7 @@ struct Posting {
     business: field,         // the business name (encoded as above), published by the posting
     business_key: field,     // its key in kalux_names_v1, computed from `business` by `post`
     poster: address,         // the account that posted it
-    work_kind: u8, place: u8, pay_type: u8, pay_min: u64, pay_max: u64, field_of_work: u8,
+    work_kind: u8, place: u8, pay_type: u8, currency: u8, pay_min: u64, pay_max: u64, field_of_work: u8,
     hiring_key: [field; 2],  // P-256 public key for this posting, packed
     posted_at: u32,
     updated_at: u32,
@@ -363,8 +376,8 @@ mapping settings:       u8           => u64      // OPEN_CAP (unset: 25), POSTIN
 
 | Function | Inputs (all public) | Output | Who | Fails when |
 |---|---|---|---|---|
-| `post` | `posting_id: field`, `business: field`, `facts: Facts`, `hiring_key: [field; 2]`, `days: u8`, `body: Body`, `valid_until: u32` | `Final` | The account that owns the business name in kalux_names_v1 | The block height is past `valid_until`; `posting_id` is 0; a fact out of range; a bad key shape; `days` not 1 to 30; `body.length` not 1 to 1,488; the posting fee setting is not 0; `business` has a bit set above its 31 bytes; the caller does not own the name with `business`'s key, or it is not a business name (0 or any field that is not a registered name finds nothing); the caller already used the id; the caller already holds the cap of open postings |
-| `update` | `posting_id: field`, `facts: Facts`, `hiring_key: [field; 2]`, `days: u8`, `body: Body` | `Final` | The account that posted it, while it still owns the name | A fact out of range; a bad key shape; `days` not 1 to 30; `body.length` not 1 to 1,488; the caller has no posting with that id; it is not open, or has expired; the caller no longer owns the business name, or it is no longer a business name. It does not check `posting_id` against 0 (no posting has id 0, since `post` refuses it, so an id of 0 fails as no posting), the posting fee setting or the open-posting cap |
+| `post` | `posting_id: field`, `business: field`, `facts: Facts`, `hiring_key: [field; 2]`, `hiring_kem: HiringKem`, `days: u8`, `body: Body`, `valid_until: u32` | `Final` | The account that owns the business name in kalux_names_v1 | The block height is past `valid_until`; `posting_id` is 0; a fact out of range (with the currency: not 0 exactly when `pay_type` is 0, or not 1 when pay is shown); a bad key shape; a hiring KEM that is not `alg` 1 with 1,184 bytes or `alg` 2 with 1,568; `days` not 1 to 30; `body.length` not 1 to 1,488; the posting fee setting is not 0; `business` has a bit set above its 31 bytes; the caller does not own the name with `business`'s key, or it is not a business name (0 or any field that is not a registered name finds nothing); the caller already used the id; the caller already holds the cap of open postings |
+| `update` | `posting_id: field`, `facts: Facts`, `hiring_key: [field; 2]`, `hiring_kem: HiringKem`, `days: u8`, `body: Body` | `Final` | The account that posted it, while it still owns the name | A fact out of range (the currency as in `post`); a bad key shape; a hiring KEM as in `post`; `days` not 1 to 30; `body.length` not 1 to 1,488; the caller has no posting with that id; it is not open, or has expired; the caller no longer owns the business name, or it is no longer a business name. It does not check `posting_id` against 0 (no posting has id 0, since `post` refuses it, so an id of 0 fails as no posting), the posting fee setting or the open-posting cap |
 | `close` | `posting_id: field` | `Final` | The account that posted it | The caller has no posting with that id; it is not open (an expired open posting can be closed) |
 | `remove` | `poster: address`, `posting_id: field` | `Final` | The admin, directly | Not a direct call from the admin; `poster` has no posting with that id; it is already removed |
 | `set_open_cap` | `cap: u64` | `Final` | The admin, directly | Not a direct call from the admin; `cap` not 1 to 1,000 |
@@ -397,6 +410,13 @@ mapping settings:       u8           => u64      // OPEN_CAP (unset: 25), POSTIN
   against the open-posting cap until then**; the app shows it as expired.
 - **The hiring key's shape**: the first field's lowest byte is 0x02 or 0x03 and nothing is set
   above its 31 bytes; the second field holds at most 2 bytes.
+- **The currency** (since 2026-12-04, deploy-once D5): `currency` is a code from one table shared
+  with every program that shows money (`packages/core/src/currency.ts`): 0 none, 1 US dollars in
+  cents, 2 USDCx in its smallest unit (six decimals), 3 to 255 held. `facts_ok` accepts 0 exactly
+  when `pay_type` is 0, and 1 when pay is shown; it refuses 2 to 255. Code 2 is held until the
+  app shows USDCx pay: an upgrade can widen `facts_ok` then without changing any input. The
+  posting form offers US dollars only, and the board and the posting page name the currency.
+  Kalux never moves the pay itself; the currency only says what the amounts are in.
 - **Reading the board without a server**: read `board_count[0u8]`, then `board_at[n - 1]`,
   `board_at[n - 2]` and so on for newest first, a page at a time, and `postings[key]` and
   `bodies[key]` for each key. A business's own postings: `business_count[account]`, then
@@ -701,19 +721,201 @@ The devnode's log of that run also shows the chain rejecting a second `revoke` o
 name that is not a business's, and a `revoke` from an account that had not issued the id. Fees
 are under Deployment sizes, measured.
 
+## kalux_reviews_v1
+
+Reviews from an account that accepted a job offer from the business (the reviews design of
+2026-12-04, slice R1, with Joshua's answers of the same day: R-1 A, R-5 A, R-6 A, R-8 A, R-9 A, R-11 A, R-12 A,
+R-13 B, R-14 A). Kalux never moves money for a job: there is no payment path here, and the ticket
+is minted when the customer accepts (signs) the business's offer, which is also the point where
+paying for the job moves to Hewn, outside Kalux.
+
+**Changed after its review (2026-12-06), before any deployment, where the design had it
+otherwise.** Both change a function's inputs, which no upgrade can do later:
+
+- *The job id is made at acceptance, with a salt from the customer.* In the design the business
+  alone fixed the job id (its nonce, the customer, itself), so a business that sent a later offer
+  to the same customer with a nonce it had used before gave the new job the old job's id; the
+  customer could accept it and the ticket could never be used. Now `offer` computes an **offer
+  id** and `accept` takes a private `salt` and computes the **job id** from the offer id and
+  that salt. The ticket and `JobAccepted` carry both.
+- *The offer's deadline is no longer public* (R-5 A said `accept` publishes only the deadline, a
+  whole day). A reader could pair a review with the acceptances that carried the same deadline,
+  and while few offers share a day that is one transaction and so the acceptance's exact height,
+  which R-5 A set out to hide; and nothing held a deadline to a whole day. Now `accept` and
+  `review` each take a public `valid_until`, the last block the call may land in, as
+  `kalux_jobs_v1`'s `post` does; the circuit checks it against the deadline or the end of the
+  review window, which stay private.
+
+### What "a real customer" can mean on a public chain
+
+Names are free, so any check of the form "the reviewer holds a name" or "the reviewer is another
+account" costs a cheater nothing. What the program builds, and what it does not:
+
+| Property | Built | How |
+|---|---|---|
+| A review traces back to an act of the business itself | Yes | Only `offer` makes a `JobOffer`, and it sets `business` to its caller, which must be the signer. A stranger the business never sent an offer to cannot review it |
+| The business cannot hold back or cancel a review once its offer is accepted | Yes, with a fresh salt | `accept` mints the `ReviewTicket` to the customer in the same transaction; no function cancels a ticket or an offer (R-12 A). The ticket's job id is computed in `accept` from the offer id and the customer's salt, so an offer that repeats an earlier offer's nonce still gets a job id of its own (`test_later_job_same_nonce`). The customer's app must make the salt at random for each acceptance: the same offer id with the same salt is the same job id, and its second review is refused |
+| The business cannot review itself from its own account | Yes | `offer` refuses `to` equal to the business (the signer) |
+| The business cannot review itself from other accounts | **No** | One other account can accept any number of offers, and its reviews cannot be told apart from different customers' reviews |
+| Some work was done, or money changed hands | **No** | Accepting comes before any work; a stranger who talks the business into an offer can review it for a year whether or not work follows |
+| The customer is not named | Yes, with limits | The customer's account is never an input of on-chain code and never stored; each review sits under its own job id. The business knows it, Shield's proving service sees it while it proves, and timing can point to it (What is public) |
+| One review per job | Yes | `reviews` is keyed by the job id, for good (a withdrawn or removed review keeps its id taken), and the ticket is spent |
+| A person's account is never reviewed | Yes, on chain | `review` requires `account_kind[business]` to be business (R-8 A) |
+| Reviews follow the account, not the name | Yes | They are indexed by the business account, whose kind is for good; releasing or changing the name does not shed them |
+
+### Interface
+
+Constants: `KIND_BUSINESS = 1u8`, statuses `SHOWN = 1u8`, `WITHDRAWN = 2u8`, `REMOVED = 3u8`,
+`REVIEW_WINDOW = 10,512,000` blocks (365 days), `MAX_ACCEPT_BY = 4,284,455,295`
+(4,294,967,295 - `REVIEW_WINDOW`), `TEXT_BYTES = 992u16` (32 fields), `MAX_REVISIONS = 1u8`,
+`OFFER_ID_TAG` (`KALUX::OFFER_ID::v1`, its 19 ASCII bytes read as a little-endian number),
+`JOB_ID_TAG` (`KALUX::JOB_ID::v1`, its 17 bytes read the same way), settings key `OFFER_FEE = 0u8`.
+
+```
+record JobOffer     { owner, business: address, offer_id: field, accept_by: u32, about: [field; 2] }  // to the customer
+record OfferCopy    { owner, to: address, offer_id: field, accept_by: u32, about: [field; 2] }        // to the business
+record ReviewTicket { owner, business: address, offer_id: field, job: field, accept_by: u32 }         // to the customer
+record JobAccepted  { owner, offer_id: field, job: field }                                            // to the business
+record Authored     { owner, job: field, revision: u8 }                                               // to the author
+
+struct Review { business: address, reviewed_at: u32, updated_at: u32, revision: u8, status: u8, stars: u8, tags: u8 }
+struct Text   { length: u16, words: [field; 32] }
+struct Reply  { revision: u8, replied_at: u32, status: u8, length: u16, words: [field; 32] }
+struct Slot   { business: address, index: u32 }
+
+mapping reviews:        field   => Review   // job id => its review (one per job)
+mapping texts:          field   => Text     // job id => the review's words
+mapping replies:        field   => Reply    // job id => the business's reply
+mapping business_count: address => u32      // business account => reviews ever written about it
+mapping business_at:    Slot    => field    // (business account, i) => job id of its i-th review
+mapping settings:       u8      => u64      // OFFER_FEE (unset: 0)
+```
+
+A review's status: 1 shown, 2 withdrawn by its author, 3 removed by the admin. A reply's: 1 shown,
+2 hidden with its review, 3 removed by the admin.
+
+Two ids, both hashes computed in a circuit. No app computes either: each side reads them from its
+records, so there are no test vectors.
+
+- **An offer id** is `Poseidon2::hash_to_field(OfferSeed { tag: OFFER_ID_TAG, nonce, to, business })`,
+  computed in `offer`, where `nonce` is 31 random bytes the business's app keeps in its vault. It
+  is in `JobOffer`, `OfferCopy`, `ReviewTicket` and `JobAccepted`, and never public. `to` and
+  `business` keep two offers to different accounts from sharing an id (so a business cannot aim
+  one offer id at a customer and at a second account of its own); the nonce keeps anyone from
+  guessing it. A business that repeats a nonce to the same customer repeats the offer id.
+- **A job id** is `Poseidon2::hash_to_field(JobSeed { tag: JOB_ID_TAG, offer_id, salt })`, computed
+  in `accept`, where `salt` is a field the customer's app makes at random for that acceptance.
+  It is the key of `reviews`, `texts` and `replies`, so it is public once the review is written.
+  It is in `ReviewTicket`, `JobAccepted` (how the business learns which review is which job's,
+  beside the `offer_id` that ties it to its offer) and `Authored`. Neither party alone decides
+  it: only the customer holds a `JobOffer` with that offer id, and only the customer chooses the
+  salt. Nobody else can test "was this review written by account X": that takes the offer id.
+
+**Chosen here:** Poseidon2, the cheaper of the two hashes Leo 4.4.6 offers for `hash_to_field` on
+a struct: `offer` is 78,303 constraints with Poseidon2 and 82,681 with BHP256, `accept` 84,790
+and 86,781 (all measured, `leo synthesize`, 2026-12-06).
+
+| Function | Inputs | Outputs | Who | Fails when |
+|---|---|---|---|---|
+| `offer` | `private to: address`, `private nonce: field`, `private accept_by: u32`, `private about: [field; 2]` | `JobOffer` to `to`, `OfferCopy` to the business, `Final` (no arguments) | The business, directly | Not a direct call; `to` is the zero address or the business itself; the nonce is 0 or has a bit above its 31 bytes; `accept_by` above `MAX_ACCEPT_BY`; on chain: the offer fee setting is not 0 |
+| `accept` | `offer: JobOffer`, `private salt: field`, `public valid_until: u32` | `ReviewTicket` to the customer, `JobAccepted` to `offer.business`, `Final` taking only `valid_until` | The offer's owner, directly | Not a direct call; the record is not the signer's (the network refuses it); `valid_until` is past `accept_by`; on chain: the height is past `valid_until` |
+| `review` | `ticket: ReviewTicket`, `public stars: u8`, `public tags: u8`, `public text: Text`, `public valid_until: u32` | `Authored` (revision 0) to the author, `Final` | The ticket's owner, directly | Not a direct call; stars not 1 to 5; text over 992 bytes; `valid_until` is past `accept_by + REVIEW_WINDOW`; on chain: the height is past `valid_until`; the job has a review already (shown, withdrawn or removed); `account_kind[business]` is unset or not business |
+| `revise` | `authored: Authored`, `public stars`, `public tags`, `public text` | `Authored` (revision 1), `Final` | The author, directly | As `review` for the fields; `authored.revision` is already 1; on chain: the review is not shown; it was revised already |
+| `withdraw` | `authored: Authored` | `Final` | The author, directly | Not a direct call; on chain: the review is not shown (withdrawn or removed). Sets status 2, clears the words, stars and tags; hides and clears the reply |
+| `reply` | `public job: field`, `public text: Text` | `Final` | The business account the review is about, directly | Not a direct call; text empty or over 992 bytes; on chain: no review; the review is not shown; the caller is not `review.business`; a reply to this revision exists already, shown or removed by the admin |
+| `remove` | `public job: field` | `Final` | The admin, directly | Not a direct call from the admin; no review; already removed. Sets status 3, clears as `withdraw` does |
+| `remove_reply` | `public job: field` | `Final` | The admin, directly | Not a direct call from the admin; no reply; already removed. Sets its status 3 and clears its words |
+| `set_offer_fee` | `public fee: u64` | `Final` | The admin, directly | Not a direct call from the admin. Any value but 0 stops new offers, as `set_request_fee` stops requests |
+
+- **Direct calls only.** Every function a person signs starts with
+  `assert_eq(std::ctx::caller(), std::ctx::signer());`. The business is the caller of `offer` and
+  `reply`, which that line makes the signer, so a program the business signs for something else
+  cannot make offers or replies in its name. The customer is the owner of the record spent (only
+  its owner can spend it), and the same line keeps a program the customer signs from spending
+  their ticket. For `reply` the line is a second guard: a program in the middle is never the
+  review's business anyway.
+- **No fee in v1** (R-13 B): `offer`'s on-chain code takes no arguments and only checks that
+  `settings[OFFER_FEE]` is 0, so the setting is a stop switch and nothing new becomes public. A
+  paid path would come by an upgrade that changes the logic inside `offer`.
+- **The deadline** (`accept_by`) is private: it is in the offer, its copy and the ticket, and
+  never an argument of on-chain code. The app picks it as a whole day 7, 14 or 30 days ahead
+  (R-7); the program checks only the overflow bound and takes any height
+  (`test_deadline_any_height`), which no longer shows.
+- **The last block a call may land in** (`valid_until`, on `accept` and `review`): a public
+  height the customer's app names. The circuit holds it to the deadline (`accept`) or to
+  `accept_by + REVIEW_WINDOW` (`review`), and the on-chain code refuses once the height is past
+  it, so an acceptance still lands by the deadline and a review inside its window, and neither
+  bound is shown. The app should name a block a fixed number ahead of the height it reads, as it
+  does for `kalux_jobs_v1`'s `post`; when the bound is nearer than that it has to name the bound
+  itself, which then shows in that one transaction. As with `post`, once the chain is past
+  `valid_until` a call that has not landed never will, so the page can say "This offer can no
+  longer be accepted" for certain.
+- **The same nonce twice to the same customer** gives the same offer id twice. Both offers can be
+  accepted. With a salt of its own, each acceptance has its own job id and both reviews go in
+  (`test_same_nonce_same_customer`; also when the second offer comes after the first job was
+  reviewed, `test_later_job_same_nonce`, or its review withdrawn,
+  `test_later_job_after_withdrawal`). With the same salt both tickets carry the same job id and
+  the second review is refused (`test_review_job_twice_fails`), also after the first was
+  withdrawn (`test_rereview_withdrawn_fails`): that is the customer's app's doing, not the
+  business's.
+- **A text's length is not tied to its words.** `length` is checked against 992 and nothing more,
+  so a review or a reply can carry bytes past its length, and a rating alone (length 0) can carry
+  words (`test_words_past_length_kept`). They are public like the rest. A reader shows the first
+  `length` bytes only; a later upgrade can add the check, since it changes no input.
+- **One reply per revision, for good**: a reply the admin removed still counts as the reply to
+  that revision (`test_rereply_removed_fails`); the business can reply again once the review is
+  revised (`test_reply_after_removed_reply`).
+- **Withdrawal and removal** clear the mappings, never the chain's history. A reply the admin
+  removed keeps status 3 when its review is withdrawn or removed. The index keeps the job id, so a
+  reader counts a withdrawn or removed review as left out.
+- **An upgrade** (R-14 A, `@admin`) can change the logic inside every function, including what a
+  ticket already issued allows; it cannot change their inputs or outputs.
+
+### How the direct calls are tested
+
+In `leo test` every call comes from a test program, so as deployed every function above refuses
+every call (`tests/`, `signer_tests/`). `run_tests.py` adds a pass of its own for each program in
+`DIRECT_FUNCTIONS`, against a copy in which the line above, found exactly six times, also lets the
+test programs of the folder being run and `kalux_party_reviews` call (`DIRECT_STAND_IN`): they
+stand in for accounts that sign for themselves. In that pass the test program and
+`kalux_party_reviews` are the business accounts, and the signer, the development account, is the
+customer, whose calls the test program makes for it (only the signer can spend the records it
+owns). `kalux_relay_reviews`, a program in the middle, is never a stand-in, so it is refused there
+too. The admin's functions run the same way, with the admin check also reading the signer, as in
+the other programs' admin pass. And `leo run`, on the program as committed, runs `offer` directly
+(the development account signs; the `JobOffer` names it as `business`) and through
+`kalux_relay_reviews` (refused by `assert.eq self.caller self.signer`).
+
+`leo run` also shows what a call hands to its on-chain code, which `leo test` cannot read. The
+runner (`DIRECT_PUBLIC`) runs `accept` and `review` on records with a deadline of 403,201 and
+fails unless `accept`'s on-chain arguments are exactly `[valid_until]` and `review`'s are
+`valid_until`, the job id, the business account, the stars, the tags and the text, with the
+deadline nowhere among them.
+
+Where each refusal by caller is proven. As deployed no review can exist (`offer` refuses every
+call in `leo test`), so `tests/` shows the caller check alone only for `offer` and
+`set_offer_fee`; its calls to `reply`, `remove` and `remove_reply` are on a job with no review
+and would be refused anyway. With a review and a reply in place: `reply` through
+`kalux_relay_reviews` (`test_reply_relayed_fails`), and `remove` and `remove_reply` from a
+program in the middle while the program's owner signs, in the direct-call pass, where the admin
+check is as committed (`test_remove_in_the_middle_fails`, `test_remove_reply_middle_fails`,
+`test_remove_party_middle_fails`, `test_reply_removal_party_fails`, with the control
+`test_review_and_reply_exist`). Another signer is refused in the admin pass.
+
 ## Deployment sizes, measured
 
 From the same local devnode deployments:
 
 | Program | Program size | Constraints, all functions | Deployment fee (credits) |
 |---|---|---|---|
-| `kalux_names_v1` | 67.97 KB | 441,901 | About 47.2 (see below) |
+| `kalux_names_v1` | 68.10 KB | 441,901 | About 47.2 (see below) |
 | `kalux_letters_v1` | 3.63 KB | 2,288,642 | 11.18 |
-| `kalux_jobs_v1` | 43.94 KB | 298,512 | 30.511620 |
+| `kalux_jobs_v1` | 44.91 KB | 366,792 | 30.511620 at 43.94 KB; not measured since |
 | `kalux_listings_v1` | 27.84 KB | 293,144 | Not measured |
 | `kalux_requests_v1` | 26.94 KB | 498,050 | Not measured |
 | `kalux_cards_v1` | 1.30 KB | 22,500 | Not measured |
 | `kalux_credentials_v1` | 1.64 KB | 25,081 | 3.474085 |
+| `kalux_reviews_v1` | 10.37 KB | 509,740 | Not measured |
 
 `kalux_letters_v1`'s row is from the deployment of 2026-12-04; its compiled program has not
 changed since. The `kalux_jobs_v1` row, and the names figures below, were measured on 2026-12-04
@@ -751,6 +953,28 @@ program has no room for another function of this size. Per function: `send` 219,
 mapping and the ML-KEM check in `post` and `update`; its size and constraints were not measured
 again. Neither deployment fee was measured again.
 
+With the kept-name assert in `kalux_names_v1` and the ML-KEM-1024 hiring key and the currency in
+`kalux_jobs_v1` (deploy-once slice S1, 2026-12-04, `leo build` and `leo synthesize`, Leo 4.4.6,
+each program measured before and after the change from the same copy):
+
+| Program, function | Constraints before | After | Variables before | After |
+|---|---|---|---|---|
+| `kalux_names_v1` `register` | 168,744 | 168,744 | 206,168 | 206,168 |
+| `kalux_jobs_v1` `post` | 236,226 | 236,761 | 275,990 | 276,877 |
+| `kalux_jobs_v1` `update` | 82,194 | 82,214 | 101,596 | 101,968 |
+
+`register` is unchanged because the new assert is in its on-chain code, which the constraints do
+not count. `post` and `update` grow by the `currency` input and its check, and the second
+accepted hiring key. Every other function of both programs is unchanged: `kalux_names_v1`
+`claim_reserved` 168,744 (206,456 variables), `reserve_many` 22,024, `reserve_for` 12,788,
+`assert_business` and `assert_person` 12,267 each, `reserve` 11,769, `unreserve` 11,766, `release`
+and `open_registration` 10,766 each; `kalux_jobs_v1` `remove` 12,779, `close` 12,278,
+`set_open_cap` 11,447, `set_posting_fee` 11,313. In all, `kalux_names_v1` counts 441,901
+constraints (556,598 variables) and `kalux_jobs_v1` 366,792 (445,844 variables; it was 366,237 and
+444,585). The compiled programs: `kalux_names_v1` 67.97 KB before, 68.10 KB after;
+`kalux_jobs_v1` 44.60 KB before, 44.91 KB after (the table's 43.94 KB, from the review of names as
+keys, was before the hybrid hiring key). Neither deployment fee was measured again.
+
 With `hello` refusing any caller but the signer (the same day, `leo synthesize`, Leo 4.4.6):
 `hello` 1,346,114 constraints (1,381,612 variables), six more than before; every other function
 and record translation is unchanged. `kalux_letters_v1` counts 4,011,253 constraints, 183,051 to
@@ -773,6 +997,18 @@ synthesis, 1.000000 for the name and 0.002000 for the constructor. Leo's summary
 deployment gives `issue` 0.002717 credits (0.001418 storage, 0.001299 on-chain work) and `revoke`
 0.002540 (0.001427 and 0.001113); both were then executed there and accepted. One comment in the
 program has changed since; the compiled program has not.
+
+The `kalux_reviews_v1` row is from `leo build` and `leo synthesize` (Leo 4.4.6, 2026-12-06, the
+development account as admin in a copy, after the offer id, the salt and `valid_until`); it has
+not been deployed, even on a local devnode. 10,622 bytes compiled. Constraints (variables) per
+function: `offer` 78,303 (92,953), `accept` 84,790 (105,667), `review` 75,624 (92,478), `revise`
+72,500 (88,813), `reply` 33,718 (39,930), `withdraw` 29,532 (39,744), `remove` 11,766 (16,406),
+`remove_reply` 11,766 (16,694), `set_offer_fee` 11,313 (16,294), 409,312 in all; the records'
+translations: `JobOffer` 22,722 (27,969), `OfferCopy` 22,776 (27,874), `ReviewTicket` 20,754
+(25,911), `JobAccepted` 17,502 (22,387), `Authored` 16,674 (21,414), 100,428 in all. With BHP256
+in place of Poseidon2 for both ids, `offer` is 82,681 (98,976) and `accept` 86,781 (109,295).
+Before the review's changes (2026-12-05): 10,143 bytes, `offer` 78,255, `accept` 74,911,
+`review` 73,519, 494,706 in all.
 
 ## What is public, and to whom
 
@@ -814,12 +1050,12 @@ There is no mapping, so nothing on chain counts anyone's letters.
 
 | What | Where | What it reveals | To whom |
 |---|---|---|---|
-| A posting: business name, poster account, facts, hiring key, body, heights, status | `postings`, `bodies`, `post` and `update` inputs, the caller in the on-chain call | Everything in the posting | Everyone. Postings are public on purpose |
+| A posting: business name, poster account, facts (with the pay's currency), hiring key, body, heights, status | `postings`, `bodies`, `post` and `update` inputs, the caller in the on-chain call | Everything in the posting | Everyone. Postings are public on purpose |
 | The board's order | `board_count`, `board_at` | How many postings were ever made, in what order | Everyone |
 | A business's postings | `business_count`, `business_at`, `open_count` | How many postings a business made and has open | Everyone. A business's postings are public by nature; no person's activity is counted |
 | Moderation | `remove`'s input, the status | That the admin removed a posting, and when | Everyone |
 | Settings | `settings` | The open-posting cap and the fee setting | Everyone |
-| A posting's ML-KEM-768 encapsulation key | `hiring_kems`, `post` and `update` inputs | The ML-KEM half of the posting's hiring key; public, like the P-256 half | Everyone. Public on purpose: applicants seal to it |
+| A posting's ML-KEM encapsulation key (ML-KEM-768, or ML-KEM-1024) | `hiring_kems`, `post` and `update` inputs | The ML-KEM half of the posting's hiring key and which of the two it is; public, like the P-256 half | Everyone. Public on purpose: applicants seal to it |
 | Applicants | Nowhere | Nothing: applications are letters | Nobody |
 
 ### kalux_listings_v1
@@ -857,6 +1093,24 @@ There is no mapping, so nothing on chain counts anyone's letters.
 | The person, their account, the words | Nowhere on chain | Nothing | The two parties, and whoever the person shows facts to |
 | Timing | The issue height | Someone who knows who worked for a business, and when, may guess whom a credential is about from when it was issued | Everyone |
 
+### kalux_reviews_v1
+
+| What | Where | What it reveals | To whom |
+|---|---|---|---|
+| A review: business account, heights, revision, status, stars, tags, words | `reviews`, `texts`, `review`'s and `revise`'s public inputs | Everything in it. Withdrawal and removal clear the mappings; the chain's history keeps the words | Everyone |
+| The business's reply | `replies`, `reply`'s inputs | Its words, until the review is withdrawn or removed | Everyone |
+| How many reviews a business account has, in what order | `business_count`, `business_at` | A lower bound on how many reviewed jobs it had, and when. A business account only, never a person's (R-6 A); no count of offers or accepted jobs anywhere | Everyone |
+| The last block an acceptance or a review may land in (`valid_until`) | `accept`'s one on-chain argument; the first of `review`'s | What the customer's app named: a block a little after the one the call landed in, which is public anyway. Only when the app had to name the bound itself (the deadline, or the end of the review window) does it show that bound | Everyone |
+| The offer's deadline (`accept_by`) | Nowhere on chain: a private member of the offer, its copy and the ticket | Nothing from the chain, so a review cannot be paired with its acceptance by it | The two parties, and Shield's proving service while it proves |
+| That an `offer` or `accept` happened | The function name | Not who sent it or to whom, when the fee is private | Everyone |
+| The customer's account | Nowhere on chain: the records' owners are encrypted; the offer id is a hash with a secret nonce and is never public; the job id is a hash of it with the customer's salt | Nothing from the chain | The business (it made the offer) and Shield's proving service while it proves. Someone who knows when the customer hired the business may match the review's height |
+| That two reviews share a customer | Nowhere | Nothing from the chain | The business and Shield's proving service |
+| Offers, tickets, authored records | Private records | Nothing | Their owners, through their view keys |
+
+The app must send every function a person signs with a private fee and never fall back to a public
+one: a public fee names the account that paid it, so it would name the customer beside the review,
+or count a business's offers.
+
 ## The admin
 
 Each program's constructor is `@admin(address = "...")`, and that annotation is the only place
@@ -875,13 +1129,14 @@ Inside the programs the admin can do exactly this, and nothing else:
 
 | Program | The admin can | The admin cannot |
 |---|---|---|
-| `kalux_names_v1` | Open registration, once; reserve a key nobody holds and no release hold covers, one or 16 at a time, for nobody or for one account, and unreserve it; register a reserved name to its own account (one name at a time, like any account) | Take a name from its owner; reserve a key someone holds, or one inside a release hold; move a name between accounts; register a name for another account (`reserve_for` only lets that account register it); skip a hold set by someone else's release; close registration once opened; learn a name from its key other than by guessing, as anyone can |
+| `kalux_names_v1` | Open registration, once; reserve a key nobody holds and no release hold covers, one or 16 at a time, for nobody or for one account, and unreserve it; register a reserved name to its own account (one name at a time, like any account) | Take a name from its owner; reserve a key someone holds, or one inside a release hold; move a name between accounts; register a name for another account (`reserve_for` only lets that account register it, and only as a business); skip a hold set by someone else's release; close registration once opened; learn a name from its key other than by guessing, as anyone can |
 | `kalux_letters_v1` | Nothing (it has no admin function) | Read a letter (the bytes are sealed under a key only the two parties hold); stop or remove one already sent |
 | `kalux_jobs_v1` | Remove a posting; set the open-posting cap; set the posting fee | Edit a posting; post under a business's name; close a posting on its owner's behalf; touch an application |
 | `kalux_listings_v1` | Remove a listing; set the cap of listed listings; set the listing fee | Edit a listing; publish under a business's name; withdraw a listing on its owner's behalf |
 | `kalux_requests_v1` | Remove a request; set the request fee | Edit or close a request; learn who posted it from the program; read an answer; answer for a business |
 | `kalux_cards_v1` | Nothing (it has no admin function) | Issue, switch or remove a card |
 | `kalux_credentials_v1` | Nothing (it has no admin function) | Issue, replace or withdraw a credential; learn whom one is about or what it says |
+| `kalux_reviews_v1` | Remove a review (its reply goes with it); remove a reply; set the offer fee (any value but 0 stops new offers) | Write, revise or withdraw a review; reply for a business; cancel an offer or a ticket; learn who wrote a review from the program |
 
 ### Direct calls only
 
@@ -982,13 +1237,14 @@ only").
 
    | File | Line | What |
    |---|---|---|
-   | `kalux_names_v1/src/main.leo` | 371 | `@admin(address = ...)` |
+   | `kalux_names_v1/src/main.leo` | 375 | `@admin(address = ...)` |
    | `kalux_letters_v1/src/main.leo` | 140 | `@admin(address = ...)` |
-   | `kalux_jobs_v1/src/main.leo` | 364 | `@admin(address = ...)` |
+   | `kalux_jobs_v1/src/main.leo` | 411 | `@admin(address = ...)` |
    | `kalux_listings_v1/src/main.leo` | 292 | `@admin(address = ...)` |
    | `kalux_requests_v1/src/main.leo` | 286 | `@admin(address = ...)` |
    | `kalux_cards_v1/src/main.leo` | 68 | `@admin(address = ...)` |
    | `kalux_credentials_v1/src/main.leo` | 100 | `@admin(address = ...)` |
+   | `kalux_reviews_v1/src/main.leo` | 413 | `@admin(address = ...)` |
 
    Before deploying, run `python3 -I programs/run_tests.py --leo <path to leo 4.4.6>`, as CI
    does. The tests run with the development account's address in its place, in a temporary copy
@@ -1022,7 +1278,8 @@ only").
    registration is closed) before that account registers anything else, since an account's first
    registration fixes its kind for good. Then send `open_registration()`. Until then the app shows
    registration as not open. When a well-known business proves who it is, the admin moves its key
-   to `reserve_for(key, its account)` (decision 13), and that account registers the name itself.
+   to `reserve_for(key, its account)` (decision 13), and that account registers the name itself,
+   as a business (`register` refuses it as a person's name).
 6. **Record what was deployed** (program, edition, transaction) in the chain package's program
    table, which is what the app reads.
 7. **The answer key's size.** The app's answer key is crypto's hybrid offer, 1 + 33 + 1,184 =
@@ -1030,6 +1287,20 @@ only").
    refused today, it would be 1 + 33 + 1,568 = 1,602. Both fit `kalux_requests_v1`'s `AnswerKey`
    of 1,612. Keep it so before deploying: `post` takes the key as an input, and an upgrade can
    never change a function's inputs.
+8. **The currency and the ML-KEM-1024 hiring key are in** (2026-12-04, deploy-once D4 and D5):
+   `Facts` and `Posting` carry `currency: u8`, and `hiring_kem` takes `alg` 2 at 1,568 bytes as
+   well as `alg` 1 at 1,184. Both are in `post`'s and `update`'s inputs, so they had to be in
+   before deploying. What `facts_ok` accepts (currency 0 and 1 today) is on-chain logic an
+   upgrade can widen.
+9. **`kalux_reviews_v1`** imports `kalux_names_v1`, so it goes after it. It has not been deployed,
+   even on a local devnode: first run there `offer`, `accept`, `review` and `reply` by direct call,
+   an `accept` and a `review` sent after their `valid_until` (both must be refused; `leo test`
+   covers each refusal with a `valid_until` of 0, since its ledger sits at one height, and the
+   circuit's bounds with a `valid_until` one block past them), and each admin function by direct
+   call from the owner and once from another account. Before deploying it, the wallet
+   must have spent one of this app's records through Shield (the reviews design's slice R3, a
+   testnet probe Joshua sends with `credits.aleo` `transfer_private` to himself): no Kalux program
+   takes a record as an input yet, and `accept`, `review`, `revise` and `withdraw` all do.
 
 ## Tests
 
@@ -1058,6 +1329,9 @@ is tested").
 | `kalux_requests_v1` | As deployed | 41 | 11 | 30 |
 | `kalux_requests_v1` | Admin functions | 9 | 4 | 5 |
 | `kalux_cards_v1` | As deployed | 16 | 6 | 10 |
+| `kalux_reviews_v1` | As deployed | 15 | 2 | 13 |
+| `kalux_reviews_v1` | Called directly | 72 | 25 | 47 |
+| `kalux_reviews_v1` | Admin functions, called directly | 20 | 7 | 13 |
 | `kalux_credentials_v1` | As deployed | 10 | 2 | 8 |
 | `kalux_credentials_v1` | Called by the signer | 31 | 8 | 23 |
 | All | | 372 | 104 | 268 |
@@ -1104,6 +1378,13 @@ check makes `test_issue_person_name_fails` fail; accepting any `why` of 2 or mor
 `issued_at`, and one that leaves `changed_at` as it was, each pass all three passes, because a
 test has one height. The devnode run is what checks both heights (kalux_credentials_v1, "Checked
 on a local devnode").
+
+With the kept names and the currency (before the one deployment, 2026-12-06), `kalux_names_v1`'s
+admin pass has 45 tests (18 must work, 27 must fail: `admin_tests/test_kalux_names_v1_admin_kept.leo`),
+and `kalux_jobs_v1` as deployed has 104 (22 and 82: `tests/test_kalux_jobs_v1_currency.leo`, 15
+tests, 7 more in `tests/test_kalux_jobs_v1_kem.leo` for ML-KEM-1024, and the 5 of
+`tests/test_kalux_jobs_v1_bound.leo` for the last block a post may land in). The six programs
+together have 402 tests (116 must work, 286 must fail).
 
 What the test framework can and cannot do, found by trying it:
 
@@ -1210,6 +1491,19 @@ What the test framework can and cannot do, found by trying it:
   deleted: a letter, once sent, stays a record for good, readable by whoever holds its owner's
   view key.
 - **A letter's size shows** through the function used and the number of pages (What is public).
+- **A business can review itself through other accounts.** `kalux_reviews_v1` stops it only from
+  its own account: one other account can accept any number of its offers, and those reviews look
+  like any customer's. A review says only "from an account that accepted a job offer from this
+  business"; it says nothing of work done or money paid.
+- **A review's height can point to its author.** The review shows the block it was written at;
+  someone who knows when a customer hired a business may match them. The offer's deadline and the
+  acceptance are not tied to the review by anything public.
+- **A review's two time limits are tested in halves, for want of a second height:** that
+  `valid_until` cannot be past the deadline (`accept`) or the end of the window (`review`), in the
+  circuit, and that the chain refuses a call past its `valid_until`, with a `valid_until` of 0
+  (`test_accept_until_over_fails`, `test_accept_until_behind_fails`, `test_review_until_over_fails`,
+  `test_review_until_behind_fails`, `test_accept_past_deadline_fails`). No test waits for a later
+  block.
 - **`postings`, `bodies`, `board_at`'s values and `business_at` use struct keys or values.** Over
   the node's REST interface a struct key is passed as a URL-encoded struct literal, for example
   `{poster: aleo1...,id: 1field}` (checked against the local devnode on 2026-12-04; not yet

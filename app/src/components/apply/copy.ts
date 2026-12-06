@@ -7,6 +7,7 @@ import { APPLICATION_STATE_LABELS, type ApplicationState, MAX_NOTE_BYTES } from 
 import type { OutboxProblem } from "../../messages/outbox";
 import type { ApplyingStatus } from "../../apply/applying";
 import type { DraftRefusal } from "../../apply/service";
+import { HIRING_KEY } from "../jobs/currency_copy";
 
 const n = (x: number) => x.toLocaleString("en-US");
 
@@ -77,6 +78,7 @@ export const APPLY = {
       removed: "This posting was removed. This app sends no applications to it.",
       name_not_held: "The business name on this posting is no longer held by the account that posted it, so nothing is sent.",
       name_unchecked: "The business name on this posting could not be checked. Try again in a moment.",
+      hiring_key_not_supported: HIRING_KEY.refusal,
       too_long: "This application is too long to send as one signed record. Shorten the note or untick some resume facts.",
       bad_note: "The note has characters that cannot be sent. Remove them and try again.",
     } satisfies Record<DraftRefusal, string>,
