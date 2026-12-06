@@ -3,12 +3,14 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { LETTERS_PROGRAM, NAMES_PROGRAM } from "@kalux/chain";
 import { scriptedExplorer } from "../../account/test_support";
 import { EMPTY_BOOK, type Book } from "../../messages/book";
 import { EM_DASH, FISHING, readable, spoken, strings } from "../copy_rules";
 import * as copy from "./copy";
+import { at, linkProblems } from "../address/test_support";
+import { Thread } from "./MessagesRoute";
 import { Composer, ConversationList, MessagesList, Notices, Privacy, StartConversation, ThreadView } from "./MessagesPages";
 import { listRows } from "../../messages/view";
 import { type MessagesModel, MessagesModelProvider, programOpen, walletFor } from "./model";
@@ -23,6 +25,9 @@ import { buildBook } from "./sample";
 
 // The messages pages without a browser: every word in copy.ts, and the markup of each page with
 // the programs absent (as on the real build today) and with the sample's data.
+
+// The page is given its address by the test, in place of the browser's.
+vi.mock("../address/useAddress", async () => ({ useAddress: (await import("../address/test_support")).useGivenAddress }));
 
 const { explorer } = scriptedExplorer();
 const realChain = { explorer };
@@ -247,6 +252,32 @@ describe("Shield connected to another account", () => {
     expect(t).not.toContain(copy.MESSAGES.noWallet.title);
     const composer = render(<Composer id={firstId} model={{ ...m, book: sample }} blocked={false} />, m);
     expect(composer).toMatch(/<textarea[^>]*disabled/);
+  });
+});
+
+describe("a conversation's address", () => {
+  const live = () => model({ sample: true, book: sample, lettersOpen: true, namesOpen: true, connected: true });
+
+  it("opens the conversation named after #", () => {
+    const page = readable(at(copy.threadHref(firstId), () => render(<Thread />, live())));
+    expect(page).toContain("cedar-roofing");
+    expect(page).not.toContain(copy.MESSAGES.thread.notFound);
+  });
+
+  it("names nothing when the id is in the query: the page says the conversation is not here", () => {
+    const page = readable(at(`/messages/thread/?id=${firstId}`, () => render(<Thread />, live())));
+    expect(page).toContain(copy.MESSAGES.thread.notFound);
+    expect(page).not.toContain("cedar-roofing");
+  });
+
+  it("shows nothing until the page runs in a browser", () => {
+    expect(render(<Thread />, live())).toBe("");
+  });
+
+  it("no link on any of these pages carries a query or goes to a path the app has no page for", () => {
+    expect(Object.keys(html).length).toBeGreaterThan(10);
+    for (const [page, h] of Object.entries(html)) expect(linkProblems(h), page).toEqual([]);
+    expect(Object.values(html).join("")).toMatch(/href="\/messages\/thread\/?#id=[0-9a-f]{32}"/);
   });
 });
 

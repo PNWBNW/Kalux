@@ -115,7 +115,7 @@ export type OneState =
   | { readonly phase: "not_live" }
   | { readonly phase: "failed"; readonly failure: Failure };
 
-/** One posting, read when its address is known; null for an address the query did not give. */
+/** One posting, read when its address is known; null for an address the fragment did not give. */
 export function usePosting(chain: ChainContext | null, poster: string | null, id: PostingId | null): { state: OneState; retry: () => void } {
   const [state, setState] = useState<OneState>({ phase: "loading" });
   const [attempt, setAttempt] = useState(0);

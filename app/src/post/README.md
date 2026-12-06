@@ -10,7 +10,7 @@ the actions on each of the business's own postings.
 | `service.ts` | `postJob`, `editJob`, `closeJob`; sending again (`deliver`), giving up (`discard`), clearing a given-up post (`clearGivenUp`, decided by `postFate`), finishing sends left open (`settle`); what the account may do now (`readStanding`, `postBlocked`, `nameStanding`); the body's size (`measureBody`) |
 | `sending.ts` | The vault's `posting_sends` collection: one entry per change on its way, its stage and why it failed |
 | `jobs_port.ts` | The one door to the chain: a jobs call made into the wallet's write request, with a public fee |
-| `form.ts` | The form's fields as typed, checked into a posting core accepts, and a posting turned back into the form for an edit |
+| `form.ts` | The form's fields as typed, checked into a posting core accepts, and a posting turned back into the form for an edit. Pay is shown in US dollars only for now (core's `CURRENCIES_OFFERED`); the currency is sent only with shown pay |
 | `test_support.ts` | A scripted chain and a fake Shield that runs the program's checks, for the tests |
 | `post.test.ts` | Post, edit and close over a real vault in memory: the key before the send, refusals that send nothing, failed and uncertain sends, lock and reopen |
 | `ends.test.tsx` | A removed posting's applications, received and on its page; clearing a given-up post, refused while it may land; two tabs on one vault |
@@ -39,7 +39,7 @@ it failed, and the pages list it with Try again and Give up.
   went away while Shield asked), the entry keeps that try, with when Shield was asked and the
   transaction id when Shield gave one. Try again first looks for the change on chain: a post's
   posting; an edit only once the posting's `updated_at` has moved past the height the edit was
-  kept against, and its words, facts, pay and days read as the edit (a renewal keeps the words, so
+  kept against, and its words, facts, pay (with its currency) and days read as the edit (a renewal keeps the words, so
   words alone cannot tell); a close's posting no longer open. If it is there, the entry is
   finished and nothing is sent. If not, and the transaction id is known, the explorer is asked:
   accepted finishes it, rejected lets Try again send at once. Otherwise Try again signs nothing

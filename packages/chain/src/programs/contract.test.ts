@@ -4,12 +4,13 @@
 import { describe, expect, it } from "vitest";
 import { leoFunctions, leoMappings, leoSource, leoStructs } from "../test_support";
 import { type FunctionSpec, inputSpecs } from "../function_table";
-import { FIELDS_OF_WORK, JOB_KINDS, PAY_TYPES, PLACE_TYPES } from "@kalux/core";
+import { CURRENCIES, CURRENCIES_ACCEPTED, FIELDS_OF_WORK, JOB_KINDS, PAY_TYPES, PLACE_TYPES } from "@kalux/core";
 import {
   BODY_STRUCT,
   BUSINESS_SLOT_STRUCT,
   DEFAULT_OPEN_CAP,
   FACTS_STRUCT,
+  HIRING_ALGS_SEALABLE,
   HIRING_KEM_BYTES,
   HIRING_KEM_STRUCT,
   JOBS_FUNCTIONS,
@@ -84,6 +85,15 @@ describe("the tables match the programs' source", () => {
     // The algorithm and length the program accepts are the ones the binding sends.
     expect(constant(SOURCES.jobs, "KEM_ML_KEM_768")).toBe("1u8");
     expect(constant(SOURCES.jobs, "KEM_768_BYTES")).toBe(`${HIRING_KEM_BYTES[1]}u16`);
+    expect(constant(SOURCES.jobs, "KEM_ML_KEM_1024")).toBe("2u8");
+    expect(constant(SOURCES.jobs, "KEM_1024_BYTES")).toBe(`${HIRING_KEM_BYTES[2]}u16`);
+    expect(Object.keys(HIRING_KEM_BYTES)).toEqual(["1", "2"]);
+    // Each algorithm at its own length, and nothing else.
+    expect(SOURCES.jobs).toMatch(
+      /return \(k\.alg == KEM_ML_KEM_768 && k\.length == KEM_768_BYTES\)\s*\|\| \(k\.alg == KEM_ML_KEM_1024 && k\.length == KEM_1024_BYTES\);/,
+    );
+    // The app seals to ML-KEM-768 only: an accepted algorithm it cannot seal to yet is read and marked.
+    expect(HIRING_ALGS_SEALABLE).toEqual([1]);
     expect(pairs(HIRING_KEM_STRUCT).at(-1)).toEqual(["words", "[field; 51]"]);
     expect(pairs(BODY_STRUCT)).toEqual([["length", "u16"], ["words", "[field; 48]"]]);
   });
@@ -98,7 +108,16 @@ describe("the tables match the programs' source", () => {
     expect(commentCodes(jobs, "Facts", "pay_type")).toHaveLength(7);
     // The program's rule for amounts, which core's payProblems follows: type 0 has none, any other
     // type needs max >= min and max >= 1, and the type is at most 6.
-    expect(jobs).toMatch(/f\.pay_type == 0u8\s*\?\s*\(f\.pay_min == 0u64 && f\.pay_max == 0u64\)\s*:\s*\(f\.pay_type <= 6u8 && f\.pay_max >= f\.pay_min && f\.pay_max >= 1u64\)/);
+    // The currency goes with it: none with no pay, US dollars with pay (core's currencyFits).
+    expect(jobs).toMatch(
+      /f\.pay_type == 0u8\s*\?\s*\(f\.currency == CURRENCY_NONE && f\.pay_min == 0u64 && f\.pay_max == 0u64\)\s*:\s*\(f\.pay_type <= 6u8 && f\.currency == CURRENCY_USD_CENTS && f\.pay_max >= f\.pay_min && f\.pay_max >= 1u64\)/,
+    );
+    // The currency codes are core's table: 0 none, 1 US dollars, the only one accepted today; 2 USDCx, held.
+    expect(constant(jobs, "CURRENCY_NONE")).toBe(`${CURRENCIES.codeOf("none")}u8`);
+    expect(constant(jobs, "CURRENCY_USD_CENTS")).toBe(`${CURRENCIES.codeOf("usd")}u8`);
+    expect(CURRENCIES_ACCEPTED).toEqual(["usd"]);
+    expect(CURRENCIES.codeOf("usdcx")).toBe(2);
+    expect(/currency: u8,\s*\/\/ 0 when pay is not shown; 1 US dollars in cents; 2 USDCx \(held\); 3 to 255 held/.test(jobs)).toBe(true);
     // Fields of work: the program takes 1 to 255; every code of core's list but "none" (0) is in it.
     expect(/field_of_work: u8,\s*\/\/ 1 to 255\b/.test(jobs)).toBe(true);
     expect(FIELDS_OF_WORK.entries.every((e) => e.key === "none" ? e.code === 0 : e.code >= 1 && e.code <= 255)).toBe(true);

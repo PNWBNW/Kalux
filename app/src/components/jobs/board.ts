@@ -25,7 +25,8 @@ import {
   readBusinessPostings,
   readPosting,
 } from "@kalux/chain";
-import { type FieldOfWork, type JobKind, PAY_TYPES, type PayRange, type PlaceType, type PostingId, parsePostingId } from "@kalux/core";
+import { type AmountCurrency, type FieldOfWork, type JobKind, PAY_TYPES, type PayRange, type PlaceType, type PostingId, formatAmount, parsePostingId } from "@kalux/core";
+import { CURRENCY } from "./currency_copy";
 
 /** Postings read a page at a time. */
 export const PAGE_SIZE = 12;
@@ -223,22 +224,23 @@ export function ownView(list: PostingList): Row[] {
 
 // Words for pay and time
 
-/** An amount in cents as dollars: whole dollars without cents, "$1,250" or "$25.50". */
+/** An amount in cents as dollars: whole dollars without cents, "$1,250" or "$25.50" (core's `formatAmount`). */
 export function formatCents(cents: number): string {
-  const whole = Math.floor(cents / 100);
-  const rest = cents % 100;
-  const dollars = whole.toLocaleString("en-US");
-  return rest === 0 ? `$${dollars}` : `$${dollars}.${String(rest).padStart(2, "0")}`;
+  return formatAmount("usd", cents);
 }
 
-/** The pay a posting shows, with core's label for how it is given ("$25 to $35 an hour"), or null when it shows none. */
+/**
+ * The pay a posting shows, with core's label for how it is given and the currency's name
+ * ("$25 to $35 an hour, in US dollars"), or null when it shows none.
+ */
 export function payText(pay: PayRange): string | null {
-  if (pay.type === "not-shown") return null;
+  if (pay.type === "not-shown" || pay.currency === "none") return null;
   const label = PAY_TYPES.byKey(pay.type)?.label ?? "";
   const per = label.charAt(0).toLowerCase() + label.slice(1);
-  if (pay.minCents === pay.maxCents) return `${formatCents(pay.maxCents)} ${per}`;
-  if (pay.minCents === 0) return `Up to ${formatCents(pay.maxCents)} ${per}`;
-  return `${formatCents(pay.minCents)} to ${formatCents(pay.maxCents)} ${per}`;
+  const money = (units: number) => formatAmount(pay.currency as AmountCurrency, units);
+  const amount =
+    pay.minCents === pay.maxCents ? `${money(pay.maxCents)} ${per}` : pay.minCents === 0 ? `Up to ${money(pay.maxCents)} ${per}` : `${money(pay.minCents)} to ${money(pay.maxCents)} ${per}`;
+  return CURRENCY.withCurrency(amount, pay.currency);
 }
 
 /** A number of blocks as a rough length of time, at about 3 seconds a block. */
@@ -264,7 +266,7 @@ export type PostingQuery =
   | { readonly ok: true; readonly poster: string; readonly id: PostingId }
   | { readonly ok: false; readonly problem: "missing" | "bad_poster" | "bad_id" };
 
-/** The poster and id from a posting page's query, checked before anything is read. */
+/** The poster and id a posting page's address names after "#", checked before anything is read. */
 export function parsePostingQuery(params: { get(name: string): string | null } | null): PostingQuery {
   const poster = params?.get("poster") ?? null;
   const id = params?.get("id") ?? null;
