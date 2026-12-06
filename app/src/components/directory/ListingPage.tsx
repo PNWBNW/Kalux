@@ -2,13 +2,14 @@
 
 import { ArrowLeft, Globe, MessageSquare } from "lucide-react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { type ReactNode, Suspense, useMemo, useState } from "react";
 import { LETTERS_PROGRAM, NAMES_PROGRAM } from "@kalux/chain";
 import { useShield, useWrite } from "@kalux/wallet";
 import { type ProfileCard } from "../../directory/card";
 import { type ContactOutcome, contactBusiness } from "../../directory/contact";
-import { type OneListing, type ReadListing, parseListingQuery } from "../../directory/directory";
+import { type ListingQuery, type OneListing, type ReadListing, parseListingQuery } from "../../directory/directory";
+import { useAddress } from "../address/useAddress";
 import type { Deps } from "../../messages/service";
 import { lettersPort } from "../../messages/wallet_port";
 import { chainLookup } from "../../messages/names_lookup";
@@ -276,9 +277,16 @@ function LiveContact({ business }: { business: string }) {
   return <ContactArea state={contactState} onContact={() => void contact()} busy={busy} outcome={outcome} />;
 }
 
-function FromAddress() {
-  const params = useSearchParams();
-  const query = parseListingQuery(params);
+// The listing named after "#" in the address. Another listing named there (a link, Back, or an
+// edit of the address) starts its page afresh, with nothing kept from the one before.
+export function ListingFromAddress() {
+  const address = useAddress();
+  if (address === null) return null;
+  const query = parseListingQuery(address);
+  return <ListingAt key={query.ok ? `${query.poster}#${query.id}` : query.problem} query={query} />;
+}
+
+function ListingAt({ query }: { query: ListingQuery }) {
   const source = useDirectorySource();
   const account = useAccount();
   const key = query.ok ? { poster: query.poster, id: query.id } : null;
@@ -305,7 +313,7 @@ function Listing() {
         {DIRECTORY.listing.back}
       </Link>
       <Suspense fallback={null}>
-        <FromAddress />
+        <ListingFromAddress />
       </Suspense>
     </DirectoryPageFrame>
   );

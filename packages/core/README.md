@@ -42,6 +42,10 @@ given (ids, times, the number of messages) and gives back only a value the vault
 | `schema.ts` | Versioned reading with migrations: `readWith` |
 | `collections.ts` | Every vault collection, its parser, and `readCollection` |
 | `result.ts` | `Result`, `ok`, `fail`, form problems |
+| `reservation_order.ts` | Every name the admin reserves on chain, in order: the app's own 52 words, then the business list; `appReservationOrder`, `appReservationBatches`, `checkReservationOrder` (`../../docs/RESERVED_NAMES.md`) |
+| `review.ts` | A review's stars and tags, review and reply words as bytes (`packReviewWords`, `readReviewWords`, `packReplyWords`, `readReplyWords`), `validateReview`, `validateReply`, a job offer's deadline (`acceptByFor`) |
+| `personal_details.ts` | `findPersonalDetail`: a street address, email address or phone number in public words |
+| `review_vault.ts` | The `jobs` and `reviews` vault collections: `parseJobs`, `parseReviews` |
 | `business_mark.ts` | The business mark without the chain: the token (`markToken`, `parseMarkToken`), the domain (`parseMarkDomain`), the public suffix rule (`publicSuffix`, `suffixRefusal`), the marking rule (`planMark`), reading the token file and TXT record (`checkMarkFile`, `checkMarkDns`), the evidence record and its commitment (`checkMarkEvidence`, `encodeMarkEvidence`, `evidenceCommitment`), and the words for each check |
 | `public_suffix_list.ts` | The Public Suffix List's rules, pinned at one commit, as data (MPL 2.0, its notice at the top). Written by `scripts/public_suffix_list.py`, never by hand |
 
@@ -128,8 +132,10 @@ posting statuses.
 | Read window | 8 counters, from the next unread one | Each counter looked at is one read of the chain |
 | Gaps remembered | 64 | Older gaps are given up |
 | Messages in a conversation's collection | 400 at most; 200 after `pageOut` | Then the oldest 200 move to a page that is never rewritten, so every page holds 200 |
-| Conversations | 1,500; postings 200; pages 338 in all, 50 per conversation | The vault holds 2,048 collections an account |
+| Conversations | 1,500; postings 200; pages 336 in all, 50 per conversation | The vault holds 2,048 collections an account |
 | Applicants on one posting | 1,000 | |
+| Review and reply words | 1,500 bytes of text; at most 992 bytes packed | 992 bytes is the reviews program's `TEXT_BYTES` (32 fields); up to 990 bytes of text always fit |
+| Job offers kept | 1,000 made, 1,000 received; reviews written 1,000, replies 2,000 | Each list is one collection, sealed again on every change |
 
 Byte limits are on UTF-8 after the text is in its kept form: NFC, no blank space at either end,
 `\r\n` made `\n` in multi-line fields. Refused in every field, checked by code point: control
@@ -268,6 +274,8 @@ is kept as a gap to look at again. A malformed message uses up its slot.
 | `applications` | This person's applications and applied markers | They apply |
 | `drafts` | Unsent work | It is edited |
 | `setup` | Where the account stands in its setup steps: the recovery choice, the linked Shield account, what was put off | A step is taken |
+| `jobs` | Job offers this business made (with each offer's nonce and `about`, kept before Shield is asked) and job offers this account received | An offer is made, read or accepted |
+| `reviews` | Reviews this account wrote, by job id, and replies this business sent, one per job and revision | A review or reply is written, revised or withdrawn, or seen on chain |
 
 `keys` holds, by purpose: the marker secret, P-256 pairs for hiring (by posting) and for hellos (by
 conversation), pair keys, fact seeds, and the ML-KEM seeds (64 bytes) that make the post-quantum
@@ -304,9 +312,100 @@ runs migrations from older versions, and never writes back.
 - A duplicate message id is found only among the messages a conversation still keeps, not in its
   pages.
 - The posting body's size after compression is the chain package's to check.
-- Counting pages across all conversations, against the 338 the vault has room for, is the app's:
+- Counting pages across all conversations, against the 336 the vault has room for, is the app's:
   this package reads one collection at a time.
 
+## Reviews
+
+A review is written with a ticket the reviews program (`kalux_reviews_v1`, not deployed yet) gives
+an account that accepted a job offer from a business. Everything in it is public for good. The page's words for
+it are "From an account that accepted a job offer from this business": that is all a review
+proves.
+
+**Stars** are a whole number from 1 to 5, as the program checks. **Tags** are one byte, a bit
+each; the bits never move once given:
+
+| Bit | Tag |
+|---|---|
+| 0 | `on-time`: On time |
+| 1 | `tidy`: Left things tidy |
+| 2 | `clear-communication`: Communicated clearly |
+| 3 | `fair-price`: Fair price |
+| 4 | `good-work`: Good work |
+| 5 | `would-hire-again`: Would hire again |
+| 6, 7 | Not given yet |
+
+The program does not check the tag byte. This app writes only bits of the list (`tagsToByte`);
+a reader ignores bits it does not know (`tagsFromByte`), so a later version can add a tag.
+
+**Words**, a review's and a reply's alike:
+
+```
+words   = (no bytes)                     no words: a rating alone; a review only, never a reply
+        | pack(0x01 ‖ text UTF-8)        crypto's pack: 0x00 ‖ bytes stored, or
+                                           0x01 ‖ u32be(len) ‖ deflate-raw(bytes), when shorter
+```
+
+The text is in its kept form, several lines, at most 1,500 bytes, with no personal detail
+(below). Packed, it must fit 992 bytes (`REVIEW_TEXT_BYTES`): up to 990 bytes of text always fit
+stored, longer text only when it deflates to 992 bytes or fewer (`packReviewWords` says
+`too_long` otherwise). The program holds them as `Text { length: u16, words: [field; 32] }`; the
+chain package cuts the bytes into fields. Reading refuses anything this app would not write from
+some text, and words holding a personal detail as `personal_detail`, so a page can say why it
+shows a gap. Another encoder's deflate stream for the same text reads the same.
+
+**A job offer's deadline** (`accept_by`) is a whole day (a multiple of 28,800 blocks) 7, 14 or 30
+days ahead: `acceptByFor(height, days)` gives the first whole day at least that many days after
+the height. A review can be written up to 365 days of blocks after the deadline
+(`reviewOpenUntil`). `MAX_ACCEPT_BY` (4,284,455,295) is the program's, so the window cannot pass
+a u32; this app sets nothing past `LAST_ACCEPT_BY`, the whole day before it.
+
+## Personal details in public words
+
+`findPersonalDetail` looks for a street address, an email address and a phone number, and
+`validateReview`, `validateReply`, `packReviewWords`, `packReplyWords` and the readers refuse
+words that hold one. It finds common written forms: `name@domain.tld` (spaces around the @
+allowed), the at and dot spelled out (`name at domain dot com`, `name (at) domain (dot) com`);
+phone numbers of 8 to 15 digits after a `+`, of 10 to 15 digits, or of 7 to 9 in the groups
+numbers are written in (`555-1234`, `612 345 678`), with a space allowed beside a dot, hyphen or
+slash between groups (`555 - 123 - 4567`), but not dates, two years or an amount after a
+currency sign; a house number, up to three words and a kind of street (`12 Alder Street`, `5 Oak
+Way`, `40 rue du Bac`), a street then its number (`Hauptstrasse 5`, `Calle Mayor 12`), and an
+apartment, suite or post office box with a number. The problem it gives names the words it read,
+as they were written.
+
+The finders read a folded copy of the words, so a detail typed another way is still found: a
+no-break space or a narrow one is a space; an en dash, a figure dash or a minus sign is a hyphen;
+the digits of any script, and fullwidth letters, digits and signs, are their plain forms (NFKC);
+and characters that draw nothing (a variation selector, a zero-width joiner) are left out. Only
+the copy is folded: the words themselves are kept and sent as written.
+
+The check runs when words are written (the forms), each time they are packed to send, and when
+words are read off chain. The `reviews` vault collection does not run it: it keeps words by
+their shape only (kept form, size, no refused character), so a later version that finds more
+never makes a kept review or reply unreadable. Words kept by an earlier version may then hold a
+detail this version finds; packing them to send refuses them (`personal_detail`).
+
+**It is a check that finds common forms, not a guarantee.** It does not find:
+
+- a number or an address written out in words ("five five five, one two three four");
+- a phone number of fewer than 7 digits, of 7 to 9 digits in an unusual grouping, of two groups
+  with a space beside their separator ("555 - 1234", which reads as a range), or split over
+  lines;
+- a street address without a house number before the street ("Main Street"), or one whose
+  street is a plain English word in lower case ("12 old mill road");
+- an email address spelled out in a form not listed above, or with an uncommon ending after a
+  bare " at ";
+- a detail written with letters that only look alike (a letter O for a zero, a letter of
+  another script inside "street").
+
+And it refuses some fair words: a number, then words, then "street" or "avenue" ("3 best street
+tacos"); a website after " at " ("found them at example.com", "met them at kalux.app", read as
+an email address); a 3-4 digit pair ("450 1200", "450-1200"); and three or more short groups of
+digits, such as "10/10/10/10", sizes ("100 - 200 - 300") or an invoice number such as
+2026-12-04-001. The writer puts them another way. A determined writer can always get a detail
+past it: the review page must say so (it is not built yet), and `remove` in the reviews program,
+once deployed, is what stands behind it.
 ## The business mark
 
 A mark is a marker's public statement that, at one block, it checked facts about the business

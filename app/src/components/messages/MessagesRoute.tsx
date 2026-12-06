@@ -1,9 +1,9 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
 import { type ReactNode, Suspense } from "react";
+import { useAddress } from "../address/useAddress";
 import { AppShell } from "../app/AppShell";
-import { MessagesList, StartConversation, ThreadView, idFromQuery } from "./MessagesPages";
+import { MessagesList, StartConversation, ThreadView, idFromAddress } from "./MessagesPages";
 import { LiveMessages } from "./model";
 
 // The three messages routes, each on the open account (LiveMessages). Nothing here imports the
@@ -33,9 +33,15 @@ export function StartConversationRoute() {
   );
 }
 
+/**
+ * The conversation named after "#" in the address. Another id there (a link, Back, or an edit of
+ * the address) opens that conversation afresh, with nothing kept from the one before.
+ */
 export function Thread() {
-  const params = useSearchParams();
-  return <ThreadView id={idFromQuery(params.get("id"))} />;
+  const address = useAddress();
+  if (address === null) return null;
+  const id = idFromAddress(address.get("id"));
+  return <ThreadView key={id ?? ""} id={id} />;
 }
 
 export function ThreadRoute() {

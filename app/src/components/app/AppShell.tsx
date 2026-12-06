@@ -7,6 +7,7 @@ import { useShield } from "@kalux/wallet";
 import { type ReactNode, useEffect, useState } from "react";
 import { PLACE_PATHS, type Place, placeRedirect } from "../../account/setup";
 import { LogoRow } from "../brand/Logo";
+import { addressOf } from "../address/fragment";
 import { SkipLink } from "../layout/SkipLink";
 import { JOBS } from "../jobs/copy";
 import { JOBS_PATHS, safeBack } from "../jobs/paths";
@@ -40,8 +41,9 @@ function useKeepInPlace(place: Place): boolean {
   useEffect(() => {
     if (!to) return;
     // Logging in from a posting's Apply panel comes back to that posting, once setup is done.
-    // Only a posting's page on this site is taken (safeBack); anything else goes on as usual.
-    const back = place === "out" && account.status === "in" && account.step === "done" ? safeBack(new URLSearchParams(window.location.search).get("back")) : null;
+    // The posting is named in the log-in page's `back`, after "#". Only a posting's page on this
+    // site is taken (safeBack); anything else goes on as usual.
+    const back = place === "out" && account.status === "in" && account.step === "done" ? safeBack(addressOf(window.location.href).get("back")) : null;
     router.replace(back ?? to);
   }, [to, router, place, account.status, account.step]);
   return account.status === "loading" || to !== null;

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { PRODUCT_NAME } from "@kalux/core";
 import { NETWORKS, createExplorer } from "@kalux/chain";
 import { ShieldProvider, createFakeShield } from "@kalux/wallet";
@@ -15,8 +15,9 @@ import { type AccountContext, AccountContextProvider } from "../app/session";
 import { CardBody } from "./CardPage";
 import * as copy from "./copy";
 import { DirectoryBody } from "./DirectoryPage";
-import { BadLink, ContactArea, ListingBody, ListingCardPart } from "./ListingPage";
-import { ProfileBody } from "./ProfilePage";
+import { BadLink, ContactArea, ListingBody, ListingCardPart, ListingFromAddress } from "./ListingPage";
+import { ProfileBody, ProfileFromAddress } from "./ProfilePage";
+import { at, linkProblems } from "../address/test_support";
 import { SAMPLE_ACCOUNTS, SAMPLE_HEIGHT, SAMPLE_BUSINESS_NAME, sampleDirectory, sampleListingId } from "./sample_directory";
 import { ListingForm, OwnList, WithdrawConfirm } from "./YourListingsPage";
 import { failureText } from "./parts";
@@ -54,6 +55,9 @@ function visitor(): AccountContext {
     logOut: nothing,
   };
 }
+
+// The page is given its address by the test, in place of the browser's.
+vi.mock("../address/useAddress", async () => ({ useAddress: (await import("../address/test_support")).useGivenAddress }));
 
 const render = (node: ReactNode) =>
   renderToStaticMarkup(
@@ -293,7 +297,7 @@ describe("the directory's states", () => {
     expect(readable(a)).toContain("Home care");
     expect(readable(a)).toContain(copy.DIRECTORY.card.notTaking);
     // Next writes a link's address without the trailing slash; the export serves both.
-    expect(a).toContain(listingHref({ poster: SAMPLE_ACCOUNTS[1], id: sampleListingId(15) }).replace("/?", "?").replace(/&/g, "&amp;"));
+    expect(a).toContain(listingHref({ poster: SAMPLE_ACCOUNTS[1], id: sampleListingId(15) }).replace("/#", "#").replace(/&/g, "&amp;"));
   });
 });
 
@@ -301,7 +305,7 @@ describe("one listing's states", () => {
   it("shows every fact, that it is public, the business's card and Contact", () => {
     const o = readable(html.listingOpen ?? "");
     for (const words of ["Sample: coffee cart for markets and fairs", "sample-harbor-cafe", "Catering", "Astoria, Oregon", copy.DIRECTORY.listing.public, copy.DIRECTORY.listing.cardHeading, copy.DIRECTORY.contact.button, copy.DIRECTORY.contact.line]) expect(o).toContain(words);
-    expect(html.listingOpen).toContain(profileHref("sample-harbor-cafe").replace("/?", "?"));
+    expect(html.listingOpen).toContain(profileHref("sample-harbor-cafe").replace("/#", "#"));
   });
 
   it("warns when the business name is no longer held in its field, and offers no Contact or card then", () => {
@@ -436,6 +440,49 @@ describe("the directory pages' markup", () => {
       expect(link).toContain("focus-visible:outline-2");
       expect(span).toContain("line-clamp-2");
     }
+  });
+});
+
+describe("a listing's address and a profile's", () => {
+  const key = { poster: SAMPLE_ACCOUNTS[0], id: sampleListingId(1) };
+  const bad = copy.DIRECTORY.listing.badLink;
+
+  it("opens the listing named after #", () => {
+    const page = readable(at(listingHref(key), () => render(<ListingFromAddress />)));
+    expect(page).not.toContain(bad.title);
+    expect(page).toContain(copy.DIRECTORY.listing.loading);
+  });
+
+  it("names no listing when the poster and id are in the query: the page says so and reads nothing", () => {
+    const page = readable(at(`/directory/listing/?poster=${key.poster}&id=${key.id}`, () => render(<ListingFromAddress />)));
+    expect(page).toContain(bad.title);
+    expect(page).toContain(bad.missing);
+    expect(page).toContain(bad.line);
+    expect(page).not.toContain(copy.DIRECTORY.listing.loading);
+  });
+
+  it("opens the profile of the name after #", () => {
+    const page = readable(at(profileHref(SAMPLE_BUSINESS_NAME), () => render(<ProfileFromAddress />)));
+    expect(page).toContain(copy.DIRECTORY.profile.heading(SAMPLE_BUSINESS_NAME));
+    expect(page).not.toContain(copy.DIRECTORY.profile.bad.title);
+  });
+
+  it("names no profile when the name is in the query: the page says so and reads nothing", () => {
+    const page = readable(at(`/profile/?name=${SAMPLE_BUSINESS_NAME}`, () => render(<ProfileFromAddress />)));
+    expect(page).toContain(copy.DIRECTORY.profile.bad.title);
+    expect(page).toContain(copy.DIRECTORY.profile.bad.line);
+    expect(page).not.toContain(SAMPLE_BUSINESS_NAME);
+  });
+
+  it("shows nothing until the page runs in a browser", () => {
+    expect(render(<ListingFromAddress />)).toBe("");
+    expect(render(<ProfileFromAddress />)).toBe("");
+  });
+
+  it("no link on any of these pages carries a query or goes to a path the app has no page for", () => {
+    expect(Object.keys(html).length).toBeGreaterThan(10);
+    for (const [page, h] of Object.entries(html)) expect(linkProblems(h), page).toEqual([]);
+    expect(Object.values(html).join("")).toMatch(/href="\/directory\/listing\/?#poster=aleo1[a-z0-9]+&amp;id=[0-9]+"/);
   });
 });
 
