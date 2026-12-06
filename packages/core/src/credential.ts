@@ -161,9 +161,13 @@ function isKeptValue(spec: CredentialFieldSpec, value: unknown): value is string
 const cleanValue = (spec: CredentialFieldSpec, v: unknown): unknown =>
   typeof v !== "string" ? v : spec.type === "block" ? cleanBlock(v) : spec.type === "line" ? cleanLine(v) : v.trim();
 
-/** Whether a dated kind's end comes before its start ("YYYY-MM" compares in date order). */
-const endsBeforeStart = (fields: Readonly<Record<string, string>>): boolean =>
-  Boolean(fields.from && fields.to && MONTH.test(fields.from) && MONTH.test(fields.to) && (fields.to as string) < (fields.from as string));
+/**
+ * Whether a dated kind's end comes before its start ("YYYY-MM" compares in
+ * date order). False when either is empty, missing or not a month. The form,
+ * the records read back and a reader shown both months all ask this.
+ */
+export const endsBeforeStart = (fields: { readonly from?: unknown; readonly to?: unknown }): boolean =>
+  typeof fields.from === "string" && typeof fields.to === "string" && MONTH.test(fields.from) && MONTH.test(fields.to) && fields.to < fields.from;
 
 /**
  * Checks what a business wrote in the vouching form, after cleaning its
@@ -243,7 +247,11 @@ export function readCredentialPlace(kind: CredentialKind | null, place: number, 
   }
 }
 
-/** The words a list of 8 records holds, or "malformed" when any place is not what a credential holds there. Never throws. */
+/**
+ * The words a list of 8 records holds, or "malformed" when any place is not
+ * what a credential holds there, or when the words are ones the form refuses
+ * as a whole (an end before its start). Never throws.
+ */
 export function credentialFactsOf(records: readonly FactRecord[]): Result<CredentialFacts, "malformed"> {
   if (!Array.isArray(records) || records.length !== CREDENTIAL_PLACES) return fail("malformed");
   const header = readCredentialPlace(null, 0, records[0] as FactRecord);
@@ -255,6 +263,7 @@ export function credentialFactsOf(records: readonly FactRecord[]): Result<Creden
     if (read === null || read.type === "header") return fail("malformed");
     if (read.type === "field") fields[read.name] = read.value;
   }
+  if (endsBeforeStart(fields)) return fail("malformed");
   return ok({ kind: header.kind, expires: header.expires, fields });
 }
 

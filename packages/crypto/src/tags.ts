@@ -54,10 +54,12 @@ export const TAGS = {
   MERKLE_NODE: "KALUX::MERKLE_NODE::v1",
   /** The root of a Merkle tree, with its leaf count. */
   MERKLE_ROOT: "KALUX::MERKLE_ROOT::v1",
-  /** A worker's holder commitment: the address text of their account and a secret only they hold. */
+  /** A worker's holder commitment: the address text of their account and the lock of a secret only they hold. */
   CREDENTIAL_HOLDER: "KALUX::CREDENTIAL_HOLDER::v1",
   /** A credential's id: the issuer's address text, the holder commitment and the root of the facts. */
   CREDENTIAL_ID: "KALUX::CREDENTIAL_ID::v1",
+  /** The lock of a holder commitment: a hash of the worker's secret alone, which is all of it the issuer is given. */
+  CREDENTIAL_SECRET: "KALUX::CREDENTIAL_SECRET::v1",
 } as const;
 
 export type TagName = keyof typeof TAGS;

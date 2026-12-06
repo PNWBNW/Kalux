@@ -37,7 +37,8 @@ const recordsText = (summary: string) =>
   );
 const FACTS = recordsText("");
 const LONGEST_FACTS = recordsText("\u00e9".repeat(CREDENTIAL_SUMMARY_BYTES / 2));
-const HOLDER = toBase64Url(new Uint8Array(32).fill(4));
+/** 32 bytes as text: a lock in a `vouch_request`, a seed in a `credential`. */
+const BYTES_32 = toBase64Url(new Uint8Array(32).fill(4));
 
 /** One valid body for each kind. */
 export const BODIES: { readonly [K in MessageKind]: unknown } = {
@@ -51,8 +52,8 @@ export const BODIES: { readonly [K in MessageKind]: unknown } = {
   withdraw: { postingId: pid, note: "" },
   hello: { name: "ridge-homes", accountKind: "business", publicKey: toBase64Url(BASE_POINT), line: "We saw your request." },
   note: { text: "The posting was closed." },
-  vouch_request: { kind: "employment", holder: HOLDER, note: "Could you vouch for my two years on site?" },
-  credential: { request: messageId(5), issuerName: "ridge-homes", seed: HOLDER, facts: FACTS },
+  vouch_request: { kind: "employment", lock: BYTES_32, note: "Could you vouch for my two years on site?" },
+  credential: { request: messageId(5), issuerName: "ridge-homes", seed: BYTES_32, facts: FACTS },
   credential_kept: { id: "123456789" },
 };
 
@@ -179,8 +180,8 @@ describe("sizes fit the envelope", () => {
       withdraw: { postingId: pid, note: q(MAX_NOTE_BYTES) },
       hello: { name: "a".repeat(31), accountKind: "business", publicKey: toBase64Url(BASE_POINT), line: q(300) },
       note: { text: q(500) },
-      vouch_request: { kind: "employment", holder: HOLDER, note: q(MAX_NOTE_BYTES) },
-      credential: { request: messageId(5), issuerName: "a".repeat(31), seed: HOLDER, facts: LONGEST_FACTS },
+      vouch_request: { kind: "employment", lock: BYTES_32, note: q(MAX_NOTE_BYTES) },
+      credential: { request: messageId(5), issuerName: "a".repeat(31), seed: BYTES_32, facts: LONGEST_FACTS },
       credential_kept: { id: ((1n << 248n) - 1n).toString() },
     };
     for (const kind of MESSAGE_KINDS) {
@@ -204,8 +205,11 @@ describe("sizes fit the envelope", () => {
 describe("the credential kinds", () => {
   it.each([
     ["a vouch_request of no kind", wire("vouch_request", { ...(BODIES.vouch_request as object), kind: "reference" })],
-    ["a vouch_request whose holder is 31 bytes", wire("vouch_request", { ...(BODIES.vouch_request as object), holder: toBase64Url(new Uint8Array(31)) })],
-    ["a vouch_request carrying a secret too", wire("vouch_request", { ...(BODIES.vouch_request as object), secret: HOLDER })],
+    ["a vouch_request whose lock is 31 bytes", wire("vouch_request", { ...(BODIES.vouch_request as object), lock: toBase64Url(new Uint8Array(31)) })],
+    ["a vouch_request carrying a secret too", wire("vouch_request", { ...(BODIES.vouch_request as object), secret: BYTES_32 })],
+    ["a vouch_request carrying a holder commitment of the asker's choosing", wire("vouch_request", { ...(BODIES.vouch_request as object), holder: BYTES_32 })],
+    ["a vouch_request naming an account", wire("vouch_request", { ...(BODIES.vouch_request as object), subject: "aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px" })],
+    ["a vouch_request with a holder commitment in the lock's place", wire("vouch_request", { kind: "employment", holder: BYTES_32, note: "" })],
     ["a credential with 7 records", wire("credential", { ...(BODIES.credential as object), facts: FACTS.slice(0, 7) })],
     ["a credential with 9 records", wire("credential", { ...(BODIES.credential as object), facts: [...FACTS, FACTS[0]] })],
     ["a credential with a hole among its records", wire("credential", { ...(BODIES.credential as object), facts: Object.assign(new Array(8), FACTS.slice(0, 7)) })],

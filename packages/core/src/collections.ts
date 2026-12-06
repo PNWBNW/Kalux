@@ -40,7 +40,7 @@
 import { KEM_SEED_BYTES, PUBLIC_KEY_BYTES, commitFacts, equalBytes, fromBase64Url, isPublicKey } from "@kalux/crypto";
 import { type ApplicantList, parseApplicantList } from "./applicants";
 import { type CredentialKind, credentialFactsOf, isCredentialIdText, isCredentialKind, parseCredentialIdText } from "./credential";
-import { type CredentialOpening, credentialId, credentialOpening, parseCredentialOpening, recordsFromText } from "./credential_id";
+import { type CredentialOpening, credentialId, credentialOpening, holderFromLock, parseCredentialOpening, recordsFromText } from "./credential_id";
 import { type Conversation, PAGE_MESSAGES, type Party, type StoredMessage, isAddress, parseConversation, parseStoredMessage } from "./conversation";
 import { type HelloStatus } from "./hello";
 import { type LocalId, type MessageId, type PostingId, isLocalId, isMessageId, isPostingId } from "./ids";
@@ -407,7 +407,7 @@ export function parseSetupRecord(raw: unknown): Result<SetupRecord, "damaged"> {
 /** The most credentials and pending asks a worker keeps, together. */
 export const MAX_HELD_CREDENTIALS = 40;
 
-/** An ask sent, waiting for the business's credential: the secret behind its holder commitment, never sent. */
+/** An ask sent, waiting for the business's credential: the secret behind its lock, never sent, and made for this ask alone. */
 export type CredentialAsk = {
   readonly state: "asked";
   readonly ref: LocalId;
@@ -461,8 +461,12 @@ export function parseHeldCredentials(raw: unknown): Result<HeldCredentials, "dam
   if (!isRecord(raw) || !hasOnlyKeys(raw, ["v", "entries"]) || raw.v !== 1) return fail("damaged");
   const entries = listOf(raw.entries, MAX_HELD_CREDENTIALS, heldCredential);
   if (!entries || !unique(entries.map((e) => e.ref))) return fail("damaged");
-  const kept = entries.flatMap((e) => (e.state === "kept" ? [`${e.opening.issuer}:${e.id}`] : []));
-  if (!unique(kept)) return fail("damaged");
+  const kept = entries.flatMap((e) => (e.state === "kept" ? [e] : []));
+  if (!unique(kept.map((e) => `${e.opening.issuer}:${e.id}`))) return fail("damaged");
+  // An ask is one message, answered by one credential at most, and it leaves the list when that
+  // credential is kept: no two entries share a request. Its secret is made for it alone.
+  if (!unique(entries.map((e) => e.request))) return fail("damaged");
+  if (!unique(entries.flatMap((e) => (e.state === "asked" ? [e.secret] : [])))) return fail("damaged");
   return ok({ v: 1, entries });
 }
 
@@ -477,7 +481,9 @@ export const MAX_VOUCHED = 500;
 /**
  * Where a vouch stands: written to the vault before Shield is asked ("saved"), seen on chain
  * ("issued"), the opening sent to the worker ("delivered"), and the worker's `credential_kept`
- * received ("kept"), when the seed is deleted.
+ * received ("kept"), when the seed is deleted from the entry. The app writes "delivered" before
+ * it sends the opening, as it writes "saved" before Shield, so a `credential_kept` that arrives
+ * always finds the entry delivered.
  */
 export const VOUCH_STAGES = ["saved", "issued", "delivered", "kept"] as const;
 export type VouchStage = (typeof VOUCH_STAGES)[number];
@@ -492,7 +498,9 @@ export type VouchedEntry = {
   readonly issuerName: Name;
   /** The conversation's other account. */
   readonly subject: string;
-  /** The holder commitment the ask carried, base64url. */
+  /** The lock the ask carried, base64url. */
+  readonly lock: string;
+  /** The holder commitment `subject` and `lock` make, base64url. */
   readonly holder: string;
   /** The facts' root, base64url. */
   readonly root: string;
@@ -509,11 +517,11 @@ export type Vouched = { readonly v: 1; readonly entries: readonly VouchedEntry[]
 
 const vouchedEntry = (e: unknown): VouchedEntry | null => {
   if (!isRecord(e)) return null;
-  const members = ["ref", "conversationId", "request", "issuer", "issuerName", "subject", "holder", "root", "id", "facts", "seed", "stage", "createdAt"];
+  const members = ["ref", "conversationId", "request", "issuer", "issuerName", "subject", "lock", "holder", "root", "id", "facts", "seed", "stage", "createdAt"];
   if (!hasOnlyKeys(e, members)) return null;
   if (!isLocalId(e.ref) || !isLocalId(e.conversationId) || !isMessageId(e.request) || !isTime(e.createdAt)) return null;
   if (!isAddress(e.issuer) || !isAddress(e.subject) || e.issuer === e.subject || !isName(e.issuerName)) return null;
-  if (!isB64(e.holder, SECRET_BYTES) || !isB64(e.root, SECRET_BYTES) || !isCredentialIdText(e.id)) return null;
+  if (!isB64(e.lock, SECRET_BYTES) || !isB64(e.holder, SECRET_BYTES) || !isB64(e.root, SECRET_BYTES) || !isCredentialIdText(e.id)) return null;
   if (!(VOUCH_STAGES as readonly unknown[]).includes(e.stage)) return null;
   // The seed is deleted when, and only when, the worker kept the opening.
   if (e.stage === "kept" ? e.seed !== null : !isB64(e.seed, SECRET_BYTES)) return null;
@@ -521,6 +529,9 @@ const vouchedEntry = (e: unknown): VouchedEntry | null => {
   if (records === null) return null;
   const holder = fromBase64Url(e.holder) as Uint8Array;
   const root = fromBase64Url(e.root) as Uint8Array;
+  // The holder commitment kept is the one this entry's subject and lock make: it names that account.
+  const made = holderFromLock(e.subject, fromBase64Url(e.lock) as Uint8Array);
+  if (!made.ok || !equalBytes(made.value, holder)) return null;
   // The id kept is the one the issuer, the holder commitment and the root lead to.
   const id = credentialId(e.issuer, holder, root);
   if (!id.ok || id.value !== parseCredentialIdText(e.id)) return null;
@@ -534,6 +545,7 @@ const vouchedEntry = (e: unknown): VouchedEntry | null => {
     issuer: e.issuer,
     issuerName: e.issuerName,
     subject: e.subject,
+    lock: e.lock,
     holder: e.holder,
     root: e.root,
     id: e.id,
@@ -556,13 +568,17 @@ export const canVouch = (vouched: Vouched): boolean => vouched.entries.length < 
 
 /**
  * The list after the worker's `credential_kept` for `id` arrives from `subject`: that entry, and
- * only that one, loses its seed and is marked kept. An id this list does not hold for that
- * subject changes nothing.
+ * only that one, loses its seed and is marked kept. It must be delivered: the id is public from
+ * the moment the issue lands, so the message can come before the opening was ever sent, and an
+ * entry marked kept then could never be delivered. An id this list does not hold for that
+ * subject, or an entry at any other stage, changes nothing. This removes the seed from `vouched`
+ * only; the sent `credential` message never held it in the conversation when it was recorded
+ * with `recordCredentialSent`.
  */
 export function vouchedAfterKept(vouched: Vouched, subject: string, id: string): Vouched {
   return {
     v: 1,
-    entries: vouched.entries.map((e) => (e.id === id && e.subject === subject && e.stage !== "kept" ? { ...e, seed: null, stage: "kept" as const } : e)),
+    entries: vouched.entries.map((e) => (e.id === id && e.subject === subject && e.stage === "delivered" ? { ...e, seed: null, stage: "kept" as const } : e)),
   };
 }
 

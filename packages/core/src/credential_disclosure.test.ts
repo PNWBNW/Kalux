@@ -16,7 +16,7 @@ import {
   presentCredential,
   presentationText,
 } from "./credential_disclosure";
-import { type OpenedCredential, credentialOpening, holderCommitment, parseCredentialOpening, prepareCredential } from "./credential_id";
+import { type OpenedCredential, credentialId, credentialOpening, holderCommitment, holderLock, parseCredentialOpening, prepareCredential } from "./credential_id";
 
 const run = (start: number, length: number) => Uint8Array.from({ length }, (_, i) => (start + i) & 0xff);
 const SUBJECT = "aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px";
@@ -28,11 +28,12 @@ const NAME_KEY = 12345n;
 
 const EMPLOYMENT = { kind: "employment", fields: { role: "Site lead", from: "2024-03", to: "", place: "Yakima", hours: "full-time", summary: "Ran a crew of six." } };
 
-function opened(raw: unknown = EMPLOYMENT, name = NAME): OpenedCredential {
+/** The worker's secret is the bytes 1 to 32; the business is given its lock and makes the commitment for `subject`. */
+function opened(raw: unknown = EMPLOYMENT, name = NAME, subject = SUBJECT): OpenedCredential {
   const facts = validateCredentialFacts(raw);
-  const holder = holderCommitment(SUBJECT, run(1, 32));
-  if (!facts.ok || !holder.ok) throw new Error("fixture");
-  const made = prepareCredential({ issuer: ISSUER, issuerName: name, subject: SUBJECT, holder: holder.value, facts: facts.value, seed: run(100, 32) });
+  const lock = holderLock(run(1, 32));
+  if (!facts.ok || !lock.ok) throw new Error("fixture");
+  const made = prepareCredential({ issuer: ISSUER, issuerName: name, subject, lock: lock.value, facts: facts.value, seed: run(100, 32) });
   if (!made.ok) throw new Error(made.reason);
   const back = parseCredentialOpening(credentialOpening({ ...made.value, secret: run(1, 32) }));
   if (!back.ok) throw new Error(back.reason);
@@ -153,6 +154,84 @@ describe("the reader's pure check", () => {
     const p = plain(shown([1], true));
     expect(checkCredentialPresentation({ ...p, bound: { ...p.bound, subject: OTHER } })).toEqual({ ok: false, reason: "other_holder" });
     expect(checkCredentialPresentation({ ...p, bound: { ...p.bound, secret: toBase64Url(run(2, 32)) } })).toEqual({ ok: false, reason: "other_holder" });
+    // The lock is no secret: the business holds it, and it does not open the commitment.
+    const lock = holderLock(run(1, 32));
+    if (!lock.ok) throw new Error("lock");
+    expect(checkCredentialPresentation({ ...p, bound: { ...p.bound, secret: toBase64Url(lock.value) } })).toEqual({ ok: false, reason: "other_holder" });
+  });
+
+  it("an ask made with another account's secret cannot be bound by that account", () => {
+    // Bob (OTHER) holds the secret; Alice (SUBJECT), who did the work, sends its lock from her
+    // own account. The business's app makes the commitment for the account in the conversation,
+    // Alice's, so Bob cannot show the credential as issued to him: the reader refuses it before
+    // any chain read, and nothing reaches "Issued to the account that sent it."
+    const made = opened();
+    const asBob = { ...plain(shown([1], true)), bound: { subject: OTHER, secret: toBase64Url(run(1, 32)) } };
+    expect(checkCredentialPresentation(asBob)).toEqual({ ok: false, reason: "other_holder" });
+    // Putting in the commitment Bob's account and secret do make gives another id: nothing was issued under it.
+    const bobs = holderCommitment(OTHER, run(1, 32));
+    if (!bobs.ok) throw new Error("holder");
+    const swapped = checkCredentialPresentation({ ...asBob, holder: toBase64Url(bobs.value) });
+    expect(swapped.ok && swapped.value.id).not.toBe(made.id);
+    expect(swapped.ok && judgeCredential(swapped.value, { ...CHAIN, entry: null }, { where: "application", sender: OTHER, today: "2026-12", known: [] })).toEqual({
+      ok: false,
+      reason: "not_issued",
+    });
+    // Sent by Bob but bound, truthfully, to Alice's account, it is set apart.
+    const truthful = report(shown([1], true), {}, { where: "application", sender: OTHER });
+    expect(truthful.holder).toEqual({ state: "other_account", subject: SUBJECT });
+    expect(truthful.setApart).toBe(true);
+    // And Alice's own stays hers.
+    expect(report(shown([1], true), {}, { where: "application", sender: SUBJECT }).holder.state).toBe("sender");
+  });
+
+  it("refuses an end shown before the start shown, even in a tree where both lead to the root", () => {
+    // The opening refuses such words, so the tree is built by hand, as a changed app would.
+    const records = credentialRecords(opened().facts);
+    records[3] = { kind: "credential_field", fields: { name: "to", value: "2020-01" } };
+    const seed = run(50, 32);
+    const root = commitFacts(records, seed).root;
+    const present = (places: number[]) => {
+      const d = discloseFacts(records, seed, places);
+      return {
+        ...plain(shown()),
+        root: toBase64Url(root),
+        facts: d.facts.map((f) => ({ place: f.index, salt: toBase64Url(f.salt), fact: toBase64Url(f.record), path: f.path.map((x) => toBase64Url(x)) })),
+      };
+    };
+    expect(checkCredentialPresentation(present([0, 2, 3]))).toEqual({ ok: false, reason: "not_a_fact" });
+    // Shown one at a time there is nothing to compare: each alone is a month.
+    expect(checkCredentialPresentation(present([0, 2])).ok).toBe(true);
+    expect(checkCredentialPresentation(present([0, 3])).ok).toBe(true);
+    // An end in the start's month, or left empty, is fine beside the start.
+    expect(checkCredentialPresentation(shown([2, 3])).ok).toBe(true);
+    expect(checkCredentialPresentation(shown([2, 3], false, { ...EMPLOYMENT, fields: { ...EMPLOYMENT.fields, to: "2024-03" } })).ok).toBe(true);
+  });
+
+  it("as text, takes one spelling only: what presentationText writes", () => {
+    const text = presentationText(shown([1], true));
+    expect(checkCredentialPresentation(text).ok).toBe(true);
+    expect(checkCredentialPresentation(`\n  ${text}\n`).ok).toBe(true);
+    const p = plain(shown([1], true));
+    const seed = toBase64Url(run(100, 32));
+    const looksAlike: [string, string][] = [
+      ["a member given twice, the first holding the seed", text.replace(`"holder":"${p.holder}"`, `"holder":"${seed}","holder":"${p.holder}"`)],
+      ["the version as 1.0", text.replace('"v":1,', '"v":1.0,')],
+      ["the places as 8e0", text.replace('"places":8,', '"places":8e0,')],
+      ["a place as -0", text.replace('"place":0,', '"place":-0,')],
+      ["an escaped letter in the format", text.replace("kalux-credential-shown", "kalux-credential-show\\u006e")],
+      ["a space inside", text.replace('"v":1,', '"v": 1,')],
+      ["a byte order mark before it", `\ufeff${text}`],
+      ["more after it", `${text}{}`],
+    ];
+    for (const [what, changed] of looksAlike) {
+      expect(changed, what).not.toBe(text);
+      expect(checkCredentialPresentation(changed), what).toEqual({ ok: false, reason: "malformed" });
+    }
+    // The first five read, as JSON, to the very presentation that passes: only the text differs.
+    for (const [what, changed] of looksAlike.slice(0, 5)) expect(JSON.stringify(JSON.parse(changed)), what).toBe(text);
+    // The same presentation as an object, not text, is checked as it is.
+    expect(checkCredentialPresentation(p).ok).toBe(true);
   });
 
   it("refuses a blank shown, a fact shown at two places, and a field at the wrong place, even when each leads to its root", () => {
@@ -210,6 +289,28 @@ describe("the chain's part", () => {
 
   it("refuses an entry the program cannot store", () => {
     for (const status of [0, 4]) expect(judgeCredential(checked(), { ...CHAIN, entry: { issuerKey: NAME_KEY, issuedAt: 1_200, changedAt: 1_200, status } }, PASTED)).toEqual({ ok: false, reason: "bad_entry" });
+    const bad: [string, { status: number; issuedAt: number; changedAt: number }][] = [
+      ["a height below 0", { status: 1, issuedAt: -5, changedAt: -5 }],
+      ["a height past a u32", { status: 1, issuedAt: 2 ** 32, changedAt: 2 ** 32 }],
+      ["a height that is no whole number", { status: 1, issuedAt: 1.5, changedAt: 1.5 }],
+      ["a change before the issue", { status: 3, issuedAt: 100, changedAt: 50 }],
+      ["an active entry whose heights differ", { status: 1, issuedAt: 100, changedAt: 101 }],
+    ];
+    for (const [what, entry] of bad) expect(judgeCredential(checked(), { ...CHAIN, entry: { issuerKey: NAME_KEY, ...entry } }, PASTED), what).toEqual({ ok: false, reason: "bad_entry" });
+    // What the program does store: issued and untouched, or revoked later (even in the issue's own block).
+    const good = [
+      { status: 1, issuedAt: 0, changedAt: 0 },
+      { status: 1, issuedAt: 2 ** 32 - 1, changedAt: 2 ** 32 - 1 },
+      { status: 2, issuedAt: 100, changedAt: 100 },
+      { status: 3, issuedAt: 100, changedAt: 101 },
+    ];
+    for (const entry of good) expect(judgeCredential(checked(), { ...CHAIN, entry: { issuerKey: NAME_KEY, ...entry } }, PASTED).ok, JSON.stringify(entry)).toBe(true);
+  });
+
+  it("a name owner that was not read is not another account", () => {
+    // `nameOwner` missing (a read that never ran) must not read as "held by another account".
+    const r = judgeCredential(checked(), { ...CHAIN, nameOwner: undefined as never }, PASTED);
+    expect(r.ok && r.value.nameNow).toBe("not_held");
   });
 });
 
@@ -259,7 +360,22 @@ describe("the report and its words", () => {
     const raw = { ...EMPLOYMENT, expires: "2026-06" };
     expect(allWords(report(shown([1], false, raw), {}, { today: "2026-12" }))).toContain("Past the expiry its issuer wrote, 2026-06.");
     expect(allWords(report(shown([1], false, raw), {}, { today: "2026-01" }))).toContain(`Expires 2026-06, as ${NAME} wrote it.`);
-    expect(report(shown([1], false, raw), {}, { today: null }).expiry).toEqual({ month: "2026-06", passed: false });
+  });
+
+  it("an expiry when this month is unknown: nothing is said either way, never that it has not passed", () => {
+    // 2020-01 is years gone; without the reader's month the page must not say "Expires 2020-01".
+    const raw = { kind: "licence", expires: "2020-01", fields: { name: "Boom lift operator", issued: "2018-05" } };
+    for (const today of [null, "2026-12-05", "2101-01", "1899-12", "2026-13", "", "soon", 202612, undefined]) {
+      const r = report(shown([1], false, raw), {}, { today: today as never });
+      expect(r.expiry, String(today)).toEqual({ month: "2020-01", passed: null });
+      const words = allWords(r);
+      expect(words, String(today)).toContain("Its issuer wrote an expiry of 2020-01; this page cannot tell whether it has passed.");
+      expect(words.join(" "), String(today)).not.toMatch(/Expires 2020-01|Past the expiry/);
+    }
+    // With the month known it reads as passed, and the month itself is not yet past.
+    expect(report(shown([1], false, raw), {}, { today: "2026-12" }).expiry).toEqual({ month: "2020-01", passed: true });
+    expect(report(shown([1], false, raw), {}, { today: "2020-01" }).expiry).toEqual({ month: "2020-01", passed: false });
+    expect(report(shown([1], false, raw), {}, { today: "2020-02" }).expiry).toEqual({ month: "2020-01", passed: true });
   });
 
   it("an issuer name one step from a reserved or a known name is a look-alike", () => {
@@ -328,6 +444,16 @@ describe("the report and its words", () => {
       { label: "Level", value: "Expert" },
       { label: "Summary", value: "Not given" },
     ]);
+  });
+
+  it("shows an employment's hours by their label, as the rest of the app does", () => {
+    const w = credentialWords(report(shown([5])));
+    expect(w.facts).toEqual([
+      { label: "Kind", value: "Employment" },
+      { label: "Hours", value: "Full-time" },
+    ]);
+    const none = credentialWords(report(shown([5], false, { ...EMPLOYMENT, fields: { ...EMPLOYMENT.fields, hours: "" } })));
+    expect(none.facts[1]).toEqual({ label: "Hours", value: "Not given" });
   });
 
   it("encodeRecord is what a presentation's fact holds", () => {

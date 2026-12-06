@@ -79,14 +79,17 @@ export type MessageBody = {
   hello: { readonly name: Name; readonly accountKind: AccountKind; readonly publicKey: string; readonly line: string };
   note: { readonly text: string };
   /**
-   * A worker asks the business for a credential (credential_id.ts): the kind, the holder
-   * commitment (32 bytes, base64url) and never the secret behind it, and a note.
+   * A worker asks the business for a credential (credential_id.ts): the kind, the lock of the
+   * worker's secret (32 bytes, base64url) and never the secret itself, and a note. It names no
+   * account: the business's app makes the holder commitment from the lock and the account this
+   * conversation is with.
    */
-  vouch_request: { readonly kind: CredentialKind; readonly holder: string; readonly note: string };
+  vouch_request: { readonly kind: CredentialKind; readonly lock: string; readonly note: string };
   /**
    * The business sends the opening's parts the worker does not have: the business name it issued
    * under, the seed and the 8 records (base64url), answering the `vouch_request` with id `request`.
-   * Only the outer shape is checked here; the worker's app runs `openDelivery` on it.
+   * Only the outer shape is checked here; the worker's app runs `openDelivery` on it. The sender
+   * records it with `recordCredentialSent`, which keeps a note in its place, never the seed.
    */
   credential: { readonly request: MessageId; readonly issuerName: Name; readonly seed: string; readonly facts: readonly string[] };
   /** The worker kept the credential with this id (decimal text): the business's app may delete its seed. */
@@ -148,7 +151,7 @@ const BODY: { readonly [K in MessageKind]: (b: Record<string, unknown>) => boole
     isPublicKeyText(b.publicKey) &&
     isText(b.line, line(MAX_HELLO_LINE_BYTES, false)),
   note: (b) => hasOnlyKeys(b, ["text"]) && isText(b.text, line(MAX_SYSTEM_NOTE_BYTES, true)),
-  vouch_request: (b) => hasOnlyKeys(b, ["kind", "holder", "note"]) && isCredentialKind(b.kind) && isB64(b.holder, 32) && isText(b.note, NOTE),
+  vouch_request: (b) => hasOnlyKeys(b, ["kind", "lock", "note"]) && isCredentialKind(b.kind) && isB64(b.lock, 32) && isText(b.note, NOTE),
   credential: (b) =>
     hasOnlyKeys(b, ["request", "issuerName", "seed", "facts"]) &&
     isMessageId(b.request) &&

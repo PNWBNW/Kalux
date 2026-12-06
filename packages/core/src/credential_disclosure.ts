@@ -14,7 +14,11 @@
 //     "bound": { "subject": "aleo1...", "secret": b64(32) } }    optional
 //
 // It never carries the seed, so a place not shown cannot be guessed and
-// checked; a presentation with a seed, or any other member, is refused.
+// checked; a presentation with a seed, or any other member, is refused. As
+// text it must be what JSON.stringify writes of it, as `presentationText`
+// does (blank space around it aside): a member given twice, a number written
+// another way, an escaped letter or blank space inside is refused, so nothing
+// can ride in text that reads the same.
 // `bound` names the worker's account: the app adds it inside an application
 // or a conversation (where the reader already knows the sender's account
 // from the signed hello), and for a copy or a file only when the worker
@@ -22,7 +26,8 @@
 //
 // The reader's check runs in two steps. `checkCredentialPresentation` is
 // pure and needs nothing but the text: the format, the places, every fact
-// against the root, `bound` against the holder commitment, and the id. The
+// against the root, `bound` against the holder commitment (both steps: the
+// secret's lock, then the account and the lock), and the id. The
 // app then reads the chain (kalux_credentials_v1's entry under
 // { issuer, id }, kalux_names_v1's entries for the name's key, the subject's
 // kind) and `judgeCredential` refuses a credential that was never issued, or
@@ -54,6 +59,7 @@ import {
   CREDENTIAL_PLACES,
   type CredentialKind,
   credentialRecords,
+  endsBeforeStart,
   fieldAt,
   isCredentialMonth,
   readCredentialPlace,
@@ -62,6 +68,7 @@ import { CREDENTIAL_SECRET_BYTES, type OpenedCredential, credentialId, holderCom
 import { type Name, isName } from "./names";
 import { lookAlikeOf, reservedMatch } from "./reserved";
 import { type Result, fail, hasOnlyKeys, isRecord, ok } from "./result";
+import { JOB_KINDS } from "./vocabulary";
 
 export const CREDENTIAL_PRESENTATION_FORMAT = "kalux-credential-shown";
 export const CREDENTIAL_PRESENTATION_VERSION = 1;
@@ -118,7 +125,7 @@ export const presentationText = (p: CredentialPresentation): string => JSON.stri
 // ---- The pure check ---------------------------------------------------------------------------
 
 export type PresentationRefusal =
-  /** Not a presentation of this format: not JSON, a missing or extra part (a seed included), a wrong length, a name that is not valid, a version this app never wrote. */
+  /** Not a presentation of this format: not JSON, text in another spelling than this app writes (a member given twice, a number or a letter written another way), a missing or extra part (a seed included), a wrong length, a name that is not valid, a version this app never wrote. */
   | "malformed"
   /** More text than any presentation needs. */
   | "too_long"
@@ -132,7 +139,7 @@ export type PresentationRefusal =
   | "repeated_fact"
   /** A fact, its salt, its place or its path does not lead to the root. */
   | "not_in_root"
-  /** A place shown does not hold what a credential holds there: no header at 0, another field, a blank, a value out of shape. */
+  /** A place shown does not hold what a credential holds there: no header at 0, another field, a blank, a value out of shape, or an end shown before the start shown. */
   | "not_a_fact"
   /** `bound`'s account and secret do not make the holder commitment. */
   | "other_holder";
@@ -179,6 +186,11 @@ function parse(input: unknown): Result<Parsed, "malformed" | "too_long" | "empty
     } catch {
       return fail("malformed");
     }
+    // The text must be its own re-writing, as `presentationText` writes it. JSON.parse keeps the
+    // last of a member given twice and reads 1.0, 8e0, -0 and an escaped letter as their plain
+    // forms, so text that differs from its re-writing could carry something this check never
+    // sees (a seed in a shadowed member). The order of members is not part of this.
+    if (JSON.stringify(raw) !== input.trim()) return fail("malformed");
   }
   if (!isRecord(raw) || !hasOnlyKeys(raw, ["format", "v", "issuer", "issuerName", "holder", "root", "places", "facts"], ["bound"])) return fail("malformed");
   if (raw.format !== CREDENTIAL_PRESENTATION_FORMAT || raw.v !== CREDENTIAL_PRESENTATION_VERSION || raw.places !== CREDENTIAL_PLACES) return fail("malformed");
@@ -245,6 +257,8 @@ export function checkCredentialPresentation(input: unknown): Result<CheckedPrese
       if (read?.type !== "field") return fail("not_a_fact");
       shown.push({ place, name: read.name, label: (fieldAt(header.kind, place) as { label: string }).label, value: read.value });
     }
+    // The form and the opening refuse an end before the start; so does a reader shown both.
+    if (endsBeforeStart({ from: shown.find((f) => f.name === "from")?.value, to: shown.find((f) => f.name === "to")?.value })) return fail("not_a_fact");
     if (bound) {
       const made = holderCommitment(bound.subject, bound.secret);
       if (!made.ok || toHex(made.value) !== toHex(holder)) return fail("other_holder");
@@ -292,7 +306,7 @@ export type ReaderContext = {
   readonly where: "application" | "conversation" | "pasted";
   /** The account that sent it: the hello's `from` (an application) or the conversation's other account. Ignored when pasted. */
   readonly sender: string | null;
-  /** This month, "YYYY-MM", from the app's clock; null when unknown. */
+  /** This month, "YYYY-MM", from the app's clock; null when unknown. Anything else (a full date, a year a credential cannot hold) counts as unknown. */
   readonly today: string | null;
   /** Names this account already knows, for the look-alike warning. */
   readonly known: readonly string[];
@@ -303,7 +317,7 @@ export type JudgeRefusal =
   | "not_issued"
   /** The entry was issued under another name's key than the name this presentation gives. */
   | "other_name"
-  /** The entry is not one the program can store (a status other than 1, 2 or 3). */
+  /** The entry is not one the program can store: a status other than 1, 2 or 3, a height that is no u32, a change before the issue, or an active entry whose two heights differ. */
   | "bad_entry";
 
 export type HolderReport =
@@ -337,7 +351,8 @@ export type CredentialReport = {
   readonly keptForIssuer: boolean;
   /** An employment or a contract whose `to` is shown, and empty. */
   readonly openAtIssue: boolean;
-  readonly expiry: { readonly month: string; readonly passed: boolean } | null;
+  /** The expiry its issuer wrote. `passed` is null when the reader's month is unknown: then nothing is said either way. */
+  readonly expiry: { readonly month: string; readonly passed: boolean | null } | null;
 };
 
 /** The reserved word, reserved business or known name the issuer's name stands near without being it, or null. */
@@ -348,6 +363,9 @@ export function issuerLooksLike(name: string, known: readonly string[]): string 
   if (business !== null && !business.exact) return business.entry;
   return lookAlikeOf(name, known);
 }
+
+/** A block height as the program stores it: a u32. */
+const isHeight = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 0xffff_ffff;
 
 /**
  * The second step of the reader's check, after the app has read the chain.
@@ -360,20 +378,23 @@ export function judgeCredential(checked: CheckedPresentation, chain: CredentialC
   try {
     const entry = chain.entry;
     if (entry === null || entry === undefined) return fail("not_issued");
-    if (![1, 2, 3].includes(entry.status) || !Number.isSafeInteger(entry.issuedAt) || !Number.isSafeInteger(entry.changedAt)) return fail("bad_entry");
+    if (![1, 2, 3].includes(entry.status) || !isHeight(entry.issuedAt) || !isHeight(entry.changedAt)) return fail("bad_entry");
+    // `issue` writes both heights as its own block; `revoke` moves only the second, forward.
+    if (entry.changedAt < entry.issuedAt || (entry.status === CREDENTIAL_STATUS.active && entry.changedAt !== entry.issuedAt)) return fail("bad_entry");
     if (typeof entry.issuerKey !== "bigint" || entry.issuerKey !== chain.issuerNameKey) return fail("other_name");
     const issuer = checked.issuer;
     const status: CredentialReport["status"] =
       entry.status === CREDENTIAL_STATUS.active ? { state: "active" } : { state: entry.status === CREDENTIAL_STATUS.replaced ? "replaced" : "withdrawn", at: entry.changedAt };
     const nameNow: CredentialReport["nameNow"] =
-      chain.nameOwner === issuer ? "held_by_issuer" : chain.nameOwner !== null ? "held_by_other" : chain.releasedBy === issuer ? "released_by_issuer" : "not_held";
+      chain.nameOwner === issuer ? "held_by_issuer" : typeof chain.nameOwner === "string" ? "held_by_other" : chain.releasedBy === issuer ? "released_by_issuer" : "not_held";
     let holder: HolderReport;
     if (context.where === "pasted") holder = checked.subject ? { state: "named", subject: checked.subject } : { state: "someone" };
     else if (!checked.subject) holder = { state: "not_tied" };
     else if (checked.subject === context.sender) holder = { state: "sender", subject: checked.subject };
     else holder = { state: "other_account", subject: checked.subject };
     const to = checked.shown.find((f) => f.name === "to");
-    const expiry = checked.expires === "" ? null : { month: checked.expires, passed: isCredentialMonth(context.today) && context.today > checked.expires };
+    // Without this month there is no saying whether an expiry has passed: null, never "not passed".
+    const expiry = checked.expires === "" ? null : { month: checked.expires, passed: isCredentialMonth(context.today) ? context.today > checked.expires : null };
     return ok({
       checked,
       issuedAt: entry.issuedAt,
@@ -439,7 +460,10 @@ export function credentialWords(report: CredentialReport): CredentialWords {
 
   const facts: { label: string; value: string }[] = [{ label: "Kind", value: CREDENTIAL_KIND_LABELS[c.kind] }];
   for (const f of c.shown) {
-    let value = f.value === "" ? "Not given" : f.name === "level" ? (SKILL_LEVEL_LABELS[f.value] ?? f.value) : f.value;
+    let value = f.value;
+    if (f.value === "") value = "Not given";
+    else if (f.name === "level") value = SKILL_LEVEL_LABELS[f.value] ?? f.value;
+    else if (f.name === "hours") value = JOB_KINDS.byKey(f.value)?.label ?? f.value;
     if (f.name === "to" && f.value === "") value = c.kind === "employment" ? `Still employed when issued, at block ${report.issuedAt}` : `Still under way when issued, at block ${report.issuedAt}`;
     facts.push({ label: f.label, value });
   }
@@ -448,7 +472,11 @@ export function credentialWords(report: CredentialReport): CredentialWords {
   if (report.status.state === "active") notes.push("Its issuer has not replaced or withdrawn it.");
   else if (report.status.state === "replaced") notes.push(`Replaced by the issuer at block ${report.status.at}: ask for the newer one.`);
   else notes.push(`Withdrawn by the issuer at block ${report.status.at}.`);
-  if (report.expiry) notes.push(report.expiry.passed ? `Past the expiry its issuer wrote, ${report.expiry.month}.` : `Expires ${report.expiry.month}, as ${name} wrote it.`);
+  if (report.expiry) {
+    const { month, passed } = report.expiry;
+    if (passed === null) notes.push(`Its issuer wrote an expiry of ${month}; this page cannot tell whether it has passed.`);
+    else notes.push(passed ? `Past the expiry its issuer wrote, ${month}.` : `Expires ${month}, as ${name} wrote it.`);
+  }
   const nameNow = {
     held_by_issuer: `${name} is still held by the account that issued this.`,
     released_by_issuer: `The account that issued this has since released ${name}.`,
