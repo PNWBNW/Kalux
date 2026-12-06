@@ -1,0 +1,26 @@
+{
+  "program": "kalux_credentials_v1.aleo",
+  "version": "0.1.0",
+  "description": "A business's word about work a person did for it: one entry per credential under the issuing account and an opaque id, with the issuer's name key, a status and two heights. No fee, no admin function.",
+  "license": "SEE LICENSE IN LICENSE",
+  "leo": "4.4.6",
+  "dependencies": [
+    {
+      "name": "kalux_names_v1.aleo",
+      "location": "local",
+      "path": "../kalux_names_v1"
+    }
+  ],
+  "dev_dependencies": [
+    {
+      "name": "kalux_party_credentials.aleo",
+      "location": "local",
+      "path": "../testing/kalux_party_credentials"
+    },
+    {
+      "name": "kalux_party_issuer.aleo",
+      "location": "local",
+      "path": "../testing/kalux_party_issuer"
+    }
+  ]
+}
