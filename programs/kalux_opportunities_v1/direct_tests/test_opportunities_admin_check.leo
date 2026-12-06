@@ -19,7 +19,7 @@ import kalux_party_opportunities.aleo;
 
 const ACME: field = 146820244811142296272462689field;
 const KEY: [field; 2] = [2field, 0field];
-// The last block a post may land in: as late as a u32 goes, so no test here is refused for it.
+// The last block a call may land in: as late as a u32 goes, so no test here is refused for it.
 const LATEST: u32 = 4294967295u32;
 const DEV: address = aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px;
 

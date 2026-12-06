@@ -3,7 +3,9 @@
 //
 // How the tests are set up (programs/README.md, "Tests"):
 //   - Every test starts from an empty ledger and runs as one transaction, so every call in a test
-//     sees the same block height. Expiry cannot be reached inside a test.
+//     sees the same block height. Expiry cannot be reached inside a test of this folder, and
+//     neither can the end of a released name's hold: ../time_tests/ covers both, each against a
+//     copy with one more line changed.
 //   - The test program is the caller of every program it calls: the names it registers and the
 //     opportunities it posts belong to this test program's address (`std::ctx::addr()`).
 //   - `post` and `update` take only a direct call from the signer, and in `leo test` every call
@@ -33,7 +35,7 @@ const RIVAL: field = 8026308904419223922field;
 const RIVAL_KEY: field = 155748720392144897384714475823178124972034088679780814881801352227313202747field;
 const KEY: [field; 2] = [2field, 0field];
 const KEY_ODD: [field; 2] = [228810132122998301870851594391326655668821058943169737211283987430092661763field, 65535field];
-// The last block a post may land in: as late as a u32 goes, so no test here is refused for it.
+// The last block a call may land in: as late as a u32 goes, so no test here is refused for it.
 const LATEST: u32 = 4294967295u32;
 const DAY: u32 = 28800u32;
 
@@ -59,8 +61,8 @@ program test_opportunities.aleo {
     fn test_post_update_close() -> Final {
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f2: Final = kalux_opportunities_v1.aleo::post(11field, ACME, 7u8, kalux_opportunities_v1.aleo::Facts { kind: 1u8, direction: 1u8, place: 2u8, value_type: 1u8, currency: 1u8, value_min: 2000u64, value_max: 2500u64 }, KEY, kem(), 10u8, kalux_opportunities_v1.aleo::Body { length: 100u16, words: [5field; 48] }, LATEST);
-        let f3: Final = kalux_opportunities_v1.aleo::update(11field, kalux_opportunities_v1.aleo::Facts { kind: 2u8, direction: 2u8, place: 3u8, value_type: 3u8, currency: 1u8, value_min: 400000u64, value_max: 500000u64 }, KEY_ODD, kalux_opportunities_v1.aleo::ResponseKem { alg: 1u8, length: 1184u16, words: [8field; 51] }, 30u8, kalux_opportunities_v1.aleo::Body { length: 40u16, words: [6field; 48] });
-        let f4: Final = kalux_opportunities_v1.aleo::close(11field);
+        let f3: Final = kalux_opportunities_v1.aleo::update(11field, kalux_opportunities_v1.aleo::Facts { kind: 2u8, direction: 2u8, place: 3u8, value_type: 3u8, currency: 1u8, value_min: 400000u64, value_max: 500000u64 }, KEY_ODD, kalux_opportunities_v1.aleo::ResponseKem { alg: 1u8, length: 1184u16, words: [8field; 51] }, 30u8, kalux_opportunities_v1.aleo::Body { length: 40u16, words: [6field; 48] }, LATEST);
+        let f4: Final = kalux_opportunities_v1.aleo::close(11field, LATEST);
         return final {
             f1.run(); f2.run(); f3.run(); f4.run();
             let o: kalux_opportunities_v1.aleo::Opportunity = kalux_opportunities_v1.aleo::opportunities.get(kalux_opportunities_v1.aleo::OpportunityKey { poster: std::ctx::addr(), id: 11field });
@@ -183,8 +185,8 @@ program test_opportunities.aleo {
         // second update takes the value away again: the currency goes back to 0 with it.
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f2: Final = kalux_opportunities_v1.aleo::post(1field, ACME, 9u8, plain(), KEY, kem(), 5u8, words(), LATEST);
-        let f3: Final = kalux_opportunities_v1.aleo::update(1field, kalux_opportunities_v1.aleo::Facts { kind: 2u8, direction: 2u8, place: 3u8, value_type: 3u8, currency: 1u8, value_min: 400000u64, value_max: 500000u64 }, KEY_ODD, kem(), 30u8, kalux_opportunities_v1.aleo::Body { length: 40u16, words: [6field; 48] });
-        let f4: Final = kalux_opportunities_v1.aleo::update(1field, plain(), KEY, kem(), 5u8, words());
+        let f3: Final = kalux_opportunities_v1.aleo::update(1field, kalux_opportunities_v1.aleo::Facts { kind: 2u8, direction: 2u8, place: 3u8, value_type: 3u8, currency: 1u8, value_min: 400000u64, value_max: 500000u64 }, KEY_ODD, kem(), 30u8, kalux_opportunities_v1.aleo::Body { length: 40u16, words: [6field; 48] }, LATEST);
+        let f4: Final = kalux_opportunities_v1.aleo::update(1field, plain(), KEY, kem(), 5u8, words(), LATEST);
         return final {
             f1.run(); f2.run(); f3.run(); f4.run();
             assert_eq(kalux_opportunities_v1.aleo::opportunities.get(kalux_opportunities_v1.aleo::OpportunityKey { poster: std::ctx::addr(), id: 1field }).field_of_work, 9u8);
@@ -229,7 +231,7 @@ program test_opportunities.aleo {
         let f2: Final = kalux_party_opportunities.aleo::register(RIVAL, 1u8, 3u8);
         let f3: Final = kalux_party_opportunities.aleo::post(1field, RIVAL, 7u8, plain(), KEY, kem(), 5u8, words(), LATEST);
         let f4: Final = kalux_opportunities_v1.aleo::post(1field, ACME, 7u8, plain(), KEY, kem(), 5u8, words(), LATEST);
-        let f5: Final = kalux_opportunities_v1.aleo::close(1field);
+        let f5: Final = kalux_opportunities_v1.aleo::close(1field, LATEST);
         return final {
             f1.run(); f2.run(); f3.run(); f4.run(); f5.run();
             assert_eq(kalux_opportunities_v1.aleo::opportunities.get(kalux_opportunities_v1.aleo::OpportunityKey { poster: kalux_party_opportunities.aleo, id: 1field }).status, 1u8);
@@ -246,7 +248,7 @@ program test_opportunities.aleo {
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f2: Final = kalux_opportunities_v1.aleo::post(81field, ACME, 7u8, plain(), KEY, kem(), 5u8, words(), LATEST);
         let f3: Final = kalux_names_v1.aleo::release();
-        let f4: Final = kalux_opportunities_v1.aleo::close(81field);
+        let f4: Final = kalux_opportunities_v1.aleo::close(81field, LATEST);
         return final {
             f1.run(); f2.run(); f3.run(); f4.run();
             assert_eq(kalux_opportunities_v1.aleo::opportunities.get(kalux_opportunities_v1.aleo::OpportunityKey { poster: std::ctx::addr(), id: 81field }).status, 2u8);
@@ -261,7 +263,7 @@ program test_opportunities.aleo {
         let f2: Final = kalux_opportunities_v1.aleo::post(82field, ACME, 7u8, plain(), KEY, kem(), 5u8, words(), LATEST);
         let f3: Final = kalux_names_v1.aleo::release();
         let f4: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
-        let f5: Final = kalux_opportunities_v1.aleo::update(82field, plain(), KEY, kem(), 5u8, words());
+        let f5: Final = kalux_opportunities_v1.aleo::update(82field, plain(), KEY, kem(), 5u8, words(), LATEST);
         return final { f1.run(); f2.run(); f3.run(); f4.run(); f5.run(); };
     }
 
@@ -272,7 +274,7 @@ program test_opportunities.aleo {
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f2: Final = kalux_opportunities_v1.aleo::post(1field, ACME, 7u8, plain(), KEY, kem(), 5u8, words(), LATEST);
         let f3: Final = kalux_opportunities_v1.aleo::post(2field, ACME, 7u8, plain(), KEY, kem(), 5u8, words(), LATEST);
-        let f4: Final = kalux_opportunities_v1.aleo::close(1field);
+        let f4: Final = kalux_opportunities_v1.aleo::close(1field, LATEST);
         return final {
             f1.run(); f2.run(); f3.run(); f4.run();
             assert_eq(kalux_opportunities_v1.aleo::open_count.get(std::ctx::addr()), 1u32);

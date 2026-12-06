@@ -50,6 +50,17 @@ until `open_registration` runs. The runner fails unless it finds GATE_LINE exact
      and `update` called directly must run and name the development account, which signs, as the
      poster; and the same calls through kalux_party_opportunities must be refused by the caller
      check. The runner fails unless it finds POSTER_LINE exactly POSTER_FUNCTIONS times.
+     One file of its admin_tests/ has OTHER_SIGNER_PRIVATE_KEY and gets a throwaway key in the
+     admin pass, where the admin check reads the signer: a signer who is not the owner must be
+     refused there, beside the same calls signed by the owner, which work.
+  6. Time passed, for kalux_opportunities_v1: every call of a test lands at one block height, so
+     no test can wait for an opportunity to expire or for a released name's hold to end. Each file
+     of time_tests/ (exactly the files TIME_TESTS names) runs alone against a copy with the
+     stand-in of pass 5 and the one line TIME_TESTS gives for it changed: for the expiry file,
+     kalux_opportunities_v1's day has no blocks, so an opportunity expires at the height it was
+     posted at; for the moved-name file, kalux_names_v1's release hold is 0 blocks, so the second
+     account can register a name the first just released. The runner fails unless it finds each
+     of those lines exactly once.
 
 For each pass it runs `leo test` and reads the summary line ("N tests run: P passed, F failed").
 A pass fails unless F is 0, P is N, and N is the number of @test functions in the files it ran,
@@ -115,6 +126,15 @@ POSTER_LINE = "assert_eq(std::ctx::caller(), std::ctx::signer());"
 POSTER_FUNCTIONS = 2
 POSTER_STAND_IN = "assert(std::ctx::caller() == std::ctx::signer(){programs});"
 POSTER_PARTY = "kalux_party_opportunities"
+# Pass 6: each file of kalux_opportunities_v1's time_tests/, the program whose one line changes
+# in its copy, that line as committed, and what it becomes.
+TIME_TESTS = {
+    "test_opportunities_expiry.leo": (
+        POSTER_PROGRAM, "const BLOCKS_PER_DAY: u32 = 28_800u32;", "const BLOCKS_PER_DAY: u32 = 0u32;"),
+    "test_opportunities_moved.leo": (
+        GATE_PROGRAM, "const RELEASE_HOLD_BLOCKS: u32 = 365u32 * BLOCKS_PER_DAY;",
+        "const RELEASE_HOLD_BLOCKS: u32 = 0u32;"),
+}
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 KEYLIKE = re.compile(r"APrivateKey1[1-9A-HJ-NP-Za-km-z]+")
 SUMMARY = re.compile(r"(\d+) tests? run: (\d+) passed, (\d+) failed")
@@ -245,6 +265,10 @@ def run_admin(leo: str, name: str) -> bool:
             old.unlink()
         for src in sorted((program / "admin_tests").glob("*.leo")):
             shutil.copy(src, tests / src.name)
+        if name == POSTER_PROGRAM:
+            # One of its files runs as a throwaway signer, whom the admin check must refuse: the
+            # files are written again, with that key where a file has the placeholder.
+            fill_signer(leo, program / "admin_tests", tests, Path(tmp))
         return leo_test(leo, f"{name} (admin functions)", program)
 
 
@@ -372,8 +396,8 @@ def run_poster_committed(leo: str, name: str) -> bool:
         facts = "{ kind: 1u8, direction: 1u8, place: 1u8, value_type: 0u8, currency: 0u8, value_min: 0u64, value_max: 0u64 }"
         kem = "{ alg: 1u8, length: 1184u16, words: [" + ", ".join(["5field"] * 51) + "] }"
         body = "{ length: 9u16, words: [" + ", ".join(["1field"] * 48) + "] }"
-        update = ["1field", facts, "[2field, 0field]", kem, "5u8", body]
-        post = ["1field", "146820244811142296272462689field", "7u8", *update[1:], "4294967295u32"]
+        update = ["1field", facts, "[2field, 0field]", kem, "5u8", body, "4294967295u32"]
+        post = ["1field", "146820244811142296272462689field", "7u8", *update[1:]]
         ok = True
         for function, args in (("post", post), ("update", update)):
             code, out = leo_run(leo, copy / name, [function, *args])
@@ -392,6 +416,38 @@ def run_poster_committed(leo: str, name: str) -> bool:
         return ok
 
 
+def run_time(leo: str, name: str) -> bool:
+    """Pass 6: each file of time_tests/ alone, against a copy with the one line TIME_TESTS gives for it changed."""
+    found = sorted(p.name for p in (ROOT / name / "time_tests").glob("*.leo"))
+    if found != sorted(TIME_TESTS):
+        print(f"{name}: FAIL - time_tests/ holds {found}; expected exactly {sorted(TIME_TESTS)}")
+        return False
+    ok = True
+    for file, (changed, line, becomes) in TIME_TESTS.items():
+        with tempfile.TemporaryDirectory(prefix="kalux-leo-") as tmp:
+            tmp_path = Path(tmp)
+            copy = copy_programs(tmp_path)
+            program = copy / name
+            time_tests = program / "time_tests"
+            for other in time_tests.glob("*.leo"):
+                if other.name != file:
+                    other.unlink()
+            if not poster_stand_in(name, program / "src" / "main.leo", time_tests):
+                return False
+            main = copy / changed / "src" / "main.leo"
+            text = main.read_text()
+            if text.count(line) != 1 or becomes in text:
+                print(f"{name}: FAIL - expected `{line}` once in {changed}, found it {text.count(line)} times")
+                return False
+            main.write_text(text.replace(line, becomes))
+            tests = program / "tests"
+            for old in tests.glob("*.leo"):
+                old.unlink()
+            fill_signer(leo, time_tests, tests, tmp_path)
+            ok = leo_test(leo, f"{name} (time passed: {file})", program) and ok
+    return ok
+
+
 def run_one(leo: str, name: str) -> bool:
     ok = run_deployed(leo, name)
     if (ROOT / name / "hello_tests").is_dir():
@@ -404,6 +460,7 @@ def run_one(leo: str, name: str) -> bool:
     if name == POSTER_PROGRAM:
         ok = run_poster(leo, name) and ok
         ok = run_poster_committed(leo, name) and ok
+        ok = run_time(leo, name) and ok
     if (ROOT / name / "admin_tests").is_dir():
         ok = run_admin(leo, name) and ok
     elif ADMIN_FUNCTIONS[name]:

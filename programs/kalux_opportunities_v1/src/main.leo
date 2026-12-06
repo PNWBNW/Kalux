@@ -8,13 +8,18 @@
 // encapsulation key (in `response_kems`, under the same key as the opportunity). So this program
 // has no `respond` function, holds no response and counts none.
 //
-//   post     a new opportunity under a business name the caller owns, landing no later than the
-//            block the caller names (`valid_until`)
+//   post     a new opportunity under a business name the caller owns
 //   update   replaces an open opportunity's facts, response key (both halves), body and expiry
 //            (its poster only); the field of work it was posted for stays
 //   close    closes an opportunity for good (its poster only)
 //   remove   the admin's moderation tool: the opportunity stays on chain, marked removed, and
 //            every honest app hides it
+//
+// `post`, `update` and `close` each name the last block they may land in (`valid_until`) and are
+// refused in any block above it. A signed call that did not land can be sent again by anyone who
+// kept it, for as long as it would still pass; with the bound, a call the poster gave up on cannot
+// land later and undo a newer one (put an older response key back, or close an opportunity the
+// poster decided to keep).
 //
 // An opportunity is keyed by its poster's account and an id the app chooses (`OpportunityKey`),
 // so each account has its own ids: no other account can take an id first and make a post fail.
@@ -329,7 +334,8 @@ program kalux_opportunities_v1.aleo {
 
     // Replaces an open, unexpired opportunity's facts, response key (both halves) and body, and
     // sets it to expire `days` from now. Only the account that posted it, while it still owns the
-    // business name. The field of work is not an input, so it stays as posted.
+    // business name. The field of work is not an input, so it stays as posted. Refused in a block
+    // above `valid_until`, so an update that did not land in time never replaces a newer one.
     fn update(
         public id: field,
         public facts: Facts,
@@ -337,6 +343,7 @@ program kalux_opportunities_v1.aleo {
         public response_kem: ResponseKem,
         public days: u8,
         public body: Body,
+        public valid_until: u32,
     ) -> Final {
         // Only a direct call from the signing account, as `post`.
         assert_eq(std::ctx::caller(), std::ctx::signer());
@@ -352,6 +359,7 @@ program kalux_opportunities_v1.aleo {
             // Only the poster's own key: another account's opportunity is not found.
             let current: Opportunity = opportunities.get(key);
             let height: u32 = std::ctx::block_height();
+            assert(height <= valid_until);
             assert_eq(current.status, OPEN);
             assert(height < current.expires_at);
             assert_eq(kalux_names_v1.aleo::owner_of.get(current.business_key), poster);
@@ -381,13 +389,17 @@ program kalux_opportunities_v1.aleo {
 
     // Closes an open opportunity for good, expired or not. Only the account that posted it; it
     // need not still own the business name, so a business that gave its name up can still close.
-    fn close(public id: field) -> Final {
+    // Refused in a block above `valid_until`: a close cannot be undone, so one that did not land
+    // in time must not land later, after its poster chose to keep the opportunity.
+    fn close(public id: field, public valid_until: u32) -> Final {
         let poster: address = std::ctx::caller();
         let key: OpportunityKey = OpportunityKey { poster: poster, id: id };
         return final {
             let current: Opportunity = opportunities.get(key);
+            let height: u32 = std::ctx::block_height();
+            assert(height <= valid_until);
             assert_eq(current.status, OPEN);
-            opportunities.set(key, with_status(current, CLOSED, std::ctx::block_height()));
+            opportunities.set(key, with_status(current, CLOSED, height));
             open_count.set(poster, open_count.get(poster) - 1u32);
         };
     }

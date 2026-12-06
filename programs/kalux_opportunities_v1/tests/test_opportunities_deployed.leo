@@ -21,7 +21,7 @@ const ACME: field = 146820244811142296272462689field;
 const ACME_KEY: field = 356413739985471149949505508209818982480810304899275137548087515859798364736field;
 const RIVAL: field = 8026308904419223922field;
 const KEY: [field; 2] = [2field, 0field];
-// The last block a post may land in: as late as a u32 goes, so no test here is refused for it.
+// The last block a call may land in: as late as a u32 goes, so no test here is refused for it.
 const LATEST: u32 = 4294967295u32;
 const DEV: address = aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px;
 
@@ -97,7 +97,7 @@ program test_opportunities_deployed.aleo {
         // Refused in the circuit, before the chain is asked whether there is anything to update
         // (`leo run` shows which check refuses: programs/README.md, "Tests").
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
-        let f2: Final = kalux_opportunities_v1.aleo::update(1field, plain(), KEY, kem(), 5u8, words());
+        let f2: Final = kalux_opportunities_v1.aleo::update(1field, plain(), KEY, kem(), 5u8, words(), LATEST);
         return final { f1.run(); f2.run(); };
     }
 
@@ -105,7 +105,7 @@ program test_opportunities_deployed.aleo {
     @should_fail
     fn test_update_via_party_fails() -> Final {
         let f1: Final = kalux_party_opportunities.aleo::register(RIVAL, 1u8, 3u8);
-        let f2: Final = kalux_party_opportunities.aleo::update(1field, plain(), KEY, kem(), 5u8, words());
+        let f2: Final = kalux_party_opportunities.aleo::update(1field, plain(), KEY, kem(), 5u8, words(), LATEST);
         return final { f1.run(); f2.run(); };
     }
 
@@ -116,7 +116,7 @@ program test_opportunities_deployed.aleo {
     fn test_close_unknown_fails() -> Final {
         // close takes any caller, and no program can have posted, so a program finds nothing.
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
-        let f2: Final = kalux_opportunities_v1.aleo::close(1field);
+        let f2: Final = kalux_opportunities_v1.aleo::close(1field, LATEST);
         return final { f1.run(); f2.run(); };
     }
 

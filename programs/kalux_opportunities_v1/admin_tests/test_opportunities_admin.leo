@@ -17,6 +17,8 @@
 // The real check (caller, not signer) is tested in ../tests/test_opportunities_deployed.leo and
 // ../direct_tests/test_opportunities_admin_check.leo (a program calling is refused, even when the
 // owner signs).
+// A signer who is not the owner, refused in this pass beside the same calls signed by the owner,
+// is in test_opportunities_admin_signer.leo.
 //
 // Names, as fields: acme-bakery 146820244811142296272462689 (the test program's business),
 // rival-co 8026308904419223922 (the party's).
@@ -28,7 +30,7 @@ const ACME: field = 146820244811142296272462689field;
 const ACME_KEY: field = 356413739985471149949505508209818982480810304899275137548087515859798364736field;
 const RIVAL: field = 8026308904419223922field;
 const KEY: [field; 2] = [2field, 0field];
-// The last block a post may land in: as late as a u32 goes, so no test here is refused for it.
+// The last block a call may land in: as late as a u32 goes, so no test here is refused for it.
 const LATEST: u32 = 4294967295u32;
 
 // An ML-KEM-768 encapsulation key's shape: algorithm 1, 1,184 bytes. The words are opaque to the program.
@@ -54,7 +56,7 @@ program test_opportunities_admin.aleo {
         let f1: Final = kalux_opportunities_v1.aleo::set_open_cap(1u64);
         let f2: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f3: Final = kalux_opportunities_v1.aleo::post(31field, ACME, 7u8, plain(), KEY, kem(), 5u8, words(), LATEST);
-        let f4: Final = kalux_opportunities_v1.aleo::close(31field);
+        let f4: Final = kalux_opportunities_v1.aleo::close(31field, LATEST);
         let f5: Final = kalux_opportunities_v1.aleo::post(32field, ACME, 7u8, plain(), KEY, kem(), 5u8, words(), LATEST);
         return final {
             f1.run(); f2.run(); f3.run(); f4.run(); f5.run();
@@ -87,7 +89,7 @@ program test_opportunities_admin.aleo {
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f2: Final = kalux_opportunities_v1.aleo::post(51field, ACME, 7u8, plain(), KEY, kem(), 5u8, words(), LATEST);
         let f3: Final = kalux_opportunities_v1.aleo::post(52field, ACME, 7u8, plain(), KEY, kem(), 5u8, words(), LATEST);
-        let f4: Final = kalux_opportunities_v1.aleo::close(51field);
+        let f4: Final = kalux_opportunities_v1.aleo::close(51field, LATEST);
         let f5: Final = kalux_opportunities_v1.aleo::remove(std::ctx::addr(), 51field);
         return final {
             f1.run(); f2.run(); f3.run(); f4.run(); f5.run();
@@ -209,7 +211,7 @@ program test_opportunities_admin.aleo {
         let f2: Final = kalux_opportunities_v1.aleo::post(1field, ACME, 7u8, plain(), KEY, kem(), 5u8, words(), LATEST);
         let f3: Final = kalux_opportunities_v1.aleo::post(2field, ACME, 7u8, plain(), KEY, kem(), 5u8, words(), LATEST);
         let f4: Final = kalux_opportunities_v1.aleo::remove(std::ctx::addr(), 1field);
-        let f5: Final = kalux_opportunities_v1.aleo::update(1field, plain(), KEY, kem(), 5u8, words());
+        let f5: Final = kalux_opportunities_v1.aleo::update(1field, plain(), KEY, kem(), 5u8, words(), LATEST);
         return final { f1.run(); f2.run(); f3.run(); f4.run(); f5.run(); };
     }
 
@@ -219,7 +221,7 @@ program test_opportunities_admin.aleo {
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f2: Final = kalux_opportunities_v1.aleo::post(1field, ACME, 7u8, plain(), KEY, kem(), 5u8, words(), LATEST);
         let f3: Final = kalux_opportunities_v1.aleo::remove(std::ctx::addr(), 1field);
-        let f4: Final = kalux_opportunities_v1.aleo::close(1field);
+        let f4: Final = kalux_opportunities_v1.aleo::close(1field, LATEST);
         return final { f1.run(); f2.run(); f3.run(); f4.run(); };
     }
 
@@ -232,7 +234,7 @@ program test_opportunities_admin.aleo {
         let f2: Final = kalux_opportunities_v1.aleo::post(1field, ACME, 7u8, plain(), KEY, kem(), 5u8, words(), LATEST);
         let f3: Final = kalux_opportunities_v1.aleo::post(2field, ACME, 7u8, plain(), KEY, kem(), 5u8, words(), LATEST);
         let f4: Final = kalux_opportunities_v1.aleo::remove(std::ctx::addr(), 1field);
-        let f5: Final = kalux_opportunities_v1.aleo::close(1field);
+        let f5: Final = kalux_opportunities_v1.aleo::close(1field, LATEST);
         return final { f1.run(); f2.run(); f3.run(); f4.run(); f5.run(); };
     }
 

@@ -14,7 +14,7 @@ const ACME: field = 146820244811142296272462689field;
 const RIVAL: field = 8026308904419223922field;
 const KEY: [field; 2] = [2field, 0field];
 const KEY_ODD: [field; 2] = [228810132122998301870851594391326655668821058943169737211283987430092661763field, 65535field];
-// The last block a post may land in: as late as a u32 goes, so no test here is refused for it.
+// The last block a call may land in: as late as a u32 goes, so no test here is refused for it.
 const LATEST: u32 = 4294967295u32;
 
 // An ML-KEM-768 encapsulation key's shape: algorithm 1, 1,184 bytes. The words are opaque to the program.
@@ -55,7 +55,7 @@ program test_opportunities_key.aleo {
         // poster's app keeps the old one, so responses sealed to it still open.
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f2: Final = kalux_opportunities_v1.aleo::post(1field, ACME, 7u8, plain(), KEY, kalux_opportunities_v1.aleo::ResponseKem { alg: 1u8, length: 1184u16, words: [9field; 51] }, 5u8, words(), LATEST);
-        let f3: Final = kalux_opportunities_v1.aleo::update(1field, plain(), KEY_ODD, kalux_opportunities_v1.aleo::ResponseKem { alg: 1u8, length: 1184u16, words: [4field; 51] }, 5u8, words());
+        let f3: Final = kalux_opportunities_v1.aleo::update(1field, plain(), KEY_ODD, kalux_opportunities_v1.aleo::ResponseKem { alg: 1u8, length: 1184u16, words: [4field; 51] }, 5u8, words(), LATEST);
         return final {
             f1.run(); f2.run(); f3.run();
             assert_eq(kalux_opportunities_v1.aleo::response_kems.get(kalux_opportunities_v1.aleo::OpportunityKey { poster: std::ctx::addr(), id: 1field }).words[50u32], 4field);
@@ -82,10 +82,10 @@ program test_opportunities_key.aleo {
         // post and by update, and an update can move a key from one algorithm to the other.
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f2: Final = kalux_opportunities_v1.aleo::post(1field, ACME, 7u8, plain(), KEY, kalux_opportunities_v1.aleo::ResponseKem { alg: 2u8, length: 1568u16, words: [9field; 51] }, 5u8, words(), LATEST);
-        let f3: Final = kalux_opportunities_v1.aleo::update(1field, plain(), KEY, kalux_opportunities_v1.aleo::ResponseKem { alg: 2u8, length: 1568u16, words: [4field; 51] }, 5u8, words());
+        let f3: Final = kalux_opportunities_v1.aleo::update(1field, plain(), KEY, kalux_opportunities_v1.aleo::ResponseKem { alg: 2u8, length: 1568u16, words: [4field; 51] }, 5u8, words(), LATEST);
         let f4: Final = kalux_opportunities_v1.aleo::post(2field, ACME, 7u8, plain(), KEY, kem(), 5u8, words(), LATEST);
-        let f5: Final = kalux_opportunities_v1.aleo::update(2field, plain(), KEY, kalux_opportunities_v1.aleo::ResponseKem { alg: 2u8, length: 1568u16, words: [6field; 51] }, 5u8, words());
-        let f6: Final = kalux_opportunities_v1.aleo::update(1field, plain(), KEY, kalux_opportunities_v1.aleo::ResponseKem { alg: 1u8, length: 1184u16, words: [7field; 51] }, 5u8, words());
+        let f5: Final = kalux_opportunities_v1.aleo::update(2field, plain(), KEY, kalux_opportunities_v1.aleo::ResponseKem { alg: 2u8, length: 1568u16, words: [6field; 51] }, 5u8, words(), LATEST);
+        let f6: Final = kalux_opportunities_v1.aleo::update(1field, plain(), KEY, kalux_opportunities_v1.aleo::ResponseKem { alg: 1u8, length: 1184u16, words: [7field; 51] }, 5u8, words(), LATEST);
         return final {
             f1.run(); f2.run(); f3.run(); f4.run(); f5.run(); f6.run();
             assert_eq(kalux_opportunities_v1.aleo::response_kems.get(kalux_opportunities_v1.aleo::OpportunityKey { poster: std::ctx::addr(), id: 1field }).alg, 1u8);
@@ -273,7 +273,7 @@ program test_opportunities_key.aleo {
     fn test_update_kem_alg_0_fails() -> Final {
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f2: Final = kalux_opportunities_v1.aleo::post(1field, ACME, 7u8, plain(), KEY, kem(), 5u8, words(), LATEST);
-        let f3: Final = kalux_opportunities_v1.aleo::update(1field, plain(), KEY, kalux_opportunities_v1.aleo::ResponseKem { alg: 0u8, length: 1184u16, words: [5field; 51] }, 5u8, words());
+        let f3: Final = kalux_opportunities_v1.aleo::update(1field, plain(), KEY, kalux_opportunities_v1.aleo::ResponseKem { alg: 0u8, length: 1184u16, words: [5field; 51] }, 5u8, words(), LATEST);
         return final { f1.run(); f2.run(); f3.run(); };
     }
 
@@ -282,7 +282,7 @@ program test_opportunities_key.aleo {
     fn test_update_kem_alg_3_fails() -> Final {
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f2: Final = kalux_opportunities_v1.aleo::post(1field, ACME, 7u8, plain(), KEY, kem(), 5u8, words(), LATEST);
-        let f3: Final = kalux_opportunities_v1.aleo::update(1field, plain(), KEY, kalux_opportunities_v1.aleo::ResponseKem { alg: 3u8, length: 1184u16, words: [5field; 51] }, 5u8, words());
+        let f3: Final = kalux_opportunities_v1.aleo::update(1field, plain(), KEY, kalux_opportunities_v1.aleo::ResponseKem { alg: 3u8, length: 1184u16, words: [5field; 51] }, 5u8, words(), LATEST);
         return final { f1.run(); f2.run(); f3.run(); };
     }
 
@@ -291,7 +291,7 @@ program test_opportunities_key.aleo {
     fn test_update_kem_2_short_fails() -> Final {
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f2: Final = kalux_opportunities_v1.aleo::post(1field, ACME, 7u8, plain(), KEY, kem(), 5u8, words(), LATEST);
-        let f3: Final = kalux_opportunities_v1.aleo::update(1field, plain(), KEY, kalux_opportunities_v1.aleo::ResponseKem { alg: 2u8, length: 1184u16, words: [5field; 51] }, 5u8, words());
+        let f3: Final = kalux_opportunities_v1.aleo::update(1field, plain(), KEY, kalux_opportunities_v1.aleo::ResponseKem { alg: 2u8, length: 1184u16, words: [5field; 51] }, 5u8, words(), LATEST);
         return final { f1.run(); f2.run(); f3.run(); };
     }
 
@@ -300,7 +300,7 @@ program test_opportunities_key.aleo {
     fn test_update_kem_1_long_fails() -> Final {
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f2: Final = kalux_opportunities_v1.aleo::post(1field, ACME, 7u8, plain(), KEY, kem(), 5u8, words(), LATEST);
-        let f3: Final = kalux_opportunities_v1.aleo::update(1field, plain(), KEY, kalux_opportunities_v1.aleo::ResponseKem { alg: 1u8, length: 1568u16, words: [5field; 51] }, 5u8, words());
+        let f3: Final = kalux_opportunities_v1.aleo::update(1field, plain(), KEY, kalux_opportunities_v1.aleo::ResponseKem { alg: 1u8, length: 1568u16, words: [5field; 51] }, 5u8, words(), LATEST);
         return final { f1.run(); f2.run(); f3.run(); };
     }
 
@@ -309,7 +309,7 @@ program test_opportunities_key.aleo {
     fn test_update_kem_short_fails() -> Final {
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f2: Final = kalux_opportunities_v1.aleo::post(1field, ACME, 7u8, plain(), KEY, kem(), 5u8, words(), LATEST);
-        let f3: Final = kalux_opportunities_v1.aleo::update(1field, plain(), KEY, kalux_opportunities_v1.aleo::ResponseKem { alg: 1u8, length: 1183u16, words: [5field; 51] }, 5u8, words());
+        let f3: Final = kalux_opportunities_v1.aleo::update(1field, plain(), KEY, kalux_opportunities_v1.aleo::ResponseKem { alg: 1u8, length: 1183u16, words: [5field; 51] }, 5u8, words(), LATEST);
         return final { f1.run(); f2.run(); f3.run(); };
     }
 
@@ -318,7 +318,7 @@ program test_opportunities_key.aleo {
     fn test_update_kem_empty_fails() -> Final {
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f2: Final = kalux_opportunities_v1.aleo::post(1field, ACME, 7u8, plain(), KEY, kem(), 5u8, words(), LATEST);
-        let f3: Final = kalux_opportunities_v1.aleo::update(1field, plain(), KEY, kalux_opportunities_v1.aleo::ResponseKem { alg: 1u8, length: 0u16, words: [5field; 51] }, 5u8, words());
+        let f3: Final = kalux_opportunities_v1.aleo::update(1field, plain(), KEY, kalux_opportunities_v1.aleo::ResponseKem { alg: 1u8, length: 0u16, words: [5field; 51] }, 5u8, words(), LATEST);
         return final { f1.run(); f2.run(); f3.run(); };
     }
 

@@ -21,7 +21,7 @@ programs/
   kalux_listings_v1/   as kalux_names_v1
   kalux_requests_v1/   as kalux_names_v1
   kalux_cards_v1/      src/main.leo, program.json, tests/, README.md
-  kalux_opportunities_v1/  src/main.leo, program.json, tests/, direct_tests/, admin_tests/, README.md
+  kalux_opportunities_v1/  src/main.leo, program.json, tests/, direct_tests/, admin_tests/, time_tests/, README.md
   testing/             programs for the tests only, never deployed (see Tests)
   run_tests.py         runs every program's tests; CI runs it
 ```
@@ -696,8 +696,8 @@ mapping settings:       u8             => u64             // OPEN_CAP (unset: 10
 | Function | Inputs (all public) | Output | Who | Fails when |
 |---|---|---|---|---|
 | `post` | `id: field`, `business: field`, `field_of_work: u8`, `facts: Facts`, `response_key: [field; 2]`, `response_kem: ResponseKem`, `days: u8`, `body: Body`, `valid_until: u32` | `Final` | The account that owns the business name in kalux_names_v1, signing for itself | The caller is not the signer (a program in the middle); `id` is 0; a fact out of range (below); a bad P-256 key shape; `response_kem` is not algorithm 1 with length 1,184 or algorithm 2 with length 1,568; `days` not 1 to 30; `body.length` not 1 to 1,488; `business` has a bit set above its 31 bytes; the block height is past `valid_until`; the opportunity fee setting is not 0; the caller does not own the name with `business`'s key, or it is not a business name (0, a person's name, a released or reserved name, or any field that is not a registered name finds nothing); the caller already used the id; the caller already holds the cap of open opportunities |
-| `update` | `id: field`, `facts: Facts`, `response_key: [field; 2]`, `response_kem: ResponseKem`, `days: u8`, `body: Body` | `Final` | The account that posted it, signing for itself, while it still owns the name | The caller is not the signer; a fact out of range; a bad key shape or ML-KEM half; `days` not 1 to 30; `body.length` not 1 to 1,488; the caller has no opportunity with that id (another account's is not found, and neither is id 0); it is not open, or has expired; the caller no longer owns the business name, or it is no longer a business name. It does not check the fee setting or the cap |
-| `close` | `id: field` | `Final` | The account that posted it (it need not still own the name) | The caller has no opportunity with that id; it is not open (an expired open one can be closed) |
+| `update` | `id: field`, `facts: Facts`, `response_key: [field; 2]`, `response_kem: ResponseKem`, `days: u8`, `body: Body`, `valid_until: u32` | `Final` | The account that posted it, signing for itself, while it still owns the name | The caller is not the signer; a fact out of range; a bad key shape or ML-KEM half; `days` not 1 to 30; `body.length` not 1 to 1,488; the caller has no opportunity with that id (another account's is not found, and neither is id 0); the block height is past `valid_until`; it is not open, or has expired; the caller no longer owns the business name, or it is no longer a business name. It does not check the fee setting or the cap |
+| `close` | `id: field`, `valid_until: u32` | `Final` | The account that posted it (it need not still own the name) | The caller has no opportunity with that id; the block height is past `valid_until`; it is not open (an expired open one can be closed) |
 | `remove` | `poster: address`, `id: field` | `Final` | The admin, directly | Not a direct call from the admin; `poster` has no opportunity with that id; it is already removed |
 | `set_open_cap` | `cap: u64` | `Final` | The admin, directly | Not a direct call from the admin; `cap` not 1 to 1,000 |
 | `set_opportunity_fee` | `fee: u64` | `Final` | The admin, directly | Not a direct call from the admin |
@@ -726,11 +726,26 @@ mapping settings:       u8             => u64             // OPEN_CAP (unset: 10
   second field; not checked to be on the curve), and `response_kems` holds its ML-KEM half under
   the same key. `update` may replace both halves; the chain keeps only the new key, so the
   poster's app must keep every key an opportunity ever had to open responses sealed to an old one.
-- **The business name, the id, `valid_until` and expiry** work exactly as in `kalux_jobs_v1`
-  (above): the name in the clear and its key computed in the circuit; ids per account; a post
-  refused in a block above `valid_until`; `expires_at = height + days x 28,800`, set again by
-  `update`; an expired opportunity keeps status open and counts against the cap until its poster
-  closes it.
+- **The last block a call may land in** (`valid_until`): `post`, `update` and `close` each take
+  it and are refused in a block above it. Here, unlike `kalux_jobs_v1` (whose `update` and
+  `close` take no bound), all three need it. A signed call that did not land stays valid for as
+  long as its checks would pass, and anyone who kept it (a node, the proving service) can send it
+  again. Without a bound, an old `update` could land after a newer one and put back older words
+  and an older response key, the one case `update` exists to end (a key that leaked); an old
+  `close` could close for good an opportunity its poster decided to keep. With the bound, once
+  the chain is past `valid_until` that call never lands. Until then it still can, in any order
+  with a newer one: the app sets `valid_until` about an hour of blocks ahead, sends no second
+  change to an opportunity while an earlier one may still land, and reads the chain's key after
+  `valid_until` before it tells anyone which key is current. Found in review on a local devnode
+  (2026-12-06) with the text before the bound: a kept `update` landed 21 blocks after a newer one
+  and replaced its key. The bound itself is tested only at its far sides (0, 3 and the highest
+  `u32`), since a test cannot pick its height; on that devnode a `post` bounded at 241 landing in
+  242 was rejected and one bounded at 243 landing in 243 accepted, and `update` and `close` hold
+  the same line.
+- **The business name, the id and expiry** work exactly as in `kalux_jobs_v1` (above): the name
+  in the clear and its key computed in the circuit; ids per account;
+  `expires_at = height + days x 28,800`, set again by `update`; an expired opportunity keeps
+  status open and counts against the cap until its poster closes it.
 - **The cap**: 10 open opportunities per account by default (a business holds fewer open
   opportunities than job postings), settable by the admin from 1 to 1,000. It limits one account,
   not one owner (Known limits).
@@ -746,19 +761,27 @@ mapping settings:       u8             => u64             // OPEN_CAP (unset: 10
 
 ### Sizes, measured
 
-`leo build` and `leo synthesize` (Leo 4.4.6, 2026-12-06). The compiled program is 45.91 KB
-(47,007 bytes of Aleo instructions). It has not been deployed, even on a local devnode, and no
-function has been executed there, so no fee has been paid or measured.
+`leo build` and `leo synthesize` (Leo 4.4.6, 2026-12-06). The compiled program is 46.14 KB
+(47,243 bytes of Aleo instructions).
 
 | Function | Constraints | Variables |
 |---|---|---|
 | `post` | 238,294 | 278,999 |
-| `update` | 82,231 | 102,488 |
-| `close` | 12,798 | 17,816 |
+| `update` | 82,746 | 103,046 |
+| `close` | 13,313 | 18,374 |
 | `remove` | 13,299 | 18,377 |
 | `set_open_cap` | 11,447 | 16,918 |
 | `set_opportunity_fee` | 11,318 | 16,884 |
-| All | 369,387 | 451,482 |
+| All | 370,417 | 452,598 |
+
+The committed text has not been deployed, even on a local devnode, so it has no measured fee.
+The text before `update` and `close` took `valid_until` (45.91 KB, 369,387 constraints) was
+deployed on a local devnode in review on 2026-12-06: deployment 31.803869 credits; `post`
+0.040229, `remove` 0.004141, `set_open_cap` 0.001793 and `set_opportunity_fee` 0.001807 credits a
+call, four functions whose text has not changed since; `update` 0.034327 and `close` 0.003982,
+each before its one more input. In that run the owner's direct `remove`, `set_open_cap` and
+`set_opportunity_fee` were accepted and a second account's rejected; an `update` landing at
+`expires_at` was rejected and a `close` after it accepted.
 
 `post` hashes the business name with SHA3-256 in its circuit and takes the 51-field ML-KEM half
 and the 48-field body as public inputs.
@@ -775,7 +798,7 @@ From the same local devnode deployments:
 | `kalux_listings_v1` | 27.84 KB | 293,144 | Not measured |
 | `kalux_requests_v1` | 26.94 KB | 498,050 | Not measured |
 | `kalux_cards_v1` | 1.30 KB | 22,500 | Not measured |
-| `kalux_opportunities_v1` | 45.91 KB | 369,387 | Not measured |
+| `kalux_opportunities_v1` | 46.14 KB | 370,417 | Not measured for this text (31.80 for the text before `update` and `close` took `valid_until`; Sizes, measured, above) |
 
 `kalux_letters_v1`'s row is from the deployment of 2026-12-04; its compiled program has not
 changed since. The `kalux_jobs_v1` row, and the names figures below, were measured on 2026-12-04
@@ -1043,7 +1066,7 @@ only").
    | `kalux_listings_v1/src/main.leo` | 292 | `@admin(address = ...)` |
    | `kalux_requests_v1/src/main.leo` | 286 | `@admin(address = ...)` |
    | `kalux_cards_v1/src/main.leo` | 68 | `@admin(address = ...)` |
-   | `kalux_opportunities_v1/src/main.leo` | 453 | `@admin(address = ...)` |
+   | `kalux_opportunities_v1/src/main.leo` | 465 | `@admin(address = ...)` |
 
    Before deploying, run `python3 -I programs/run_tests.py --leo <path to leo 4.4.6>`, as CI
    does. The tests run with the development account's address in its place, in a temporary copy
@@ -1063,6 +1086,14 @@ only").
    they go after it, in any order. None of the three has been deployed on a local devnode yet:
    do that first, as was done for the first three, and run each admin function by direct call
    from the owner and once from another account.
+   `kalux_opportunities_v1` imports `kalux_names_v1` too and goes after it, in any order with the
+   others. Its committed text has not been deployed on a local devnode (an earlier text was, in
+   review: kalux_opportunities_v1, "Sizes, measured"): do that first, run each admin function by
+   direct call from the owner and once from another account, and send one `update` and one
+   `close` whose `valid_until` is the block before the one they land in, which must be rejected,
+   and one each whose `valid_until` is the block they land in, which must be accepted. Also
+   there: an `update` landing at `expires_at` must be rejected, and one by an account whose
+   business name now belongs to another business.
 5. **Deploy, reserve every batch, then open registration.** Registration is closed when
    kalux_names_v1 is deployed, so nobody can register a name while the list goes in. Send the keys
    of the app's reserved list (`packages/core`), 16 to a `reserve_many` call, each slot a key from
@@ -1110,8 +1141,9 @@ is tested").
 | `kalux_requests_v1` | Admin functions | 9 | 4 | 5 |
 | `kalux_cards_v1` | As deployed | 16 | 6 | 10 |
 | `kalux_opportunities_v1` | As deployed | 13 | 1 | 12 |
-| `kalux_opportunities_v1` | Posted directly | 132 | 23 | 109 |
-| `kalux_opportunities_v1` | Admin functions | 23 | 10 | 13 |
+| `kalux_opportunities_v1` | Posted directly | 137 | 26 | 111 |
+| `kalux_opportunities_v1` | Admin functions | 30 | 14 | 16 |
+| `kalux_opportunities_v1` | Time passed | 8 | 5 | 3 |
 | All | | 331 | 94 | 237 |
 
 The table above was counted before the hello (2026-12-04). With it, `kalux_letters_v1` as deployed
@@ -1143,12 +1175,20 @@ refuses every `post` and `update` a test makes, from the test program and throug
 the folder's test programs and `kalux_party_opportunities` call (`run_tests.py`,
 `POSTER_STAND_IN`), so they stand in for two signing accounts; one file runs as a throwaway
 signer. **Admin functions** (`admin_tests/`): the same stand-in, the admin check reading the
-signer, and kalux_names_v1's admin check reading the signer too, so two tests can reserve a name.
-The runner fails unless it finds the caller check exactly twice. **Run directly**: `leo run` on
+signer, and kalux_names_v1's admin check reading the signer too, so two tests can reserve a name;
+one file runs as a throwaway signer, so each admin function is shown refused for a signer who is
+not the owner beside the same call signed by the owner, which works. **Time passed**
+(`time_tests/`): each file alone, against a copy with the same stand-in and one more line
+changed, which the runner must find exactly once: a day of 0 blocks in this program, so an
+opportunity expires at the height it was posted at (`update` at `expires_at` must fail, `close`
+works); or a release hold of 0 blocks in kalux_names_v1, so the second account registers a name
+the first released (the old poster's `update` and `post` under it must fail, its `close` works,
+the new owner posts). The runner fails unless it finds the caller check exactly twice. **Run directly**: `leo run` on
 the committed program, nothing changed: `post` and `update` called by the signer run and name it
 as the poster, and the same calls through `kalux_party_opportunities` are refused by the caller
 check (`assert.eq self.caller self.signer`). With every check of the program taken out of a copy
-but the caller check and the admin check (tried 2026-12-06), the calls of 104 of the 122
+but the caller check and the admin check (tried 2026-12-06, before the bound on `update` and
+`close`, the time tests and the admin signer file were added), the calls of 104 of the 122
 must-fail tests of `direct_tests/` and `admin_tests/` go through, so those tests fail and so does
 the run. The other 18 are refused without a check of their own: seven find no opportunity under
 the caller's key or the poster named (another account's, an unknown id, id 0), two lower an
@@ -1266,10 +1306,16 @@ What the test framework can and cannot do, found by trying it:
   cap (10) is per account. The admin's `remove` is the only check on chain.
 - **An opportunity's field is a filter, not a gate**: any business posts for any field, and
   nothing on chain limits who responds.
-- **Expired opportunities count against the cap** until their poster closes them, and an
-  opportunity expiring (`update` refused from `expires_at` on) is not covered by a test, for want
-  of a second height.
-- **`kalux_opportunities_v1` has not run on a devnode.** Its admin functions accepting the
-  owner's direct call, and refusing another account's, are tested only through `leo test`'s admin
-  pass and the as-deployed refusals; `post` and `update` taking a direct call are shown by
-  `leo run`, which makes no proof and runs no on-chain code.
+- **Expired opportunities count against the cap** until their poster closes them. An
+  opportunity expiring is tested only in a copy whose day has no blocks (Tests, "Time passed"):
+  `leo test` has one height per test.
+- **A change to an opportunity that did not land can still land until its `valid_until`**, in
+  any order with a newer one, so for that long the poster's app cannot be sure which words and
+  which response key the chain will hold; it reads them again once that block has passed. The
+  bound is tested far from its edge only (0, 3 and the highest `u32`).
+- **The committed `kalux_opportunities_v1` has not run on a devnode.** The text before `update`
+  and `close` took `valid_until` did, in review (kalux_opportunities_v1, "Sizes, measured"). For
+  the committed text, the admin functions accepting the owner's direct call and refusing another
+  account's are tested through `leo test`'s admin pass (the same calls signed by the owner and by
+  a throwaway account) and the as-deployed refusals; `post` and `update` taking a direct call are
+  shown by `leo run`, which makes no proof and runs no on-chain code.

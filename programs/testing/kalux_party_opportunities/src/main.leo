@@ -33,8 +33,9 @@ program kalux_party_opportunities.aleo {
         public response_kem: kalux_opportunities_v1.aleo::ResponseKem,
         public days: u8,
         public body: kalux_opportunities_v1.aleo::Body,
+        public valid_until: u32,
     ) -> Final {
-        let f: Final = kalux_opportunities_v1.aleo::update(id, facts, response_key, response_kem, days, body);
+        let f: Final = kalux_opportunities_v1.aleo::update(id, facts, response_key, response_kem, days, body, valid_until);
         return final { f.run(); };
     }
 

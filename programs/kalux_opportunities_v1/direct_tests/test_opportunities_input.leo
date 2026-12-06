@@ -11,7 +11,7 @@ const ACME_KEY: field = 35641373998547114994950550820981898248081030489927513754
 // acme-bakery with bit 250 set: the same 31 bytes, a different field.
 const ACME_HIGH: field = 1809251394333065553493296640760748560207343510400780633361335892419915113313field;
 const KEY: [field; 2] = [2field, 0field];
-// The last block a post may land in: as late as a u32 goes, so no test here is refused for it.
+// The last block a call may land in: as late as a u32 goes, so no test here is refused for it.
 const LATEST: u32 = 4294967295u32;
 
 // An ML-KEM-768 encapsulation key's shape: algorithm 1, 1,184 bytes. The words are opaque to the program.
