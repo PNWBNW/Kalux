@@ -56,6 +56,12 @@ export const TAGS = {
   MERKLE_ROOT: "KALUX::MERKLE_ROOT::v1",
   /** Prefix of a business mark's evidence commitment, hashed with SHA3-256 (not `taggedHash`): `@kalux/core`, business_mark.ts. */
   MARK_EVIDENCE: "KALUX::MARK_EVIDENCE::v1",
+  /** A worker's holder commitment: the address text of their account and the lock of a secret only they hold. */
+  CREDENTIAL_HOLDER: "KALUX::CREDENTIAL_HOLDER::v1",
+  /** A credential's id: the issuer's address text, the holder commitment and the root of the facts. */
+  CREDENTIAL_ID: "KALUX::CREDENTIAL_ID::v1",
+  /** The lock of a holder commitment: a hash of the worker's secret alone, which is all of it the issuer is given. */
+  CREDENTIAL_SECRET: "KALUX::CREDENTIAL_SECRET::v1",
 } as const;
 
 export type TagName = keyof typeof TAGS;

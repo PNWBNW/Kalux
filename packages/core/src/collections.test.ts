@@ -1,9 +1,11 @@
-import { generateKeyPair, toBase64Url } from "@kalux/crypto";
+import { fromBase64Url, generateKeyPair, toBase64Url } from "@kalux/crypto";
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_SETTINGS,
   FIXED_COLLECTIONS,
   MAX_FACT_SEEDS,
+  MAX_HELD_CREDENTIALS,
+  MAX_VOUCHED,
   MAX_CONVERSATIONS,
   MAX_MY_POSTINGS,
   MAX_PAGES,
@@ -12,6 +14,8 @@ import {
   SCHEMAS,
   VAULT_COLLECTION_LIMIT,
   applicantsCollection,
+  canAskForCredential,
+  canVouch,
   collectionKind,
   conversationCollection,
   conversationPageCollection,
@@ -19,8 +23,11 @@ import {
   hasApplied,
   isHidden,
   readCollection,
+  vouchedAfterKept,
 } from "./collections";
 import { PAGE_MESSAGES, receive, startWithHello } from "./conversation";
+import { validateCredentialFacts } from "./credential";
+import { credentialId, credentialOpening, holderFromLock, holderLock, prepareCredential } from "./credential_id";
 import { makeMessage } from "./message";
 import type { Name } from "./names";
 import { type Schema, firstVersion, readWith } from "./schema";
@@ -28,6 +35,7 @@ import { fail, isRecord, ok } from "./result";
 import { localId, messageId, postingId } from "./test_support";
 
 const WALLET = "aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px";
+const BUSINESS = "aleo1z0hm7szzffq864307fvz3hc69xnyaqzy7dftdjcrf0lgnsc5my8sjuwd5z";
 const b64 = (n: number, fill = 7) => toBase64Url(new Uint8Array(n).fill(fill));
 const json = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 
@@ -76,6 +84,50 @@ async function samples(): Promise<Record<string, unknown>> {
       v: 1,
       written: [{ job: "78", business: WALLET, acceptBy: 28_800 * 201, stars: 5, tags: 3, words: "On time and tidy.", revision: 0, withdrawn: false, onChain: true, at: 8 }],
       replies: [{ job: "77", revision: 0, words: "Thank you.", onChain: false, at: 9 }],
+    },
+    ...credentialSamples(),
+  };
+}
+
+/** A worker's two entries (an ask and a kept credential) and the business's entry for the same credential. */
+function credentialSamples() {
+  const secret = new Uint8Array(32).fill(21);
+  const lock = holderLock(secret);
+  const facts = validateCredentialFacts({ kind: "skill", fields: { skill: "Slate roofing", level: "expert" } });
+  if (!lock.ok || !facts.ok) throw new Error("credential sample");
+  const made = prepareCredential({ issuer: BUSINESS, issuerName: "ridge-homes", subject: WALLET, lock: lock.value, facts: facts.value, seed: new Uint8Array(32).fill(22) });
+  if (!made.ok) throw new Error("credential sample");
+  const opening = credentialOpening({ ...made.value, secret, records: made.value.records });
+  const conv = localId();
+  // The kept credential answered one ask; the ask still waiting is another message.
+  const base = { conversationId: conv, request: messageId() };
+  return {
+    credentials: {
+      v: 1,
+      entries: [
+        { state: "asked", ref: localId(), conversationId: conv, request: messageId(), kind: "employment", issuer: BUSINESS, subject: WALLET, secret: b64(32, 23), askedAt: 7 },
+        { state: "kept", ref: localId(), ...base, opening, id: made.value.id.toString(), keptAt: 8 },
+      ],
+    },
+    vouched: {
+      v: 1,
+      entries: [
+        {
+          ref: localId(),
+          ...base,
+          issuer: BUSINESS,
+          issuerName: "ridge-homes",
+          subject: WALLET,
+          lock: toBase64Url(lock.value),
+          holder: toBase64Url(made.value.holder),
+          root: toBase64Url(made.value.root),
+          id: made.value.id.toString(),
+          facts: opening.facts,
+          seed: toBase64Url(made.value.seed),
+          stage: "delivered",
+          createdAt: 6,
+        },
+      ],
     },
   };
 }
@@ -225,7 +277,7 @@ describe("names", () => {
   });
 
   it("the most collections this app makes fit the vault's limit", () => {
-    expect(MAX_TOTAL_PAGES).toBe(336);
+    expect(MAX_TOTAL_PAGES).toBe(334);
     expect(FIXED_COLLECTIONS.length + MAX_CONVERSATIONS + MAX_MY_POSTINGS + MAX_TOTAL_PAGES).toBe(VAULT_COLLECTION_LIMIT);
   });
 
@@ -297,5 +349,125 @@ describe("fact seeds in the keys", () => {
 
   it("calls one more damage", () => {
     expect(readCollection("keys", { ...emptyKeys(), factSeeds: seeds(MAX_FACT_SEEDS + 1) })).toEqual({ ok: false, reason: "damaged" });
+  });
+});
+
+describe("credentials and vouched", () => {
+  const sample = () => json(credentialSamples());
+  type Entry = Record<string, unknown>;
+  const credentials = (entries: Entry[]) => readCollection("credentials", { v: 1, entries });
+  const vouched = (entries: Entry[]) => readCollection("vouched", { v: 1, entries });
+  const ask = () => sample().credentials.entries[0] as Entry;
+  const kept = () => sample().credentials.entries[1] as Entry;
+  const entry = () => sample().vouched.entries[0] as Entry;
+
+  it("take the twelve fixed collections from the pages' room", () => {
+    expect(FIXED_COLLECTIONS).toContain("credentials");
+    expect(FIXED_COLLECTIONS).toContain("vouched");
+    expect(MAX_HELD_CREDENTIALS).toBe(40);
+    expect(MAX_VOUCHED).toBe(500);
+  });
+
+  it("a worker keeps 40 credentials and asks together, and no more", () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => ({ ...ask(), ref: localId(), request: messageId(), secret: b64(32, 100 + i) }));
+    const forty = credentials(many(40));
+    expect(forty.ok).toBe(true);
+    if (forty.ok && forty.value.kind === "credentials") expect(canAskForCredential(forty.value.value)).toBe(false);
+    const less = credentials(many(39));
+    if (less.ok && less.value.kind === "credentials") expect(canAskForCredential(less.value.value)).toBe(true);
+    expect(credentials(many(41))).toEqual({ ok: false, reason: "damaged" });
+  });
+
+  it("refuses an ask to oneself, a short secret, a kept id the opening does not lead to, and a credential kept twice", () => {
+    expect(credentials([{ ...ask(), issuer: WALLET }]).ok).toBe(false);
+    expect(credentials([{ ...ask(), secret: b64(31) }]).ok).toBe(false);
+    expect(credentials([{ ...kept(), id: "5" }]).ok).toBe(false);
+    expect(credentials([kept(), { ...kept(), ref: localId() }]).ok).toBe(false);
+    expect(credentials([{ ...kept(), opening: { ...(kept().opening as Entry), seed: b64(32, 1) } }]).ok).toBe(false);
+  });
+
+  it("refuses states the flow never makes: two entries for one request, and one secret behind two asks", () => {
+    const [a, k] = [ask(), kept()];
+    expect(credentials([a, k]).ok).toBe(true);
+    // A second ask is a second message with a secret of its own.
+    expect(credentials([a, { ...a, ref: localId(), request: messageId(), secret: b64(32, 24) }]).ok).toBe(true);
+    expect(credentials([a, { ...a, ref: localId(), secret: b64(32, 24) }])).toEqual({ ok: false, reason: "damaged" });
+    expect(credentials([a, { ...a, ref: localId(), request: messageId() }])).toEqual({ ok: false, reason: "damaged" });
+    // An ask leaves the list when its credential is kept.
+    expect(credentials([{ ...a, request: k.request }, k])).toEqual({ ok: false, reason: "damaged" });
+  });
+
+  it("refuses a kept opening whose issuer is its own subject", () => {
+    expect(credentials([{ ...kept(), opening: { ...(kept().opening as Entry), subject: BUSINESS } }]).ok).toBe(false);
+  });
+
+  it("a business keeps 500 entries, and the app refuses a vouch past them", () => {
+    const one = vouched([entry()]);
+    expect(one.ok).toBe(true);
+    if (one.ok && one.value.kind === "vouched") {
+      const list = one.value.value;
+      expect(canVouch(list)).toBe(true);
+      expect(canVouch({ v: 1, entries: Array.from({ length: MAX_VOUCHED }, () => list.entries[0] as never) })).toBe(false);
+    }
+  });
+
+  it("the seed goes when, and only when, the worker kept the opening", () => {
+    expect(vouched([{ ...entry(), seed: null }]).ok).toBe(false);
+    expect(vouched([{ ...entry(), stage: "kept" }]).ok).toBe(false);
+    expect(vouched([{ ...entry(), stage: "kept", seed: null }]).ok).toBe(true);
+  });
+
+  it("refuses an entry whose root, id or seed does not fit its records", () => {
+    expect(vouched([{ ...entry(), seed: b64(32, 1) }]).ok).toBe(false);
+    expect(vouched([{ ...entry(), id: "7" }]).ok).toBe(false);
+    expect(vouched([{ ...entry(), holder: b64(32, 1) }]).ok).toBe(false);
+    expect(vouched([{ ...entry(), lock: b64(32, 1) }]).ok).toBe(false);
+    expect(vouched([{ ...entry(), lock: b64(31) }]).ok).toBe(false);
+    expect(vouched([{ ...entry(), facts: (entry().facts as string[]).slice(1) }]).ok).toBe(false);
+    expect(vouched([{ ...entry(), subject: BUSINESS }]).ok).toBe(false);
+    expect(vouched([entry(), { ...entry(), ref: localId() }]).ok).toBe(false);
+  });
+
+  it("refuses an entry whose holder commitment names another account than its subject, even with the id that commitment leads to", () => {
+    // What an ask made for another account would have led to before the lock: a commitment for
+    // OTHER under an entry whose subject is the account in the conversation.
+    const e = entry();
+    const lock = fromBase64Url(e.lock as string) as Uint8Array;
+    const others = holderFromLock(`aleo1${"q".repeat(57)}z`, lock);
+    if (!others.ok) throw new Error("holder");
+    const id = credentialId(BUSINESS, others.value, fromBase64Url(e.root as string) as Uint8Array);
+    if (!id.ok) throw new Error("id");
+    expect(vouched([{ ...e, holder: toBase64Url(others.value), id: id.value.toString() }])).toEqual({ ok: false, reason: "damaged" });
+    expect(vouched([e]).ok).toBe(true);
+  });
+
+  const listOf = (e: Entry) => {
+    const read = vouched([e]);
+    if (!read.ok || read.value.kind !== "vouched") throw new Error("vouched");
+    return read.value.value;
+  };
+
+  it("credential_kept for this id removes the seed and nothing else; one for another id or from another account changes nothing", () => {
+    const list = listOf(entry());
+    const e = list.entries[0] as (typeof list.entries)[number];
+    const after = vouchedAfterKept(list, WALLET, e.id);
+    expect(after.entries[0]).toEqual({ ...e, seed: null, stage: "kept" });
+    expect(vouched(json(after.entries) as never).ok).toBe(true);
+    expect(vouchedAfterKept(list, WALLET, "12345")).toEqual(list);
+    expect(vouchedAfterKept(list, BUSINESS, e.id)).toEqual(list);
+    // A second credential_kept changes nothing more.
+    expect(vouchedAfterKept(after, WALLET, e.id)).toEqual(after);
+  });
+
+  it("credential_kept before the opening was delivered changes nothing: the seed stays and the entry is not marked kept", () => {
+    // The id is public once the issue lands, so the other account can send this before delivery.
+    for (const stage of ["saved", "issued"]) {
+      const list = listOf({ ...entry(), stage });
+      const e = list.entries[0] as (typeof list.entries)[number];
+      const after = vouchedAfterKept(list, WALLET, e.id);
+      expect(after, stage).toEqual(list);
+      expect(after.entries[0]?.seed, stage).toBe(e.seed);
+      expect(after.entries[0]?.stage, stage).toBe(stage);
+    }
   });
 });
