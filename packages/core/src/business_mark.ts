@@ -39,12 +39,18 @@
 //   must not match the business list (business_names.ts, businessMatch),
 //   unless the official-domain check is set and both are exact forms of one
 //   organisation's line of the list. Neither may match the app's own reserved
-//   words (reserved.ts, reservedMatch: "kalux-official", "verified-by-kalux"),
-//   with no exemption. A marker never marks its own account.
+//   words (reserved.ts, reservedMatch: "kalux-official", "verified-by-kalux").
+//   The one case left to the business rule alone is a name and a first label
+//   that are exact forms on one organisation's line: a few listed
+//   organisations sit near an app word ("truist" is "trust" with one letter more),
+//   and they pass with the official-domain check like any other on the list.
+//   A marker never marks its own account.
 //
 //   The words below are given only for a domain that parses, passes the
-//   suffix rule and whose first label matches no reserved word of the app, so
-//   whatever bytes a mark holds, nothing else reaches the screen as a domain.
+//   suffix rule and whose first label matches no reserved word of the app
+//   (or, with the official-domain check, is an exact form of the business
+//   list), so whatever bytes a mark holds, nothing else reaches the screen as
+//   a domain.
 //
 // THE EVIDENCE
 //   The marker's record of one check, kept in the marker's vault, never on a
@@ -323,21 +329,25 @@ export function planMark(input: MarkPlanInput): Result<MarkPlan, MarkRefusal> {
   if (suffix) return fail({ reason: suffix });
 
   const label = parsed.value.split(".")[0] as string;
-  // The app's own words ("kalux-official", "verified-by-kalux"): never under a mark, with no exemption.
-  const nameWord = reservedMatch(name);
-  if (nameWord !== null) return fail({ reason: "app_word", on: "name", word: nameWord });
-  const labelWord = reservedMatch(label);
-  if (labelWord !== null) return fail({ reason: "app_word", on: "domain", word: labelWord });
+  const orgs = organisationOf();
+  const nameOrg = orgs.get(name);
+  const labelOrg = orgs.get(label);
+  const sameOrganisation = nameOrg !== undefined && nameOrg === labelOrg;
+  // The app's own words ("kalux-official", "verified-by-kalux"): never under a mark. Exact forms on
+  // one organisation's line are the business rule's alone ("truist" is "trust" with one letter more).
+  if (!sameOrganisation) {
+    const nameWord = reservedMatch(name);
+    if (nameWord !== null) return fail({ reason: "app_word", on: "name", word: nameWord });
+    const labelWord = reservedMatch(label);
+    if (labelWord !== null) return fail({ reason: "app_word", on: "domain", word: labelWord });
+  }
   const onName = businessMatch(name);
   const onDomain = businessMatch(label);
-  if (onName || onDomain) {
-    const orgs = organisationOf();
-    const nameOrg = orgs.get(name);
-    const labelOrg = orgs.get(label);
-    const sameOrganisation = nameOrg !== undefined && nameOrg === labelOrg;
+  // Forms of one line are the list's own whatever businessMatch says, so they never pass without the check.
+  if (onName || onDomain || sameOrganisation) {
     if (!((c & MARK_CHECKS.OFFICIAL_DOMAIN) !== 0 && sameOrganisation)) {
-      const hit = onName ? { on: "name" as const, m: onName } : { on: "domain" as const, m: onDomain as NonNullable<typeof onDomain> };
-      return fail({ reason: "look_alike", on: hit.on, entry: hit.m.entry, allowedWithOfficial: sameOrganisation });
+      const hit = onName ? { on: "name" as const, entry: onName.entry } : onDomain ? { on: "domain" as const, entry: onDomain.entry } : { on: "name" as const, entry: name as string };
+      return fail({ reason: "look_alike", on: hit.on, entry: hit.entry, allowedWithOfficial: sameOrganisation });
     }
   }
   return ok({ name, account, domain: parsed.value, checks: c });
@@ -662,12 +672,16 @@ export const MARK_CHECK_SENTENCES: Readonly<Record<keyof typeof MARK_CHECKS, (do
  * The domain a mark may be shown with: null for a mark with none, undefined for text the app never
  * shows as a domain. A mark's domain is whatever bytes its marker wrote, so it is read again here:
  * it must parse, pass the suffix rule, and its first label must match no reserved word of the app.
+ * As in `planMark`, a first label that is an exact form of the business list is shown when the
+ * official-domain check is set, though it sits near an app word ("truist").
  */
-function shownDomain(domain: unknown): MarkDomain | null | undefined {
+function shownDomain(domain: unknown, checks: number): MarkDomain | null | undefined {
   if (domain === null || domain === "") return null;
   const parsed = parseMarkDomain(domain);
   if (!parsed.ok || suffixRefusal(parsed.value) !== null) return undefined;
-  if (reservedMatch(parsed.value.split(".")[0] as string) !== null) return undefined;
+  const label = parsed.value.split(".")[0] as string;
+  const listed = (checks & MARK_CHECKS.OFFICIAL_DOMAIN) !== 0 && organisationOf().has(label);
+  if (!listed && reservedMatch(label) !== null) return undefined;
   return parsed.value;
 }
 
@@ -678,7 +692,7 @@ function shownDomain(domain: unknown): MarkDomain | null | undefined {
  */
 export function markCheckSentences(checks: number, domain: string | null): string[] | null {
   if (!markChecksKnown(checks)) return null;
-  const shown = shownDomain(domain);
+  const shown = shownDomain(domain, checks);
   if (shown === undefined || markChecksFailure(checks, shown !== null) !== null) return null;
   const out: string[] = [];
   for (const key of Object.keys(MARK_CHECKS) as (keyof typeof MARK_CHECKS)[])

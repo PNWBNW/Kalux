@@ -343,11 +343,14 @@ a domain check always (D2 a); the domain and the suffix rule; and neither the na
 domain's first label matching the business list (`businessMatch`), unless the official-domain
 check (4) is set and both are exact forms on one organisation's line of the list
 (`bank-of-america` with `bofa.com`). Before that, neither may match the app's own reserved words
-(`reservedMatch`: `kalux-official`, `verified-by-kalux`, `admin`), with no exemption, so no label
-reads as the app speaking. That also refuses a mark for a name the admin kept (`kalux`) and for a
-domain whose first label is a reserved word (`aleo.org`); whether an exact word with check 4
-should pass, as an exact form of the business list does, is not decided. The name's key is chain's
-to compute from the name.
+(`reservedMatch`: `kalux-official`, `verified-by-kalux`, `admin`), so no label reads as the app
+speaking. One case is left to the business rule alone: a name and a first label that are exact
+forms on one organisation's line. Five listed organisations read near an app word (`truist` is one
+letter from `trust`; also Trust Wallet, Shield Wallet, E-Verify and the Aleo Foundation), and they
+pass with check 4 like any other on the list; a test holds the eight forms this covers. A reserved
+word on no line of the list has no exemption: no mark for a name the admin kept (`kalux`) or for a
+domain whose first label is a reserved word (`aleo.org`). Whether such a word with check 4 should
+pass is not decided. The name's key is chain's to compute from the name.
 
 **The evidence.** The marker's record of one check, kept in the marker's vault as a plain object
 (`MarkEvidence`, version 1): network, name, account, marker, checks, domain, height, the file read
@@ -376,8 +379,9 @@ bit 4, "Found in a business register" for bit 8 alone; what a mark does not mean
 name the admin kept for an account. None says "verified", "trusted", "safe" or "official". A
 mark's domain is whatever its marker wrote, so `markCheckSentences` and `markLabel` read it again
 and give nothing unless the checks follow the program's rule and the domain parses, passes the
-suffix rule and has a first label that matches no reserved word of the app. A page that shows a
-mark therefore loads the pinned list.
+suffix rule and has a first label that matches no reserved word of the app (or, with check 4, is
+an exact form of the business list, as in `planMark`). A page that shows a mark therefore loads
+the pinned list.
 
 **The commands.** `markCheckCommands` gives three, in the order shown: `curl` for the file at the
 bare domain, `curl` for the file at its `www.` address (the one redirect a marker follows), and

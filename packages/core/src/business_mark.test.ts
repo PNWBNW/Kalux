@@ -32,9 +32,11 @@ import {
   publicSuffix,
   suffixRefusal,
 } from "./business_mark";
+import { BUSINESS_SECTORS } from "./business_list";
+import { businessMatch } from "./business_names";
 import type { Name } from "./names";
 import { ICANN_SUFFIX_RULES, PRIVATE_SUFFIX_RULES, PUBLIC_SUFFIX_SOURCE } from "./public_suffix_list";
-import { reservedMatch } from "./reserved";
+import { RESERVED_WORDS, reservedMatch } from "./reserved";
 
 // Test addresses used elsewhere in the tests. They protect nothing.
 const BUSINESS = "aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px";
@@ -261,7 +263,7 @@ describe("the marking rule", () => {
   it("refuses the app's own words as the name, with any domain and with the same word as the domain", () => {
     expect(plan("kalux-support", "joes-plumbing.com", 1)).toEqual({ ok: false, reason: { reason: "app_word", on: "name", word: "kalux-support" } });
     expect(plan("kalux-admin", "kalux-admin.com", 1)).toMatchObject({ ok: false, reason: { reason: "app_word", on: "name" } });
-    // No exemption for an exact word with the official-domain check, unlike the business list.
+    // No exemption for an exact word of the app with the official-domain check: it is on no organisation's line.
     expect(plan("kalux", "kalux.com", 5)).toEqual({ ok: false, reason: { reason: "app_word", on: "name", word: "kalux" } });
     expect(plan("verified", "verified.com", 7)).toMatchObject({ ok: false, reason: { reason: "app_word", on: "name" } });
   });
@@ -284,6 +286,42 @@ describe("the marking rule", () => {
     expect(plan("chase", "citibank.com", 5)).toMatchObject({ ok: false, reason: { reason: "look_alike", on: "name", allowedWithOfficial: false } });
     expect(plan("chase", "joes-plumbing.com", 5)).toMatchObject({ ok: false, reason: { reason: "look_alike", on: "name", allowedWithOfficial: false } });
     expect(plan("joes-plumbing", "chase.com", 5)).toMatchObject({ ok: false, reason: { reason: "look_alike", on: "domain", allowedWithOfficial: false } });
+  });
+
+  // Listed organisations whose forms read near an app word: "truist" is "trust" with one letter more.
+  const NEAR_APP_WORD: readonly (readonly [name: string, domain: string])[] = [
+    ["truist", "truist.com"],
+    ["trust-wallet", "trustwallet.com"],
+    ["shield-wallet", "shieldwallet.com"],
+    ["e-verify", "everify.com"],
+    ["aleo-foundation", "aleohq.com"],
+  ];
+
+  it.each(NEAR_APP_WORD)("keeps the exemption for %s with %s, a listed organisation near an app word", (name, d) => {
+    expect(reservedMatch(name)).not.toBeNull();
+    expect(businessMatch(name)).toEqual({ entry: name, exact: true });
+    // With the official-domain check, as for any organisation on the list; without it, the business reason.
+    expect(plan(name, d, 5)).toMatchObject({ ok: true, value: { name, domain: d, checks: 5 } });
+    expect(plan(name, d, 7).ok).toBe(true);
+    for (const checks of [1, 2, 3]) expect(plan(name, d, checks)).toEqual({ ok: false, reason: { reason: "look_alike", on: "name", entry: name, allowedWithOfficial: true } });
+    // Only as a pair on one line: the name alone, or the domain alone, is refused as before.
+    expect(plan(name, "joes-plumbing.com", 5)).toMatchObject({ ok: false, reason: { reason: "app_word", on: "name" } });
+    expect(plan(name, "chase.com", 5)).toMatchObject({ ok: false, reason: { reason: "app_word", on: "name" } });
+    expect(plan("chase", d, 5).ok).toBe(false);
+    expect(plan("joes-plumbing", d, 5).ok).toBe(false);
+  });
+
+  it("exempts no word of the app itself: the list forms near an app word are these, and none is one", () => {
+    const near: string[] = [];
+    for (const sector of BUSINESS_SECTORS)
+      for (const line of sector.organisations)
+        for (const form of line.split(" ").map((f) => f.replace(/^~/, ""))) if (form.length > 0 && reservedMatch(form) !== null) near.push(form);
+    // A change to either list that adds a form here is a form a mark could then be shown with: look at it.
+    expect(near.sort()).toEqual(["aleo-foundation", "e-verify", "everify", "shield-wallet", "shieldwallet", "truist", "trust-wallet", "trustwallet"]);
+    for (const form of near) {
+      expect(RESERVED_WORDS, form).not.toContain(form);
+      expect(form, form).not.toContain("kalux");
+    }
   });
 });
 
@@ -747,5 +785,21 @@ describe("the words", () => {
     for (const label of ["verified-by-kalux", "kalux-verified", "kalux-official", "official-kalux", "kalux-staff", "kalux-admin", "kalux-support", "kalux"])
       for (const top of ["com", "org", "co.uk"]) expect(markLabel(5, `${label}.${top}`), `${label}.${top}`).toBeNull();
     expect(markLabel(1, "joes-plumbing.com")).not.toBeNull();
+  });
+
+  it("show a listed organisation's own form near an app word only with the official-domain check", () => {
+    for (const listed of ["truist.com", "trustwallet.com", "shieldwallet.com", "everify.com"]) {
+      expect(reservedMatch(listed.split(".")[0] as string), listed).not.toBeNull();
+      expect(markLabel(5, listed), listed).toEqual({ line: `Domain checked: ${listed}`, second: "Judged the organisation's own domain" });
+      expect(markCheckSentences(7, listed)?.length, listed).toBe(3);
+      // Without that check the marking rule would have refused it, so it is not shown.
+      for (const checks of [1, 2, 3, 9, 11]) {
+        expect(markLabel(checks, listed), `${checks} ${listed}`).toBeNull();
+        expect(markCheckSentences(checks, listed), `${checks} ${listed}`).toBeNull();
+      }
+    }
+    // A word of the app is on no line of the list, so the check changes nothing for it.
+    for (const word of ["trust.com", "verify.com", "shield.com", "aleo.org", "kalux.com", "truist-support.com", "trust-wallet-help.com"])
+      for (const checks of [1, 5, 7, 15]) expect(markLabel(checks, word), `${checks} ${word}`).toBeNull();
   });
 });
