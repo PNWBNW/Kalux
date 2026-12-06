@@ -20,7 +20,9 @@ counters; the constructor is `@admin`, so the admin can upgrade it during the be
 [`../README.md`](../README.md#kalux_credentials_v1).
 
 Compiled size 1.64 KB (1,679 bytes); `issue` 12,807 constraints (17,732 variables), `revoke`
-12,274 (17,272), by `leo synthesize`. No fee measured.
+12,274 (17,272), by `leo synthesize`. On a local devnode (the review of 2026-12-06, the
+development account as admin in a copy) its deployment paid 3.474085 credits, and Leo's summary
+gives `issue` 0.002717 and `revoke` 0.002540.
 
 ## Files
 
@@ -33,8 +35,13 @@ Compiled size 1.64 KB (1,679 bytes); `issue` 12,807 constraints (17,732 variable
 
 41 tests: 10 must work, 31 must fail. `run_tests.py` also runs `leo run` on the committed
 program: `issue` and `revoke` called by the signer pass their circuit, and through
-`kalux_party_credentials` they are refused by the caller check. Not covered, for want of a second
-height: a revoke recording a later height than the issue.
+`kalux_party_credentials` they are refused by the caller check.
+
+`leo test` cannot tell `issued_at` from `changed_at` after a revoke: every call in a test sees
+one height, so a `revoke` that overwrote `issued_at`, or one that left `changed_at` alone, passes
+every pass. The devnode run checks both: `issue(5field)` in block 30, then `revoke(5field, 2u8)`
+8 blocks later, left `issued_at` 30 and `changed_at` 38
+([`../README.md`](../README.md#checked-on-a-local-devnode)).
 
 ## Before deploying
 

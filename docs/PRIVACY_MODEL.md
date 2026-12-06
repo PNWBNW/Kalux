@@ -81,7 +81,7 @@ blocks and no finished flow where someone proves a fact without showing the data
 |---|---|---|
 | Show a resume to one business only | Sealed to a per-posting key | Built in Kalux (#22, #25, #32), not deployed: the chosen facts go inside the application, sealed to the posting's hybrid hiring key |
 | Reveal chosen facts from a resume and keep the rest | One salted leaf per fact under a single root; show only the leaves you pick | Built in Kalux (#26): 64 places with blanks, a salted leaf per place, a reader's check; one root per resume until it changes (linkable by root); attached to applications inside the sealed application (#32) |
-| Prove a work history entry is real | A credential issued by the employer, held privately, with a public commitment | Issuing is built in Hewn; presenting it to a third party is not |
+| Prove a work history entry is real | A credential issued by the employer, held privately, with a public commitment | Built in `kalux_credentials_v1` (#45), not deployed: one public entry per credential, under the issuing account, with the key of its business name, a status and two heights; the worker and the words are not on chain. The format is built in `packages/core` (#48). Asking for, issuing and showing a credential in the app are not built |
 | Prove "at least N years' experience" or "holds a current licence" without showing the document | A proof checked in an Aleo program | New |
 | Review only if you were really a customer | A one-use ticket made when the job is paid for | Designed in Hewn, not built |
 | Show a verified business mark | Someone must vouch: an issuer model | Not designed |

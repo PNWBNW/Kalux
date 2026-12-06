@@ -5,9 +5,9 @@
 // block heights. Nothing else. The words of a credential, the person it is about and their
 // account are never inputs and never stored: the app commits to the words off chain under a
 // salted root, and the id is a hash, made in the browser, of the issuer's address, the person's
-// holder commitment (a hash of their account and a secret only they hold) and that root. To this
-// program the id is an opaque number. A reader who is shown some of the words recomputes the id
-// and reads the entry here (programs/README.md, kalux_credentials_v1).
+// holder commitment (a hash of their account and of the hash of a secret only they hold) and
+// that root. To this program the id is an opaque number. A reader who is shown some of the
+// words recomputes the id and reads the entry here (programs/README.md, kalux_credentials_v1).
 //
 //   issue    the signer, holding a business name, vouches: one entry, active
 //   revoke   the account that issued it marks it replaced (2) or withdrawn (3), once

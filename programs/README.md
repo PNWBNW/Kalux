@@ -1,6 +1,6 @@
 # programs: Kalux's Leo programs
 
-Six programs, written for Leo 4.4.6, none deployed. Deploying is the owner's alone (CLAUDE.md,
+Seven programs, written for Leo 4.4.6, none deployed. Deploying is the owner's alone (CLAUDE.md,
 K-12): it takes his admin key, which is never in a chat, a file or a log.
 
 | Program | Does | Public state |
@@ -660,9 +660,10 @@ mapping credentials: CredentialKey => Credential
   commitment, the facts' root)`, read as a little-endian integer, so it is below 2^248. The program
   checks only that it is not 0. An id a reader cannot recompute never matches, so only the issuer
   loses by sending one. The holder commitment is `taggedHash(KALUX::CREDENTIAL_HOLDER::v1, the
-  worker's address text, a 32-byte secret only the worker holds)`; the business gets it in the
-  worker's request and never the secret. Neither tag exists in `packages/crypto` yet (the format
-  slice).
+  worker's address text, lock)`, with `lock = taggedHash(KALUX::CREDENTIAL_SECRET::v1, the
+  worker's 32-byte secret)`. The business gets the lock in the worker's request, never the
+  secret, and its app computes the commitment itself for the account it is talking to. The three
+  tags are in `packages/crypto` and the formulas in `packages/core/src/credential_id.ts` (#48).
 - **Signer only.** Both functions start with `let issuer: address = std::ctx::caller();` and
   `assert_eq(issuer, std::ctx::signer());`. So an entry always sits under an account a wallet
   signed for, never under a program, and no program can issue or revoke on an account's behalf.
@@ -679,6 +680,27 @@ mapping credentials: CredentialKey => Credential
 - No admin function, no fee and no fee setting, no money, no records, no counters (K-03). The
   constructor is `@admin`, so the admin can upgrade it during the beta.
 
+### Checked on a local devnode
+
+`leo test` cannot tell `issued_at` from `changed_at` after a revoke: every call in a test sees
+one height (Tests). A `revoke` that writes the current height over `issued_at`, and one that
+leaves `changed_at` as it was, each pass all three passes (both tried in a copy, 2026-12-06).
+What checks the two heights is a run on a local devnode, made by the review of this program on
+2026-12-06: Leo 4.4.6, the committed program with the development account as admin in a copy,
+each call a transaction an account signed (the commands are under The admin, "Direct calls
+only").
+
+| Signed by | Call | Leo's result | Read afterwards |
+|---|---|---|---|
+| The development account, holding a business name | `issue(5field)`, in block 30 | Transaction accepted | `credentials[{ issuer, 5field }]` = `{ issuer_key: the name's key, status: 1u8, issued_at: 30u32, changed_at: 30u32 }` |
+| The same account | `revoke(5field, 2u8)`, 8 blocks later | Transaction accepted | `status: 2u8, issued_at: 30u32, changed_at: 38u32`: the issue's height kept, the revoke's recorded |
+| The same account | `issue` and `revoke` through `kalux_party_credentials`, deployed there for this | Refused by `assert.eq self.caller self.signer` | |
+
+The devnode's log of that run also shows the chain rejecting a second `revoke` of an id, an
+`issue` of an id already used, an `issue` from an account with no name and from one holding a
+name that is not a business's, and a `revoke` from an account that had not issued the id. Fees
+are under Deployment sizes, measured.
+
 ## Deployment sizes, measured
 
 From the same local devnode deployments:
@@ -691,7 +713,7 @@ From the same local devnode deployments:
 | `kalux_listings_v1` | 27.84 KB | 293,144 | Not measured |
 | `kalux_requests_v1` | 26.94 KB | 498,050 | Not measured |
 | `kalux_cards_v1` | 1.30 KB | 22,500 | Not measured |
-| `kalux_credentials_v1` | 1.64 KB | 25,081 | Not measured |
+| `kalux_credentials_v1` | 1.64 KB | 25,081 | 3.474085 |
 
 `kalux_letters_v1`'s row is from the deployment of 2026-12-04; its compiled program has not
 changed since. The `kalux_jobs_v1` row, and the names figures below, were measured on 2026-12-04
@@ -742,10 +764,15 @@ devnode, so no fee has been paid. Constraints per function: `kalux_listings_v1` 
 of the secret), `answer` 76,452 (the 96-field reply), `remove` 11,766, `set_request_fee` 11,313;
 `kalux_cards_v1` `issue` and `set_shown` 11,250 each.
 
-The `kalux_credentials_v1` row is from `leo build` and `leo synthesize` (Leo 4.4.6, 2026-12-04;
-the compiled program is 1,679 bytes); it has not been deployed, even on a local devnode, so no fee
-has been paid. Per function: `issue` 12,807 constraints (17,732 variables), `revoke` 12,274
-constraints (17,272 variables).
+The `kalux_credentials_v1` row's size and constraints are from `leo build` and `leo synthesize`
+(Leo 4.4.6, 2026-12-04; the compiled program is 1,679 bytes). Per function: `issue` 12,807
+constraints (17,732 variables), `revoke` 12,274 constraints (17,272 variables). Its fee is from
+the local devnode deployment of 2026-12-06 by the review of the program (kalux_credentials_v1,
+"Checked on a local devnode"): 3.474085 credits, of which 2.412000 for storage, 0.060085 for
+synthesis, 1.000000 for the name and 0.002000 for the constructor. Leo's summary of that
+deployment gives `issue` 0.002717 credits (0.001418 storage, 0.001299 on-chain work) and `revoke`
+0.002540 (0.001427 and 0.001113); both were then executed there and accepted. One comment in the
+program has changed since; the compiled program has not.
 
 ## What is public, and to whom
 
@@ -975,15 +1002,16 @@ only").
    account that deploys it) is the admin address, and the admin's functions then accept only
    direct calls from that account.
 4. **Order:** `kalux_names_v1` first, then `kalux_jobs_v1` (it reads kalux_names_v1's mappings,
-   so it imports it); `kalux_letters_v1` stands alone and can go at any time. The two programs in
+   so it imports it); `kalux_letters_v1` stands alone and can go at any time. The programs in
    `testing/` are never deployed, and nothing deployed imports them (they are `dev_dependencies`).
    `kalux_listings_v1`, `kalux_requests_v1` and `kalux_cards_v1` each import `kalux_names_v1`, so
    they go after it, in any order. None of the three has been deployed on a local devnode yet:
    do that first, as was done for the first three, and run each admin function by direct call
    from the owner and once from another account.
    `kalux_credentials_v1` imports `kalux_names_v1` too and goes after it, beside them; it has no
-   admin function. Not deployed on a local devnode either: before the real deployment, execute
-   `issue` and `revoke` there by direct call, and once through a program, which must be rejected.
+   admin function. It was deployed on a local devnode by the review of 2026-12-06: `issue` and
+   `revoke` were executed there by direct call and accepted, and refused through a program
+   (kalux_credentials_v1, "Checked on a local devnode").
 5. **Deploy, reserve every batch, then open registration.** Registration is closed when
    kalux_names_v1 is deployed, so nobody can register a name while the list goes in. Send the keys
    of the app's reserved list (`packages/core`), 16 to a `reserve_many` call, each slot a key from
@@ -1032,7 +1060,7 @@ is tested").
 | `kalux_cards_v1` | As deployed | 16 | 6 | 10 |
 | `kalux_credentials_v1` | As deployed | 10 | 2 | 8 |
 | `kalux_credentials_v1` | Called by the signer | 31 | 8 | 23 |
-| All | | 331 | 94 | 237 |
+| All | | 372 | 104 | 268 |
 
 The table above was counted before the hello (2026-12-04). With it, `kalux_letters_v1` as deployed
 has 37 tests (12 must work, 25 must fail: `tests/test_kalux_letters_v1_hello.leo` and one more
@@ -1072,7 +1100,10 @@ code. The runner fails unless it finds the signer line exactly twice. Tried 2026
 middle tests fail for a second reason as well: a party with no name, or no entry under its own
 account, so for them the `leo run` refusal is what checks the caller line); taking out the kind
 check makes `test_issue_person_name_fails` fail; accepting any `why` of 2 or more makes the
-`why` 4 and 255 tests fail.
+`why` 4 and 255 tests fail. Tried 2026-12-06: a `revoke` that writes the current height over
+`issued_at`, and one that leaves `changed_at` as it was, each pass all three passes, because a
+test has one height. The devnode run is what checks both heights (kalux_credentials_v1, "Checked
+on a local devnode").
 
 What the test framework can and cannot do, found by trying it:
 
@@ -1095,7 +1126,7 @@ What the test framework can and cannot do, found by trying it:
   everything it calls, so it is one account, and a direct call from an account cannot be made:
   that is why the admin's functions need the second pass and the devnode (The admin). The second account in a test is a program in `testing/` that calls
   kalux_names_v1 or kalux_jobs_v1 itself (`kalux_party_names`, `kalux_party_jobs`; `kalux_party_letters` and `kalux_party_claim` call kalux_letters_v1's `hello`, which must refuse them; and
-  `kalux_party_listings`, `kalux_party_requests`, `kalux_party_cards` for the three later programs). They are test
+  `kalux_party_listings`, `kalux_party_requests`, `kalux_party_cards` for the three later programs; `kalux_party_credentials` and `kalux_party_issuer` call kalux_credentials_v1: the first is the program in the middle, always refused; the second stands in for a second signing account in the pass called by the signer). They are test
   tools: never deployed, and not imported by anything that is.
 - **One signer per test.** `leo test` signs with its development account unless a test names a
   private key (`@test(private_key = "...")`). No key may be committed (K-05), so the tests that
@@ -1161,8 +1192,8 @@ What the test framework can and cannot do, found by trying it:
   two is proven on chain. Vouching is public for the business: anyone can list what an account
   issued and when, and timing may let someone who knows the business guess whom. Only the
   issuing account can revoke, out of spite too, and a business that loses its wallet never can.
-  Not covered by a test, for want of a second height: a revoke recording a later height than the
-  issue (`changed_at`).
+  `leo test` has one height, so it cannot tell `issued_at` from `changed_at` after a revoke; a
+  local devnode run checked both (kalux_credentials_v1, "Checked on a local devnode").
 - **Registration opens when the admin says so.** Until `open_registration`, nobody but the admin
   (through `claim_reserved`) can hold a name; once opened it stays open. A name added to the
   reserved list after opening can be registered by anyone who sees it first: the list is public,
