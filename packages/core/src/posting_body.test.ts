@@ -137,7 +137,7 @@ describe("a posting body", () => {
 });
 
 describe("a whole posting read off chain", () => {
-  const facts = { fieldOfWork: 22, jobKind: 1, placeType: 1, payType: 1, payMinCents: 1_800, payMaxCents: 2_200 };
+  const facts = { fieldOfWork: 22, jobKind: 1, placeType: 1, payType: 1, currency: 1, payMinCents: 1_800, payMaxCents: 2_200 };
 
   it("joins the body and the facts", () => {
     const r = parsePosting(encode(body), facts);
@@ -147,7 +147,7 @@ describe("a whole posting read off chain", () => {
       fieldOfWork: "food-service",
       jobKind: "full-time",
       placeType: "on-site",
-      pay: { type: "hourly", minCents: 1_800, maxCents: 2_200 },
+      pay: { type: "hourly", currency: "usd", minCents: 1_800, maxCents: 2_200 },
     });
   });
 
@@ -169,14 +169,14 @@ describe("a whole posting read off chain", () => {
     let accepted = 0;
     for (let i = 0; i < 300; i++) {
       const b = { ...body, location: rand() < 0.4 ? "" : "Bend, OR" };
-      const f = { fieldOfWork: intBelow(rand, 44), jobKind: intBelow(rand, 8), placeType: intBelow(rand, 5), payType: intBelow(rand, 9), payMinCents: intBelow(rand, 3_000), payMaxCents: intBelow(rand, 3_000) };
+      const f = { fieldOfWork: intBelow(rand, 44), jobKind: intBelow(rand, 8), placeType: intBelow(rand, 5), payType: intBelow(rand, 9), currency: intBelow(rand, 3), payMinCents: intBelow(rand, 3_000), payMaxCents: intBelow(rand, 3_000) };
       const r = parsePosting(encode(b), f);
       if (!r.ok) continue;
       accepted++;
       const p = r.value;
-      const form = validateJobPosting({ ...p, payType: p.pay.type, payMin: p.pay.minCents, payMax: p.pay.maxCents });
+      const form = validateJobPosting({ ...p, payType: p.pay.type, currency: p.pay.currency, payMin: p.pay.minCents, payMax: p.pay.maxCents });
       expect(form.ok, JSON.stringify(f)).toBe(true);
-      expect(postingFactCodes(p)).toMatchObject({ placeType: f.placeType, jobKind: f.jobKind });
+      expect(postingFactCodes(p)).toMatchObject({ placeType: f.placeType, jobKind: f.jobKind, currency: f.currency });
     }
     expect(accepted).toBeGreaterThan(10);
   });

@@ -118,6 +118,7 @@ export async function sampleAnswers(postings: readonly SamplePosting[], height: 
         work_kind: `${codes.jobKind}u8`,
         place: `${codes.placeType}u8`,
         pay_type: `${codes.payType}u8`,
+        currency: `${codes.currency}u8`,
         pay_min: `${codes.payMinCents}u64`,
         pay_max: `${codes.payMaxCents}u64`,
         field_of_work: `${codes.fieldOfWork}u8`,
@@ -196,39 +197,39 @@ const [CEDAR, HARBOR, VALLEY, CLINIC, MILL] = SAMPLE_ACCOUNTS;
 
 type Line = [business: string, poster: string, title: string, location: string, facts: PostingFacts, ago: number, extra?: Partial<SamplePosting>];
 
-const hourly = (lo: number, hi: number) => ({ type: "hourly", minCents: lo * 100, maxCents: hi * 100 }) as const;
-const none = { type: "not-shown", minCents: 0, maxCents: 0 } as const;
+const hourly = (lo: number, hi: number) => ({ type: "hourly", currency: "usd", minCents: lo * 100, maxCents: hi * 100 }) as const;
+const none = { type: "not-shown", currency: "none", minCents: 0, maxCents: 0 } as const;
 
 const LINES: readonly Line[] = [
   ["sample-cedar-roofing", CEDAR, "Painter, exterior trim", "Sisters, Oregon", { fieldOfWork: "painting", jobKind: "seasonal", placeType: "on-site", pay: hourly(24, 30) }, 30 * DAY],
   ["sample-cedar-roofing", CEDAR, "Roofer, cedar shake and metal", "Bend, Oregon", { fieldOfWork: "roofing", jobKind: "full-time", placeType: "on-site", pay: hourly(28, 36) }, 30 * DAY - 2 * HOUR],
   ["sample-harbor-cafe", HARBOR, "Line cook, breakfast shift", "Astoria, Oregon", { fieldOfWork: "food-service", jobKind: "part-time", placeType: "on-site", pay: hourly(19, 22) }, 27 * DAY],
-  ["sample-valley-farms", VALLEY, "Harvest crew, apples and pears", "Hood River, Oregon", { fieldOfWork: "farming", jobKind: "seasonal", placeType: "on-site", pay: { type: "daily", minCents: 18_000, maxCents: 22_000 } }, 25 * DAY],
-  ["sample-north-clinic", CLINIC, "Medical receptionist", "Tacoma, Washington", { fieldOfWork: "health-care", jobKind: "full-time", placeType: "on-site", pay: { type: "yearly", minCents: 4_200_000, maxCents: 4_800_000 } }, 24 * DAY],
-  ["sample-cedar-roofing", CEDAR, "Gutter installer", "Redmond, Oregon", { fieldOfWork: "roofing", jobKind: "contract", placeType: "on-site", pay: { type: "whole-job", minCents: 90_000, maxCents: 90_000 } }, 22 * DAY],
+  ["sample-valley-farms", VALLEY, "Harvest crew, apples and pears", "Hood River, Oregon", { fieldOfWork: "farming", jobKind: "seasonal", placeType: "on-site", pay: { type: "daily", currency: "usd", minCents: 18_000, maxCents: 22_000 } }, 25 * DAY],
+  ["sample-north-clinic", CLINIC, "Medical receptionist", "Tacoma, Washington", { fieldOfWork: "health-care", jobKind: "full-time", placeType: "on-site", pay: { type: "yearly", currency: "usd", minCents: 4_200_000, maxCents: 4_800_000 } }, 24 * DAY],
+  ["sample-cedar-roofing", CEDAR, "Gutter installer", "Redmond, Oregon", { fieldOfWork: "roofing", jobKind: "contract", placeType: "on-site", pay: { type: "whole-job", currency: "usd", minCents: 90_000, maxCents: 90_000 } }, 22 * DAY],
   ["sample-harbor-cafe", HARBOR, "Barista", "Astoria, Oregon", { fieldOfWork: "food-service", jobKind: "part-time", placeType: "on-site", pay: none }, 21 * DAY],
   ["sample-valley-farms", VALLEY, "Tractor driver", "The Dalles, Oregon", { fieldOfWork: "farming", jobKind: "seasonal", placeType: "on-site", pay: hourly(21, 25) }, 20 * DAY, { status: 2 }],
   ["sample-north-clinic", CLINIC, "Billing and coding assistant", "", { fieldOfWork: "bookkeeping", jobKind: "part-time", placeType: "remote", pay: hourly(24, 30) }, 19 * DAY],
   ["sample-old-mill", MILL, "Sawmill helper", "Coos Bay, Oregon", { fieldOfWork: "welding", jobKind: "full-time", placeType: "on-site", pay: hourly(20, 24) }, 18 * DAY],
-  ["sample-cedar-roofing", CEDAR, "Office coordinator", "Bend, Oregon", { fieldOfWork: "roofing", jobKind: "full-time", placeType: "hybrid", pay: { type: "monthly", minCents: 380_000, maxCents: 420_000 } }, 17 * DAY],
+  ["sample-cedar-roofing", CEDAR, "Office coordinator", "Bend, Oregon", { fieldOfWork: "roofing", jobKind: "full-time", placeType: "hybrid", pay: { type: "monthly", currency: "usd", minCents: 380_000, maxCents: 420_000 } }, 17 * DAY],
   ["sample-harbor-cafe", HARBOR, "Catering assistant for summer events", "Seaside, Oregon", { fieldOfWork: "catering", jobKind: "temporary", placeType: "on-site", pay: hourly(20, 20) }, 16 * DAY],
   ["sample-valley-farms", VALLEY, "Orchard pruner", "Hood River, Oregon", { fieldOfWork: "tree-care", jobKind: "seasonal", placeType: "on-site", pay: hourly(19, 23) }, 15 * DAY, { brokenBody: true }],
   ["sample-north-clinic", CLINIC, "Home care aide", "Olympia, Washington", { fieldOfWork: "home-care", jobKind: "part-time", placeType: "on-site", pay: hourly(22, 26) }, 14 * DAY],
-  ["sample-cedar-roofing", CEDAR, "Roofing apprentice", "Bend, Oregon", { fieldOfWork: "roofing", jobKind: "apprenticeship", placeType: "on-site", pay: { type: "weekly", minCents: 72_000, maxCents: 88_000 } }, 13 * DAY],
+  ["sample-cedar-roofing", CEDAR, "Roofing apprentice", "Bend, Oregon", { fieldOfWork: "roofing", jobKind: "apprenticeship", placeType: "on-site", pay: { type: "weekly", currency: "usd", minCents: 72_000, maxCents: 88_000 } }, 13 * DAY],
   ["sample-harbor-cafe", HARBOR, "Dishwasher, evenings", "Astoria, Oregon", { fieldOfWork: "food-service", jobKind: "part-time", placeType: "on-site", pay: hourly(18, 18) }, 12 * DAY, { status: 3 }],
   ["sample-valley-farms", VALLEY, "Farm bookkeeper", "", { fieldOfWork: "bookkeeping", jobKind: "contract", placeType: "remote", pay: none }, 11 * DAY],
   ["sample-north-clinic", CLINIC, "Night cleaner", "Tacoma, Washington", { fieldOfWork: "cleaning", jobKind: "part-time", placeType: "on-site", pay: hourly(20, 23) }, 10 * DAY],
   ["sample-cedar-roofing", CEDAR, "Welder for roof brackets", "Prineville, Oregon", { fieldOfWork: "welding", jobKind: "temporary", placeType: "on-site", pay: hourly(30, 38) }, 9 * DAY],
-  ["sample-harbor-cafe", HARBOR, "Delivery driver", "Warrenton, Oregon", { fieldOfWork: "trucking", jobKind: "part-time", placeType: "on-site", pay: { type: "hourly", minCents: 0, maxCents: 2_400 } }, 8 * DAY],
+  ["sample-harbor-cafe", HARBOR, "Delivery driver", "Warrenton, Oregon", { fieldOfWork: "trucking", jobKind: "part-time", placeType: "on-site", pay: { type: "hourly", currency: "usd", minCents: 0, maxCents: 2_400 } }, 8 * DAY],
   ["sample-valley-farms", VALLEY, "Packing house sorter", "Hood River, Oregon", { fieldOfWork: "warehousing", jobKind: "seasonal", placeType: "on-site", pay: hourly(18, 21) }, 7 * DAY],
   ["sample-north-clinic", CLINIC, "Childcare worker for staff families", "Tacoma, Washington", { fieldOfWork: "childcare", jobKind: "full-time", placeType: "on-site", pay: hourly(21, 25) }, 6 * DAY],
   ["sample-harbor-cafe", HARBOR, "Bakery assistant, early mornings", "Astoria, Oregon", { fieldOfWork: "catering", jobKind: "part-time", placeType: "on-site", pay: hourly(19, 21) }, 4 * DAY],
   ["sample-valley-farms", VALLEY, "Irrigation tech", "Mosier, Oregon", { fieldOfWork: "landscaping", jobKind: "full-time", placeType: "on-site", pay: hourly(25, 31) }, 3 * DAY],
-  ["sample-north-clinic", CLINIC, "IT help for a small clinic", "Tacoma, Washington", { fieldOfWork: "bookkeeping", jobKind: "contract", placeType: "hybrid", pay: { type: "whole-job", minCents: 150_000, maxCents: 250_000 } }, 2 * DAY],
+  ["sample-north-clinic", CLINIC, "IT help for a small clinic", "Tacoma, Washington", { fieldOfWork: "bookkeeping", jobKind: "contract", placeType: "hybrid", pay: { type: "whole-job", currency: "usd", minCents: 150_000, maxCents: 250_000 } }, 2 * DAY],
   ["sample-cedar-roofing", CEDAR, "Carpenter for decks and stairs", "Bend, Oregon", { fieldOfWork: "carpentry", jobKind: "full-time", placeType: "on-site", pay: hourly(29, 37) }, DAY + 3 * HOUR],
   ["sample-harbor-cafe", HARBOR, "Weekend host", "Astoria, Oregon", { fieldOfWork: "food-service", jobKind: "part-time", placeType: "on-site", pay: hourly(18, 20) }, 20 * HOUR],
   ["sample-valley-farms", VALLEY, "Mechanic for farm equipment", "The Dalles, Oregon", { fieldOfWork: "auto-repair", jobKind: "full-time", placeType: "on-site", pay: hourly(30, 40) }, 6 * HOUR],
-  ["sample-north-clinic", CLINIC, "Electrician for a clinic remodel", "Tacoma, Washington", { fieldOfWork: "electrical", jobKind: "contract", placeType: "on-site", pay: { type: "whole-job", minCents: 480_000, maxCents: 480_000 } }, 2 * HOUR],
+  ["sample-north-clinic", CLINIC, "Electrician for a clinic remodel", "Tacoma, Washington", { fieldOfWork: "electrical", jobKind: "contract", placeType: "on-site", pay: { type: "whole-job", currency: "usd", minCents: 480_000, maxCents: 480_000 } }, 2 * HOUR],
   ["sample-cedar-roofing", CEDAR, "Site cleanup crew", "Bend, Oregon", { fieldOfWork: "general-construction", jobKind: "temporary", placeType: "on-site", pay: hourly(20, 22) }, 20],
 ];
 
