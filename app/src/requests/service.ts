@@ -47,6 +47,7 @@ import type { OutboxProblem } from "../messages/outbox";
 import { cleanAnswerText, openAnswer, sealAnswer, type AnswerTextProblem, type OpenedAnswer } from "./answer_seal";
 import { packRequestBody, readRequestBody } from "./body";
 import { type Answered, type Kept, MAX_ANSWERED, MAX_MINE, type MyRequest, REQUESTS_COLLECTION, type WriteState, parseKept, withAnswered, withMine, withoutAnswered, withoutMine } from "./kept";
+import type { HoldLock } from "../locks/hold";
 import type { RequestsPort, SendOutcome, SendStage } from "./port";
 
 /** Whether the connected wallet can pay a fee privately: "unknown" when that cannot be told before Shield is asked. */
@@ -64,7 +65,24 @@ export type RequestsDeps = {
   readonly random: (length: number) => Uint8Array;
   /** Asked before every post and close. */
   readonly privateFee: () => Promise<PrivateFeeAbility>;
+  /**
+   * Keeps two tabs from sending, closing or giving up the same request, or the same answer, at once
+   * (`../locks/hold.ts`). Without one (some tests) only the checks in the transactions that mark an
+   * entry "asking" stop a second tab.
+   */
+  readonly lock?: HoldLock;
 };
+
+/** The lock a request's own sends hold (post again, close, give up), named for the request. */
+export const requestLock = (id: string): string => `kalux-request-${id}`;
+/** The lock an answer's sends hold (answer, answer again, give up), named for the request it answers. */
+export const answerLock = (id: string): string => `kalux-answer-${id}`;
+
+async function held<T>(deps: Pick<RequestsDeps, "lock">, name: string, run: () => Promise<T>): Promise<T | { ok: false; reason: "in_progress" }> {
+  if (!deps.lock) return run();
+  const h = await deps.lock(name, run);
+  return h.held ? h.value : { ok: false, reason: "in_progress" };
+}
 
 export const DEFAULT_DAYS = 14;
 export const PAGE_SIZE = 10;
@@ -263,6 +281,10 @@ async function markPosted(deps: RequestsDeps, id: string): Promise<void> {
  * sent a second time (the program would refuse it, after the fee).
  */
 export async function retryPost(deps: RequestsDeps, id: string, onStage?: (stage: SendStage) => void): Promise<Sent> {
+  return held(deps, requestLock(id), () => retryPostHeld(deps, id, onStage));
+}
+
+async function retryPostHeld(deps: RequestsDeps, id: string, onStage?: (stage: SendStage) => void): Promise<Sent> {
   const fee = await privateFeeOrRefuse(deps);
   if (fee) return { ok: false, reason: fee };
   const before = await loadKept(deps.session);
@@ -281,6 +303,8 @@ export async function retryPost(deps: RequestsDeps, id: string, onStage?: (stage
   const ready = await change<MyRequest>(deps.session, (k) => {
     const m = k.mine.find((x) => x.id === id);
     if (!m || m.post === "on_chain") return { refused: "no_entry" };
+    // Another tab marked it "asking", or ended a try, after this one read it: that tab is sending it.
+    if (m.post !== was.post || m.mayHaveLanded !== was.mayHaveLanded) return { refused: "in_progress" };
     // An entry left "asking" was handed to Shield and its result lost: it may still land.
     const asking: MyRequest = { ...m, post: "asking", postProblem: null, mayHaveLanded: m.mayHaveLanded || m.post === "asking" };
     return { kept: withMine(k, asking), value: asking };
@@ -302,6 +326,10 @@ export async function retryPost(deps: RequestsDeps, id: string, onStage?: (stage
  * and only its key's private halves open its answers.
  */
 export async function giveUpPost(deps: RequestsDeps, id: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+  return held(deps, requestLock(id), () => giveUpPostHeld(deps, id));
+}
+
+async function giveUpPostHeld(deps: RequestsDeps, id: string): Promise<{ ok: true } | { ok: false; reason: string }> {
   const done = await change(deps.session, (k) => {
     const m = k.mine.find((x) => x.id === id);
     if (!m) return { kept: k, value: null };
@@ -316,6 +344,10 @@ export async function giveUpPost(deps: RequestsDeps, id: string): Promise<{ ok: 
  * read first, so a request that is not there, or no longer open, is refused before Shield is asked.
  */
 export async function closeRequest(deps: RequestsDeps, id: string, onStage?: (stage: SendStage) => void): Promise<Sent> {
+  return held(deps, requestLock(id), () => closeRequestHeld(deps, id, onStage));
+}
+
+async function closeRequestHeld(deps: RequestsDeps, id: string, onStage?: (stage: SendStage) => void): Promise<Sent> {
   const fee = await privateFeeOrRefuse(deps);
   if (fee) return { ok: false, reason: fee };
   const before = await loadKept(deps.session);
@@ -342,6 +374,8 @@ export async function closeRequest(deps: RequestsDeps, id: string, onStage?: (st
     const m = k.mine.find((x) => x.id === id);
     if (!m) return { refused: "no_entry" };
     if (m.close === "on_chain") return { refused: "closed" };
+    // Another tab marked the close "asking", or ended it, after this one read it: that tab is sending it.
+    if (m.close !== was.close) return { refused: "in_progress" };
     const asking: MyRequest = { ...m, close: "asking", closeProblem: null };
     return { kept: withMine(k, asking), value: asking };
   });
@@ -553,6 +587,10 @@ export type AnswerRefusal = AnswerTextProblem | "not_business" | "no_name" | "no
  * program makes them again on chain.
  */
 export async function answerRequest(deps: RequestsDeps, id: string, typed: string, onStage?: (stage: SendStage) => void): Promise<Sent> {
+  return held(deps, answerLock(id), () => answerRequestHeld(deps, id, typed, onStage));
+}
+
+async function answerRequestHeld(deps: RequestsDeps, id: string, typed: string, onStage?: (stage: SendStage) => void): Promise<Sent> {
   if (deps.me.kind !== "business") return { ok: false, reason: "not_business" };
   if (deps.me.name === null) return { ok: false, reason: "no_name" };
   const from = deps.me.name;
@@ -617,6 +655,10 @@ async function settleAnswer(deps: RequestsDeps, id: string, to: Pick<Answered, "
  * and not sent; a request that is closed, removed, ended or outside this business's field is refused.
  */
 export async function retryAnswer(deps: RequestsDeps, id: string, onStage?: (stage: SendStage) => void): Promise<Sent> {
+  return held(deps, answerLock(id), () => retryAnswerHeld(deps, id, onStage));
+}
+
+async function retryAnswerHeld(deps: RequestsDeps, id: string, onStage?: (stage: SendStage) => void): Promise<Sent> {
   if (deps.me.kind !== "business") return { ok: false, reason: "not_business" };
   if (deps.me.name === null) return { ok: false, reason: "no_name" };
   const before = await loadKept(deps.session);
@@ -644,6 +686,8 @@ export async function retryAnswer(deps: RequestsDeps, id: string, onStage?: (sta
   const ready = await change<Answered>(deps.session, (k) => {
     const a = k.answered.find((x) => x.request === id);
     if (!a || a.state === "on_chain" || a.sealed === null) return { refused: "no_entry" };
+    // Another tab marked it "asking", or ended a try, after this one read it: that tab is sending it.
+    if (a.state !== was.state || a.mayHaveLanded !== was.mayHaveLanded) return { refused: "in_progress" };
     // An entry left "asking" was handed to Shield and its result lost: it may still land.
     const asking: Answered = { ...a, state: "asking", problem: null, mayHaveLanded: a.mayHaveLanded || a.state === "asking" };
     return { kept: withAnswered(k, asking), value: asking };
@@ -658,6 +702,10 @@ export async function retryAnswer(deps: RequestsDeps, id: string, onStage?: (sta
 
 /** Forgets an answer that surely never reached the chain, so the request can be answered afresh. One still "asking" is kept. */
 export async function giveUpAnswer(deps: RequestsDeps, id: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+  return held(deps, answerLock(id), () => giveUpAnswerHeld(deps, id));
+}
+
+async function giveUpAnswerHeld(deps: RequestsDeps, id: string): Promise<{ ok: true } | { ok: false; reason: string }> {
   const done = await change(deps.session, (k) => {
     const a = k.answered.find((x) => x.request === id);
     if (!a) return { kept: k, value: null };

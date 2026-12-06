@@ -81,19 +81,20 @@ function samplePosting(title: string) {
   return checked.value;
 }
 
-/** What the sample account keeps: a key for each of its postings, a post that failed, and a change being sent. */
+/** What the sample account keeps: a key for each of its postings, a post that failed, a change being sent, and a post given up that may still land. */
 function sampleStore(board: SampleBoard, stage: UseWriteStage): Store {
   const OWN = ownOf(board);
   const FAILED_ID = board.id(200);
   const ASKING_ID = OWN[2]!.id;
+  const GIVEN_UP_ID = board.id(201);
   const keys = emptyKeys();
   const hiring: Record<string, { publicKey: string; scalar: string }> = {};
   const kemHiring: Record<string, string> = {};
-  for (const p of [...OWN.map((o) => o.id), FAILED_ID]) {
+  for (const p of [...OWN.map((o) => o.id), FAILED_ID, GIVEN_UP_ID]) {
     hiring[p] = { publicKey: "AQ", scalar: "AQ" };
     kemHiring[p] = "AQ";
   }
-  const lines: MyPosting[] = [...OWN.map((o, i) => ({ ref: lid(i + 1), postingId: o.id, title: o.title, createdAt: T0 })), { ref: lid(90), postingId: FAILED_ID, title: "Sample: Roofing estimator", createdAt: T0 }];
+  const lines: MyPosting[] = [...OWN.map((o, i) => ({ ref: lid(i + 1), postingId: o.id, title: o.title, createdAt: T0 })), { ref: lid(90), postingId: FAILED_ID, title: "Sample: Roofing estimator", createdAt: T0 }, { ref: lid(91), postingId: GIVEN_UP_ID, title: "Sample: Gutter installer", createdAt: T0 }];
   const entries: SendEntry[] = [
     {
       postingId: FAILED_ID,
@@ -105,8 +106,10 @@ function sampleStore(board: SampleBoard, stage: UseWriteStage): Store {
       problem: "declined",
       detail: null,
       mayHaveLanded: false,
-      lastTry: null,
+      lastTry: { at: T0, transactionId: null },
       baseUpdatedAt: null,
+      landBy: board.height - 400,
+      txIds: [],
       at: T0,
     },
     {
@@ -121,6 +124,24 @@ function sampleStore(board: SampleBoard, stage: UseWriteStage): Store {
       mayHaveLanded: stage === "idle",
       lastTry: { at: T0, transactionId: null },
       baseUpdatedAt: 0,
+      landBy: null,
+      txIds: [],
+      at: T0,
+    },
+    {
+      postingId: GIVEN_UP_ID,
+      action: "post",
+      business: nm("sample-cedar-roofing"),
+      posting: samplePosting("Sample: Gutter installer"),
+      days: 21,
+      status: "given_up",
+      problem: "uncertain",
+      detail: null,
+      mayHaveLanded: true,
+      lastTry: { at: T0, transactionId: null },
+      baseUpdatedAt: null,
+      landBy: board.height + 900,
+      txIds: [],
       at: T0,
     },
   ];
@@ -150,7 +171,7 @@ export function postSample(board: SampleBoard, query: PostSampleQuery, chain: Ch
   const data = sampleStore(board, query.stage);
   const store = query.pending ? data : { ...data, sends: { v: 1 as const, entries: [] } };
   const open = ownOf(board).length;
-  const standing: Standing = { openCap: query.standing === "full" ? open : 25, openOnChain: open, onTheirWay: query.pending ? 1 : 0, postingFee: 0n, name: "held" };
+  const standing: Standing = { openCap: query.standing === "full" ? open : 25, openOnChain: open, onTheirWay: query.pending ? 2 : 0, postingFee: 0n, name: "held" };
   const no = async () => ({ ok: false as const, reason: "sample" });
   return {
     sample: true,
@@ -173,6 +194,7 @@ export function postSample(board: SampleBoard, query: PostSampleQuery, chain: Ch
     close: no,
     retry: no,
     discard: no,
+    clear: no,
   };
 }
 

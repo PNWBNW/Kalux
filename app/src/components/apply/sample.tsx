@@ -37,7 +37,7 @@ import type { PageData } from "../../apply/service";
 import { EMPTY_KEPT, type Kept, editKept, showKept } from "../../resume/service";
 import { AppShell } from "../app/AppShell";
 import { type AccountContext, AccountContextProvider } from "../app/session";
-import { PostingDetail } from "../jobs/PostingPage";
+import { PostingBody, PostingDetail } from "../jobs/PostingPage";
 import { JobsPage } from "../jobs/parts";
 import { ApplicationsBody } from "./ApplicationsPage";
 import { SampleMark } from "./ApplyParts";
@@ -297,7 +297,7 @@ export async function loadSample(query: SampleQuery): Promise<{ model: ApplyMode
 }
 
 /** The sample's pages, as a screenshot run's own pages use them: one posting, or "Your applications". */
-export function SampleApplyRoute({ view }: { view: "posting" | "applications" }) {
+export function SampleApplyRoute({ view }: { view: "posting" | "applications" | "removed" }) {
   const [state, setState] = useState<{ query: SampleQuery; model: ApplyModel; posting: ChainPosting } | null>(null);
   useEffect(() => {
     const query = readQuery();
@@ -318,6 +318,12 @@ export function SampleApplyRoute({ view }: { view: "posting" | "applications" })
     body =
       view === "applications" ? (
         <ApplicationsBody />
+      ) : view === "removed" ? (
+        // The posting as it reads once the jobs program's administrator removed it.
+        <JobsPage>
+          <SampleMark model={live} />
+          <PostingBody state={{ phase: "ready", posting: { ...state.posting, stored: "removed", status: "removed" } }} onRetry={() => {}} signedIn />
+        </JobsPage>
       ) : (
         <JobsPage>
           <SampleMark model={live} />

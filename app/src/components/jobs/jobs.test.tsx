@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { PRODUCT_NAME } from "@kalux/core";
 import { NETWORKS, createExplorer } from "@kalux/chain";
 import { ShieldProvider, createFakeShield } from "@kalux/wallet";
@@ -20,14 +20,20 @@ import * as copy from "./copy";
 import * as applyCopy from "../apply/copy";
 import { JobsFrame } from "./JobsFrame";
 import { failureText } from "./parts";
-import { BadLink, PostingBody, PostingDetail } from "./PostingPage";
+import { BadLink, PostingBody, PostingDetail, PostingFromAddress } from "./PostingPage";
+import { at, linkProblems } from "../address/test_support";
+import { postingHref } from "./paths";
 import type { ListState } from "./reads";
 import { SAMPLE_ACCOUNTS, SAMPLE_HEIGHT, SAMPLE_POSTINGS, sampleChain, sampleId } from "./sample_board";
 import { OwnList } from "./YourPostingsPage";
+import { WHEN } from "../when/copy";
 
 // The jobs pages' words and markup, checked without a browser: every string in copy.ts, and each
 // state of the board, a posting and a business's own list, filled from the sample board through
 // chain's readers. Then the source: the sample never reaches the real build.
+
+// The page is given its address by the test, in place of the browser's.
+vi.mock("../address/useAddress", async () => ({ useAddress: (await import("../address/test_support")).useGivenAddress }));
 
 const noop = () => {};
 const explorer = createExplorer({ network: NETWORKS.testnet, fetch: async () => new Response("null") });
@@ -184,7 +190,10 @@ describe("the jobs pages' words", () => {
   it("says every rough time is rough, and how it was worked out", () => {
     expect(copy.JOBS.timeNote).toContain("3 seconds a block");
     expect(copy.JOBS.timeNote).toContain("28,800");
-    for (const page of ["boardFirst", "postingOpen", "ownList"]) expect(readable(html[page] ?? ""), page).toContain(copy.JOBS.timeNote);
+    expect(WHEN.note).toContain("3 seconds a block");
+    // The board and a posting read block times; a business's own postings still count from heights.
+    for (const page of ["boardFirst", "postingOpen"]) expect(readable(html[page] ?? ""), page).toContain(WHEN.note);
+    expect(readable(html.ownList ?? "")).toContain(copy.JOBS.timeNote);
   });
 });
 
@@ -272,7 +281,7 @@ describe("the board's states", () => {
     expect(all).toContain("Posted less than an hour ago · Closes in about 30 days");
     // Each card is one link to its posting, by poster and id.
     // (Outside the built site the link drops the folder's trailing slash; the export keeps it.)
-    expect(html.boardAll).toMatch(new RegExp(`href="/jobs/posting/?\\?poster=${SAMPLE_ACCOUNTS[0]}&amp;id=${sampleId(SAMPLE_POSTINGS.length)}"`));
+    expect(html.boardAll).toMatch(new RegExp(`href="/jobs/posting/?#poster=${SAMPLE_ACCOUNTS[0]}&amp;id=${sampleId(SAMPLE_POSTINGS.length)}"`));
   });
 
   it("says when no posting read so far fits the filters", () => {
@@ -297,7 +306,7 @@ describe("one posting's states", () => {
     const open = readable(html.postingApply ?? "");
     expect(open).toContain(applyCopy.APPLY.panel.visitorTitle);
     expect(open).toContain(applyCopy.APPLY.panel.logIn);
-    expect(html.postingApply).toMatch(/href="\/login\/?\?back=%2Fjobs%2Fposting%2F%3Fposter%3D/);
+    expect(html.postingApply).toMatch(/href="\/login\/?#back=%2Fjobs%2Fposting%2F%23poster%3D/);
     expect(html.postingApply).toMatch(/aria-expanded="true"/);
     expect(html.postingApply).not.toContain(applyCopy.APPLY.panel.send);
     // Signed in but with nothing to send through: it says applying opens when the program is live.
@@ -497,6 +506,36 @@ describe("the board for a keyboard and a screen reader", () => {
   it("does not call a list the whole board once more may have been posted", () => {
     expect(copy.JOBS.board.end).toContain("when this list was first read");
     expect(readable(html.boardAll ?? "")).toContain(copy.JOBS.board.end);
+  });
+});
+
+describe("a posting's address", () => {
+  const key = { poster: SAMPLE_ACCOUNTS[0], id: sampleId(1) };
+  const bad = copy.JOBS.posting.badLink;
+
+  it("opens the posting named after #", () => {
+    const page = readable(at(postingHref(key), () => render(<PostingFromAddress />)));
+    expect(page).not.toContain(bad.title);
+    expect(page).toContain(copy.JOBS.posting.loading);
+  });
+
+  it("names nothing when the poster and id are in the query: the page says so and reads nothing", () => {
+    const page = readable(at(`/jobs/posting/?poster=${key.poster}&id=${key.id}`, () => render(<PostingFromAddress />)));
+    expect(page).toContain(bad.title);
+    expect(page).toContain(bad.missing);
+    expect(page).toContain(bad.line);
+    expect(page).not.toContain(copy.JOBS.posting.loading);
+  });
+
+  it("shows nothing until the page runs in a browser", () => {
+    expect(render(<PostingFromAddress />)).toBe("");
+  });
+
+  it("no link on any of these pages carries a query or goes to a path the app has no page for", () => {
+    expect(Object.keys(html).length).toBeGreaterThan(10);
+    for (const [page, h] of Object.entries(html)) expect(linkProblems(h), page).toEqual([]);
+    // The check had links to read, a posting's among them.
+    expect(Object.values(html).join("")).toMatch(/href="\/jobs\/posting\/?#poster=aleo1[a-z0-9]+&amp;id=[0-9a-f]+"/);
   });
 });
 

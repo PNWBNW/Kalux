@@ -3,23 +3,28 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { type ChainContext, type ChainPosting, readPosting } from "@kalux/chain";
 import { scriptedExplorer } from "../../account/test_support";
 import { EMPTY_FORM, centsOf, checkForm, dollarsOf, formOf } from "../../post/form";
 import { EM_DASH, FISHING, readable, spoken, strings } from "../copy_rules";
 import { SAMPLE_ACCOUNTS, SAMPLE_HEIGHT, SAMPLE_POSTINGS, sampleChain, sampleId } from "../jobs/sample_board";
 import * as copy from "./copy";
+import { POST_ENDS } from "./ends_copy";
 import { type PostModel, PostModelProvider, fromDone, jobsOpen } from "./model";
-import { CloseBody, EditBody, PostJobBody } from "./PostPages";
+import { CloseBody, EditBody, PostFromAddress, PostJobBody } from "./PostPages";
 import { CloseConfirm, Done, PendingList, PostForm, PostingActions, PostTools, actWords, daysLeft, entryWords, previewPosting } from "./PostParts";
 import { POST_PATHS, closeHref, editHref, postingIdIn } from "./paths";
+import { at, linkProblems } from "../address/test_support";
 import { DEFAULT_QUERY, type PostSampleQuery, type SampleBoard, postSample as postSampleOn, samplePick } from "./sample";
 
 // The posting pages without a browser: every word in copy.ts, and each state of "Post a job",
 // "Edit the posting", "Close the posting" and what "Your postings" adds, filled from the sample
 // fixture, with the jobs program absent (as on the real build today) and present. Then the form's
 // reading of amounts, and the source: the sample never reaches the real build.
+
+// The page is given its address by the test, in place of the browser's.
+vi.mock("../address/useAddress", async () => ({ useAddress: (await import("../address/test_support")).useGivenAddress }));
 
 const { explorer } = scriptedExplorer();
 const realChain: ChainContext = { explorer };
@@ -209,10 +214,11 @@ describe("with the jobs program present", () => {
     expect(t).toContain(P.stage.retry);
     expect(t).toContain(P.stage.discard);
     expect(t).toContain(P.stage.discardPost);
-    // While Shield is asking in this tab, every entry says so, and its buttons wait.
+    // While Shield is asking in this tab, every entry says so, and its buttons that send or give up
+    // wait. Check and clear only reads the chain, so it does not.
     const a = readable(html.asking!);
     expect(a).toContain(P.stage.asking);
-    for (const b of html.asking!.matchAll(/<button\b([^>]*)>/g)) expect(b[1]).toContain('disabled=""');
+    for (const b of html.asking!.matchAll(/<button\b([^>]*)>([^<]*)</g)) if (b[2] !== POST_ENDS.givenUp.clear) expect(b[1]).toContain('disabled=""');
     const entry = model.data!.sends.entries[0]!;
     expect(entryWords({ ...entry, status: "failed", problem: "refused", detail: "over_cap" }, "idle")).toBe(`${P.stage.failed}. ${P.refusal.over_cap}`);
     expect(entryWords({ ...entry, status: "waiting", problem: null }, "following")).toBe(P.stage.following);
@@ -263,7 +269,7 @@ describe("with the jobs program present", () => {
 
   it("a finished send says only what the chain has, with the way to the posting", () => {
     expect(readable(html.donePost!)).toContain(P.done.post.title);
-    expect(html.donePost).toMatch(new RegExp(`href="/jobs/posting/?\\?poster=${CEDAR}`));
+    expect(html.donePost).toMatch(new RegExp(`href="/jobs/posting/?#poster=${CEDAR}`));
     expect(readable(html.doneEdit!)).toContain(P.done.edit.title);
     expect(readable(html.doneClose!)).toContain(P.done.close.text);
     expect(fromDone({ ok: true, postingId: open.key.id, outcome: { kind: "maybe", detail: "x" }, entry: null })).toEqual({ ok: false, reason: "uncertain", shown: true });
@@ -274,7 +280,7 @@ describe("with the jobs program present", () => {
   it("Your postings: Post a job, the count, and each card's applications, edit and close while it takes them", () => {
     expect(readable(html.tools!)).toContain(P.yours.post);
     // Links are written without their last slash by the router; the paths are the same pages.
-    const path = (href: string) => href.replace(/\/(\?|$)/, "$1");
+    const path = (href: string) => href.replace(/\/(#|$)/, "$1");
     expect(html.tools).toContain(`href="${path(POST_PATHS.new)}"`);
     expect(html.actionsOpen).toContain(`href="${path(editHref(open.key.id))}"`);
     expect(html.actionsOpen).toContain(`href="${path(closeHref(open.key.id))}"`);
@@ -349,6 +355,35 @@ describe("the form", () => {
   it("an address names a posting only when its id checks", () => {
     expect(postingIdIn(new URLSearchParams(`id=${open.key.id}`))).toBe(open.key.id);
     for (const bad of ["", "id=00", "id=zz", `id=${open.key.id}0`]) expect(postingIdIn(new URLSearchParams(bad)), bad).toBeNull();
+  });
+});
+
+describe("the address of the edit and close pages", () => {
+  it("opens the posting named after #", () => {
+    for (const [page, href] of [["edit", editHref(open.key.id)], ["close", closeHref(open.key.id)]] as const) {
+      const text = readable(at(href, () => render(<PostFromAddress page={page} />, model)));
+      expect(text, page).not.toContain(P.edit.badLink.title);
+      expect(text, page).toContain(P.edit.loading);
+    }
+  });
+
+  it("names nothing when the id is in the query: the page says the link names no posting", () => {
+    for (const page of ["edit", "close"] as const) {
+      const text = readable(at(`${POST_PATHS[page]}?id=${open.key.id}`, () => render(<PostFromAddress page={page} />, model)));
+      expect(text, page).toContain(P.edit.badLink.title);
+      expect(text, page).not.toContain(P.edit.loading);
+    }
+  });
+
+  it("shows nothing until the page runs in a browser", () => {
+    expect(render(<PostFromAddress page="edit" />, model)).toBe("");
+    expect(render(<PostFromAddress page="close" />, model)).toBe("");
+  });
+
+  it("no link on any of these pages carries a query or goes to a path the app has no page for", () => {
+    expect(Object.keys(html).length).toBeGreaterThan(10);
+    for (const [page, h] of Object.entries(html)) expect(linkProblems(h), page).toEqual([]);
+    expect(Object.values(html).join("")).toMatch(/href="\/jobs\/edit\/?#id=[0-9a-f]+"/);
   });
 });
 

@@ -174,6 +174,7 @@ export type JobsInputFailure =
   | "location_required"
   | "bad_body"
   | "body_too_long"
+  | "bad_valid_until"
   | "bad_hiring_key"
   | "bad_days"
   | "bad_address"
@@ -263,7 +264,7 @@ function hiringKemInput(offer: unknown, body: ChainBody): Result<string, JobsInp
 const daysInput = (days: number): Result<string, JobsInputFailure> => (isWhole(days, 1, MAX_DAYS) ? ok(lit("u8", days)) : fail("bad_days"));
 
 /**
- * `post(posting_id, business, facts, hiring_key, hiring_kem, days, body)`. The hiring key is
+ * `post(posting_id, business, facts, hiring_key, hiring_kem, days, body, valid_until)`. The hiring key is
  * hybrid: `hiringOffer` is the whole offer (crypto's `hybridOffer`), whose P-256 part must be the
  * key the body carries (`preparePostingBody`) and goes in `hiring_key`; its algorithm id and
  * ML-KEM encapsulation key go in `hiring_kem`. Refuses everything the program refuses before its
@@ -273,9 +274,12 @@ const daysInput = (days: number): Result<string, JobsInputFailure> => (isWhole(d
  * clear (a posting publishes it); the program computes its key in its circuit, as the names
  * program does, and checks ownership by that key. On chain only: a posting fee setting
  * other than 0, a signer that does not own the business name or whose name is not a business's,
- * an id the signer already used, a signer already at the cap of open postings.
+ * an id the signer already used, a signer already at the cap of open postings, a block height past
+ * `validUntil`: the last block the call may land in (a whole number up to 2^32 - 1). Past that
+ * block the program refuses the post, so once the chain is past it and the posting is not there,
+ * the call never landed and never will.
  */
-export function postInputs(postingId: PostingId, business: string, facts: PostingFacts, body: ChainBody, hiringOffer: Uint8Array, days: number): Result<JobsCall, JobsInputFailure> {
+export function postInputs(postingId: PostingId, business: string, facts: PostingFacts, body: ChainBody, hiringOffer: Uint8Array, days: number, validUntil: number): Result<JobsCall, JobsInputFailure> {
   const id = idInput(postingId);
   if (!id.ok) return id;
   const name = nameInput(business);
@@ -288,7 +292,8 @@ export function postInputs(postingId: PostingId, business: string, facts: Postin
   if (!f.ok) return f;
   const d = daysInput(days);
   if (!d.ok) return d;
-  return ok(call("post", [id.value, name.value, f.value, b.value[0], k.value, d.value, b.value[1]]));
+  if (!isWhole(validUntil, 0, 0xffff_ffff)) return fail("bad_valid_until");
+  return ok(call("post", [id.value, name.value, f.value, b.value[0], k.value, d.value, b.value[1], lit("u32", validUntil)]));
 }
 
 /**

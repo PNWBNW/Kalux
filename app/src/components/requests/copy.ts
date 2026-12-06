@@ -9,13 +9,17 @@ import { MAX_ANSWER_TEXT_BYTES } from "../../requests/answer_seal";
 import { MAX_PRIVATE_TO } from "../../requests/kept";
 import type { PrivateTo } from "../../requests/kept";
 import { REQUEST_MAX_DAYS } from "@kalux/chain";
+import { fragmentHref } from "../address/fragment";
 
 const n = (x: number) => x.toLocaleString("en-US");
 
 export const REQUESTS_PATHS = { home: "/requests/", new: "/requests/new/", one: "/requests/request/" } as const;
 
-/** A request's own page, by its id in decimal. */
-export const requestHref = (id: string) => `${REQUESTS_PATHS.one}?id=${id}`;
+/** The key of a request page's address. */
+export const REQUEST_KEYS = ["id"] as const;
+
+/** A request's own page, by its id in decimal, after "#". */
+export const requestHref = (id: string) => fragmentHref(REQUESTS_PATHS.one, { id });
 
 export const REQUESTS = {
   nav: "Requests",
@@ -304,6 +308,7 @@ export const REQUESTS = {
     not_ready: "Your account is still opening. Try again in a moment.",
     closed_programs: "This opens when the programs are live. Nothing was sent.",
     unexpected: "Something went wrong. Nothing more was done.",
+    in_progress: "This is being sent, closed or given up from another tab or window. Nothing more was done here.",
   } as Record<string, string>,
 
   toProblem: {

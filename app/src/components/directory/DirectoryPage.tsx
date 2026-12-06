@@ -10,6 +10,8 @@ import { JobsFrame } from "../jobs/JobsFrame";
 import { Reading } from "../jobs/parts";
 import { Button } from "../ui/Button";
 import { DIRECTORY } from "./copy";
+import { Ago, BlockTimesProvider } from "../when/When";
+import { WHEN } from "../when/copy";
 import { DirectoryPageFrame, DirectoryTabs, FailureBanner, ListFoot, ListingGrid, NotLive, RefreshButton, SampleNotice, fieldLabel, useMoreFocus } from "./parts";
 import { type ListState, useListingList } from "./reads";
 import { SAMPLE_BUILD, useDirectorySource } from "./source";
@@ -64,7 +66,7 @@ export function DirectoryBody({ state, field, showByName, onShowByName, onMore, 
           </Button>
         </div>
       ) : null}
-      <p className="mt-1 max-w-text text-step--1 text-muted">{DIRECTORY.timeNote}</p>
+      <p className="mt-1 max-w-text text-step--1 text-muted">{WHEN.note}</p>
       <div className="mt-1 text-step--1">
         <RefreshButton phase={phase} label={DIRECTORY.directory.refresh} busyLabel={DIRECTORY.directory.refreshing} onRefresh={onRefresh} />
       </div>
@@ -116,7 +118,9 @@ function Directory() {
         {source.chain === null ? (
           <Reading label={DIRECTORY.directory.loading} count={PAGE_SIZE / 2} />
         ) : (
-          <DirectoryBody state={state} field={field} showByName={showByName} onShowByName={setShowByName} onMore={more} onRetry={retry} onRefresh={refresh} />
+          <BlockTimesProvider chain={source.chain}>
+            <DirectoryBody state={state} field={field} showByName={showByName} onShowByName={setShowByName} onMore={more} onRetry={retry} onRefresh={refresh} />
+          </BlockTimesProvider>
         )}
       </div>
     </DirectoryPageFrame>

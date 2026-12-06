@@ -60,7 +60,8 @@ redesign:
 - the closing section's heading (section 12).
 
 No button on the page leads into the app, because there is no app to enter. The doors scroll to
-the section written for that visitor.
+the section written for that visitor. One text link does go in, from section 5: the directory,
+which anyone can read without an account.
 
 ## 1. Navigation
 
@@ -130,12 +131,15 @@ Kalux is being built and is not live yet. The listings on this page are samples.
 - **Text:** You will be able to look up businesses by the kind of work they do and where they do it. Or you will post what you need on the board, or send it only to the businesses you pick.
 - **Three points** (decision 15: on the board a request is public words with the customer not
   named, though Shield's proving service sees the posting account, and which business answered is
-  public; in private, being built, it goes sealed to businesses the customer picks, after a signed
-  first message):
+  public; in private, built in the app (#31) and not live, it goes sealed to businesses the
+  customer picks, after a signed first message):
   - On the board, your request will be public words that do not name you, though Shield's proving service will see which account posted it. Businesses will answer under the field they list themselves in, and which business answered will be public. One will learn who you are only when you write back.
-  - Sending a request only to businesses you pick is being built. It will go sealed to each one, and each will hold proof that it came from your account.
+  - You will also be able to send a request only to the businesses you pick. It will go sealed to each one, and each will hold proof that it came from your account.
   - Reviews are planned for later, and only from real customers.
 - **Shown:** a "Sample business listing" and a "Sample request", each marked "Sample".
+- **Link** under the points, a text link to `/directory/`: "Browse the business directory", with
+  the line "Anyone can read it, without an account. Listings appear there once the listings
+  program is deployed on the Aleo network."
 
 ## 6. For businesses
 

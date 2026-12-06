@@ -9,6 +9,7 @@ import { scriptedExplorer } from "../../account/test_support";
 import { EM_DASH, FISHING, readable, spoken, strings } from "../copy_rules";
 import { PostingDetail } from "../jobs/PostingPage";
 import { logInFor, postingHref, safeBack } from "../jobs/paths";
+import { linkProblems } from "../address/test_support";
 import { programOpen } from "../messages/model";
 import { ApplicationsBody } from "./ApplicationsPage";
 import * as copy from "./copy";
@@ -184,7 +185,7 @@ describe("applying", () => {
   it("a visitor is asked to log in, with a way back to this posting", () => {
     const t = readable(html.visitor!);
     expect(t).toContain(A.panel.visitorTitle);
-    expect(html.visitor).toContain(`href="${logInFor(samplePosting(SAMPLE_PICK.form).key, "/login/").replace("/?", "?").replaceAll("&", "&amp;")}"`);
+    expect(html.visitor).toContain(`href="${logInFor(samplePosting(SAMPLE_PICK.form).key, "/login/").replace("/#", "#").replaceAll("&", "&amp;")}"`);
     expect(html.visitor).not.toContain(`>${A.panel.send}<`);
   });
 
@@ -231,9 +232,11 @@ describe("applying", () => {
   it("an application on chain shows where it stands, with the conversation; no second Apply", () => {
     const t = readable(html.applied!);
     expect(t).toContain(A.panel.applied.title);
+    expect(t).toContain(A.panel.applied.text);
+    expect(A.panel.applied.text).toContain("the conversation your application starts");
     expect(t).toContain(A.stage.onChain);
     expect(t).toContain("Interviewing");
-    expect(html.applied).toMatch(/href="\/messages\/thread\/?\?id=/);
+    expect(html.applied).toMatch(/href="\/messages\/thread\/?#id=/);
     expect(html.applied).not.toContain(`>${A.panel.open}</button>`);
   });
 
@@ -323,7 +326,7 @@ describe("your applications", () => {
     expect(t).toContain(A.stage.problem.declined);
     expect(t).toContain(A.stage.problem.uncertain);
     // (Outside the built site a link drops the folder's trailing slash; the export keeps it.)
-    expect(html.mine).toContain(`href="${postingHref(samplePosting(SAMPLE_PICK.sent).key).replace("/?", "?").replaceAll("&", "&amp;")}"`);
+    expect(html.mine).toContain(`href="${postingHref(samplePosting(SAMPLE_PICK.sent).key).replace("/#", "#").replaceAll("&", "&amp;")}"`);
     expect(readable(html.mine!)).toContain(A.sample);
   });
 
@@ -358,7 +361,7 @@ describe("applications received", () => {
     expect(t).toContain(A.received.unread(1));
     expect(t).toContain(A.received.found(2));
     expect(t).toContain(A.received.dropped(2));
-    expect((html.received!.match(/href="\/messages\/thread\/?\?id=/g) ?? []).length).toBe(6);
+    expect((html.received!.match(/href="\/messages\/thread\/?#id=/g) ?? []).length).toBe(6);
     // The business sees its applications, never an Apply button on its own posting.
     expect(html.received).not.toContain(`>${A.panel.open}</button>`);
   });
@@ -437,12 +440,21 @@ describe("the pages' markup", () => {
   });
 });
 
+describe("the pages' links", () => {
+  it("none carries a query or goes to a path the app has no page for", () => {
+    expect(Object.keys(html).length).toBeGreaterThan(10);
+    for (const [page, h] of Object.entries(html)) expect(linkProblems(h), page).toEqual([]);
+    expect(Object.values(html).join("")).toMatch(/href="\/login\/?#back=%2Fjobs%2Fposting%2F%23poster%3D/);
+  });
+});
+
 describe("coming back after logging in", () => {
   const p = samplePosting(SAMPLE_PICK.form);
   it("takes only a posting's page on this site, rebuilt from its checked parts", () => {
     expect(safeBack(postingHref(p.key))).toBe(postingHref(p.key));
-    expect(safeBack(decodeURIComponent(new URL(logInFor(p.key, "/login/"), "https://x.invalid").searchParams.get("back") ?? ""))).toBe(postingHref(p.key));
-    expect(safeBack(`/jobs/posting?poster=${p.key.poster}&id=${p.key.id}`)).toBe(postingHref(p.key));
+    expect(safeBack(new URLSearchParams(new URL(logInFor(p.key, "/login/"), "https://x.invalid").hash.slice(1)).get("back"))).toBe(postingHref(p.key));
+    expect(safeBack(`/jobs/posting#poster=${p.key.poster}&id=${p.key.id}`)).toBe(postingHref(p.key));
+    expect(postingHref(p.key)).toMatch(/^\/jobs\/posting\/#poster=/);
   });
 
   it("refuses anything else", () => {
@@ -458,6 +470,15 @@ describe("coming back after logging in", () => {
       `/jobs/posting/?poster=aleo1bad&id=${p.key.id}`,
       `/jobs/posting/?poster=${p.key.poster}&id=00`,
       `/jobs/yours/?poster=${p.key.poster}&id=${p.key.id}`,
+      "https://elsewhere.example/jobs/posting/#poster=x&id=y",
+      `//elsewhere.example/jobs/posting/#poster=${p.key.poster}&id=${p.key.id}`,
+      `/jobs/posting/#poster=aleo1bad&id=${p.key.id}`,
+      `/jobs/posting/#poster=${p.key.poster}&id=00`,
+      `/jobs/yours/#poster=${p.key.poster}&id=${p.key.id}`,
+      // The posting named in a query names nothing: only what is after "#" is read.
+      `/jobs/posting?poster=${p.key.poster}&id=${p.key.id}`,
+      `/jobs/posting/?poster=${p.key.poster}&id=${p.key.id}`,
+      `/jobs/posting/?poster=${p.key.poster}#id=${p.key.id}`,
     ]) {
       expect(safeBack(bad), String(bad)).toBeNull();
     }

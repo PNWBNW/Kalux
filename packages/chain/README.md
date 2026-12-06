@@ -136,6 +136,20 @@ Reads, each answering a `ReadResult<T>`:
 | `programEdition(programId)` | `program/<id>/latest_edition` | `{ present: false }`, or `{ present: true, edition }` |
 | `latestHeight()` | `block/height/latest` | a number |
 | `transactionStatus(id)` | `transaction/confirmed/<id>` | `{ present: false }` until it is in a block (and for an aborted or unknown one), then `{ present: true, status: "accepted" or "rejected", type: "execute", "deploy" or "fee" }` |
+| `blockTime(height)` | `block/<height>` | `{ present: false }` for a height the network has not reached, or `{ present: true, height, timestamp }`: the block header's `timestamp`, whole seconds since 1970 UTC |
+
+The explorer has no smaller answer for a block's time than the whole block (`block/<h>/header`
+and `block/<h>/timestamp` are 404), so `blockTime` reads the block, 140 to 230 KB on 2026-12-04,
+keeps only `header.metadata.timestamp` and lets the rest go. It takes the answer only when
+`header.metadata.network` is the client's network id and `header.metadata.height` is the height
+asked for, and the timestamp is a whole number of seconds from the network's first block
+(`Network.genesisTimestamp`: 1715776496 on testnet, 2024-05-15, and 1725462000 on mainnet,
+2024-09-04, each read from `block/0` on 2026-12-04) to 2100-01-01 (`MAX_BLOCK_TIMESTAMP`);
+anything else is `bad_body`. A time inside those bounds can still be later than now; this package
+has no clock to judge that by, so the caller must: the app keeps a block time only when it is at
+most 10 minutes past the device's clock, and otherwise stays on its estimate from heights. The height must be a
+whole number from 0 to `MAX_HEIGHT` (a u32), or the read is `bad_request` with `bad_height` and
+nothing is sent.
 
 Each read takes `{ signal, fresh }`. `clearCache()` forgets every answer.
 
@@ -160,6 +174,7 @@ What happens to every request, in order:
    | mapping value | 5 s |
    | program edition | 30 s |
    | program text | 10 min |
+   | block time | 1 hour (an absent block is not kept) |
 
    Each can be changed (`cacheMs`), and 0 turns caching off for that kind. The cache holds at most
    500 answers (`maxCacheEntries`); when full the oldest goes first. It lives in memory for as long
@@ -173,7 +188,10 @@ What happens to every request, in order:
    newer answer in place.
 5. **The concurrency limit.** At most 6 requests are in flight at once across the client
    (`maxConcurrent`); the rest wait in order. A caller that aborts while waiting never sends. The
-   place is held for the request only, not during the wait between attempts.
+   place is held for the request only, not during the wait between attempts. Block reads
+   (`blockTime`) have 2 places of their own (`maxBlockConcurrent`) and never take one of the 6:
+   a block is 140 to 230 KB and only a page's dates need it, so a page's block reads on a slow
+   link never hold up the reads it works from.
 6. **The request.** A plain `GET` with `Accept: application/json`, no body, no credentials, no
    referrer, `cache: "no-store"` and redirects refused. Each attempt has a timeout of 10 s
    (`timeoutMs`), which also covers reading the body.
@@ -199,7 +217,10 @@ What happens to every request, in order:
      (`breakerCooldownMs`). A read that would send in that time, a first attempt or a retry, ends
      at once with `unavailable` and `retryAfterMs` set to what is left of the pause. Once the pause
      is over, requests go out again; one more failure starts the next pause, and any answer
-     (a value, absent, a 4xx, a body of the wrong shape) ends the run of failures.
+     (a value, absent, a 4xx, a body of the wrong shape) ends the run of failures. Block reads
+     are left out of this count both ways: twelve block reads that time out do not pause the
+     client, and a block that answers does not end a run of the other reads' failures. A block
+     read still waits out a pause and a hold like every other read.
    
    So an outage costs a handful of requests, not every retry of every read: a page of 100 entries
    against an explorer answering 503 made 13 requests in the test and ended after 375 ms of
@@ -210,7 +231,8 @@ What happens to every request, in order:
    and the block height a 404 is `http_error`: the explorer answers an unset key, a missing
    mapping and a missing program with `200 null`, so a 404 on a mapping read means something
    else (a moved route, an error page from a proxy, a wrong base) and must never read as "not
-   there". A 200 of any other shape than the read expects is `bad_body`: a mapping value must be
+   there". A block the network has not reached is a `404` with `"Block not found"`, so for a block
+   a 404 is absent; the app then shows its estimate, never a time. A 200 of any other shape than the read expects is `bad_body`: a mapping value must be
    a string that parses as an Aleo value, an edition a whole number from 0 to 65535, a height a
    whole number, program text a string starting with `import` or `program`, a transaction an
    object with `status` and `type` as above. A body must be UTF-8 of at most 4 MiB
@@ -257,6 +279,12 @@ The tests never touch the network.
 | A key that is not a literal of a known type (`0u9`) | `404` |
 | `GET .../transaction/confirmed/<id>` | `200`, an object with `type` (`"deploy"`), `index`, `status` (`"accepted"`), `finalize` and `transaction` |
 | `GET .../transaction/<id>` for an id that does not exist | `404`, `"Transaction ... not found"` |
+| `GET /v2/testnet/block/1000000` (2026-12-04) | `200`, an object of 85,782 bytes: `block_hash`, `previous_hash`, `header` (`previous_state_root`, the roots, and `metadata` with `network: 1`, `round`, `height: 1000000`, `timestamp: 1726043046` and others), `authority`, `ratifications`, `solutions`, `aborted_solution_ids`, `transactions`, `aborted_transaction_ids` |
+| `GET /v2/mainnet/block/1000000` | `200`, the same shape with `network: 0` |
+| `GET .../block/<h>` near the tip | `200`, 138 to 227 KB. 28,800 blocks took 70,423 s on testnet (2.45 s a block) and 60,540 s on mainnet (2.10 s) |
+| `GET .../block/99999999` (above the tip) | `404`, `"message": "Block not found"` |
+| `GET .../block/abc` | `400`, `"Invalid block height or hash"` |
+| `GET .../block/<h>/header`, `.../block/<h>/timestamp` | `404`, `"Cannot GET ..."`: no such route |
 
 Every answer carried `access-control-allow-origin: *`; mapping reads also carried
 `cache-control: no-store`. No answer carried a rate-limit header or a `Retry-After`, and none of
@@ -621,7 +649,7 @@ pairing (`bad_facts`), and a reader refuses a posting that holds one (`bad_pay`)
 
 | Builder | Refuses |
 |---|---|
-| `postInputs(postingId, business, facts, body, days)` | `bad_posting_id`, `bad_name`, `bad_facts` (core's checks and the program's ranges), `location_required` (on site or hybrid with no location), `bad_body`, `body_too_long`, `bad_days` (not 1 to 30) |
+| `postInputs(postingId, business, facts, body, hiringOffer, days, validUntil)` | `bad_posting_id`, `bad_name`, `bad_facts` (core's checks and the program's ranges), `location_required` (on site or hybrid with no location), `bad_body`, `body_too_long`, `bad_days` (not 1 to 30), `bad_valid_until` (not a u32) |
 | `updateInputs(postingId, facts, body, days)` | As `post`, without the name |
 | `closeInputs(postingId)` | `bad_posting_id` |
 | `removeInputs(poster, postingId)` (admin) | `bad_address`; an id that is neither a posting id nor a field from 1 up |
@@ -643,6 +671,12 @@ holds back: such a value is read, checked for its length only (no modulus check)
 still refuse to send one. Every posting reader reads `hiring_kems` beside `postings` and `bodies`;
 a posting without it is `bad_value` (`hiring_kem_missing`), and a `ChainPosting` gains
 `hiringOffer`, the whole offer an application is sealed to, and `hiringAlg`.
+
+**The last block a post may land in** (2026-12-04). `postInputs` takes `validUntil`, the `u32`
+`valid_until` input of the program's `post`: its finalize refuses the post in any block above it.
+The app sets it from the height it reads before Shield is asked, so a post given up while it may
+have landed can be shown never to have landed once the chain is past that block
+(`app/src/post/README.md`).
 
 On chain only, which no builder can know: a posting fee setting other than 0, a signer that does
 not own the business name or whose name is not a business's, an id the signer already used, the

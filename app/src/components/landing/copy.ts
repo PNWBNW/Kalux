@@ -103,7 +103,7 @@ export const CUSTOMERS: Audience = {
   text: "You will be able to look up businesses by the kind of work they do and where they do it. Or you will post what you need on the board, or send it only to the businesses you pick.",
   points: [
     "On the board, your request will be public words that do not name you, though Shield's proving service will see which account posted it. Businesses will answer under the field they list themselves in, and which business answered will be public. One will learn who you are only when you write back.",
-    "Sending a request only to businesses you pick is being built. It will go sealed to each one, and each will hold proof that it came from your account.",
+    "You will also be able to send a request only to the businesses you pick. It will go sealed to each one, and each will hold proof that it came from your account.",
     "Reviews are planned for later, and only from real customers.",
   ],
 };

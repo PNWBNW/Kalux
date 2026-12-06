@@ -139,7 +139,7 @@ export const RESUME = {
     placesNotShown: (count: number) => `${n(count)} of ${n(RESUME_PLACES)} places not shown.`,
     limitsHeading: "What this does not prove",
     limits: [
-      "That any fact is true. Whoever made the resume wrote its facts. Facts a business vouches for are being built.",
+      "That any fact is true. Whoever made the resume wrote its facts. Facts a business vouches for are later work, not built yet.",
       "Who the resume belongs to, or who gave you these facts. They carry no name, and anyone can pass them on.",
       "When the root was made. It is not on the network and carries no date.",
     ],

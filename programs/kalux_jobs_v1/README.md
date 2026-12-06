@@ -19,6 +19,8 @@ The full interface, the public state and the admin's powers are in
   days; at most 25 open postings per account by default; free in v1, and refused while the
   posting fee setting is not 0. A posting's key is the poster's account and the id the app
   chose, so ids are per account and no one can take another account's id first.
+  `post` also takes `valid_until`, the last block it may land in, and is refused in a later
+  block, so a post that is not on chain once the chain is past that block never landed.
 - `update`: the poster changes the facts, key and body and sets a new expiry, while the posting is
   open, not expired, and the poster still owns the name.
 - The currency: the facts carry `currency: u8`, a code from the app's one table
@@ -51,6 +53,7 @@ The full interface, the public state and the admin's powers are in
 | `program.json` | Leo 4.4.6 manifest; `kalux_party_jobs` is a test-only dependency |
 | `tests/test_kalux_jobs_v1.leo` | 8 calls that must work, with the posting, indexes and counts read back; two accounts using the same id |
 | `tests/test_kalux_jobs_v1_input.leo` | 30 that must fail on their inputs: ids, a business field with bits above its 31 bytes, a name's key given as the business name, facts, pay, days, body length, key shape |
+| `tests/test_kalux_jobs_v1_bound.leo` | The last block a post may land in: 3 that must fail (a post landing after its `valid_until` of 0 or 3, directly, or of 2 through `kalux_party_jobs`) and 2 that must work (heights in `leo test` are above 3, and the same post bounded at the largest `u32` lands) |
 | `tests/test_kalux_jobs_v1_state.leo` | 13 that must fail on what the chain holds: a person's or someone else's name, a released name, an id used twice by one account, someone else's posting, closed postings (with a second posting open, so a check that counts on the open count falling below 0 is not enough) |
 | `tests/test_kalux_jobs_v1_admin_check.leo` | The admin check: a control, and `remove`, `set_open_cap` and `set_posting_fee` refused when a program calls them, directly or through `kalux_party_jobs`, with the owner signing |
 | `admin_tests/test_kalux_jobs_v1_admin.leo` | Run by `../run_tests.py` against a copy whose admin check reads the signer: 9 that must work and 11 that must fail (removed postings, the cap, the fee setting) |
@@ -58,11 +61,11 @@ The full interface, the public state and the admin's powers are in
 | `tests/test_kalux_jobs_v1_kem.leo` | The ML-KEM half: 5 calls that must work (kept with the posting, replaced by `update`, one per poster, an ML-KEM-1024 key kept with the posting, `update` from ML-KEM-768 to ML-KEM-1024 and back) and 19 that must fail (algorithms 0, 3 and 255 at 1,184 bytes, and 0 and 3 at 1,568; algorithm 1 one short, one long, empty, at ML-KEM-1024's length, at the ciphertext's, far over; algorithm 2 at ML-KEM-768's length, one short, one long, at the struct's full room; and `update` with algorithm 2 at 1,184, algorithm 3 at 1,568, a wrong length or an empty key) |
 | `tests/test_kalux_jobs_v1_currency.leo` | The currency: 5 calls that must work (pay in US dollars, pay not shown, `update` setting and clearing the currency, the currency kept on `close`) and 10 that must fail (pay not shown with currency 1 or 2; pay shown with currency 0, 2, 3 or 255; and `update` with pay not shown and currency 1, or pay shown and currency 0, 2 or 255) |
 
-119 tests in all: 29 must work, 90 must fail.
+124 tests in all: 31 must work, 93 must fail.
 
 ## Before deploying
 
 Deploy after `kalux_names_v1`. The admin address is Joshua's
 (`aleo1z0hm7szzffq864307fvz3hc69xnyaqzy7dftdjcrf0lgnsc5my8sjuwd5z`, given 2026-12-04), in the
-`@admin(address = ...)` annotation on line 411 of `src/main.leo`, the only place it is written;
+`@admin(address = ...)` annotation on line 416 of `src/main.leo`, the only place it is written;
 see [Before deploying](../README.md#before-deploying).

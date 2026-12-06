@@ -17,7 +17,14 @@
 // with its id, its key and why it failed: Try again sends the same posting under the same id and
 // key. Discarding it deletes the seeds, the posting's line and the entry, in one transaction,
 // unless the send may have landed (Shield did not say, or the page went away while it asked): then
-// the chain is read, and the seeds are kept, since a posting on chain may receive applications.
+// the chain is read, and the entry is kept as given up, with the seeds and the line, since a
+// posting on chain may receive applications.
+//
+// Never landed. Every post names the last block it may land in (`valid_until`, POST_WINDOW_BLOCKS
+// after the height read before Shield is asked; kalux_jobs_v1 refuses it in a later block), and
+// the entry keeps the highest of these (`landBy`) before Shield is asked. Once the chain is
+// SETTLED_BLOCKS past that block and the posting is not there, no try of it can land: a given-up
+// post can then be cleared, seeds, line and entry (`clearGivenUp`), and Try again may send at once.
 //
 // Editing keeps the hiring key. The program lets `update` replace both halves, but this app always
 // sends the same key again (rebuilt from the kept public key and seed), so applications sealed
@@ -61,11 +68,11 @@ import {
 } from "@kalux/chain";
 import { KEM_SEED_BYTES, exportKeyPair, fromBase64Url, fromHex, generateKeyPair, hybridOffer, toBase64Url } from "@kalux/crypto";
 import type { VaultSession, VaultTransaction } from "@kalux/vault";
-import type { HoldLock } from "../apply/service";
+import type { HoldLock } from "../locks/hold";
 import type { Me, NameLookup } from "../messages/incoming";
 import type { OutboxProblem } from "../messages/outbox";
 import type { JobsPort, SendOutcome, SendStage } from "./jobs_port";
-import { type LastTry, MAX_SENDS, SENDS_COLLECTION, type SendAction, type SendEntry, type Sends, parseSends, postingOut, postsOnTheirWay, sendFor, withSend, withoutSend } from "./sending";
+import { type LastTry, MAX_SENDS, MAX_TX_IDS, SENDS_COLLECTION, type SendAction, type SendEntry, type Sends, parseSends, postingOut, postsOnTheirWay, sendFor, withSend, withoutSend } from "./sending";
 
 export const KEYS_COLLECTION = "keys";
 export const POSTINGS_COLLECTION = "postings";
@@ -79,6 +86,18 @@ export const MAX_DAYS = 30;
  * to a block, and a second copy of it costs a second fee.
  */
 export const RESEND_WAIT_MS = 15 * 60_000;
+/**
+ * How many blocks after the height read before Shield is asked a post may land: its `valid_until`.
+ * About an hour at the program's 3 seconds a block (more if blocks come more slowly). A post that
+ * Shield takes longer than that to send is refused on chain, and its fee is still paid. This app's
+ * choice.
+ */
+export const POST_WINDOW_BLOCKS = 1_200;
+/**
+ * How far past a post's last block the chain must be before its absence counts as never landed:
+ * room for an explorer whose mappings trail the height it reports. This app's choice.
+ */
+export const SETTLED_BLOCKS = 100;
 
 export type PostDeps = {
   readonly session: Pick<VaultSession, "transaction">;
@@ -90,7 +109,11 @@ export type PostDeps = {
   readonly now: () => number;
   /** Random bytes from the platform's cryptographic source. */
   readonly random: (length: number) => Uint8Array;
-  /** Keeps two tabs from sending, or discarding, the same posting's change at once. */
+  /**
+   * Keeps two tabs from sending, discarding or clearing the same posting's change at once
+   * (`../locks/hold.ts`). Without one (some tests) only the check in the transaction that marks the
+   * entry "asking" stops a second tab.
+   */
   readonly lock?: HoldLock;
 };
 
@@ -120,7 +143,12 @@ export type PostRefusal =
   | "no_key"
   | "damaged"
   | "no_entry"
-  | "still_pending";
+  | "still_pending"
+  | "given_up"
+  | "may_still_land"
+  | "unbounded"
+  | "not_given_up"
+  | "too_many_tries";
 
 export type Done =
   | { readonly ok: true; readonly postingId: PostingId; readonly outcome: SendOutcome; readonly entry: SendEntry | null }
@@ -291,8 +319,11 @@ function keptOffer(keys: Keys, postingId: PostingId): { publicKey: Uint8Array; o
   }
 }
 
-/** The call an entry sends: built again from what is kept, so every try sends the same posting under the same key. */
-async function callFor(entry: SendEntry, keys: Keys): Promise<{ ok: true; call: JobsCall } | { ok: false; reason: PostRefusal }> {
+/**
+ * The call an entry sends: built again from what is kept, so every try sends the same posting under
+ * the same key. A post lands no later than `validUntil`.
+ */
+async function callFor(entry: SendEntry, keys: Keys, validUntil: number): Promise<{ ok: true; call: JobsCall } | { ok: false; reason: PostRefusal }> {
   if (entry.action === "close") {
     const c = closeInputs(entry.postingId);
     return c.ok ? { ok: true, call: c.value } : { ok: false, reason: "bad_posting" };
@@ -303,7 +334,7 @@ async function callFor(entry: SendEntry, keys: Keys): Promise<{ ok: true; call: 
   if (!made.ok) return made;
   const c =
     entry.action === "post"
-      ? postInputs(entry.postingId, entry.business, entry.posting, made.body, kept.offer, entry.days)
+      ? postInputs(entry.postingId, entry.business, entry.posting, made.body, kept.offer, entry.days, validUntil)
       : updateInputs(entry.postingId, entry.posting, made.body, kept.offer, entry.days);
   return c.ok ? { ok: true, call: c.value } : { ok: false, reason: callRefusal(c.reason) };
 }
@@ -338,9 +369,10 @@ export async function postJob(deps: PostDeps, posting: JobPosting, days: number,
     const offer = hybridOffer(saved.publicKey, seed);
     const made = await bodyFor(posting, saved.publicKey);
     if (!made.ok) return made;
-    const call = postInputs(postingId, deps.me.name, posting, made.body, offer, days);
+    // Checked here with no bound; each try is sent with its own (deliver).
+    const call = postInputs(postingId, deps.me.name, posting, made.body, offer, days, 0);
     if (!call.ok) return { ok: false, reason: callRefusal(call.reason) };
-    const entry: SendEntry = { postingId, action: "post", business: deps.me.name, posting: postingOut(posting), days, status: "waiting", problem: null, detail: null, mayHaveLanded: false, lastTry: null, baseUpdatedAt: null, at: deps.now() };
+    const entry: SendEntry = { postingId, action: "post", business: deps.me.name, posting: postingOut(posting), days, status: "waiting", problem: null, detail: null, mayHaveLanded: false, lastTry: null, baseUpdatedAt: null, landBy: null, txIds: [], at: deps.now() };
     const kept = await change(deps.session, (store) => {
       if (store.sends.entries.length >= MAX_SENDS || store.postings.entries.length >= MAX_MY_POSTINGS || Object.keys(store.keys.hiring).length >= MAX_MY_POSTINGS) return { refused: "full" };
       // A post made in another tab meanwhile may have reached the cap.
@@ -403,8 +435,8 @@ export async function editJob(deps: PostDeps, postingId: PostingId, posting: Job
     if (sendFor(store.sends, postingId)) return { refused: "pending" };
     if (store.sends.entries.length >= MAX_SENDS) return { refused: "full" };
     if (!hasKey(store.keys, postingId)) return { refused: "no_key" };
-    const entry: SendEntry = { postingId, action: "update", business: deps.me.name, posting: postingOut(posting), days, status: "waiting", problem: null, detail: null, mayHaveLanded: false, lastTry: null, baseUpdatedAt, at: deps.now() };
-    const call = await callFor(entry, store.keys);
+    const entry: SendEntry = { postingId, action: "update", business: deps.me.name, posting: postingOut(posting), days, status: "waiting", problem: null, detail: null, mayHaveLanded: false, lastTry: null, baseUpdatedAt, landBy: null, txIds: [], at: deps.now() };
+    const call = await callFor(entry, store.keys, 0);
     if (!call.ok) return { refused: call.reason };
     return { store: { ...store, sends: withSend(store.sends, entry) }, value: null };
   });
@@ -426,7 +458,7 @@ export async function closeJob(deps: PostDeps, postingId: PostingId, onStage?: (
   const kept = await change(deps.session, (store) => {
     if (sendFor(store.sends, postingId)) return { refused: "pending" };
     if (store.sends.entries.length >= MAX_SENDS) return { refused: "full" };
-    const entry: SendEntry = { postingId, action: "close", business: deps.me.name, posting: null, days: null, status: "waiting", problem: null, detail: null, mayHaveLanded: false, lastTry: null, baseUpdatedAt: null, at: deps.now() };
+    const entry: SendEntry = { postingId, action: "close", business: deps.me.name, posting: null, days: null, status: "waiting", problem: null, detail: null, mayHaveLanded: false, lastTry: null, baseUpdatedAt: null, landBy: null, txIds: [], at: deps.now() };
     return { store: { ...store, sends: withSend(store.sends, entry) }, value: null };
   });
   if (!kept.ok) return kept;
@@ -494,6 +526,65 @@ export async function tryState(deps: Pick<PostDeps, "chain" | "now">, lastTry: L
   return deps.now() - lastTry.at < RESEND_WAIT_MS ? "on_its_way" : "over";
 }
 
+/**
+ * Where a post that may have been sent stands, from the chain alone:
+ *   - "landed": the posting is on chain;
+ *   - "never": the chain is more than SETTLED_BLOCKS past `landBy`, the last block any of its tries
+ *     may land in, the posting is not there (read after that height, fresh, twice), and no
+ *     transaction id kept for it reads as accepted; or no try of it was ever handed to Shield: no
+ *     try of it can land now or later;
+ *   - "may_land": not on chain yet, and a try may still land; `after` is the first height at which
+ *     the chain can say "never";
+ *   - "unbounded": a try was handed to Shield with no `landBy` kept (an entry kept before the bound
+ *     existed): the chain can show it landed, never that it will not.
+ * Null when the explorer could not be read.
+ */
+export type PostFate = { readonly kind: "landed" } | { readonly kind: "never" } | { readonly kind: "may_land"; readonly after: number } | { readonly kind: "unbounded" };
+
+/** Whether a try of the entry was ever handed to Shield (and so may be on its way). */
+const handed = (entry: SendEntry): boolean => entry.mayHaveLanded || entry.status === "asking" || entry.status === "given_up" || entry.lastTry !== null || entry.landBy !== null;
+
+export async function postFate(deps: Pick<PostDeps, "chain" | "me">, entry: SendEntry): Promise<PostFate | null> {
+  const fate = await fateFromPosting(deps, entry);
+  if (fate === null || fate.kind !== "never" || !handed(entry)) return fate;
+  // "never" lets the hiring key be deleted, and it cannot be made again. So one absent read is not
+  // taken alone: every transaction id Shield gave for a try is looked up, and one the explorer shows
+  // accepted means the post landed, whatever the posting read said. Then the height and the posting
+  // are read a second time, and both reads must say "never".
+  const ids = new Set(entry.txIds);
+  if (entry.lastTry?.transactionId) ids.add(entry.lastTry.transactionId);
+  for (const id of ids) {
+    const tx = await deps.chain.explorer.transactionStatus(id, { fresh: true });
+    if (!tx.ok) return null;
+    if (tx.value.present && tx.value.status === "accepted") return { kind: "landed" };
+  }
+  return fateFromPosting(deps, entry);
+}
+
+/** One reading of postFate from the posting alone. */
+async function fateFromPosting(deps: Pick<PostDeps, "chain" | "me">, entry: SendEntry): Promise<PostFate | null> {
+  // The height first: the posting is then read as the chain holds it at that height or later.
+  const height = await deps.chain.explorer.latestHeight({ fresh: true });
+  if (!height.ok) return null;
+  const read = await readPosting(deps.chain, deps.me.address, entry.postingId, { fresh: true, height: height.value });
+  if (!read.ok) return null;
+  if (read.value !== null) return { kind: "landed" };
+  if (!handed(entry)) return { kind: "never" };
+  if (entry.landBy === null) return { kind: "unbounded" };
+  const after = entry.landBy + SETTLED_BLOCKS;
+  return height.value > after ? { kind: "never" } : { kind: "may_land", after: after + 1 };
+}
+
+/** Whether an entry is still where a try read it: another tab that marked it "asking", or ended a try, since changed it. */
+const sameTry = (a: SendEntry, b: SendEntry): boolean =>
+  a.action === b.action &&
+  a.status === b.status &&
+  a.problem === b.problem &&
+  a.mayHaveLanded === b.mayHaveLanded &&
+  a.landBy === b.landBy &&
+  a.txIds.length === b.txIds.length &&
+  (a.lastTry === null ? b.lastTry === null : b.lastTry !== null && a.lastTry.at === b.lastTry.at && a.lastTry.transactionId === b.lastTry.transactionId);
+
 /** The entry gone, and for an edit that landed the posting's line renamed. */
 function finish(store: Store, entry: SendEntry): Store {
   let postings = store.postings;
@@ -540,16 +631,25 @@ async function deliverHeld(deps: PostDeps, postingId: PostingId, onStage: ((stag
   if (!first.ok) return first;
   const entry = sendFor(first.store.sends, postingId);
   if (!entry) return { ok: false, reason: "no_entry" };
+  // A given-up post is never sent again: it is cleared, or it lands.
+  if (entry.status === "given_up") return { ok: false, reason: "given_up" };
   if (!programsLive(deps.chain)) return { ok: false, reason: "not_live" };
 
   // An earlier try may be on chain already: then it is finished, and nothing is sent.
   if (entry.mayHaveLanded || entry.status === "asking" || entry.lastTry !== null) {
-    const on = await landed(deps, entry);
+    let on: boolean | null;
+    // For a post with its last block kept, the chain can also say that no try of it can land.
+    let never = false;
+    if (entry.action === "post" && entry.landBy !== null) {
+      const fate = await postFate(deps, entry);
+      on = fate === null ? null : fate.kind === "landed";
+      never = fate?.kind === "never";
+    } else on = await landed(deps, entry);
     if (on === null) return { ok: false, reason: "chain_unreadable" };
     // Not on chain yet: the last try may still be on its way to a block. Its transaction is looked
     // up when Shield gave its id; while it may still land, nothing is signed again.
-    const state = on || entry.lastTry === null ? null : await tryState(deps, entry.lastTry);
-    if (!on && entry.lastTry !== null && state === null) return { ok: false, reason: "chain_unreadable" };
+    const state = on || never || entry.lastTry === null ? null : await tryState(deps, entry.lastTry);
+    if (!on && !never && entry.lastTry !== null && state === null) return { ok: false, reason: "chain_unreadable" };
     if (state === "on_its_way") return { ok: false, reason: "still_pending" };
     if (on || state === "accepted") {
       const done = await change(deps.session, (store) => {
@@ -567,13 +667,27 @@ async function deliverHeld(deps: PostDeps, postingId: PostingId, onStage: ((stag
     }
   }
 
+  // A post names the last block it may land in, counted from the height now.
+  let validUntil = 0;
+  if (entry.action === "post") {
+    const height = await deps.chain.explorer.latestHeight({ fresh: true });
+    if (!height.ok) return { ok: false, reason: "chain_unreadable" };
+    validUntil = Math.min(height.value + POST_WINDOW_BLOCKS, 0xffff_ffff);
+  }
+
   const ready = await change<JobsCall>(deps.session, async (store) => {
     const now = sendFor(store.sends, postingId);
     if (!now) return { refused: "no_entry" };
-    const call = await callFor(now, store.keys);
+    // Another tab marked it "asking", or ended a try, after this one read it: that tab is sending it.
+    if (!sameTry(now, entry)) return { refused: "in_progress" };
+    // Every id is looked up before a post is cleared, so there is room for each try's.
+    if (now.txIds.length >= MAX_TX_IDS) return { refused: "too_many_tries" };
+    const call = await callFor(now, store.keys, validUntil);
     if (!call.ok) return { refused: call.reason };
-    // From here Shield may be asked: if the page goes away before its answer, the entry says so, and when.
-    const asking: SendEntry = { ...now, status: "asking", problem: null, detail: null, lastTry: { at: deps.now(), transactionId: null } };
+    // From here Shield may be asked: if the page goes away before its answer, the entry says so, and
+    // when, and for a post the last block this try may land in.
+    const landBy = now.action === "post" ? Math.max(now.landBy ?? 0, validUntil) : null;
+    const asking: SendEntry = { ...now, status: "asking", problem: null, detail: null, lastTry: { at: deps.now(), transactionId: null }, landBy };
     return { store: { ...store, sends: withSend(store.sends, asking) }, value: call.call };
   });
   if (!ready.ok) return ready;
@@ -602,7 +716,11 @@ async function deliverHeld(deps: PostDeps, postingId: PostingId, onStage: ((stag
   return { ok: true, postingId, outcome, entry: after.value };
 }
 
-/** Writes how a try ended: on chain, the entry is finished; otherwise it stays, failed, with why. */
+/**
+ * Writes how a try ended: on chain, the entry is finished; otherwise it stays, failed, with why. A
+ * post's transaction id, when Shield gave one, joins the ids kept for it. A post given up (in another
+ * tab) while this try was with Shield stays given up: it is never sent again.
+ */
 async function record(deps: Pick<PostDeps, "session" | "now">, postingId: PostingId, outcome: SendOutcome) {
   return change<SendEntry | null>(deps.session, (store) => {
     const now = sendFor(store.sends, postingId);
@@ -612,8 +730,14 @@ async function record(deps: Pick<PostDeps, "session" | "now">, postingId: Postin
     const detail = outcome.kind === "not_sent" && problem === "refused" && /^[a-z_]{1,40}$/.test(outcome.detail) ? outcome.detail : null;
     // Once a try may have landed it stays so: a later try that surely failed does not undo it. A try
     // that may still land is kept as the last try, with its transaction id when Shield gave one.
-    const lastTry: LastTry | null = outcome.kind === "maybe" ? { at: deps.now(), transactionId: outcome.transactionId ?? null } : null;
-    const failed: SendEntry = { ...now, status: "failed", problem, detail, mayHaveLanded: now.mayHaveLanded || outcome.kind === "maybe", lastTry };
+    const id = outcome.kind === "maybe" ? (outcome.transactionId ?? null) : null;
+    const lastTry: LastTry | null = outcome.kind === "maybe" ? { at: deps.now(), transactionId: id } : null;
+    const txIds = now.action === "post" && id !== null && !now.txIds.includes(id) && now.txIds.length < MAX_TX_IDS ? [...now.txIds, id] : now.txIds;
+    if (now.status === "given_up") {
+      const kept: SendEntry = { ...now, mayHaveLanded: true, lastTry: lastTry ?? now.lastTry, txIds };
+      return { store: { ...store, sends: withSend(store.sends, kept) }, value: kept };
+    }
+    const failed: SendEntry = { ...now, status: "failed", problem, detail, mayHaveLanded: now.mayHaveLanded || outcome.kind === "maybe", lastTry, txIds };
     return { store: { ...store, sends: withSend(store.sends, failed) }, value: failed };
   });
 }
@@ -621,9 +745,11 @@ async function record(deps: Pick<PostDeps, "session" | "now">, postingId: Postin
 /**
  * Gives up a change that has not landed. A post that surely was not sent is taken away whole: its
  * seeds, its line and its entry, so nothing half-made is left. One that may have landed is looked
- * for on chain first: found, it is finished; not found (or not readable), its entry goes but its
- * seeds and line stay, since it may still land and receive applications. An edit or a close leaves
- * the posting as the chain has it.
+ * for on chain first: on chain, it is finished (it is a posting now); shown never to land
+ * (`postFate`), it is taken away whole too; otherwise (it may still land, or the chain could not be
+ * read) its entry is kept as given up, with its seeds and line, since it may still land and
+ * receive applications, and is cleared later with `clearGivenUp`. An edit or a close leaves the
+ * posting as the chain has it. `kept` is true when the seeds and line stay.
  */
 export async function discard(deps: PostDeps, postingId: PostingId): Promise<{ ok: true; kept: boolean } | { ok: false; reason: PostRefusal }> {
   return held(deps, postingId, async () => {
@@ -631,27 +757,73 @@ export async function discard(deps: PostDeps, postingId: PostingId): Promise<{ o
     if (!first.ok) return first;
     const entry = sendFor(first.store.sends, postingId);
     if (!entry) return { ok: true as const, kept: false };
+    if (entry.status === "given_up") return { ok: true as const, kept: true };
     const maybe = entry.mayHaveLanded || entry.status === "asking";
-    const on = maybe ? await landed(deps, entry) : false;
+    let on: boolean | null = false;
+    let never = !maybe;
+    if (maybe && entry.action === "post") {
+      const fate = await postFate(deps, entry);
+      on = fate === null ? null : fate.kind === "landed";
+      never = fate?.kind === "never";
+    } else if (maybe) on = await landed(deps, entry);
     const done = await change<boolean>(deps.session, (store) => {
       const now = sendFor(store.sends, postingId);
       if (!now) return { store, value: false };
-      if (on === true) return { store: finish(store, now), value: true };
-      if (now.action !== "post" || maybe || now.mayHaveLanded || now.status === "asking") return { store: { ...store, sends: withoutSend(store.sends, postingId) }, value: now.action === "post" };
-      const hiring = { ...store.keys.hiring };
-      const kemHiring = { ...store.keys.kemHiring };
-      delete hiring[postingId];
-      delete kemHiring[postingId];
-      return {
-        store: {
-          keys: { ...store.keys, hiring, kemHiring },
-          postings: { v: 1, entries: store.postings.entries.filter((p) => p.postingId !== postingId) },
-          sends: withoutSend(store.sends, postingId),
-        },
-        value: false,
-      };
+      // Another tab started a try after this one read the entry: nothing is given up under it.
+      if (!sameTry(now, entry)) return { refused: "in_progress" };
+      if (on === true) return { store: finish(store, now), value: now.action === "post" };
+      if (now.action !== "post") return { store: { ...store, sends: withoutSend(store.sends, postingId) }, value: false };
+      if (!never) return { store: { ...store, sends: withSend(store.sends, { ...now, status: "given_up", mayHaveLanded: true }) }, value: true };
+      return { store: withoutPost(store, postingId), value: false };
     });
     return done.ok ? { ok: true as const, kept: done.value } : done;
+  });
+}
+
+/** A post taken away whole: its seeds, its line and its entry. Only for a post that never landed: its key was never on chain, so nothing was sealed to it. */
+function withoutPost(store: Store, postingId: PostingId): Store {
+  const hiring = { ...store.keys.hiring };
+  const kemHiring = { ...store.keys.kemHiring };
+  delete hiring[postingId];
+  delete kemHiring[postingId];
+  return {
+    keys: { ...store.keys, hiring, kemHiring },
+    postings: { v: 1, entries: store.postings.entries.filter((p) => p.postingId !== postingId) },
+    sends: withoutSend(store.sends, postingId),
+  };
+}
+
+export type Cleared =
+  | { readonly ok: true; readonly result: "cleared" | "landed" }
+  | { readonly ok: false; readonly reason: PostRefusal; readonly after?: number };
+
+/**
+ * Clears a given-up post once the chain shows it never landed (`postFate` says "never"): its
+ * seeds, its line and its entry go, in one transaction. Refused while any try of it may still land
+ * (`may_still_land`, with the height from which it can be cleared), when no last block was kept
+ * for it (`unbounded`), or when the chain cannot be read. If it landed after all, it is finished
+ * instead and kept: it is a posting, and its seeds open its applications.
+ */
+export async function clearGivenUp(deps: PostDeps, postingId: PostingId): Promise<Cleared> {
+  return held(deps, postingId, async (): Promise<Cleared> => {
+    const first = await loadPostData(deps.session);
+    if (!first.ok) return first;
+    const entry = sendFor(first.store.sends, postingId);
+    if (!entry) return { ok: false, reason: "no_entry" };
+    if (entry.action !== "post" || entry.status !== "given_up") return { ok: false, reason: "not_given_up" };
+    if (!programsLive(deps.chain)) return { ok: false, reason: "not_live" };
+    const fate = await postFate(deps, entry);
+    if (fate === null) return { ok: false, reason: "chain_unreadable" };
+    if (fate.kind === "may_land") return { ok: false, reason: "may_still_land", after: fate.after };
+    if (fate.kind === "unbounded") return { ok: false, reason: "unbounded" };
+    const done = await change<"cleared" | "landed">(deps.session, (store) => {
+      const now = sendFor(store.sends, postingId);
+      if (!now) return { refused: "no_entry" };
+      if (!sameTry(now, entry)) return { refused: "in_progress" };
+      if (fate.kind === "landed") return { store: finish(store, now), value: "landed" };
+      return { store: withoutPost(store, postingId), value: "cleared" };
+    });
+    return done.ok ? { ok: true, result: done.value } : done;
   });
 }
 

@@ -8,8 +8,9 @@ chain is deployed yet, so nothing below is enforced on chain today.
 Names on Kalux are free and first come, first served. Without a list, anyone could register
 `paypal`, `chase-support` or `irs-refund` and write to people as that organisation. The admin
 reserves the names of well-known businesses and institutions, so that nobody can register them
-exactly; the app also refuses look-alikes on its name step. Giving a business its name is being
-built (see the last sections).
+exactly; the app also refuses look-alikes on its name step. The names program can keep a name
+for one business's own account (`reserve_for`, #20); how a business asks for it is not set up yet
+(see the last sections).
 
 The list holds real, well-known organisations only. No entry is there for a person; some brands
 are also given names or surnames (`chase`, `tiffany`, `mercedes`, `lincoln`, `hilton`, `dyson`),
@@ -37,7 +38,8 @@ without a hyphen (`wellsfargo-support`, `bofa-help`). An impostor form longer th
 left out. These seven endings are all the chain holds of impostor forms; every other look-alike is
 refused by the app only (next section but one).
 
-In all, 13,626 names, each once (2,971 forms and 10,655 impostor forms):
+In all, 13,626 business names, each once (2,971 forms and 10,655 impostor forms). With the app's
+own 52 words (next section), the list the admin reserves holds 13,678:
 
 | Sector | Organisations | Names | Impostor forms | Reserved |
 |---|---:|---:|---:|---:|
@@ -71,8 +73,27 @@ In all, 13,626 names, each once (2,971 forms and 10,655 impostor forms):
 A name counts in the first sector it appears in. The counts come from `businessNameCounts()` in
 `packages/core/src/business_names.ts`, and the tests check they add up to the list.
 
-The app's own words (`kalux`, `admin`, `support` and the rest, in `reserved.ts`) are a separate
-list with their own rule, and are not repeated here.
+## The app's own words, on chain too
+
+The app's own words (`kalux`, `admin`, `support` and the rest, in `reserved.ts`) have their own
+look-alike rule in the app (`../packages/core/README.md`, "Reserved"). The app has always refused
+them; until this list, the chain would not have: anyone calling the names program directly after
+registration opens could take `kalux`, `support` or `verified`. The admin is to reserve them
+first, exactly as written, before opening registration (not yet done: no program is deployed).
+There are 52, none of them on the business list:
+
+- the 34 reserved words: `kalux`, `hewn`, `admin`, `administrator`, `sysadmin`, `support`, `help`,
+  `helpdesk`, `helpcenter`, `info`, `official`, `security`, `team`, `staff`, `moderator`, `mod`,
+  `mods`, `system`, `root`, `wallet`, `shield`, `aleo`, `provable`, `verified`, `verify`, `trust`,
+  `safety`, `abuse`, `noreply`, `donotreply`, `postmaster`, `webmaster`, `billing`, `foundation`;
+- the 4 sound-alikes of the product's name: `calux`, `kaluks`, `kalucks`, `qalux`;
+- the product's name with the seven impostor endings the business list uses, with a hyphen
+  (`kalux-support`, `kalux-help`, `kalux-official`, `kalux-jobs`, `kalux-careers`, `kalux-hr`,
+  `kalux-pay`) and without (`kaluxsupport`, `kaluxhelp`, `kaluxofficial`, `kaluxjobs`,
+  `kaluxcareers`, `kaluxhr`, `kaluxpay`).
+
+As with the business list, the chain refuses only these exact forms: `kalux-pro` or `kaiux` can
+still be registered by calling the program directly, and only the app refuses them.
 
 ## What the chain refuses, and what only the app refuses
 
@@ -81,8 +102,8 @@ has reserved `paypal`, the program refuses `paypal`; it does not refuse `paypa1`
 `paypal-refunds`. Those look-alikes are refused by the Kalux app, before anything is sent. Someone
 who calls the names program without the app can register a look-alike.
 
-When decision 12 lands, the program keeps a hash of each name rather than the name itself. For
-these names that hides nothing: the list is in this repository.
+Since decision 12 (#20), the program keeps a key, a hash of each name, rather than the name
+itself. For these names that hides nothing: the list is in this repository.
 
 ## The app's look-alike rule
 
@@ -150,33 +171,39 @@ so it cannot be registered here", or that the name reads too close to one.
 ## Reserving the list
 
 The admin reserves the list after deploying the names program, before names open to everyone
-(`../programs/README.md`, "Before deploying", step 5). Until those transactions land, anyone calling
-the program directly could take one of these names first.
+(`../programs/README.md`, "Before deploying", step 5). Registration is closed until the admin opens
+it, so nobody can take one of these names while the list goes in; a name that is not reserved when
+registration opens can be taken by anyone calling the program directly.
 
-Today's program reserves one name per transaction: `reserve` takes a single name. The whole list is
-13,626 transactions, about 31 credits at the 0.002277 credits per `reserve` measured in
-`../programs/README.md`, each signed with the admin key. Sending them takes time, and every name
-not yet reserved can be taken by someone calling the program directly. Reserving many names in one
-transaction needs a `reserve_many` function, which the names slice has not written. PLAN.md
-decision 13 speaks of a short list; a list this long needs Joshua's confirmation, or the impostor
-forms (10,655 of the 13,626) can be left to the app alone.
+The program reserves up to 16 keys a call with `reserve_many` (#20), so the whole list of 13,678
+names (the app's 52 words and the 13,626 business names) is 855 calls (854 of 16 and a last one
+of 14), each signed with the admin key: about 17 credits at the 0.019780 credits one call paid on
+a local devnode (`../programs/README.md`, measured before the registration gate was added, so a
+little different now). Joshua settled on 2026-12-04 to keep all 13,626 business names (PLAN.md,
+decision 16). Registration stays closed until the admin opens it after the list is in, so nobody
+can take a listed name while the calls go out (`../programs/README.md`, "Registration starts
+closed").
 
-`businessReservationOrder()` gives the order: the forms of the most imitated sectors first, then
-the other sectors, then the impostor forms; within each sector, sorted. `reservationBatches(names,
-size)` cuts it into batches, ready for a program that takes several names at once; 16 is the
-default until one exists. Turning each name into what the program takes (its hash, under decision 12) is
-`packages/chain`'s job, not this list's.
+`appReservationOrder()` (`packages/core/src/reservation_order.ts`) gives the order the admin sends:
+the app's 52 words first, which fill the first four calls (the fourth also takes the first 12
+business names), then the business list in `businessReservationOrder()` order: the forms of the
+most imitated sectors first, then the other sectors, then the impostor forms; within each sector,
+sorted. Each name appears once. `appReservationBatches()` cuts it into batches of 16 by default,
+the number `reserve_many` takes (`reservationBatches(names, size)` does the same for any list), and
+`checkReservationOrder(names)` checks a list read back against it: every name valid and given
+once, none missing or added, the app's words before any business name; what is not a list is
+refused, not thrown on. Turning each name into what the program takes (its key, a hash, under
+decision 12) is `packages/chain`'s job (`nameKey`, `reserveManyInputs`), not this list's.
 
 ## How a real business gets its name
 
-A reserved name stays reserved until the admin acts. The plan, being built:
+A reserved name stays reserved until the admin acts. The plan:
 
 1. The business asks for its name. There is no contact address for this yet.
 2. The admin checks that it is that business.
 3. The admin gives the name to the business's own Shield account with the names program's
-   `reserve_for`, which the names slice is adding with decision 12. Today's `kalux_names_v1` has no
-   such function: the admin can only unreserve a name, or take it for the admin's own account
-   (`claim_reserved`).
+   `reserve_for` (#20), and that account registers the name itself. Nothing is deployed yet, so
+   none of this has been done on chain.
 
 Later, the claim opens with the verified business mark (`../PLAN.md`, "Later"), which is not built.
 

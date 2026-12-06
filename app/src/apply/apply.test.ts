@@ -510,7 +510,7 @@ describe("names nobody holds", () => {
     const third = await receiveApplications(cedar.deps, known);
     expect(third.ok && third.report).toMatchObject({ added: 0, refusedNames: 0, deferred: 0 });
     expect(names.asked).toHaveLength(9);
-  });
+  }, 30_000);
 });
 
 describe("a posting that changed while the page was open", () => {

@@ -31,6 +31,7 @@ import {
 import { fromBase64Url, offerTag, seal, toBase64Url } from "@kalux/crypto";
 import { type LettersCall, type LettersInputFailure, helloInputs, messageCalls } from "@kalux/chain";
 import type { VaultSession, VaultTransaction } from "@kalux/vault";
+import type { HoldLock } from "../locks/hold";
 import { type Book, type BookRead, hasRoom, markRead as markBookRead, putConversation, readBook, writeBook } from "./book";
 import { type Half, encodeHelloLetter, halfKindOf } from "./hello_letter";
 import { type Applied, type Me, type NameLookup, type Remembered, type ScanReport, applyRecords, gather, namesToLookUp, settleOwnOffer } from "./incoming";
@@ -51,6 +52,12 @@ export type Deps = {
   readonly refused?: Set<string>;
   /** Records decoded while this page is open, so they are not decoded again (incoming.ts, `gather`). */
   readonly remembered?: Remembered;
+  /**
+   * Keeps two tabs from sending, or giving up, the same outbox entry at once (`../locks/hold.ts`).
+   * Without one (some tests) only the check in the transaction that marks the entry "asking"
+   * stops a second tab.
+   */
+  readonly lock?: HoldLock;
 };
 
 export type BookProblem = Exclude<BookRead, { ok: true }>["reason"];
@@ -143,18 +150,33 @@ function callsOf(entry: OutboxEntry, lookupId: Uint8Array, sealed: Uint8Array): 
  * goes; otherwise the entry stays with the reason, and may be tried again with the same bytes.
  */
 export async function deliver(deps: Deps, entryId: string, onStage?: (stage: SendStage) => void): Promise<Delivery> {
-  const stale = await change<boolean>(deps.session, async (book) => {
+  if (!deps.lock) return deliverHeld(deps, entryId, onStage);
+  const held = await deps.lock(lockName(entryId), () => deliverHeld(deps, entryId, onStage));
+  return held.held ? held.value : { ok: false, reason: "in_progress" };
+}
+
+/** The lock an outbox entry's sending and giving up hold, named for the entry. */
+export const lockName = (entryId: string): string => `kalux-letter-${entryId}`;
+
+/** Whether an entry is still where a try read it: a second tab that marked it "asking", or ended a try, since changed it. */
+const sameTry = (a: OutboxEntry, b: OutboxEntry) => a.status === b.status && a.problem === b.problem && a.done === b.done;
+
+async function deliverHeld(deps: Deps, entryId: string, onStage?: (stage: SendStage) => void): Promise<Delivery> {
+  const stale = await change<{ stale: boolean; seen: OutboxEntry | null }>(deps.session, async (book) => {
     const entry = book.outbox.entries.find((e) => e.id === entryId);
     const c = entry ? book.conversations.get(entry.conversationId) : undefined;
-    if (!entry || entry.kind !== "hello" || (c && helloFits(c, halfKindOf(entry.sealed)))) return { book, value: false };
+    if (!entry || entry.kind !== "hello" || (c && helloFits(c, halfKindOf(entry.sealed)))) return { book, value: { stale: false, seen: entry ?? null } };
     // A hello made for another state (an offer made while the two were strangers, now that their
     // offer waits, or the reverse): it is not sent, and goes. sayHello makes the half that fits.
-    return { book: { ...book, outbox: withoutEntry(book.outbox, entry.id) }, value: true };
+    return { book: { ...book, outbox: withoutEntry(book.outbox, entry.id) }, value: { stale: true, seen: null } };
   });
-  if (stale.ok && stale.value) return { ok: false, reason: "stale_hello" };
+  if (stale.ok && stale.value.stale) return { ok: false, reason: "stale_hello" };
+  const seen = stale.ok ? stale.value.seen : null;
   const ready = await change<OutboxEntry>(deps.session, async (book) => {
     const entry = book.outbox.entries.find((e) => e.id === entryId);
     if (!entry || entry.status === "given_up") return { refused: "no_entry" };
+    // Another tab marked it "asking", or ended a try, after this one read it: that tab is sending it.
+    if (seen !== null && !sameTry(entry, seen)) return { refused: "in_progress" };
     const asking: OutboxEntry = { ...entry, status: "asking", problem: null };
     return { book: { ...book, outbox: withEntry(book.outbox, asking) }, value: asking };
   });
@@ -365,6 +387,12 @@ export async function sendText(deps: Deps, id: LocalId, typed: string, onStage?:
  * carries the same offer, or the same answer.
  */
 export async function giveUp(deps: Deps, entryId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+  if (!deps.lock) return giveUpHeld(deps, entryId);
+  const held = await deps.lock(lockName(entryId), () => giveUpHeld(deps, entryId));
+  return held.held ? held.value : { ok: false, reason: "in_progress" };
+}
+
+async function giveUpHeld(deps: Deps, entryId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
   const done = await change(deps.session, async (book) => {
     const entry = book.outbox.entries.find((e) => e.id === entryId);
     if (!entry) return { book, value: null };

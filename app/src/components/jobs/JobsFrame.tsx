@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { LogoRow } from "../brand/Logo";
 import { SkipLink } from "../layout/SkipLink";
@@ -12,15 +13,26 @@ import { AppShell, PATHS } from "../app/AppShell";
 import { APP } from "../app/copy";
 import { useAccount } from "../app/session";
 import { JOBS } from "./copy";
+import { JOBS_PATHS } from "./paths";
+import { DIRECTORY_PATHS } from "../directory/paths";
+import { PLACES } from "../nav/copy";
+import { PlacesNav } from "../nav/PlacesNav";
 
 // The frame of a jobs page. Anyone can open the board and a posting (docs/PRODUCT.md): with an
 // open account they sit inside the app's own shell; without one, in a plain frame with the same
 // top bar, offering to log in or create an account. A business's own postings need its account,
-// so that page always uses the shell, which sends a closed account to log in.
+// so that page always uses the shell, which sends a closed account to log in. A visitor's top bar
+// links the two places open without an account: the board and the directory.
 
 const MAIN_ID = "main";
 
+const VISITOR_PLACES = [
+  { href: JOBS_PATHS.board, label: JOBS.nav },
+  { href: DIRECTORY_PATHS.all, label: PLACES.directory, also: [DIRECTORY_PATHS.profile] },
+] as const;
+
 function VisitorFrame({ children }: { children: ReactNode }) {
+  const pathname = usePathname() ?? "/";
   return (
     <>
       <SkipLink to={MAIN_ID} label={APP.skip} />
@@ -46,6 +58,7 @@ function VisitorFrame({ children }: { children: ReactNode }) {
             </span>
           </div>
         </div>
+        <PlacesNav label={PLACES.visitorNav} places={VISITOR_PLACES} pathname={pathname} keep={VISITOR_PLACES.length} />
       </header>
       <main id={MAIN_ID} tabIndex={-1} className="min-h-[60vh] outline-none">
         {children}

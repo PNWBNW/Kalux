@@ -30,6 +30,7 @@ import {
 } from "@kalux/chain";
 import { type PostingFacts, type PostingId, encodePostingBody, parsePostingId, postingFactCodes } from "@kalux/core";
 import { fromHex, hybridOffer } from "@kalux/crypto";
+import { sampleBlockAnswer } from "../when/sample_blocks";
 
 /** A table in which the names and jobs programs are present. The editions and hashes are made up: nothing here is ever signed. */
 export const SAMPLE_TABLE: ProgramTable = buildProgramTable("testnet", {
@@ -153,6 +154,8 @@ export type ScriptOptions = {
   readonly statuses?: Readonly<Record<string, number>>;
   /** Every path asked, in order. */
   readonly asked?: string[];
+  /** The moment the sample's latest block was made, in seconds (now when left out). */
+  readonly nowSeconds?: number;
   readonly table?: ProgramTable;
 };
 
@@ -173,7 +176,8 @@ export function scriptedChain(answers: ReadonlyMap<string, unknown>, options: Sc
     }
     const status = options.statuses?.[path];
     if (status !== undefined) return new Response(JSON.stringify({ message: "scripted" }), { status, headers: { "content-type": "application/json" } });
-    const body = answers.has(path) ? answers.get(path) : null;
+    const block = sampleBlockAnswer(path, Number(answers.get("block/height/latest") ?? 0), options.nowSeconds ?? Math.floor(Date.now() / 1000));
+    const body = block !== undefined ? block : answers.has(path) ? answers.get(path) : null;
     return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
   };
   const explorer = createExplorer({ network: NETWORKS.testnet, fetch, random: () => 0.5, maxAttempts: 1, cacheMs: { mapping: 0, height: 0 } });

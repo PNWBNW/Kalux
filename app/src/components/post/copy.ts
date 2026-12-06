@@ -8,6 +8,7 @@ import { POSTING_TEXT_LIMITS, PRODUCT_NAME } from "@kalux/core";
 import type { OutboxProblem } from "../../messages/outbox";
 import { type PostRefusal, RESEND_WAIT_MS } from "../../post/service";
 import type { SendAction, SendStatus } from "../../post/sending";
+import { POST_ENDS } from "./ends_copy";
 
 const n = (x: number) => x.toLocaleString("en-US");
 const WAIT_MINUTES = Math.round(RESEND_WAIT_MS / 60_000);
@@ -135,9 +136,9 @@ export const POST = {
       wallet_failed: "Shield could not send it.",
       uncertain: `Shield did not say whether it was sent. It may still reach the chain. Try again looks for it on chain first, and sends nothing while it may still be on its way. After ${WAIT_MINUTES} minutes Try again can send it again, and if the first one still reaches the chain, that pays a second fee.`,
     } satisfies Record<OutboxProblem, string>,
-    status: { waiting: "Waiting to send", asking: "Sending", failed: "Not sent" } satisfies Record<SendStatus, string>,
+    status: { waiting: "Waiting to send", asking: "Sending", failed: "Not sent", given_up: POST_ENDS.givenUp.tag } satisfies Record<SendStatus, string>,
     action: { post: "New posting", update: "Change", close: "Close" } satisfies Record<SendAction, string>,
-    discardPost: "Giving it up deletes its hiring key from this account. If Shield may have sent it, the key is kept, since the posting may still reach the chain and receive applications.",
+    discardPost: "Giving it up deletes its hiring key from this account. If Shield may have sent it, the key is kept until the chain shows the posting never landed, since it may still reach the chain and receive applications.",
     retried: (title: string) => `${title}: on chain.`,
     discarded: (title: string) => `${title}: given up.`,
     discardedKept: (title: string) => `${title}: given up. Its hiring key and its line stay in this account, since it may be on chain.`,
@@ -167,7 +168,7 @@ export const POST = {
     body_too_long: "Packed, the posting is too long. Shorten the description.",
     bad_days: "Choose from 1 to 30 days.",
     pending: "A change to this posting is already on its way. Finish it or give it up first.",
-    in_progress: "This posting is being sent from another tab or window. Wait for it there.",
+    in_progress: "Another tab or window is working on this posting (sending, giving up, checking or clearing it). Nothing was done here; try again in a moment.",
     no_posting: "There is no such posting from this business on the network.",
     not_yours: "That posting is not this business's.",
     not_open: "This posting is not open any more, so it cannot be changed or closed.",
@@ -181,6 +182,7 @@ export const POST = {
     closed: "Nothing is sent while the jobs program is not live or Shield is not connected to this business.",
     unexpected: "Something went wrong on this page. If Shield was already asked, the change may still reach the chain: it shows under On their way in Your postings once the page reads it again.",
     sample: "This is a sample. Nothing was sent.",
+    ...POST_ENDS.refusal,
   } satisfies Record<PostRefusal | "not_ready" | "closed" | "unexpected" | "sample", string>,
 
   edit: {

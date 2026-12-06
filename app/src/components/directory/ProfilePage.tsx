@@ -2,14 +2,15 @@
 
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { normalizeName } from "@kalux/core";
 import type { ProfileCard } from "../../directory/card";
 import { EmptyState } from "../app/EmptyState";
 import { JobsFrame } from "../jobs/JobsFrame";
 import { DIRECTORY } from "./copy";
+import { BlockTimesProvider } from "../when/When";
 import { CardFaceView, DirectoryPageFrame, FailureBanner, NotLive, SampleNotice } from "./parts";
+import { useAddress } from "../address/useAddress";
 import { DIRECTORY_PATHS } from "./paths";
 import { type OneState, useProfileCard } from "./reads";
 import { SAMPLE_BUILD, useDirectorySource } from "./source";
@@ -44,11 +45,18 @@ export function ProfileBody({ state, onRetry }: { state: OneState<ProfileCard>; 
   return <EmptyState title={words.title} line={words.line} />;
 }
 
-function FromAddress() {
-  const params = useSearchParams();
-  const parsed = normalizeName(params?.get("name") ?? "");
-  const source = useDirectorySource();
+// The name after "#" in the address. Another name there (a link, Back, or an edit of the
+// address) starts the profile afresh, with nothing kept from the one before.
+export function ProfileFromAddress() {
+  const address = useAddress();
+  if (address === null) return null;
+  const parsed = normalizeName(address.get("name") ?? "");
   const name = parsed.ok ? parsed.value : null;
+  return <ProfileAt key={name ?? ""} name={name} />;
+}
+
+function ProfileAt({ name }: { name: string | null }) {
+  const source = useDirectorySource();
   const { state, retry } = useProfileCard(source.chain, name);
   if (name === null) return <EmptyState title={DIRECTORY.profile.bad.title} line={DIRECTORY.profile.bad.line} />;
   return (
@@ -56,7 +64,9 @@ function FromAddress() {
       <h1 className="text-step-4 font-extrabold [overflow-wrap:anywhere]">{DIRECTORY.profile.heading(name)}</h1>
       <p className="mt-3 max-w-lead text-step-1 text-muted">{DIRECTORY.profile.lead}</p>
       <div className="mt-8">
-        <ProfileBody state={source.chain === null ? { phase: "loading" } : state} onRetry={retry} />
+        <BlockTimesProvider chain={source.chain}>
+          <ProfileBody state={source.chain === null ? { phase: "loading" } : state} onRetry={retry} />
+        </BlockTimesProvider>
       </div>
     </>
   );
@@ -71,7 +81,7 @@ function Profile() {
         {DIRECTORY.listing.back}
       </Link>
       <Suspense fallback={null}>
-        <FromAddress />
+        <ProfileFromAddress />
       </Suspense>
     </DirectoryPageFrame>
   );

@@ -15,7 +15,7 @@ import { type BoardRow, type MineRow, draftRequest } from "../../requests/servic
 import { AppShell } from "../app/AppShell";
 import type { AccountContext } from "../app/session";
 import { AccountContextProvider } from "../app/session";
-import { OneRequestFromQuery } from "./RequestsRoute";
+import { OneRequestFromAddress } from "./RequestsRoute";
 import { RequestsHome, WriteRequest } from "./RequestsPages";
 import { EMPTY_BOARD, type RequestsModel, RequestsModelProvider } from "./model";
 
@@ -226,7 +226,7 @@ export function SampleRoute({ view }: { view: "home" | "new" | "one" }) {
           <WriteRequest />
         ) : (
           <Suspense fallback={null}>
-            <OneRequestFromQuery />
+            <OneRequestFromAddress />
           </Suspense>
         )}
       </AppShell>

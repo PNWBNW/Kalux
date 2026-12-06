@@ -3,13 +3,15 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { REQUESTS_PROGRAM } from "@kalux/chain";
 import type { RequestInput } from "@kalux/core";
 import { scriptedExplorer } from "../../account/test_support";
 import { type Draft, draftRequest, requestsOpen } from "../../requests/service";
 import { EM_DASH, FISHING, readable, spoken, strings } from "../copy_rules";
-import { BoardPreview, OneRequestView, PrivateSend, RequestsHome, WriteRequest, idFromQuery } from "./RequestsPages";
+import { BoardPreview, OneRequestView, PrivateSend, RequestsHome, WriteRequest, idFromAddress } from "./RequestsPages";
+import { OneRequestFromAddress } from "./RequestsRoute";
+import { at, linkProblems } from "../address/test_support";
 import * as copy from "./copy";
 import { type RequestsModel, RequestsModelProvider } from "./model";
 import { type SampleQuery, sampleModel } from "./sample";
@@ -19,6 +21,9 @@ import { type SampleQuery, sampleModel } from "./sample";
 // its private path, and one request with the answer form, filled from the sample fixture, with the
 // programs absent (as on the real build today) and present. Then the source: the sample never
 // reaches the real build.
+
+// The page is given its address by the test, in place of the browser's.
+vi.mock("../address/useAddress", async () => ({ useAddress: (await import("../address/test_support")).useGivenAddress }));
 
 const R = copy.REQUESTS;
 const { explorer } = scriptedExplorer();
@@ -254,8 +259,8 @@ describe("a business's board and answering", () => {
     expect(t).toContain(R.board.hidden(2));
     expect(t).toContain(R.board.more);
     expect(t).toContain(R.board.answered);
-    expect(copy.requestHref("2001")).toBe("/requests/request/?id=2001");
-    expect(html.board).toMatch(/href="\/requests\/request\/?\?id=2001"/);
+    expect(copy.requestHref("2001")).toBe("/requests/request/#id=2001");
+    expect(html.board).toMatch(/href="\/requests\/request\/?#id=2001"/);
   });
 
   it("with the programs absent, says so; with no field, says why", () => {
@@ -297,9 +302,38 @@ describe("a business's board and answering", () => {
     expect(t).not.toContain(R.answer.heading);
   });
 
-  it("takes only a decimal id from the query", () => {
-    expect(idFromQuery("123")).toBe("123");
-    for (const bad of [null, "", "12a", "-1", "1".repeat(81)]) expect(idFromQuery(bad)).toBeNull();
+  it("takes only a decimal id from the address, written the one way the app writes it", () => {
+    for (const good of ["123", "2001", "0", "9".repeat(80)]) expect(idFromAddress(good)).toBe(good);
+    for (const bad of [null, "", "12a", "-1", "1".repeat(81), "02001", "00", "2001 ", " 2001", "+2001", "2001\n", "２００１", "0x7d1", "2e3"]) expect(idFromAddress(bad), String(bad)).toBeNull();
+  });
+});
+
+describe("a request's address", () => {
+  it("opens the request named after #", () => {
+    const page = readable(at(copy.requestHref("2001"), () => render(<OneRequestFromAddress />, sample({ as: "business" }))));
+    expect(page).not.toContain(R.one.badId);
+    expect(page).toContain(R.reading);
+  });
+
+  it("names nothing when the id is in the query: the page says the link holds no request id", () => {
+    const page = readable(at("/requests/request/?id=2001", () => render(<OneRequestFromAddress />, sample({ as: "business" }))));
+    expect(page).toContain(R.one.badId);
+    expect(page).not.toContain(R.reading);
+  });
+
+  it("does not open one request under two addresses: an id with a leading zero names nothing", () => {
+    const page = readable(at("/requests/request/#id=02001", () => render(<OneRequestFromAddress />, sample({ as: "business" }))));
+    expect(page).toContain(R.one.badId);
+  });
+
+  it("shows nothing until the page runs in a browser", () => {
+    expect(render(<OneRequestFromAddress />, sample())).toBe("");
+  });
+
+  it("no link on any of these pages carries a query or goes to a path the app has no page for", () => {
+    expect(Object.keys(html).length).toBeGreaterThan(10);
+    for (const [page, h] of Object.entries(html)) expect(linkProblems(h), page).toEqual([]);
+    expect(Object.values(html).join("")).toMatch(/href="\/requests\/request\/?#id=[0-9]+"/);
   });
 });
 

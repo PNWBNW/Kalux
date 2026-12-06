@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { REPLY_BYTES, REQUESTS_PROGRAM, answerRequestInputs, nameKey, postRequestInputs, readAnswer, readRequest } from "@kalux/chain";
 import { type Name, cleanBlock } from "@kalux/core";
 import { exportKeyPair, generateKeyPair, hybridOffer, importKeyPair, newKemSeed, sealApplication } from "@kalux/crypto";
-import { unlockAccount } from "@kalux/vault";
+import { createSerialiser, unlockAccount, vaultContext } from "@kalux/vault";
 import { createFakeShield, sendWrite } from "@kalux/wallet";
 import { PASSPHRASE, scriptedExplorer } from "../account/test_support";
 import { refresh, sayHello } from "../messages/service";
@@ -616,6 +616,38 @@ async function sealedOnChain(id: string, business: string) {
   if (!r.ok || r.value === null) throw new Error("no answer");
   return r.value;
 }
+
+describe("two tabs on one account", () => {
+  const secondTab = async (p: Party) => {
+    const ctx = vaultContext({ store: p.ctx.store, now: p.ctx.now, serialise: createSerialiser(undefined) });
+    const opened = await unlockAccount(ctx, { username: p.username, role: p.role, passphrase: PASSPHRASE });
+    if (!opened.ok) throw new Error(opened.reason);
+    return opened.session;
+  };
+  const busy = (async () => ({ held: false as const })) as unknown as NonNullable<Party["deps"]["lock"]>;
+
+  it("Try again on a post from both at once sends it once", async () => {
+    fake.failNext(ANA, FAILED_IN_WALLET);
+    const out = await postRequest(ana.deps, LEAK, 14);
+    if (!out.ok) throw new Error(out.reason);
+    const other = { ...ana.deps, session: await secondTab(ana) };
+    const results = await Promise.all([retryPost(ana.deps, out.id), retryPost(other, out.id)]);
+    expect(fake.writes.filter((w) => w.request.function === FN.post)).toHaveLength(2);
+    expect(results.filter((r) => r.ok && r.outcome.kind === "on_chain")).toHaveLength(1);
+    expect(await retryPost({ ...ana.deps, lock: busy }, out.id)).toEqual({ ok: false, reason: "in_progress" });
+  });
+
+  it("Try again on an answer from both at once sends it once, and a tab without the lock is refused", async () => {
+    const id = await post();
+    fake.failNext(BEN, FAILED_IN_WALLET);
+    await answerRequest(ben.deps, id, "Thursday works.");
+    expect(await retryAnswer({ ...ben.deps, lock: busy }, id)).toEqual({ ok: false, reason: "in_progress" });
+    const other = { ...ben.deps, session: await secondTab(ben) };
+    const results = await Promise.all([retryAnswer(ben.deps, id), retryAnswer(other, id)]);
+    expect(fake.writes.filter((w) => w.request.function === FN.answer)).toHaveLength(2);
+    expect(results.filter((r) => r.ok && r.outcome.kind === "on_chain")).toHaveLength(1);
+  });
+});
 
 // Keep the type import used.
 void exportKeyPair;

@@ -2,13 +2,14 @@
 
 import { ArrowLeft, Globe, MessageSquare } from "lucide-react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { type ReactNode, Suspense, useMemo, useState } from "react";
 import { LETTERS_PROGRAM, NAMES_PROGRAM } from "@kalux/chain";
 import { useShield, useWrite } from "@kalux/wallet";
 import { type ProfileCard } from "../../directory/card";
 import { type ContactOutcome, contactBusiness } from "../../directory/contact";
-import { type OneListing, type ReadListing, parseListingQuery } from "../../directory/directory";
+import { type ListingQuery, type OneListing, type ReadListing, parseListingQuery } from "../../directory/directory";
+import { useAddress } from "../address/useAddress";
 import type { Deps } from "../../messages/service";
 import { lettersPort } from "../../messages/wallet_port";
 import { chainLookup } from "../../messages/names_lookup";
@@ -16,7 +17,8 @@ import { PATHS } from "../app/AppShell";
 import { EmptyState } from "../app/EmptyState";
 import { Banner } from "../app/Field";
 import { useAccount } from "../app/session";
-import { ago } from "../jobs/board";
+import { Ago, BlockTimesProvider } from "../when/When";
+import { WHEN } from "../when/copy";
 import { JobsFrame } from "../jobs/JobsFrame";
 import { threadHref } from "../messages/copy";
 import { programOpen } from "../messages/model";
@@ -162,8 +164,12 @@ export function ListingDetail({ item, height, contact, card }: { item: ReadListi
             </Fact>
             <Fact term={DIRECTORY.listing.taking}>{l.takingClients ? DIRECTORY.listing.yes : DIRECTORY.listing.no}</Fact>
             <Fact term={DIRECTORY.listing.statusLabel}>{DIRECTORY.status[l.stored]}</Fact>
-            <Fact term={DIRECTORY.listing.listed}>{ago(l.listedAt, height)}</Fact>
-            {l.updatedAt !== l.listedAt ? <Fact term={DIRECTORY.listing.updated}>{ago(l.updatedAt, height)}</Fact> : null}
+            <Fact term={DIRECTORY.listing.listed}>
+              <Ago at={l.listedAt} height={height} withDate />
+            </Fact>
+            {l.updatedAt !== l.listedAt ? <Fact term={DIRECTORY.listing.updated}>
+                <Ago at={l.updatedAt} height={height} withDate />
+              </Fact> : null}
             <Fact term={DIRECTORY.listing.poster}>
               <span className="font-mono text-step--1 break-all">{l.key.poster}</span>
             </Fact>
@@ -171,7 +177,7 @@ export function ListingDetail({ item, height, contact, card }: { item: ReadListi
               <span className="font-mono text-step--1 break-all">{l.key.id.toString(10)}</span>
             </Fact>
           </dl>
-          <p className="mt-3 text-step--1 text-muted">{DIRECTORY.timeNote}</p>
+          <p className="mt-3 text-step--1 text-muted">{WHEN.note}</p>
           {held ? (
             <p className="mt-4">
               <Link href={profileHref(l.business)} className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
@@ -271,9 +277,16 @@ function LiveContact({ business }: { business: string }) {
   return <ContactArea state={contactState} onContact={() => void contact()} busy={busy} outcome={outcome} />;
 }
 
-function FromAddress() {
-  const params = useSearchParams();
-  const query = parseListingQuery(params);
+// The listing named after "#" in the address. Another listing named there (a link, Back, or an
+// edit of the address) starts its page afresh, with nothing kept from the one before.
+export function ListingFromAddress() {
+  const address = useAddress();
+  if (address === null) return null;
+  const query = parseListingQuery(address);
+  return <ListingAt key={query.ok ? `${query.poster}#${query.id}` : query.problem} query={query} />;
+}
+
+function ListingAt({ query }: { query: ListingQuery }) {
   const source = useDirectorySource();
   const account = useAccount();
   const key = query.ok ? { poster: query.poster, id: query.id } : null;
@@ -282,7 +295,11 @@ function FromAddress() {
   const card = useProfileCard(source.chain, business);
   if (!query.ok) return <BadLink problem={query.problem} />;
   const contact = account.status === "in" && business ? <LiveContact business={business} /> : <ContactArea state="logged_out" onContact={noop} busy={false} outcome={null} />;
-  return <ListingBody state={source.chain === null ? { phase: "loading" } : state} onRetry={retry} contact={contact} card={<ListingCardPart state={card.state} />} />;
+  return (
+    <BlockTimesProvider chain={source.chain}>
+      <ListingBody state={source.chain === null ? { phase: "loading" } : state} onRetry={retry} contact={contact} card={<ListingCardPart state={card.state} />} />
+    </BlockTimesProvider>
+  );
 }
 
 const noop = () => {};
@@ -296,7 +313,7 @@ function Listing() {
         {DIRECTORY.listing.back}
       </Link>
       <Suspense fallback={null}>
-        <FromAddress />
+        <ListingFromAddress />
       </Suspense>
     </DirectoryPageFrame>
   );
