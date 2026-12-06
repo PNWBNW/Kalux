@@ -23,13 +23,13 @@ program kalux_party_reviews.aleo {
         return (o, c, final { f.run(); });
     }
 
-    fn accept(offer: kalux_reviews_v1.aleo::JobOffer) -> (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) {
-        let (t, a, f): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(offer);
+    fn accept(offer: kalux_reviews_v1.aleo::JobOffer, salt: field, public valid_until: u32) -> (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) {
+        let (t, a, f): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(offer, salt, valid_until);
         return (t, a, final { f.run(); });
     }
 
-    fn review(ticket: kalux_reviews_v1.aleo::ReviewTicket, public stars: u8, public tags: u8, public text: kalux_reviews_v1.aleo::Text) -> (kalux_reviews_v1.aleo::Authored, Final) {
-        let (a, f): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(ticket, stars, tags, text);
+    fn review(ticket: kalux_reviews_v1.aleo::ReviewTicket, public stars: u8, public tags: u8, public text: kalux_reviews_v1.aleo::Text, public valid_until: u32) -> (kalux_reviews_v1.aleo::Authored, Final) {
+        let (a, f): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(ticket, stars, tags, text, valid_until);
         return (a, final { f.run(); });
     }
 

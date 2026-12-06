@@ -18,6 +18,9 @@ const ANA: address = aleo1ncruukxn5w0rk5hk657y8pheajyhzz2e757p08sc9cn2ygts0yzqjz
 const NOBODY: address = aleo1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq3ljyzc;
 // 14 days of blocks: a deadline the test ledger's height (below 100) is always before.
 const AB: u32 = 403200u32;
+// A height the test ledger is always before, and before every deadline here: what the customer's
+// calls name as the last block they may land in.
+const VU: u32 = 1000u32;
 // The latest deadline an offer may carry: 4,294,967,295 - 365 x 28,800.
 const MAX_AB: u32 = 4284455295u32;
 // The largest nonce: 31 bytes of 0xff.

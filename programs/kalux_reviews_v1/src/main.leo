@@ -3,16 +3,21 @@
 // How a review comes to be (programs/README.md, kalux_reviews_v1):
 //
 //   offer         the business makes a job offer to one customer's account: a private JobOffer
-//                 to the customer and a private OfferCopy to the business. The job id is a hash
+//                 to the customer and a private OfferCopy to the business. The offer id is a hash
 //                 computed here from a secret nonce, the customer and the business, so nobody
 //                 can guess it and no two offers to different accounts share it.
 //   accept        the customer spends the JobOffer and gets a ReviewTicket; the business gets a
 //                 JobAccepted. The ticket is minted in the acceptance itself, so from then on the
-//                 business cannot hold it back or take it away. The only public value is the
-//                 offer's deadline (`accept_by`), checked against the height.
+//                 business cannot hold it back or take it away. The job id, under which the
+//                 review will be stored, is a hash computed here from the offer id and a salt
+//                 the customer's app makes afresh each time, so an offer that repeats an earlier
+//                 offer's nonce still gets a job id of its own. The only public value is `valid_until`, a
+//                 height the customer's app names, no later than the offer's deadline
+//                 (`accept_by`), and checked against the height. The deadline stays private.
 //   review        the customer spends the ticket and publishes stars, tags and words under the
-//                 job id, once per job, within REVIEW_WINDOW blocks of the deadline. The business
-//                 account must be a business in kalux_names_v1 (`account_kind`).
+//                 job id, once per job, within REVIEW_WINDOW blocks of the deadline (again by a
+//                 public `valid_until` no later than that). The business account must be a
+//                 business in kalux_names_v1 (`account_kind`).
 //   revise        the author changes the review once.
 //   withdraw      the author stops showing it: status 2, words, stars and tags cleared, and the
 //                 business's reply hidden and cleared with it.
@@ -25,8 +30,9 @@
 // What is public: each review (the business account, heights, revision, status, stars, tags,
 // words), the business's reply, and a per-business index of reviews (`business_count`,
 // `business_at`). What is not: the customer's account (never an input of on-chain code, never
-// stored), and anything per offer, per acceptance or per customer. `accept` publishes only the
-// offer's deadline. A reader cannot tell from the chain whether two reviews share a customer.
+// stored), the offer's deadline, and anything per offer, per acceptance or per customer. `accept`
+// publishes only the height it is good until. A reader cannot tell from the chain whether two
+// reviews share a customer.
 //
 // What it cannot do: tell a real customer from a second account the business controls. A review
 // proves only that an account accepted a job offer that the business account itself signed for
@@ -69,19 +75,30 @@ const TEXT_BYTES: u16 = 992u16;  // 32 fields of 31 bytes
 // How many times a review can be revised.
 const MAX_REVISIONS: u8 = 1u8;
 
+// "KALUX::OFFER_ID::v1" read as a little-endian number: the domain tag of an offer id.
+const OFFER_ID_TAG: field = 1103035578295017767413945574980733105175544139field;
 // "KALUX::JOB_ID::v1" read as a little-endian number: the domain tag of a job id.
 const JOB_ID_TAG: field = 16830987217636379432285970194025044263243field;
 
 // Keys of `settings`.
 const OFFER_FEE: u8 = 0u8;  // must be 0 for `offer` to run
 
-// What a job id is the hash of. `business` is the account that made the offer, `to` the
+// What an offer id is the hash of. `business` is the account that made the offer, `to` the
 // customer, `nonce` 31 random bytes the business's app keeps in its vault.
-struct JobSeed {
+struct OfferSeed {
     tag: field,
     nonce: field,
     to: address,
     business: address,
+}
+
+// What a job id is the hash of: the offer accepted and a salt the customer's app makes at random
+// for that acceptance. The business chooses the offer id (through its nonce) and the customer the
+// salt, so an offer that repeats an earlier offer's nonce still gives a job id of its own.
+struct JobSeed {
+    tag: field,
+    offer_id: field,
+    salt: field,
 }
 
 // A review as the public mapping holds it. No customer account: nothing here names the author.
@@ -116,15 +133,20 @@ export struct Slot {
     index: u32,
 }
 
-// A job id: the hash of the seed, computed in `offer`'s circuit. Fails when the nonce is 0 or has
-// anything set above its 31 bytes.
-fn job_id(nonce: field, to: address, business: address) -> field {
+// An offer id: the hash of the seed, computed in `offer`'s circuit. Fails when the nonce is 0 or
+// has anything set above its 31 bytes.
+fn offer_id(nonce: field, to: address, business: address) -> field {
     assert_neq(nonce, 0field);
     let bits: [bool; 253] = Serialize::to_bits_raw(nonce);
     for k: u32 in 248u32..253u32 {
         assert(!bits[k]);
     }
-    return Poseidon2::hash_to_field(JobSeed { tag: JOB_ID_TAG, nonce: nonce, to: to, business: business });
+    return Poseidon2::hash_to_field(OfferSeed { tag: OFFER_ID_TAG, nonce: nonce, to: to, business: business });
+}
+
+// A job id: the hash of the offer id and the customer's salt, computed in `accept`'s circuit.
+fn job_id(offer_id: field, salt: field) -> field {
+    return Poseidon2::hash_to_field(JobSeed { tag: JOB_ID_TAG, offer_id: offer_id, salt: salt });
 }
 
 fn stars_ok(stars: u8) -> bool {
@@ -136,7 +158,7 @@ program kalux_reviews_v1.aleo {
     record JobOffer {
         owner: address,      // the customer
         business: address,   // the account that made the offer; no input chooses it
-        job: field,          // the job id, computed in the circuit
+        offer_id: field,     // the offer id, computed in the circuit
         accept_by: u32,      // the last height the offer can be accepted at
         about: [field; 2],   // 32 bytes the two apps use to tie the job to their conversation
     }
@@ -145,7 +167,7 @@ program kalux_reviews_v1.aleo {
     record OfferCopy {
         owner: address,
         to: address,
-        job: field,
+        offer_id: field,
         accept_by: u32,
         about: [field; 2],
     }
@@ -154,13 +176,16 @@ program kalux_reviews_v1.aleo {
     record ReviewTicket {
         owner: address,
         business: address,
-        job: field,
+        offer_id: field,     // the offer accepted, so the ticket can be tied to it
+        job: field,          // the job id, computed in the circuit: where the review will be stored
         accept_by: u32,
     }
 
-    // To the business, from `accept`: how it learns its offer was accepted.
+    // To the business, from `accept`: how it learns its offer was accepted, and under which job
+    // id a review of it would be stored.
     record JobAccepted {
         owner: address,
+        offer_id: field,
         job: field,
     }
 
@@ -197,40 +222,46 @@ program kalux_reviews_v1.aleo {
         assert_neq(to, NOBODY);
         assert_neq(to, business);
         assert(accept_by <= MAX_ACCEPT_BY);
-        let job: field = job_id(nonce, to, business);
+        let id: field = offer_id(nonce, to, business);
         return (
-            JobOffer { owner: to, business: business, job: job, accept_by: accept_by, about: about },
-            OfferCopy { owner: business, to: to, job: job, accept_by: accept_by, about: about },
+            JobOffer { owner: to, business: business, offer_id: id, accept_by: accept_by, about: about },
+            OfferCopy { owner: business, to: to, offer_id: id, accept_by: accept_by, about: about },
             final { assert_eq(settings.get_or_use(OFFER_FEE, 0u64), 0u64); },
         );
     }
 
     // The customer accepts an offer made to them, by height `accept_by` at the latest, and gets
-    // the ticket. Only the deadline goes to the on-chain code: no job id, no account.
-    fn accept(offer: JobOffer) -> (ReviewTicket, JobAccepted, Final) {
+    // the ticket. `salt` is random, made by the customer's app for this acceptance: with it the
+    // job id is the customer's as much as the business's. `valid_until` is the last height this
+    // acceptance may land at, named by the customer's app and no later than `accept_by`; it is
+    // all that goes to the on-chain code: no deadline, no id, no account.
+    fn accept(offer: JobOffer, private salt: field, public valid_until: u32) -> (ReviewTicket, JobAccepted, Final) {
         assert_eq(std::ctx::caller(), std::ctx::signer());
-        let accept_by: u32 = offer.accept_by;
+        assert(valid_until <= offer.accept_by);
+        let job: field = job_id(offer.offer_id, salt);
         return (
-            ReviewTicket { owner: offer.owner, business: offer.business, job: offer.job, accept_by: accept_by },
-            JobAccepted { owner: offer.business, job: offer.job },
-            final { assert(std::ctx::block_height() <= accept_by); },
+            ReviewTicket { owner: offer.owner, business: offer.business, offer_id: offer.offer_id, job: job, accept_by: offer.accept_by },
+            JobAccepted { owner: offer.business, offer_id: offer.offer_id, job: job },
+            final { assert(std::ctx::block_height() <= valid_until); },
         );
     }
 
     // The customer publishes the review of the job, once, by `accept_by + REVIEW_WINDOW`. Words
-    // may be empty (stars alone). The job's business account must be a business.
-    fn review(ticket: ReviewTicket, public stars: u8, public tags: u8, public text: Text) -> (Authored, Final) {
+    // may be empty (stars alone). The job's business account must be a business. `valid_until`
+    // is the last height this review may land at, named by the customer's app and no later than
+    // the end of the window, so the deadline itself is never public.
+    fn review(ticket: ReviewTicket, public stars: u8, public tags: u8, public text: Text, public valid_until: u32) -> (Authored, Final) {
         assert_eq(std::ctx::caller(), std::ctx::signer());
         assert(stars_ok(stars));
         assert(text.length <= TEXT_BYTES);
+        assert(valid_until <= ticket.accept_by + REVIEW_WINDOW);
         let job: field = ticket.job;
         let business: address = ticket.business;
-        let accept_by: u32 = ticket.accept_by;
         return (
             Authored { owner: ticket.owner, job: job, revision: 0u8 },
             final {
                 let height: u32 = std::ctx::block_height();
-                assert(height <= accept_by + REVIEW_WINDOW);
+                assert(height <= valid_until);
                 assert(!reviews.contains(job));
                 assert_eq(kalux_names_v1.aleo::account_kind.get(business), KIND_BUSINESS);
                 reviews.set(job, Review {

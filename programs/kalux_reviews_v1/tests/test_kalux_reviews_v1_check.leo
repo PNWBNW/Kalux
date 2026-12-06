@@ -1,10 +1,19 @@
 // Tests for kalux_reviews_v1 as deployed: nothing in the program is changed. In `leo test` every
-// call comes from a program, so every function of kalux_reviews_v1 must refuse every call here:
-// those a person signs because the caller is not the signer, and the admin's because the caller
-// is not the owner. Each refusal is made from the test program and through a program in the
-// middle. The control shows the test program's calls to kalux_names_v1 work. `accept`, `review`,
-// `revise` and `withdraw` spend records that only `offer` makes, so as deployed they cannot be
-// reached at all; direct_tests/ refuses them through a program in the middle.
+// call comes from a program, so every function of kalux_reviews_v1 refuses every call here, made
+// from the test program and through a program in the middle. The control shows the test
+// program's calls to kalux_names_v1 work.
+//
+// What each refusal proves. `offer` and `set_offer_fee` need nothing on chain, so here only the
+// caller check can refuse them: `offer` because the caller is not the signer, `set_offer_fee`
+// because the caller is not the owner (the development account, the owner in `leo test`, signs).
+// `reply`, `remove` and `remove_reply` are called on a job with no review, because as deployed no
+// review can be made (`offer` refuses every call), so they would be refused here whatever their
+// caller checks did: these six tests show only that the calls do not go through. Their caller
+// checks are proven in direct_tests/test_kalux_reviews_v1_state.leo, where a review and a reply
+// exist: `reply` through kalux_relay_reviews, `remove` and `remove_reply` from a program in the
+// middle while the owner signs. `accept`, `review`, `revise` and `withdraw` spend records that
+// only `offer` makes, so as deployed they cannot be reached at all; direct_tests/ refuses them
+// through a program in the middle.
 import kalux_names_v1.aleo;
 import kalux_reviews_v1.aleo;
 import kalux_party_reviews.aleo;
@@ -18,6 +27,9 @@ const ANA: address = aleo1ncruukxn5w0rk5hk657y8pheajyhzz2e757p08sc9cn2ygts0yzqjz
 const NOBODY: address = aleo1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq3ljyzc;
 // 14 days of blocks: a deadline the test ledger's height (below 100) is always before.
 const AB: u32 = 403200u32;
+// A height the test ledger is always before, and before every deadline here: what the customer's
+// calls name as the last block they may land in.
+const VU: u32 = 1000u32;
 // The latest deadline an offer may carry: 4,294,967,295 - 365 x 28,800.
 const MAX_AB: u32 = 4284455295u32;
 // The largest nonce: 31 bytes of 0xff.

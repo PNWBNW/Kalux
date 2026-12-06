@@ -24,6 +24,9 @@ const ANA: address = aleo1ncruukxn5w0rk5hk657y8pheajyhzz2e757p08sc9cn2ygts0yzqjz
 const NOBODY: address = aleo1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq3ljyzc;
 // 14 days of blocks: a deadline the test ledger's height (below 100) is always before.
 const AB: u32 = 403200u32;
+// A height the test ledger is always before, and before every deadline here: what the customer's
+// calls name as the last block they may land in.
+const VU: u32 = 1000u32;
 // The latest deadline an offer may carry: 4,294,967,295 - 365 x 28,800.
 const MAX_AB: u32 = 4284455295u32;
 // The largest nonce: 31 bytes of 0xff.
@@ -34,17 +37,18 @@ const WIDE: field = 452312848583266388373324160190187140051835877600158453279131
 program test_kalux_reviews_v1_direct.aleo {
 
     // An offer and its copy; accepting it gives the customer a ticket and the business a JobAccepted.
-    // Nothing public is written for either: no review, no count.
+    // Both name the offer accepted and the job id, which is not the offer id. Nothing public is
+    // written for either: no review, no count.
     @test
     fn test_offer_accept() -> Final {
         let me: address = std::ctx::addr();
         let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let (o, c, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
-        let (t, a, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o);
+        let (t, a, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o, 11field, VU);
         assert_eq(o.owner, std::ctx::signer());
         assert_eq(o.business, me);
-        assert_eq(o.job, c.job);
-        assert_neq(c.job, 0field);
+        assert_eq(o.offer_id, c.offer_id);
+        assert_neq(c.offer_id, 0field);
         assert_eq(o.accept_by, AB);
         assert_eq(o.about[0u32], 5field);
         assert_eq(o.about[1u32], 6field);
@@ -55,11 +59,14 @@ program test_kalux_reviews_v1_direct.aleo {
         assert_eq(c.about[1u32], 6field);
         assert_eq(t.owner, std::ctx::signer());
         assert_eq(t.business, me);
-        assert_eq(t.job, c.job);
+        assert_eq(t.offer_id, c.offer_id);
+        assert_neq(t.job, c.offer_id);
+        assert_neq(t.job, 0field);
         assert_eq(t.accept_by, AB);
         assert_eq(a.owner, me);
-        assert_eq(a.job, c.job);
-        let job: field = c.job;
+        assert_eq(a.offer_id, c.offer_id);
+        assert_eq(a.job, t.job);
+        let job: field = t.job;
         return final {
             f0.run(); f1.run(); f2.run();
             assert(!kalux_reviews_v1.aleo::reviews.contains(job));
@@ -73,12 +80,12 @@ program test_kalux_reviews_v1_direct.aleo {
         let me: address = std::ctx::addr();
         let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let (o, c, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
-        let (t, a, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o);
-        let (w, f3): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] });
+        let (t, a, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o, 11field, VU);
+        let (w, f3): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] }, VU);
         assert_eq(w.owner, std::ctx::signer());
-        assert_eq(w.job, c.job);
+        assert_eq(w.job, t.job);
         assert_eq(w.revision, 0u8);
-        let job: field = c.job;
+        let job: field = t.job;
         return final {
             f0.run(); f1.run(); f2.run(); f3.run();
             let r: kalux_reviews_v1.aleo::Review = kalux_reviews_v1.aleo::reviews.get(job);
@@ -105,13 +112,14 @@ program test_kalux_reviews_v1_direct.aleo {
         let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let (o1, c1, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
         let (o2, c2, f2): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 2field, AB, [5field, 6field]);
-        let (t1, a1, f3): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o1);
-        let (t2, a2, f4): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o2);
-        let (w1, f5): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t1, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] });
-        let (w2, f6): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t2, 2u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] });
-        assert_neq(c1.job, c2.job);
-        let j1: field = c1.job;
-        let j2: field = c2.job;
+        let (t1, a1, f3): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o1, 11field, VU);
+        let (t2, a2, f4): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o2, 12field, VU);
+        let (w1, f5): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t1, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] }, VU);
+        let (w2, f6): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t2, 2u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] }, VU);
+        assert_neq(c1.offer_id, c2.offer_id);
+        assert_neq(t1.job, t2.job);
+        let j1: field = t1.job;
+        let j2: field = t2.job;
         return final {
             f0.run(); f1.run(); f2.run(); f3.run(); f4.run(); f5.run(); f6.run();
             assert_eq(kalux_reviews_v1.aleo::business_count.get(me), 2u32);
@@ -121,7 +129,7 @@ program test_kalux_reviews_v1_direct.aleo {
         };
     }
 
-    // The same nonce sent to two customers gives two job ids. Only the signer can accept here (the
+    // The same nonce sent to two customers gives two offer ids. Only the signer can accept here (the
     // other's offer is ANA's to spend); test_kalux_reviews_v1_signer.leo has another customer accepting.
     @test
     fn test_same_nonce_two_customers() -> Final {
@@ -129,20 +137,20 @@ program test_kalux_reviews_v1_direct.aleo {
         let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let (o1, c1, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
         let (o2, c2, f2): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(ANA, 1field, AB, [5field, 6field]);
-        assert_neq(c1.job, c2.job);
+        assert_neq(c1.offer_id, c2.offer_id);
         assert_eq(o2.owner, ANA);
-        let (t1, a1, f3): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o1);
-        let (w1, f4): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t1, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] });
-        let j1: field = c1.job;
-        let j2: field = c2.job;
+        let (t1, a1, f3): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o1, 11field, VU);
+        let (w1, f4): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t1, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] }, VU);
+        let j1: field = t1.job;
         return final {
             f0.run(); f1.run(); f2.run(); f3.run(); f4.run();
             assert_eq(kalux_reviews_v1.aleo::business_at.get(kalux_reviews_v1.aleo::Slot { business: me, index: 0u32 }), j1);
-            assert(!kalux_reviews_v1.aleo::reviews.contains(j2));
+            assert_eq(kalux_reviews_v1.aleo::business_count.get(me), 1u32);
         };
     }
 
-    // Two businesses with the same nonce to the same customer: two job ids, each business its own index.
+    // Two businesses with the same nonce to the same customer: two offer ids, and with the same
+    // salt at both acceptances still two job ids; each business its own index.
     @test
     fn test_two_businesses_same_nonce() -> Final {
         let me: address = std::ctx::addr();
@@ -150,14 +158,15 @@ program test_kalux_reviews_v1_direct.aleo {
         let f1: Final = kalux_party_reviews.aleo::register(RIVAL, 1u8, 7u8);
         let (o1, c1, f2): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_party_reviews.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
         let (o2, c2, f3): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
-        assert_neq(c1.job, c2.job);
+        assert_neq(c1.offer_id, c2.offer_id);
         assert_eq(o1.business, kalux_party_reviews.aleo);
-        let (t1, a1, f4): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o1);
-        let (t2, a2, f5): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o2);
-        let (w1, f6): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t1, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] });
-        let (w2, f7): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t2, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] });
-        let j1: field = c1.job;
-        let j2: field = c2.job;
+        let (t1, a1, f4): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o1, 11field, VU);
+        let (t2, a2, f5): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o2, 11field, VU);
+        assert_neq(t1.job, t2.job);
+        let (w1, f6): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t1, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] }, VU);
+        let (w2, f7): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t2, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] }, VU);
+        let j1: field = t1.job;
+        let j2: field = t2.job;
         return final {
             f0.run(); f1.run(); f2.run(); f3.run(); f4.run(); f5.run(); f6.run(); f7.run();
             assert_eq(kalux_reviews_v1.aleo::business_count.get(kalux_party_reviews.aleo), 1u32);
@@ -175,9 +184,9 @@ program test_kalux_reviews_v1_direct.aleo {
         let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f1: Final = kalux_party_reviews.aleo::register(RIVAL, 1u8, 7u8);
         let (o, c, f2): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_party_reviews.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
-        let (t, a, f3): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o);
-        let (w, f4): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] });
-        let job: field = c.job;
+        let (t, a, f3): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o, 11field, VU);
+        let (w, f4): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] }, VU);
+        let job: field = t.job;
         return final {
             f0.run(); f1.run(); f2.run(); f3.run(); f4.run();
             assert_eq(kalux_reviews_v1.aleo::reviews.get(job).business, kalux_party_reviews.aleo);
@@ -191,13 +200,13 @@ program test_kalux_reviews_v1_direct.aleo {
     fn test_revise_once() -> Final {
         let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let (o, c, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
-        let (t, a, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o);
-        let (w, f3): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] });
+        let (t, a, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o, 11field, VU);
+        let (w, f3): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] }, VU);
         let (w2, f4): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::revise(w, 2u8, 1u8, kalux_reviews_v1.aleo::Text { length: 20u16, words: [8field; 32] });
         assert_eq(w2.revision, 1u8);
         assert_eq(w2.owner, std::ctx::signer());
-        assert_eq(w2.job, c.job);
-        let job: field = c.job;
+        assert_eq(w2.job, t.job);
+        let job: field = t.job;
         return final {
             f0.run(); f1.run(); f2.run(); f3.run(); f4.run();
             let r: kalux_reviews_v1.aleo::Review = kalux_reviews_v1.aleo::reviews.get(job);
@@ -220,11 +229,11 @@ program test_kalux_reviews_v1_direct.aleo {
     fn test_withdraw_clears() -> Final {
         let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let (o, c, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
-        let (t, a, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o);
-        let (w, f3): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] });
-        let f4: Final = kalux_reviews_v1.aleo::reply(c.job, kalux_reviews_v1.aleo::Text { length: 30u16, words: [9field; 32] });
+        let (t, a, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o, 11field, VU);
+        let (w, f3): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] }, VU);
+        let f4: Final = kalux_reviews_v1.aleo::reply(t.job, kalux_reviews_v1.aleo::Text { length: 30u16, words: [9field; 32] });
         let f5: Final = kalux_reviews_v1.aleo::withdraw(w);
-        let job: field = c.job;
+        let job: field = t.job;
         return final {
             f0.run(); f1.run(); f2.run(); f3.run(); f4.run(); f5.run();
             let r: kalux_reviews_v1.aleo::Review = kalux_reviews_v1.aleo::reviews.get(job);
@@ -250,11 +259,11 @@ program test_kalux_reviews_v1_direct.aleo {
     fn test_withdraw_after_revise() -> Final {
         let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let (o, c, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
-        let (t, a, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o);
-        let (w, f3): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] });
+        let (t, a, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o, 11field, VU);
+        let (w, f3): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] }, VU);
         let (w2, f4): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::revise(w, 2u8, 1u8, kalux_reviews_v1.aleo::Text { length: 20u16, words: [8field; 32] });
         let f5: Final = kalux_reviews_v1.aleo::withdraw(w2);
-        let job: field = c.job;
+        let job: field = t.job;
         return final {
             f0.run(); f1.run(); f2.run(); f3.run(); f4.run(); f5.run();
             assert_eq(kalux_reviews_v1.aleo::reviews.get(job).status, 2u8);
@@ -268,10 +277,10 @@ program test_kalux_reviews_v1_direct.aleo {
     fn test_reply() -> Final {
         let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let (o, c, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
-        let (t, a, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o);
-        let (w, f3): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] });
-        let f4: Final = kalux_reviews_v1.aleo::reply(c.job, kalux_reviews_v1.aleo::Text { length: 30u16, words: [9field; 32] });
-        let job: field = c.job;
+        let (t, a, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o, 11field, VU);
+        let (w, f3): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] }, VU);
+        let f4: Final = kalux_reviews_v1.aleo::reply(t.job, kalux_reviews_v1.aleo::Text { length: 30u16, words: [9field; 32] });
+        let job: field = t.job;
         return final {
             f0.run(); f1.run(); f2.run(); f3.run(); f4.run();
             let p: kalux_reviews_v1.aleo::Reply = kalux_reviews_v1.aleo::replies.get(job);
@@ -289,12 +298,12 @@ program test_kalux_reviews_v1_direct.aleo {
     fn test_reply_each_revision() -> Final {
         let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let (o, c, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
-        let (t, a, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o);
-        let (w, f3): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] });
-        let f4: Final = kalux_reviews_v1.aleo::reply(c.job, kalux_reviews_v1.aleo::Text { length: 30u16, words: [9field; 32] });
+        let (t, a, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o, 11field, VU);
+        let (w, f3): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] }, VU);
+        let f4: Final = kalux_reviews_v1.aleo::reply(t.job, kalux_reviews_v1.aleo::Text { length: 30u16, words: [9field; 32] });
         let (w2, f5): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::revise(w, 2u8, 1u8, kalux_reviews_v1.aleo::Text { length: 20u16, words: [8field; 32] });
-        let f6: Final = kalux_reviews_v1.aleo::reply(c.job, kalux_reviews_v1.aleo::Text { length: 40u16, words: [3field; 32] });
-        let job: field = c.job;
+        let f6: Final = kalux_reviews_v1.aleo::reply(t.job, kalux_reviews_v1.aleo::Text { length: 40u16, words: [3field; 32] });
+        let job: field = t.job;
         return final {
             f0.run(); f1.run(); f2.run(); f3.run(); f4.run(); f5.run(); f6.run();
             let p: kalux_reviews_v1.aleo::Reply = kalux_reviews_v1.aleo::replies.get(job);
@@ -312,14 +321,14 @@ program test_kalux_reviews_v1_direct.aleo {
         let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let (o1, c1, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
         let (o2, c2, f2): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 2field, AB, [5field, 6field]);
-        let (t1, a1, f3): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o1);
-        let (t2, a2, f4): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o2);
-        let (w1, f5): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t1, 1u8, 0u8, kalux_reviews_v1.aleo::Text { length: 0u16, words: [0field; 32] });
-        let (w2, f6): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t2, 5u8, 255u8, kalux_reviews_v1.aleo::Text { length: 992u16, words: [7field; 32] });
-        let f7: Final = kalux_reviews_v1.aleo::reply(c1.job, kalux_reviews_v1.aleo::Text { length: 1u16, words: [9field; 32] });
-        let f8: Final = kalux_reviews_v1.aleo::reply(c2.job, kalux_reviews_v1.aleo::Text { length: 992u16, words: [9field; 32] });
-        let j1: field = c1.job;
-        let j2: field = c2.job;
+        let (t1, a1, f3): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o1, 11field, VU);
+        let (t2, a2, f4): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o2, 12field, VU);
+        let (w1, f5): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t1, 1u8, 0u8, kalux_reviews_v1.aleo::Text { length: 0u16, words: [0field; 32] }, VU);
+        let (w2, f6): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t2, 5u8, 255u8, kalux_reviews_v1.aleo::Text { length: 992u16, words: [7field; 32] }, VU);
+        let f7: Final = kalux_reviews_v1.aleo::reply(t1.job, kalux_reviews_v1.aleo::Text { length: 1u16, words: [9field; 32] });
+        let f8: Final = kalux_reviews_v1.aleo::reply(t2.job, kalux_reviews_v1.aleo::Text { length: 992u16, words: [9field; 32] });
+        let j1: field = t1.job;
+        let j2: field = t2.job;
         return final {
             f0.run(); f1.run(); f2.run(); f3.run(); f4.run(); f5.run(); f6.run(); f7.run(); f8.run();
             assert_eq(kalux_reviews_v1.aleo::reviews.get(j1).stars, 1u8);
@@ -333,37 +342,141 @@ program test_kalux_reviews_v1_direct.aleo {
     }
 
     // The latest deadline (so the review window ends at the largest u32) and a nonce of 31 bytes of
-    // 0xff.
+    // 0xff. The acceptance is good until the deadline itself and the review until the largest u32,
+    // the end of its window.
     @test
     fn test_largest_deadline_and_nonce() -> Final {
         let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let (o, c, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), FULL, MAX_AB, [5field, 6field]);
-        let (t, a, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o);
-        let (w, f3): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] });
+        let (t, a, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o, FULL, MAX_AB);
+        let (w, f3): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] }, 4294967295u32);
         assert_eq(t.accept_by, MAX_AB);
-        let job: field = c.job;
+        let job: field = t.job;
         return final {
             f0.run(); f1.run(); f2.run(); f3.run();
             assert_eq(kalux_reviews_v1.aleo::reviews.get(job).status, 1u8);
         };
     }
 
-    // The same nonce sent twice to the same customer gives the same id twice; both offers can be
-    // accepted and the first review goes in (the second is refused, in test_kalux_reviews_v1_state.leo).
+    // The same nonce sent twice to the same customer gives the same offer id twice. Each
+    // acceptance has its own salt, so the two jobs have two ids and both reviews go in.
     @test
     fn test_same_nonce_same_customer() -> Final {
+        let me: address = std::ctx::addr();
         let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let (o1, c1, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
         let (o2, c2, f2): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
-        assert_eq(c1.job, c2.job);
-        let (t1, a1, f3): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o1);
-        let (t2, a2, f4): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o2);
-        let (w1, f5): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t1, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] });
-        let job: field = c1.job;
+        assert_eq(c1.offer_id, c2.offer_id);
+        let (t1, a1, f3): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o1, 11field, VU);
+        let (t2, a2, f4): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o2, 12field, VU);
+        assert_eq(t1.offer_id, t2.offer_id);
+        assert_neq(t1.job, t2.job);
+        assert_eq(a1.job, t1.job);
+        assert_eq(a2.job, t2.job);
+        let (w1, f5): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t1, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] }, VU);
+        let (w2, f6): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t2, 2u8, 0u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] }, VU);
+        let j1: field = t1.job;
+        let j2: field = t2.job;
         return final {
-            f0.run(); f1.run(); f2.run(); f3.run(); f4.run(); f5.run();
-            assert_eq(kalux_reviews_v1.aleo::business_count.get(std::ctx::addr()), 1u32);
+            f0.run(); f1.run(); f2.run(); f3.run(); f4.run(); f5.run(); f6.run();
+            assert_eq(kalux_reviews_v1.aleo::business_count.get(me), 2u32);
+            assert_eq(kalux_reviews_v1.aleo::reviews.get(j1).stars, 4u8);
+            assert_eq(kalux_reviews_v1.aleo::reviews.get(j2).stars, 2u8);
+        };
+    }
+
+    // A later job whose offer repeats the nonce of a job already reviewed: a business cannot make
+    // the new ticket useless that way. The second offer has another deadline and other `about`
+    // bytes, and is made after the first review; its review goes in at index 1.
+    @test
+    fn test_later_job_same_nonce() -> Final {
+        let me: address = std::ctx::addr();
+        let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
+        let (o1, c1, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
+        let (t1, a1, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o1, 11field, VU);
+        let (w1, f3): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t1, 5u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] }, VU);
+        let (o2, c2, f4): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, 806400u32, [8field, 9field]);
+        assert_eq(c1.offer_id, c2.offer_id);
+        let (t2, a2, f5): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o2, 12field, VU);
+        assert_neq(t2.job, t1.job);
+        let (w2, f6): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t2, 1u8, 0u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] }, VU);
+        let j1: field = t1.job;
+        let j2: field = t2.job;
+        return final {
+            f0.run(); f1.run(); f2.run(); f3.run(); f4.run(); f5.run(); f6.run();
+            assert_eq(kalux_reviews_v1.aleo::business_count.get(me), 2u32);
+            assert_eq(kalux_reviews_v1.aleo::business_at.get(kalux_reviews_v1.aleo::Slot { business: me, index: 1u32 }), j2);
+            assert_eq(kalux_reviews_v1.aleo::reviews.get(j1).stars, 5u8);
+            assert_eq(kalux_reviews_v1.aleo::reviews.get(j2).stars, 1u8);
+        };
+    }
+
+    // A later job with the same nonce, after the first review was withdrawn: its review goes in too.
+    @test
+    fn test_later_job_after_withdrawal() -> Final {
+        let me: address = std::ctx::addr();
+        let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
+        let (o1, c1, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
+        let (t1, a1, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o1, 11field, VU);
+        let (w1, f3): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t1, 5u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] }, VU);
+        let f4: Final = kalux_reviews_v1.aleo::withdraw(w1);
+        let (o2, c2, f5): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
+        let (t2, a2, f6): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o2, 12field, VU);
+        let (w2, f7): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t2, 1u8, 0u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] }, VU);
+        let j1: field = t1.job;
+        let j2: field = t2.job;
+        return final {
+            f0.run(); f1.run(); f2.run(); f3.run(); f4.run(); f5.run(); f6.run(); f7.run();
+            assert_eq(kalux_reviews_v1.aleo::reviews.get(j1).status, 2u8);
+            assert_eq(kalux_reviews_v1.aleo::reviews.get(j2).status, 1u8);
+            assert_eq(kalux_reviews_v1.aleo::business_count.get(me), 2u32);
+        };
+    }
+
+    // The last block a call may land in: an acceptance good until the deadline itself, and a
+    // review good until the last block of its window (the deadline plus 365 days of blocks).
+    @test
+    fn test_valid_until_at_the_bounds() -> Final {
+        let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
+        let (o, c, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
+        let (t, a, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o, 11field, AB);
+        let (w, f3): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] }, 10915200u32);
+        let job: field = t.job;
+        return final {
+            f0.run(); f1.run(); f2.run(); f3.run();
             assert_eq(kalux_reviews_v1.aleo::reviews.get(job).status, 1u8);
+        };
+    }
+
+    // The program does not hold a deadline to a whole day (the app sends one): 403,201 is taken.
+    // Nothing public shows it: an acceptance and a review name only the block they are good until.
+    @test
+    fn test_deadline_any_height() -> Final {
+        let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
+        let (o, c, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, 403201u32, [5field, 6field]);
+        let (t, a, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o, 11field, VU);
+        let (w, f3): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] }, VU);
+        assert_eq(t.accept_by, 403201u32);
+        let job: field = t.job;
+        return final {
+            f0.run(); f1.run(); f2.run(); f3.run();
+            assert_eq(kalux_reviews_v1.aleo::reviews.get(job).status, 1u8);
+        };
+    }
+
+    // The program does not tie a text's length to its words: a rating alone (length 0) may carry
+    // words, which the mapping keeps. A reader shows only the first `length` bytes.
+    @test
+    fn test_words_past_length_kept() -> Final {
+        let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
+        let (o, c, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
+        let (t, a, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o, 11field, VU);
+        let (w, f3): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 0u16, words: [7field; 32] }, VU);
+        let job: field = t.job;
+        return final {
+            f0.run(); f1.run(); f2.run(); f3.run();
+            assert_eq(kalux_reviews_v1.aleo::texts.get(job).length, 0u16);
+            assert_eq(kalux_reviews_v1.aleo::texts.get(job).words[31u32], 7field);
         };
     }
 
@@ -373,10 +486,10 @@ program test_kalux_reviews_v1_direct.aleo {
     fn test_customer_without_name() -> Final {
         let f0: Final = kalux_party_reviews.aleo::register(RIVAL, 1u8, 7u8);
         let (o, c, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_party_reviews.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
-        let (t, a, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o);
-        let (w, f3): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] });
-        let f4: Final = kalux_party_reviews.aleo::reply(c.job, kalux_reviews_v1.aleo::Text { length: 30u16, words: [9field; 32] });
-        let job: field = c.job;
+        let (t, a, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o, 11field, VU);
+        let (w, f3): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] }, VU);
+        let f4: Final = kalux_party_reviews.aleo::reply(t.job, kalux_reviews_v1.aleo::Text { length: 30u16, words: [9field; 32] });
+        let job: field = t.job;
         return final {
             f0.run(); f1.run(); f2.run(); f3.run(); f4.run();
             assert_eq(kalux_reviews_v1.aleo::replies.get(job).status, 1u8);
@@ -390,10 +503,10 @@ program test_kalux_reviews_v1_direct.aleo {
     fn test_kind_read_is_business() -> Final {
         let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let (o, c, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
-        let (t, a, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o);
+        let (t, a, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o, 11field, VU);
         let f3: Final = kalux_party_reviews.aleo::register(BEA, 2u8, 0u8);
-        let (w, f4): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] });
-        let job: field = c.job;
+        let (w, f4): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] }, VU);
+        let job: field = t.job;
         return final {
             f0.run(); f1.run(); f2.run(); f3.run(); f4.run();
             assert_eq(kalux_reviews_v1.aleo::reviews.get(job).status, 1u8);
