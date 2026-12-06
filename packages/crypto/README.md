@@ -74,6 +74,7 @@ a value is built gets a new tag, never an edit under the old one.
 | `FACT_SALT` | The salt of one fact |
 | `FACT_LEAF` | One salted fact |
 | `MERKLE_LEAF`, `MERKLE_NODE`, `MERKLE_ROOT` | The three kinds of hash in a Merkle tree |
+| `MARK_EVIDENCE` | The prefix of a business mark's evidence commitment, hashed with `sha3_256`, not `taggedHash` (`@kalux/core`, `business_mark.ts`) |
 
 ### SHA3-256
 

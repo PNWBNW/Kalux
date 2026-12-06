@@ -33,3 +33,5 @@ export * from "./reservation_order";
 export * from "./personal_details";
 export * from "./review";
 export * from "./review_vault";
+export * from "./public_suffix_list";
+export * from "./business_mark";
