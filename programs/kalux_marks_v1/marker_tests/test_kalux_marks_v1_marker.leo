@@ -4,8 +4,10 @@
 //
 // These run only through programs/run_tests.py's marker pass, against a temporary copy in which
 // (programs/README.md, kalux_marks_v1, "How it is tested"):
-//   - the admin check reads the signer (as in the admin pass), in kalux_marks_v1 and in
-//     kalux_names_v1, so these tests can add markers and call `reserve_for`;
+//   - the admin check reads the signer for a call a test program of marker_tests/ makes itself
+//     (in kalux_names_v1, for every call, as in the admin pass), so these tests can add and
+//     retire markers and call `reserve_for`; an admin call sent through kalux_party_marks keeps
+//     that program as its caller, and must be refused;
 //   - `let marker_caller: address = std::ctx::caller();` reads the signer when the caller is one
 //     of the test programs of marker_tests/, so a call this test program makes is the
 //     development account's own, the admin's; a call made through kalux_party_marks or
@@ -179,7 +181,7 @@ program test_kalux_marks_v1_marker.aleo {
         let f1: Final = kalux_marks_v1.aleo::add_marker(DEV);
         let f2: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f3: Final = kalux_marks_v1.aleo::mark(ACME_KEY, test_kalux_marks_v1_marker.aleo, 1u8, 15u16, DOMAIN, 7field, 365u16);
-        let f4: Final = kalux_marks_v1.aleo::accept_mark();
+        let f4: Final = kalux_marks_v1.aleo::accept_mark(1u8, 15u16, DOMAIN, 7field);
         let f5: Final = kalux_marks_v1.aleo::mark(ACME_KEY, test_kalux_marks_v1_marker.aleo, 2u8, 15u16, DOMAIN, 8field, 30u16);
         return final {
             f1.run(); f2.run(); f3.run(); f4.run(); f5.run();
@@ -332,7 +334,9 @@ program test_kalux_marks_v1_marker.aleo {
     @test
     @should_fail
     fn test_mark_person_name_fails() -> Final {
-        // As test_mark_held, the name registered as a person's.
+        // As test_mark_held, the name registered as a person's. Two checks in `mark` refuse it: the
+        // name's kind (`info[key].kind`) and the account's kind (`account_kind`), which a held
+        // name's holder always shares. Both stay, in case the names program changes.
         let f1: Final = kalux_marks_v1.aleo::add_marker(DEV);
         let f2: Final = kalux_names_v1.aleo::register(BEA, 2u8, 0u8);
         let f3: Final = kalux_marks_v1.aleo::mark(BEA_KEY, test_kalux_marks_v1_marker.aleo, 1u8, 15u16, DOMAIN, 7field, 365u16);

@@ -10,8 +10,11 @@
 // As deployed, nothing in a test can add a marker (that is the point), so no mark can exist here:
 // the calls below that need a trusted marker or a mark would fail on-chain for that reason too.
 // What makes each fail first is the caller check in its circuit, which runs before any on-chain
-// code. What the functions do once a call is let through is tested in ../admin_tests/ and
-// ../marker_tests/ (programs/README.md, kalux_marks_v1, "How it is tested").
+// code. The admin's check is on chain: `add_marker` here is refused by it alone, and
+// `retire_marker` by it and, were it gone, by there being no marker to retire; the test that turns
+// on `retire_marker`'s admin check alone, with a marker in place, is in ../marker_tests/
+// (test_retire_via_party_fails). What the functions do once a call is let through is tested in
+// ../admin_tests/ and ../marker_tests/ (programs/README.md, kalux_marks_v1, "How it is tested").
 //
 // `drop_mark` takes a call from any caller, program or account, for the name that caller holds;
 // its refusals with no name and no mark are tested here.
@@ -118,7 +121,7 @@ program test_kalux_marks_v1_check.aleo {
     fn test_accept_by_program_fails() -> Final {
         // The test program holds a business name; a program can never accept a mark.
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
-        let f2: Final = kalux_marks_v1.aleo::accept_mark();
+        let f2: Final = kalux_marks_v1.aleo::accept_mark(1u8, 15u16, DOMAIN, 7field);
         return final { f1.run(); f2.run(); };
     }
 
@@ -126,7 +129,7 @@ program test_kalux_marks_v1_check.aleo {
     @should_fail
     fn test_accept_via_party_fails() -> Final {
         let f1: Final = kalux_party_marks.aleo::register(RIVAL, 1u8, 3u8);
-        let f2: Final = kalux_party_marks.aleo::accept_mark();
+        let f2: Final = kalux_party_marks.aleo::accept_mark(1u8, 15u16, DOMAIN, 7field);
         return final { f1.run(); f2.run(); };
     }
 

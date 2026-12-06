@@ -3,8 +3,10 @@
 //
 // These run only through programs/run_tests.py's marker pass, against a temporary copy in which
 // (programs/README.md, kalux_marks_v1, "How it is tested"):
-//   - the admin check reads the signer (as in the admin pass), in kalux_marks_v1 and in
-//     kalux_names_v1, so these tests can add markers and call `reserve_for`;
+//   - the admin check reads the signer for a call a test program of marker_tests/ makes itself
+//     (in kalux_names_v1, for every call, as in the admin pass), so these tests can add and
+//     retire markers and call `reserve_for`; an admin call sent through kalux_party_marks keeps
+//     that program as its caller, and must be refused;
 //   - `let marker_caller: address = std::ctx::caller();` reads the signer when the caller is one
 //     of the test programs of marker_tests/, so a call this test program makes is the
 //     development account's own, the admin's; a call made through kalux_party_marks or
@@ -69,7 +71,7 @@ program test_kalux_marks_v1_ends.aleo {
         let f1: Final = kalux_marks_v1.aleo::add_marker(kalux_party_marks.aleo);
         let f2: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f3: Final = kalux_party_marks.aleo::mark(ACME_KEY, test_kalux_marks_v1_ends.aleo, 1u8, 15u16, DOMAIN, 7field, 365u16);
-        let f4: Final = kalux_marks_v1.aleo::accept_mark();
+        let f4: Final = kalux_marks_v1.aleo::accept_mark(1u8, 15u16, DOMAIN, 7field);
         let f5: Final = kalux_party_marks.aleo::unmark(ACME_KEY);
         return final {
             f1.run(); f2.run(); f3.run(); f4.run(); f5.run();
@@ -116,12 +118,27 @@ program test_kalux_marks_v1_ends.aleo {
     @test
     @should_fail
     fn test_unmark_not_a_marker_fails() -> Final {
-        // As test_admin_unmarks_others's setup, ended by TWO, never added.
+        // As test_admin_unmarks_others's setup, ended by TWO, never added. The mark is another
+        // trusted marker's, so the whose-mark rule would refuse TWO as well;
+        // test_unmark_never_added_fails turns on the marker check alone.
         let f1: Final = kalux_marks_v1.aleo::add_marker(kalux_party_marks.aleo);
         let f2: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f3: Final = kalux_party_marks.aleo::mark(ACME_KEY, test_kalux_marks_v1_ends.aleo, 1u8, 15u16, DOMAIN, 7field, 365u16);
         let f4: Final = kalux_party_marks_two.aleo::unmark(ACME_KEY);
         return final { f1.run(); f2.run(); f3.run(); f4.run(); };
+    }
+
+    @test
+    @should_fail
+    fn test_unmark_never_added_fails() -> Final {
+        // As test_unmark_retired_markers, without adding TWO: the mark's marker is retired, so any
+        // trusted marker may end it, and TWO is refused only because it was never added.
+        let f1: Final = kalux_marks_v1.aleo::add_marker(kalux_party_marks.aleo);
+        let f2: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
+        let f3: Final = kalux_party_marks.aleo::mark(ACME_KEY, test_kalux_marks_v1_ends.aleo, 1u8, 15u16, DOMAIN, 7field, 365u16);
+        let f4: Final = kalux_marks_v1.aleo::retire_marker(kalux_party_marks.aleo, 1u32);
+        let f5: Final = kalux_party_marks_two.aleo::unmark(ACME_KEY);
+        return final { f1.run(); f2.run(); f3.run(); f4.run(); f5.run(); };
     }
 
     @test
@@ -202,6 +219,147 @@ program test_kalux_marks_v1_ends.aleo {
         let f4: Final = kalux_marks_v1.aleo::drop_mark();
         let f5: Final = kalux_party_marks.aleo::unmark(ACME_KEY);
         return final { f1.run(); f2.run(); f3.run(); f4.run(); f5.run(); };
+    }
+
+    // ---- An end that does not count: made by a marker the admin then voided from a height at or
+    // ---- below it. The app ignores such an end, so `unmark` and `drop_mark` take the mark as
+    // ---- not ended. Each test is one height, so `void_from` 1 is at or below every end.
+
+    @test
+    fn test_unmark_voided_end() -> Final {
+        // As test_unmark_twice_fails, with PARTY retired after its end and the second end made by
+        // TWO, a trusted marker: PARTY's end no longer counts, and TWO ends the mark.
+        let f1: Final = kalux_marks_v1.aleo::add_marker(kalux_party_marks.aleo);
+        let f2: Final = kalux_marks_v1.aleo::add_marker(kalux_party_marks_two.aleo);
+        let f3: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
+        let f4: Final = kalux_party_marks.aleo::mark(ACME_KEY, test_kalux_marks_v1_ends.aleo, 1u8, 15u16, DOMAIN, 7field, 365u16);
+        let f5: Final = kalux_marks_v1.aleo::accept_mark(1u8, 15u16, DOMAIN, 7field);
+        let f6: Final = kalux_party_marks.aleo::unmark(ACME_KEY);
+        let f7: Final = kalux_marks_v1.aleo::retire_marker(kalux_party_marks.aleo, 1u32);
+        let f8: Final = kalux_party_marks_two.aleo::unmark(ACME_KEY);
+        return final {
+            f1.run(); f2.run(); f3.run(); f4.run(); f5.run(); f6.run();
+            assert_eq(kalux_marks_v1.aleo::marks.get(ACME_KEY).ended_by, kalux_party_marks.aleo);
+            f7.run(); f8.run();
+            let m: kalux_marks_v1.aleo::Mark = kalux_marks_v1.aleo::marks.get(ACME_KEY);
+            assert_eq(m.ended_by, kalux_party_marks_two.aleo);
+            assert_eq(m.ended_at, std::ctx::block_height());
+            assert_eq(m.by, kalux_party_marks.aleo);
+            assert_eq(m.accepted_at, std::ctx::block_height());
+        };
+    }
+
+    @test
+    fn test_drop_voided_end() -> Final {
+        // As test_unmark_voided_end, the holder ending it: as test_drop_after_unmark_fails
+        // (test_kalux_marks_v1_holder.leo) with the marker retired after its end.
+        let f1: Final = kalux_marks_v1.aleo::add_marker(kalux_party_marks.aleo);
+        let f2: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
+        let f3: Final = kalux_party_marks.aleo::mark(ACME_KEY, test_kalux_marks_v1_ends.aleo, 1u8, 15u16, DOMAIN, 7field, 365u16);
+        let f4: Final = kalux_marks_v1.aleo::accept_mark(1u8, 15u16, DOMAIN, 7field);
+        let f5: Final = kalux_party_marks.aleo::unmark(ACME_KEY);
+        let f6: Final = kalux_marks_v1.aleo::retire_marker(kalux_party_marks.aleo, 1u32);
+        let f7: Final = kalux_marks_v1.aleo::drop_mark();
+        return final {
+            f1.run(); f2.run(); f3.run(); f4.run(); f5.run(); f6.run(); f7.run();
+            let m: kalux_marks_v1.aleo::Mark = kalux_marks_v1.aleo::marks.get(ACME_KEY);
+            assert_eq(m.ended_by, std::ctx::addr());
+            assert_eq(m.ended_at, std::ctx::block_height());
+        };
+    }
+
+    @test
+    fn test_drop_admins_voided_end() -> Final {
+        // The mark's own marker, TWO, stays trusted: the admin, added as a marker, ended the mark
+        // and then retired its own marker account. The mark stands again for the app, and its
+        // holder ends it.
+        let f1: Final = kalux_marks_v1.aleo::add_marker(DEV);
+        let f2: Final = kalux_marks_v1.aleo::add_marker(kalux_party_marks_two.aleo);
+        let f3: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
+        let f4: Final = kalux_party_marks_two.aleo::mark(ACME_KEY, test_kalux_marks_v1_ends.aleo, 1u8, 15u16, DOMAIN, 7field, 365u16);
+        let f5: Final = kalux_marks_v1.aleo::unmark(ACME_KEY);
+        let f6: Final = kalux_marks_v1.aleo::retire_marker(DEV, 1u32);
+        let f7: Final = kalux_marks_v1.aleo::drop_mark();
+        return final {
+            f1.run(); f2.run(); f3.run(); f4.run(); f5.run();
+            assert_eq(kalux_marks_v1.aleo::marks.get(ACME_KEY).ended_by, DEV);
+            f6.run(); f7.run();
+            assert_eq(kalux_marks_v1.aleo::marks.get(ACME_KEY).ended_by, std::ctx::addr());
+            assert_eq(kalux_marks_v1.aleo::marks.get(ACME_KEY).by, kalux_party_marks_two.aleo);
+        };
+    }
+
+    @test
+    fn test_holder_marker_drops() -> Final {
+        // The control for the two tests below: PARTY is a marker and holds rival-co, which TWO
+        // marks; PARTY drops the mark, and the admin retires PARTY as a marker.
+        let f1: Final = kalux_marks_v1.aleo::add_marker(kalux_party_marks.aleo);
+        let f2: Final = kalux_marks_v1.aleo::add_marker(kalux_party_marks_two.aleo);
+        let f3: Final = kalux_party_marks.aleo::register(RIVAL, 1u8, 3u8);
+        let f4: Final = kalux_party_marks_two.aleo::mark(RIVAL_KEY, kalux_party_marks.aleo, 1u8, 15u16, DOMAIN, 7field, 365u16);
+        let f5: Final = kalux_party_marks.aleo::drop_mark();
+        let f6: Final = kalux_marks_v1.aleo::retire_marker(kalux_party_marks.aleo, 1u32);
+        return final {
+            f1.run(); f2.run(); f3.run(); f4.run(); f5.run(); f6.run();
+            let m: kalux_marks_v1.aleo::Mark = kalux_marks_v1.aleo::marks.get(RIVAL_KEY);
+            assert_eq(m.ended_by, kalux_party_marks.aleo);
+            assert_eq(m.holder, kalux_party_marks.aleo);
+            assert_eq(kalux_marks_v1.aleo::markers.get(kalux_party_marks.aleo).void_from, 1u32);
+        };
+    }
+
+    @test
+    @should_fail
+    fn test_unmark_holders_end_fails() -> Final {
+        // As test_holder_marker_drops, then the mark's own marker ends it: the holder's own end
+        // counts, even though the holder is a marker the admin voided.
+        let f1: Final = kalux_marks_v1.aleo::add_marker(kalux_party_marks.aleo);
+        let f2: Final = kalux_marks_v1.aleo::add_marker(kalux_party_marks_two.aleo);
+        let f3: Final = kalux_party_marks.aleo::register(RIVAL, 1u8, 3u8);
+        let f4: Final = kalux_party_marks_two.aleo::mark(RIVAL_KEY, kalux_party_marks.aleo, 1u8, 15u16, DOMAIN, 7field, 365u16);
+        let f5: Final = kalux_party_marks.aleo::drop_mark();
+        let f6: Final = kalux_marks_v1.aleo::retire_marker(kalux_party_marks.aleo, 1u32);
+        let f7: Final = kalux_party_marks_two.aleo::unmark(RIVAL_KEY);
+        return final { f1.run(); f2.run(); f3.run(); f4.run(); f5.run(); f6.run(); f7.run(); };
+    }
+
+    @test
+    @should_fail
+    fn test_drop_holders_end_fails() -> Final {
+        // As test_holder_marker_drops, then the holder drops again.
+        let f1: Final = kalux_marks_v1.aleo::add_marker(kalux_party_marks.aleo);
+        let f2: Final = kalux_marks_v1.aleo::add_marker(kalux_party_marks_two.aleo);
+        let f3: Final = kalux_party_marks.aleo::register(RIVAL, 1u8, 3u8);
+        let f4: Final = kalux_party_marks_two.aleo::mark(RIVAL_KEY, kalux_party_marks.aleo, 1u8, 15u16, DOMAIN, 7field, 365u16);
+        let f5: Final = kalux_party_marks.aleo::drop_mark();
+        let f6: Final = kalux_marks_v1.aleo::retire_marker(kalux_party_marks.aleo, 1u32);
+        let f7: Final = kalux_party_marks.aleo::drop_mark();
+        return final { f1.run(); f2.run(); f3.run(); f4.run(); f5.run(); f6.run(); f7.run(); };
+    }
+
+    // ---- The admin's functions through a program in the middle, with a marker in place. In this
+    // ---- pass the admin check reads the signer only for a call a test program makes itself, so
+    // ---- a call through PARTY keeps PARTY as its caller, as on a network.
+
+    @test
+    @should_fail
+    fn test_retire_via_party_fails() -> Final {
+        // As test_unmark_never_added_fails's first four calls, the retirement sent through PARTY
+        // while the admin signs. The marker exists, so only the admin check refuses it.
+        let f1: Final = kalux_marks_v1.aleo::add_marker(kalux_party_marks.aleo);
+        let f2: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
+        let f3: Final = kalux_party_marks.aleo::mark(ACME_KEY, test_kalux_marks_v1_ends.aleo, 1u8, 15u16, DOMAIN, 7field, 365u16);
+        let f4: Final = kalux_party_marks.aleo::retire_marker(kalux_party_marks.aleo, 1u32);
+        return final { f1.run(); f2.run(); f3.run(); f4.run(); };
+    }
+
+    @test
+    @should_fail
+    fn test_add_via_party_fails() -> Final {
+        // As test_unmark_retired_markers's first two calls, TWO added through PARTY.
+        let f1: Final = kalux_marks_v1.aleo::add_marker(kalux_party_marks.aleo);
+        let f2: Final = kalux_party_marks.aleo::add_marker(kalux_party_marks_two.aleo);
+        return final { f1.run(); f2.run(); };
     }
 
     @noupgrade

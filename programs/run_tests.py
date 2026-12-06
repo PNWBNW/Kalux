@@ -46,8 +46,11 @@ until `open_registration` runs. The runner fails unless it finds GATE_LINE exact
      of marker_tests/ (so this test program's calls are the development account's, the admin's),
      MARKER_CHECK also lets kalux_party_marks and kalux_party_marks_two through (two marker
      accounts that are not the admin), and HOLDER_CHECK also lets the test programs and those two
-     through (holder accounts). The admin check reads the signer, as in pass 2, in the program and
-     in kalux_names_v1's copy, so the tests can add markers and call `reserve_for`. Only
+     through (holder accounts). The admin check reads the signer in kalux_names_v1's copy, as in
+     pass 2, so the tests can call `reserve_for`; in the program itself it reads the signer only
+     when the caller is one of the test programs (ADMIN_LINE_MARKER), so the tests can add and
+     retire markers, and an admin call sent through kalux_party_marks keeps that program as its
+     caller and must be refused by the admin check, with a marker in place. Only
      marker_tests/ runs; a file there with OTHER_SIGNER_PRIVATE_KEY gets a throwaway key, as in
      pass 1. The runner fails unless it finds MARKER_LINE and MARKER_CHECK exactly
      MARKER_FUNCTIONS[program] times and HOLDER_CHECK exactly once. kalux_marks_v1's admin pass
@@ -58,6 +61,12 @@ until `open_registration` runs. The runner fails unless it finds GATE_LINE exact
      kalux_party_marks must be refused by the caller check (HELLO_REFUSED); `drop_mark`, which
      takes any caller, must pass through kalux_party_marks, so the party itself is not what
      refuses.
+  7. A mark at its expiry, if the program has expiry_tests/ (kalux_marks_v1): a test is one
+     transaction at one height, so no test can wait for a mark to expire. This pass is pass 5
+     with one more line changed in the copy: DAY_LINE becomes DAY_ZERO, a day of 0 blocks, so
+     every mark expires at the height it is made (`expires_at` equals `marked_at`). Only
+     expiry_tests/ runs: what `mark`, `accept_mark`, `unmark` and `drop_mark` do with a mark at
+     its `expires_at`. The runner fails unless it finds DAY_LINE exactly once.
 
 For each pass it runs `leo test` and reads the summary line ("N tests run: P passed, F failed").
 A pass fails unless F is 0, P is N, and N is the number of @test functions in the files it ran,
@@ -120,6 +129,11 @@ MARKER_STAND_IN = "assert(marker_caller == std::ctx::signer(){programs});"
 HOLDER_CHECK = "assert_eq(holder, std::ctx::signer());"
 HOLDER_STAND_IN = "assert(holder == std::ctx::signer(){programs});"
 MARKER_PARTIES = ["kalux_party_marks", "kalux_party_marks_two"]
+# Passes 5 and 7 read the admin's caller as the signer only for a call a test program makes itself.
+ADMIN_LINE_MARKER = "let admin_caller: address = ({tests}) ? std::ctx::signer() : std::ctx::caller();"
+# kalux_marks_v1's day in blocks, and the day of pass 7, in which a mark expires where it is made.
+DAY_LINE = "const BLOCKS_PER_DAY: u32 = 28_800u32;"
+DAY_ZERO = "const BLOCKS_PER_DAY: u32 = 0u32;"
 TEST_PROGRAM = re.compile(r"^program (test_[a-z0-9_]+)\.aleo \{", re.M)
 # Pass 4: who `leo run` signs as (the development account), and what it must print.
 HELLO_RUN_TO = "aleo1ncruukxn5w0rk5hk657y8pheajyhzz2e757p08sc9cn2ygts0yzqjzs37e"
@@ -353,9 +367,11 @@ def names_admin_by_signer(copy: Path) -> bool:
     return True
 
 
-def run_marker(leo: str, name: str) -> bool:
+def run_marker(leo: str, name: str, expiry: bool = False) -> bool:
     """Pass 5: marker_tests/ against a copy whose marker, holder and admin checks let the test
-    programs and the two parties stand in for accounts (module docstring)."""
+    programs and the two parties stand in for accounts (module docstring). With `expiry`, pass 7:
+    expiry_tests/ against the same copy with a day of 0 blocks."""
+    folder, label = ("expiry_tests", "a mark at its expiry") if expiry else ("marker_tests", "markers and holders")
     with tempfile.TemporaryDirectory(prefix="kalux-leo-") as tmp:
         tmp_path = Path(tmp)
         copy = copy_programs(tmp_path)
@@ -364,25 +380,31 @@ def run_marker(leo: str, name: str) -> bool:
         text = main.read_text()
         if not check_admin_lines(name, text) or not check_marker_lines(name, text):
             return False
-        marker_tests = program / "marker_tests"
+        marker_tests = program / folder
         tests = sorted({m for p in marker_tests.glob("*.leo") for m in TEST_PROGRAM.findall(p.read_text())})
         if not tests:
-            print(f"{name}: FAIL - marker_tests/ names no test program")
+            print(f"{name}: FAIL - {folder}/ names no test program")
             return False
         is_test = " || ".join(f"std::ctx::caller() == {n}.aleo" for n in tests)
         parties = "".join(f" || marker_caller == {n}.aleo" for n in MARKER_PARTIES)
         holders = "".join(f" || holder == {n}.aleo" for n in tests + MARKER_PARTIES)
-        text = text.replace(ADMIN_LINE, ADMIN_LINE_TEST)
+        text = text.replace(ADMIN_LINE, ADMIN_LINE_MARKER.format(tests=is_test))
         text = text.replace(MARKER_LINE, MARKER_LINE_TEST.format(tests=is_test))
         text = text.replace(MARKER_CHECK, MARKER_STAND_IN.format(programs=parties))
         text = text.replace(HOLDER_CHECK, HOLDER_STAND_IN.format(programs=holders))
+        if expiry:
+            found = text.count(DAY_LINE)
+            if found != 1 or DAY_ZERO in text:
+                print(f"{name}: FAIL - expected the day's length in one line, found it {found} times")
+                return False
+            text = text.replace(DAY_LINE, DAY_ZERO)
         main.write_text(text)
         if not names_admin_by_signer(copy):
             return False
         for old in (program / "tests").glob("*.leo"):
             old.unlink()
         fill_signer(leo, marker_tests, program / "tests", tmp_path)
-        return leo_test(leo, f"{name} (markers and holders)", program)
+        return leo_test(leo, f"{name} ({label})", program)
 
 
 def run_marks_direct(leo: str, name: str) -> bool:
@@ -397,7 +419,7 @@ def run_marks_direct(leo: str, name: str) -> bool:
         calls = {
             "mark": ["1field", HELLO_RUN_TO, "1u8", "15u16", domain, "7field", "365u16"],
             "unmark": ["1field"],
-            "accept_mark": [],
+            "accept_mark": ["1u8", "15u16", domain, "7field"],
         }
         print(f"===== {name}: leo run =====")
         ok = True
@@ -432,6 +454,7 @@ def run_one(leo: str, name: str) -> bool:
         ok = False
     if name in MARKER_FUNCTIONS:
         ok = run_marker(leo, name) and ok
+        ok = run_marker(leo, name, expiry=True) and ok
         ok = run_marks_direct(leo, name) and ok
     return ok
 

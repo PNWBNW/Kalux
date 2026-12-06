@@ -7,7 +7,8 @@
 // test_kalux_marks_v1_marker.leo says), so here it is the throwaway account's: an account that is
 // not a marker, which `mark` and `unmark` must refuse. Nobody can add a marker in these tests (the
 // admin's functions refuse this signer), so the refusal of `unmark` has a second cause too: there
-// is no mark. test_kalux_marks_v1_marker.leo has the single-cause tests (a marker never added).
+// is no mark. The single-cause tests (a marker never added) are test_mark_not_a_marker_fails in
+// test_kalux_marks_v1_marker.leo and test_unmark_never_added_fails in test_kalux_marks_v1_ends.leo.
 import kalux_names_v1.aleo;
 import kalux_marks_v1.aleo;
 

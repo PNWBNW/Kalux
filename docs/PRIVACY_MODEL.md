@@ -84,7 +84,7 @@ blocks and no finished flow where someone proves a fact without showing the data
 | Prove a work history entry is real | A credential issued by the employer, held privately, with a public commitment | Issuing is built in Hewn; presenting it to a third party is not |
 | Prove "at least N years' experience" or "holds a current licence" without showing the document | A proof checked in an Aleo program | New |
 | Review only if you were really a customer | A one-use ticket made when the job is paid for | Designed in Hewn, not built |
-| Show a verified business mark | Someone must vouch: an issuer model | Not designed |
+| Show a business mark ("Domain checked") | A marker account the admin adds checks a domain and signs a public mark; the business accepts it on chain | Built in `kalux_marks_v1` (#49), not deployed: the program only; no page makes or shows a mark yet |
 
 ## Showing chosen facts of a resume
 

@@ -37,8 +37,13 @@ program kalux_party_marks.aleo {
         return final { f.run(); };
     }
 
-    fn accept_mark() -> Final {
-        let f: Final = kalux_marks_v1.aleo::accept_mark();
+    fn accept_mark(
+        public checks: u8,
+        public domain_len: u16,
+        public domain: [field; 9],
+        public evidence: field,
+    ) -> Final {
+        let f: Final = kalux_marks_v1.aleo::accept_mark(checks, domain_len, domain, evidence);
         return final { f.run(); };
     }
 

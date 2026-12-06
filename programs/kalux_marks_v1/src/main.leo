@@ -6,7 +6,8 @@
 //   retire_marker  the admin retires a marker from a height on; can run again with an earlier one
 //   mark           a trusted marker marks a business name's key for its account
 //   unmark         a trusted marker ends a mark: its own, a retired marker's, or (the admin) any
-//   accept_mark    the holder accepts the mark on its own name; only then does the app show it
+//   accept_mark    the holder accepts the mark on its own name, naming what it read; only then
+//                  does the app show it
 //   drop_mark      the holder ends the mark on its own name
 //
 // What is public: every mark (holder, marker, checks, domain, evidence commitment, heights, who
@@ -39,6 +40,11 @@
 // Expiry, a name changing hands and a retired marker all happen with no write here, so whether
 // the app shows a mark is decided by the app from these mappings, kalux_names_v1's and the
 // latest height (`markStanding` in packages/chain).
+//
+// An end that does not count: when the admin retires a marker from a height at or below an end
+// that marker made, the app ignores that end, so the mark shows again. `unmark` and `drop_mark`
+// treat such a mark as not ended (`no_end_counts`), so a trusted marker or the holder can end it.
+// `accept_mark` does not: a mark ended before it was accepted needs a new mark.
 //
 // No fee, no fee setting, no money: this program imports no token program. Kalux never moves job
 // money. The constructor is @admin, so the admin can upgrade it during the beta.
@@ -83,7 +89,8 @@ export struct Mark {
     expires_at: u32,     // marked_at + days * 28,800
     accepted_at: u32,    // 0 until the holder accepts it
     ended_at: u32,       // 0 while it stands; the height it was ended
-    ended_by: address,   // the zero address while it stands; else who ended it (a marker or the holder)
+    ended_by: address,   // the zero address while it stands; else who ended it: the holder (with
+                         // drop_mark or, if the holder is itself a marker, unmark) or a marker
 }
 
 // A marker account: when the admin added it, and from which height its marks and ends are void.
@@ -199,14 +206,16 @@ program kalux_marks_v1.aleo {
     }
 
     // A trusted marker ends the mark of `key`: its own, or one made by a retired marker; the admin,
-    // added as a marker, any. Records who ended it; no reason is public.
+    // added as a marker, any. Records who ended it; no reason is public. A mark that already ended
+    // is refused, unless that end does not count (`no_end_counts`).
     fn unmark(public key: field) -> Final {
         let marker_caller: address = std::ctx::caller();
         assert_eq(marker_caller, std::ctx::signer());
         return final {
             assert_eq(markers.get(marker_caller).void_from, NEVER);
             let current: Mark = marks.get(key);
-            assert_eq(current.ended_by, NOBODY);
+            let ender: Marker = markers.get_or_use(current.ended_by, Marker { added_at: 0u32, void_from: NEVER });
+            assert(no_end_counts(current, ender));
             let mine: bool = current.by == marker_caller;
             let retired: bool = markers.get(current.by).void_from != NEVER;
             assert(mine || retired || marker_caller == std::ctx::program_owner());
@@ -215,9 +224,17 @@ program kalux_marks_v1.aleo {
     }
 
     // The holder accepts the mark on the business name it holds now. The name is read from
-    // kalux_names_v1 (`name_of[caller]`), never an input. Refused unless the mark is for the
-    // caller, not yet accepted, not ended and not expired.
-    fn accept_mark() -> Final {
+    // kalux_names_v1 (`name_of[caller]`), never an input. The inputs are what the holder read in
+    // the mark: its checks, its domain and its evidence commitment. The mark in the mapping must
+    // hold exactly those, so a mark that was replaced after the holder read it is not accepted in
+    // its place. Refused unless the mark is for the caller, not yet accepted, not ended and not
+    // expired.
+    fn accept_mark(
+        public checks: u8,
+        public domain_len: u16,
+        public domain: [field; 9],
+        public evidence: field,
+    ) -> Final {
         let holder: address = std::ctx::caller();
         assert_eq(holder, std::ctx::signer());
         return final {
@@ -226,6 +243,10 @@ program kalux_marks_v1.aleo {
             assert_eq(kalux_names_v1.aleo::info.get(key).kind, KIND_BUSINESS);
             let current: Mark = marks.get(key);
             assert_eq(current.holder, holder);
+            assert_eq(current.checks, checks);
+            assert_eq(current.domain_len, domain_len);
+            assert_eq(current.domain, domain);
+            assert_eq(current.evidence, evidence);
             assert_eq(current.accepted_at, 0u32);
             assert_eq(current.ended_by, NOBODY);
             assert(height < current.expires_at);
@@ -246,16 +267,25 @@ program kalux_marks_v1.aleo {
     }
 
     // The holder ends the mark on the name it holds now, accepted or not. Records the holder as
-    // who ended it.
+    // who ended it. A mark that already ended is refused, unless that end does not count
+    // (`no_end_counts`).
     fn drop_mark() -> Final {
         let holder: address = std::ctx::caller();
         return final {
             let key: field = kalux_names_v1.aleo::name_of.get(holder);
             let current: Mark = marks.get(key);
             assert_eq(current.holder, holder);
-            assert_eq(current.ended_by, NOBODY);
+            let ender: Marker = markers.get_or_use(current.ended_by, Marker { added_at: 0u32, void_from: NEVER });
+            assert(no_end_counts(current, ender));
             marks.set(key, ended(current, std::ctx::block_height(), holder));
         };
+    }
+
+    // True when `m` has no end that counts: it has not ended, or it was ended by a marker, not its
+    // holder, whose marks and ends the admin has made void from a height at or below that end
+    // (`ender` is that marker's entry in `markers`). The app ignores such an end too.
+    final fn no_end_counts(m: Mark, ender: Marker) -> bool {
+        return m.ended_by == NOBODY || (m.ended_by != m.holder && ender.void_from <= m.ended_at);
     }
 
     final fn ended(m: Mark, height: u32, by: address) -> Mark {
