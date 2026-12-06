@@ -639,6 +639,23 @@ R-13 B, R-14 A). Kalux never moves money for a job: there is no payment path her
 is minted when the customer accepts (signs) the business's offer, which is also the point where
 paying for the job moves to Hewn, outside Kalux.
 
+**Changed after its review (2026-12-06), before any deployment, where the design had it
+otherwise.** Both change a function's inputs, which no upgrade can do later:
+
+- *The job id is made at acceptance, with a salt from the customer.* In the design the business
+  alone fixed the job id (its nonce, the customer, itself), so a business that sent a later offer
+  to the same customer with a nonce it had used before gave the new job the old job's id; the
+  customer could accept it and the ticket could never be used. Now `offer` computes an **offer
+  id** and `accept` takes a private `salt` and computes the **job id** from the offer id and
+  that salt. The ticket and `JobAccepted` carry both.
+- *The offer's deadline is no longer public* (R-5 A said `accept` publishes only the deadline, a
+  whole day). A reader could pair a review with the acceptances that carried the same deadline,
+  and while few offers share a day that is one transaction and so the acceptance's exact height,
+  which R-5 A set out to hide; and nothing held a deadline to a whole day. Now `accept` and
+  `review` each take a public `valid_until`, the last block the call may land in, as
+  `kalux_jobs_v1`'s `post` does; the circuit checks it against the deadline or the end of the
+  review window, which stay private.
+
 ### What "a real customer" can mean on a public chain
 
 Names are free, so any check of the form "the reviewer holds a name" or "the reviewer is another
@@ -647,12 +664,12 @@ account" costs a cheater nothing. What the program builds, and what it does not:
 | Property | Built | How |
 |---|---|---|
 | A review traces back to an act of the business itself | Yes | Only `offer` makes a `JobOffer`, and it sets `business` to its caller, which must be the signer. A stranger the business never sent an offer to cannot review it |
-| The business cannot hold back or cancel a review once its offer is accepted | Yes | `accept` mints the `ReviewTicket` to the customer in the same transaction; no function cancels a ticket or an offer (R-12 A) |
+| The business cannot hold back or cancel a review once its offer is accepted | Yes, with a fresh salt | `accept` mints the `ReviewTicket` to the customer in the same transaction; no function cancels a ticket or an offer (R-12 A). The ticket's job id is computed in `accept` from the offer id and the customer's salt, so an offer that repeats an earlier offer's nonce still gets a job id of its own (`test_later_job_same_nonce`). The customer's app must make the salt at random for each acceptance: the same offer id with the same salt is the same job id, and its second review is refused |
 | The business cannot review itself from its own account | Yes | `offer` refuses `to` equal to the business (the signer) |
 | The business cannot review itself from other accounts | **No** | One other account can accept any number of offers, and its reviews cannot be told apart from different customers' reviews |
 | Some work was done, or money changed hands | **No** | Accepting comes before any work; a stranger who talks the business into an offer can review it for a year whether or not work follows |
 | The customer is not named | Yes, with limits | The customer's account is never an input of on-chain code and never stored; each review sits under its own job id. The business knows it, Shield's proving service sees it while it proves, and timing can point to it (What is public) |
-| One review per job | Yes | `reviews` is keyed by the job id, and the ticket is spent |
+| One review per job | Yes | `reviews` is keyed by the job id, for good (a withdrawn or removed review keeps its id taken), and the ticket is spent |
 | A person's account is never reviewed | Yes, on chain | `review` requires `account_kind[business]` to be business (R-8 A) |
 | Reviews follow the account, not the name | Yes | They are indexed by the business account, whose kind is for good; releasing or changing the name does not shed them |
 
@@ -661,15 +678,15 @@ account" costs a cheater nothing. What the program builds, and what it does not:
 Constants: `KIND_BUSINESS = 1u8`, statuses `SHOWN = 1u8`, `WITHDRAWN = 2u8`, `REMOVED = 3u8`,
 `REVIEW_WINDOW = 10,512,000` blocks (365 days), `MAX_ACCEPT_BY = 4,284,455,295`
 (4,294,967,295 - `REVIEW_WINDOW`), `TEXT_BYTES = 992u16` (32 fields), `MAX_REVISIONS = 1u8`,
-`JOB_ID_TAG` (`KALUX::JOB_ID::v1`, its 17 ASCII bytes read as a little-endian number), settings key
-`OFFER_FEE = 0u8`.
+`OFFER_ID_TAG` (`KALUX::OFFER_ID::v1`, its 19 ASCII bytes read as a little-endian number),
+`JOB_ID_TAG` (`KALUX::JOB_ID::v1`, its 17 bytes read the same way), settings key `OFFER_FEE = 0u8`.
 
 ```
-record JobOffer     { owner, business: address, job: field, accept_by: u32, about: [field; 2] }  // to the customer
-record OfferCopy    { owner, to: address, job: field, accept_by: u32, about: [field; 2] }        // to the business
-record ReviewTicket { owner, business: address, job: field, accept_by: u32 }                     // to the customer
-record JobAccepted  { owner, job: field }                                                        // to the business
-record Authored     { owner, job: field, revision: u8 }                                          // to the author
+record JobOffer     { owner, business: address, offer_id: field, accept_by: u32, about: [field; 2] }  // to the customer
+record OfferCopy    { owner, to: address, offer_id: field, accept_by: u32, about: [field; 2] }        // to the business
+record ReviewTicket { owner, business: address, offer_id: field, job: field, accept_by: u32 }         // to the customer
+record JobAccepted  { owner, offer_id: field, job: field }                                            // to the business
+record Authored     { owner, job: field, revision: u8 }                                               // to the author
 
 struct Review { business: address, reviewed_at: u32, updated_at: u32, revision: u8, status: u8, stars: u8, tags: u8 }
 struct Text   { length: u16, words: [field; 32] }
@@ -687,23 +704,35 @@ mapping settings:       u8      => u64      // OFFER_FEE (unset: 0)
 A review's status: 1 shown, 2 withdrawn by its author, 3 removed by the admin. A reply's: 1 shown,
 2 hidden with its review, 3 removed by the admin.
 
-A job id is `Poseidon2::hash_to_field(JobSeed { tag: JOB_ID_TAG, nonce, to, business })`,
-computed in `offer`'s circuit, where `nonce` is 31 random bytes the business's app keeps in its
-vault. No app computes it: both sides read it from their records (`JobOffer`, `OfferCopy`), so
-there are no test vectors. `to` and `business` keep two offers to different accounts from sharing
-an id (so a business cannot use a real customer's id first from a second account); the nonce keeps
-anyone from testing "was this review written by account X". **Chosen here:** Poseidon2, the cheaper
-of the two hashes Leo 4.4.6 offers for `hash_to_field` on a struct: `offer` is 78,255 constraints
-with Poseidon2 and 82,633 with BHP256 (both measured, `leo synthesize`, 2026-12-04).
+Two ids, both hashes computed in a circuit. No app computes either: each side reads them from its
+records, so there are no test vectors.
+
+- **An offer id** is `Poseidon2::hash_to_field(OfferSeed { tag: OFFER_ID_TAG, nonce, to, business })`,
+  computed in `offer`, where `nonce` is 31 random bytes the business's app keeps in its vault. It
+  is in `JobOffer`, `OfferCopy`, `ReviewTicket` and `JobAccepted`, and never public. `to` and
+  `business` keep two offers to different accounts from sharing an id (so a business cannot aim
+  one offer id at a customer and at a second account of its own); the nonce keeps anyone from
+  guessing it. A business that repeats a nonce to the same customer repeats the offer id.
+- **A job id** is `Poseidon2::hash_to_field(JobSeed { tag: JOB_ID_TAG, offer_id, salt })`, computed
+  in `accept`, where `salt` is a field the customer's app makes at random for that acceptance.
+  It is the key of `reviews`, `texts` and `replies`, so it is public once the review is written.
+  It is in `ReviewTicket`, `JobAccepted` (how the business learns which review is which job's,
+  beside the `offer_id` that ties it to its offer) and `Authored`. Neither party alone decides
+  it: only the customer holds a `JobOffer` with that offer id, and only the customer chooses the
+  salt. Nobody else can test "was this review written by account X": that takes the offer id.
+
+**Chosen here:** Poseidon2, the cheaper of the two hashes Leo 4.4.6 offers for `hash_to_field` on
+a struct: `offer` is 78,303 constraints with Poseidon2 and 82,681 with BHP256, `accept` 84,790
+and 86,781 (all measured, `leo synthesize`, 2026-12-06).
 
 | Function | Inputs | Outputs | Who | Fails when |
 |---|---|---|---|---|
 | `offer` | `private to: address`, `private nonce: field`, `private accept_by: u32`, `private about: [field; 2]` | `JobOffer` to `to`, `OfferCopy` to the business, `Final` (no arguments) | The business, directly | Not a direct call; `to` is the zero address or the business itself; the nonce is 0 or has a bit above its 31 bytes; `accept_by` above `MAX_ACCEPT_BY`; on chain: the offer fee setting is not 0 |
-| `accept` | `offer: JobOffer` | `ReviewTicket` to the customer, `JobAccepted` to `offer.business`, `Final` taking only `accept_by` | The offer's owner, directly | Not a direct call; the record is not the signer's (the network refuses it); on chain: the height is past `accept_by` |
-| `review` | `ticket: ReviewTicket`, `public stars: u8`, `public tags: u8`, `public text: Text` | `Authored` (revision 0) to the author, `Final` | The ticket's owner, directly | Not a direct call; stars not 1 to 5; text over 992 bytes; on chain: the height is past `accept_by + REVIEW_WINDOW`; the job has a review already; `account_kind[business]` is unset or not business |
+| `accept` | `offer: JobOffer`, `private salt: field`, `public valid_until: u32` | `ReviewTicket` to the customer, `JobAccepted` to `offer.business`, `Final` taking only `valid_until` | The offer's owner, directly | Not a direct call; the record is not the signer's (the network refuses it); `valid_until` is past `accept_by`; on chain: the height is past `valid_until` |
+| `review` | `ticket: ReviewTicket`, `public stars: u8`, `public tags: u8`, `public text: Text`, `public valid_until: u32` | `Authored` (revision 0) to the author, `Final` | The ticket's owner, directly | Not a direct call; stars not 1 to 5; text over 992 bytes; `valid_until` is past `accept_by + REVIEW_WINDOW`; on chain: the height is past `valid_until`; the job has a review already (shown, withdrawn or removed); `account_kind[business]` is unset or not business |
 | `revise` | `authored: Authored`, `public stars`, `public tags`, `public text` | `Authored` (revision 1), `Final` | The author, directly | As `review` for the fields; `authored.revision` is already 1; on chain: the review is not shown; it was revised already |
 | `withdraw` | `authored: Authored` | `Final` | The author, directly | Not a direct call; on chain: the review is not shown (withdrawn or removed). Sets status 2, clears the words, stars and tags; hides and clears the reply |
-| `reply` | `public job: field`, `public text: Text` | `Final` | The business account the review is about, directly | Not a direct call; text empty or over 992 bytes; on chain: no review; the review is not shown; the caller is not `review.business`; a reply to this revision exists already |
+| `reply` | `public job: field`, `public text: Text` | `Final` | The business account the review is about, directly | Not a direct call; text empty or over 992 bytes; on chain: no review; the review is not shown; the caller is not `review.business`; a reply to this revision exists already, shown or removed by the admin |
 | `remove` | `public job: field` | `Final` | The admin, directly | Not a direct call from the admin; no review; already removed. Sets status 3, clears as `withdraw` does |
 | `remove_reply` | `public job: field` | `Final` | The admin, directly | Not a direct call from the admin; no reply; already removed. Sets its status 3 and clears its words |
 | `set_offer_fee` | `public fee: u64` | `Final` | The admin, directly | Not a direct call from the admin. Any value but 0 stops new offers, as `set_request_fee` stops requests |
@@ -718,11 +747,34 @@ with Poseidon2 and 82,633 with BHP256 (both measured, `leo synthesize`, 2026-12-
 - **No fee in v1** (R-13 B): `offer`'s on-chain code takes no arguments and only checks that
   `settings[OFFER_FEE]` is 0, so the setting is a stop switch and nothing new becomes public. A
   paid path would come by an upgrade that changes the logic inside `offer`.
-- **The deadline**: the app picks `accept_by` as a whole day 7, 14 or 30 days ahead (R-7), so one
-  business's offers do not stand out; the program checks only the overflow bound. It is public, as
-  `accept`'s one argument and again in `review`'s.
-- **The same nonce twice to the same customer** gives the same id twice; both offers can be
-  accepted and the second review is refused (`test_review_job_twice_fails`). Harmless.
+- **The deadline** (`accept_by`) is private: it is in the offer, its copy and the ticket, and
+  never an argument of on-chain code. The app picks it as a whole day 7, 14 or 30 days ahead
+  (R-7); the program checks only the overflow bound and takes any height
+  (`test_deadline_any_height`), which no longer shows.
+- **The last block a call may land in** (`valid_until`, on `accept` and `review`): a public
+  height the customer's app names. The circuit holds it to the deadline (`accept`) or to
+  `accept_by + REVIEW_WINDOW` (`review`), and the on-chain code refuses once the height is past
+  it, so an acceptance still lands by the deadline and a review inside its window, and neither
+  bound is shown. The app should name a block a fixed number ahead of the height it reads, as it
+  does for `kalux_jobs_v1`'s `post`; when the bound is nearer than that it has to name the bound
+  itself, which then shows in that one transaction. As with `post`, once the chain is past
+  `valid_until` a call that has not landed never will, so the page can say "This offer can no
+  longer be accepted" for certain.
+- **The same nonce twice to the same customer** gives the same offer id twice. Both offers can be
+  accepted. With a salt of its own, each acceptance has its own job id and both reviews go in
+  (`test_same_nonce_same_customer`; also when the second offer comes after the first job was
+  reviewed, `test_later_job_same_nonce`, or its review withdrawn,
+  `test_later_job_after_withdrawal`). With the same salt both tickets carry the same job id and
+  the second review is refused (`test_review_job_twice_fails`), also after the first was
+  withdrawn (`test_rereview_withdrawn_fails`): that is the customer's app's doing, not the
+  business's.
+- **A text's length is not tied to its words.** `length` is checked against 992 and nothing more,
+  so a review or a reply can carry bytes past its length, and a rating alone (length 0) can carry
+  words (`test_words_past_length_kept`). They are public like the rest. A reader shows the first
+  `length` bytes only; a later upgrade can add the check, since it changes no input.
+- **One reply per revision, for good**: a reply the admin removed still counts as the reply to
+  that revision (`test_rereply_removed_fails`); the business can reply again once the review is
+  revised (`test_reply_after_removed_reply`).
 - **Withdrawal and removal** clear the mappings, never the chain's history. A reply the admin
   removed keeps status 3 when its review is withdrawn or removed. The index keeps the job id, so a
   reader counts a withdrawn or removed review as left out.
@@ -744,6 +796,22 @@ the other programs' admin pass. And `leo run`, on the program as committed, runs
 (the development account signs; the `JobOffer` names it as `business`) and through
 `kalux_relay_reviews` (refused by `assert.eq self.caller self.signer`).
 
+`leo run` also shows what a call hands to its on-chain code, which `leo test` cannot read. The
+runner (`DIRECT_PUBLIC`) runs `accept` and `review` on records with a deadline of 403,201 and
+fails unless `accept`'s on-chain arguments are exactly `[valid_until]` and `review`'s are
+`valid_until`, the job id, the business account, the stars, the tags and the text, with the
+deadline nowhere among them.
+
+Where each refusal by caller is proven. As deployed no review can exist (`offer` refuses every
+call in `leo test`), so `tests/` shows the caller check alone only for `offer` and
+`set_offer_fee`; its calls to `reply`, `remove` and `remove_reply` are on a job with no review
+and would be refused anyway. With a review and a reply in place: `reply` through
+`kalux_relay_reviews` (`test_reply_relayed_fails`), and `remove` and `remove_reply` from a
+program in the middle while the program's owner signs, in the direct-call pass, where the admin
+check is as committed (`test_remove_in_the_middle_fails`, `test_remove_reply_middle_fails`,
+`test_remove_party_middle_fails`, `test_reply_removal_party_fails`, with the control
+`test_review_and_reply_exist`). Another signer is refused in the admin pass.
+
 ## Deployment sizes, measured
 
 From the same local devnode deployments:
@@ -756,7 +824,7 @@ From the same local devnode deployments:
 | `kalux_listings_v1` | 27.84 KB | 293,144 | Not measured |
 | `kalux_requests_v1` | 26.94 KB | 498,050 | Not measured |
 | `kalux_cards_v1` | 1.30 KB | 22,500 | Not measured |
-| `kalux_reviews_v1` | 9.91 KB | 494,706 | Not measured |
+| `kalux_reviews_v1` | 10.37 KB | 509,740 | Not measured |
 
 `kalux_letters_v1`'s row is from the deployment of 2026-12-04; its compiled program has not
 changed since. The `kalux_jobs_v1` row, and the names figures below, were measured on 2026-12-04
@@ -807,15 +875,17 @@ devnode, so no fee has been paid. Constraints per function: `kalux_listings_v1` 
 of the secret), `answer` 76,452 (the 96-field reply), `remove` 11,766, `set_request_fee` 11,313;
 `kalux_cards_v1` `issue` and `set_shown` 11,250 each.
 
-The `kalux_reviews_v1` row is from `leo build` and `leo synthesize` (Leo 4.4.6, 2026-12-04, the
-development account as admin in a copy); it has not been deployed, even on a local devnode.
-Constraints (variables) per function: `offer` 78,255 (92,651), `accept` 74,911 (94,493),
-`review` 73,519 (90,139), `revise` 72,500 (88,813), `reply` 33,718 (39,930), `withdraw` 29,532
-(39,744), `remove` 11,766 (16,406), `remove_reply` 11,766 (16,694), `set_offer_fee` 11,313
-(16,294); the records' translations: `JobOffer` 22,743 (27,874), `OfferCopy` 22,672 (27,782),
-`ReviewTicket` 19,267 (24,278), `Authored` 16,674 (21,414), `JobAccepted` 16,070 (20,749). With
-BHP256 in place of Poseidon2 for the job id, `offer` is 82,633 (98,674) and nothing else changes.
-Measured again on 2026-12-05 after `main` was merged in: the same numbers, 10,143 bytes compiled.
+The `kalux_reviews_v1` row is from `leo build` and `leo synthesize` (Leo 4.4.6, 2026-12-06, the
+development account as admin in a copy, after the offer id, the salt and `valid_until`); it has
+not been deployed, even on a local devnode. 10,622 bytes compiled. Constraints (variables) per
+function: `offer` 78,303 (92,953), `accept` 84,790 (105,667), `review` 75,624 (92,478), `revise`
+72,500 (88,813), `reply` 33,718 (39,930), `withdraw` 29,532 (39,744), `remove` 11,766 (16,406),
+`remove_reply` 11,766 (16,694), `set_offer_fee` 11,313 (16,294), 409,312 in all; the records'
+translations: `JobOffer` 22,722 (27,969), `OfferCopy` 22,776 (27,874), `ReviewTicket` 20,754
+(25,911), `JobAccepted` 17,502 (22,387), `Authored` 16,674 (21,414), 100,428 in all. With BHP256
+in place of Poseidon2 for both ids, `offer` is 82,681 (98,976) and `accept` 86,781 (109,295).
+Before the review's changes (2026-12-05): 10,143 bytes, `offer` 78,255, `accept` 74,911,
+`review` 73,519, 494,706 in all.
 
 ## What is public, and to whom
 
@@ -897,9 +967,10 @@ There is no mapping, so nothing on chain counts anyone's letters.
 | A review: business account, heights, revision, status, stars, tags, words | `reviews`, `texts`, `review`'s and `revise`'s public inputs | Everything in it. Withdrawal and removal clear the mappings; the chain's history keeps the words | Everyone |
 | The business's reply | `replies`, `reply`'s inputs | Its words, until the review is withdrawn or removed | Everyone |
 | How many reviews a business account has, in what order | `business_count`, `business_at` | A lower bound on how many reviewed jobs it had, and when. A business account only, never a person's (R-6 A); no count of offers or accepted jobs anywhere | Everyone |
-| The offer's deadline | `accept`'s one argument, and `review`'s | A whole day, roughly when the offer was made | Everyone |
+| The last block an acceptance or a review may land in (`valid_until`) | `accept`'s one on-chain argument; the first of `review`'s | What the customer's app named: a block a little after the one the call landed in, which is public anyway. Only when the app had to name the bound itself (the deadline, or the end of the review window) does it show that bound | Everyone |
+| The offer's deadline (`accept_by`) | Nowhere on chain: a private member of the offer, its copy and the ticket | Nothing from the chain, so a review cannot be paired with its acceptance by it | The two parties, and Shield's proving service while it proves |
 | That an `offer` or `accept` happened | The function name | Not who sent it or to whom, when the fee is private | Everyone |
-| The customer's account | Nowhere on chain: the records' owners are encrypted, the job id is a hash with a secret nonce | Nothing from the chain | The business (it made the offer) and Shield's proving service while it proves. Someone who knows when the customer hired the business may match the review's height |
+| The customer's account | Nowhere on chain: the records' owners are encrypted; the offer id is a hash with a secret nonce and is never public; the job id is a hash of it with the customer's salt | Nothing from the chain | The business (it made the offer) and Shield's proving service while it proves. Someone who knows when the customer hired the business may match the review's height |
 | That two reviews share a customer | Nowhere | Nothing from the chain | The business and Shield's proving service |
 | Offers, tickets, authored records | Private records | Nothing | Their owners, through their view keys |
 
@@ -1038,7 +1109,7 @@ only").
    | `kalux_listings_v1/src/main.leo` | 292 | `@admin(address = ...)` |
    | `kalux_requests_v1/src/main.leo` | 286 | `@admin(address = ...)` |
    | `kalux_cards_v1/src/main.leo` | 68 | `@admin(address = ...)` |
-   | `kalux_reviews_v1/src/main.leo` | 382 | `@admin(address = ...)` |
+   | `kalux_reviews_v1/src/main.leo` | 413 | `@admin(address = ...)` |
 
    Before deploying, run `python3 -I programs/run_tests.py --leo <path to leo 4.4.6>`, as CI
    does. The tests run with the development account's address in its place, in a temporary copy
@@ -1078,9 +1149,10 @@ only").
    never change a function's inputs.
 8. **`kalux_reviews_v1`** imports `kalux_names_v1`, so it goes after it. It has not been deployed,
    even on a local devnode: first run there `offer`, `accept`, `review` and `reply` by direct call,
-   `accept` after `accept_by` and `review` after `accept_by + REVIEW_WINDOW` (both must be refused;
-   `leo test` reaches only the first, since its ledger sits at one height), and each admin function
-   by direct call from the owner and once from another account. Before deploying it, the wallet
+   an `accept` and a `review` sent after their `valid_until` (both must be refused; `leo test`
+   covers each refusal with a `valid_until` of 0, since its ledger sits at one height, and the
+   circuit's bounds with a `valid_until` one block past them), and each admin function by direct
+   call from the owner and once from another account. Before deploying it, the wallet
    must have spent one of this app's records through Shield (the reviews design's slice R3, a
    testnet probe Joshua sends with `credits.aleo` `transfer_private` to himself): no Kalux program
    takes a record as an input yet, and `accept`, `review`, `revise` and `withdraw` all do.
@@ -1113,8 +1185,8 @@ is tested").
 | `kalux_requests_v1` | Admin functions | 9 | 4 | 5 |
 | `kalux_cards_v1` | As deployed | 16 | 6 | 10 |
 | `kalux_reviews_v1` | As deployed | 15 | 2 | 13 |
-| `kalux_reviews_v1` | Called directly | 56 | 18 | 38 |
-| `kalux_reviews_v1` | Admin functions, called directly | 19 | 7 | 12 |
+| `kalux_reviews_v1` | Called directly | 72 | 25 | 47 |
+| `kalux_reviews_v1` | Admin functions, called directly | 20 | 7 | 13 |
 | All | | 331 | 94 | 237 |
 
 The table above was counted before the hello (2026-12-04). With it, `kalux_letters_v1` as deployed
@@ -1238,12 +1310,15 @@ What the test framework can and cannot do, found by trying it:
   its own account: one other account can accept any number of its offers, and those reviews look
   like any customer's. A review says only "from an account that accepted a job offer from this
   business"; it says nothing of work done or money paid.
-- **A review's height can point to its author.** The review shows the block it was written at and
-  the offer's deadline; someone who knows when a customer hired a business may match them.
-- **Not covered by a test, for want of a second height:** a review refused after
-  `accept_by + REVIEW_WINDOW` (a ticket exists only once `accept` passed at a height at or before
-  `accept_by`). An acceptance after `accept_by` is covered (`test_accept_past_deadline_fails`, with
-  a deadline of 0).
+- **A review's height can point to its author.** The review shows the block it was written at;
+  someone who knows when a customer hired a business may match them. The offer's deadline and the
+  acceptance are not tied to the review by anything public.
+- **A review's two time limits are tested in halves, for want of a second height:** that
+  `valid_until` cannot be past the deadline (`accept`) or the end of the window (`review`), in the
+  circuit, and that the chain refuses a call past its `valid_until`, with a `valid_until` of 0
+  (`test_accept_until_over_fails`, `test_accept_until_behind_fails`, `test_review_until_over_fails`,
+  `test_review_until_behind_fails`, `test_accept_past_deadline_fails`). No test waits for a later
+  block.
 - **`postings`, `bodies`, `board_at`'s values and `business_at` use struct keys or values.** Over
   the node's REST interface a struct key is passed as a URL-encoded struct literal, for example
   `{poster: aleo1...,id: 1field}` (checked against the local devnode on 2026-12-04; not yet

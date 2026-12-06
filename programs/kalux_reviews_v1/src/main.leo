@@ -11,9 +11,9 @@
 //                 business cannot hold it back or take it away. The job id, under which the
 //                 review will be stored, is a hash computed here from the offer id and a salt
 //                 the customer's app makes afresh each time, so an offer that repeats an earlier
-//                 offer's nonce still gets a job id of its own. The only public value is `valid_until`, a
-//                 height the customer's app names, no later than the offer's deadline
-//                 (`accept_by`), and checked against the height. The deadline stays private.
+//                 offer's nonce still gets a job id of its own. The only public value is
+//                 `valid_until`, a height the customer's app names, no later than the offer's
+//                 deadline (`accept_by`), and checked against the height. The deadline is private.
 //   review        the customer spends the ticket and publishes stars, tags and words under the
 //                 job id, once per job, within REVIEW_WINDOW blocks of the deadline (again by a
 //                 public `valid_until` no later than that). The business account must be a

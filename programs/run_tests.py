@@ -46,7 +46,10 @@ until `open_registration` runs. The runner fails unless it finds GATE_LINE exact
      (DIRECT_STAND_IN); its admin functions the same way (admin_tests/), with the admin check also
      reading the signer; and `leo run` of DIRECT_RUN's function on the committed program, directly
      (it must work) and through a program in the middle (refused by the caller check). The runner
-     fails unless it finds DIRECT_LINE exactly DIRECT_FUNCTIONS[program] times.
+     fails unless it finds DIRECT_LINE exactly DIRECT_FUNCTIONS[program] times. `leo run` also
+     prints what a call hands to its on-chain code, which `leo test` cannot read: for each call in
+     DIRECT_PUBLIC the runner fails unless those arguments are the ones written there and the
+     record's private value named there is not among them.
 
 For each pass it runs `leo test` and reads the summary line ("N tests run: P passed, F failed").
 A pass fails unless F is 0, P is N, and N is the number of @test functions in the files it ran,
@@ -120,6 +123,25 @@ DIRECT_RUN = {
         "offer", [HELLO_RUN_TO, "1field", "403200u32", "[5field, 6field]"], "testing/kalux_relay_reviews",
         [f"owner: {HELLO_RUN_TO}.private,", f"business: {DEV_ADDRESS}.private,", f"owner: {DEV_ADDRESS}.private,"],
     ),
+}
+# What the calls that spend a record hand to their on-chain code, read from `leo run`: a function,
+# its arguments (a record the development account owns first), a pattern its on-chain arguments
+# must match, and a private value of the record that must not be among them. The records here
+# carry a deadline of 403,201, which is no whole day; the group is any record's public nonce.
+PUBLIC_NONCE = "1964693783992528309762663055627346911845307046230220948124293081173223104111group"
+PUBLIC_OFFER = (f"{{ owner: {DEV_ADDRESS}.private, business: {HELLO_RUN_TO}.private, offer_id: 5field.private,"
+                f" accept_by: 403201u32.private, about: [5field.private, 6field.private],"
+                f" _nonce: {PUBLIC_NONCE}.public, _version: 1u8.public }}")
+PUBLIC_TICKET = (f"{{ owner: {DEV_ADDRESS}.private, business: {HELLO_RUN_TO}.private, offer_id: 5field.private,"
+                 f" job: 9field.private, accept_by: 403201u32.private,"
+                 f" _nonce: {PUBLIC_NONCE}.public, _version: 1u8.public }}")
+PUBLIC_TEXT = "{ length: 10u16, words: [" + ", ".join(["7field"] * 32) + "] }"
+DIRECT_PUBLIC = {
+    "kalux_reviews_v1": [
+        ("accept", [PUBLIC_OFFER, "77field", "1200u32"], r"arguments: \[\s*1200u32\s*\]\s*\}", "403201"),
+        ("review", [PUBLIC_TICKET, "4u8", "5u8", PUBLIC_TEXT, "1300u32"],
+         rf"arguments: \[\s*1300u32,\s*9field,\s*{HELLO_RUN_TO},\s*4u8,\s*5u8,\s*\{{\s*length: 10u16,", "403201"),
+    ],
 }
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 KEYLIKE = re.compile(r"APrivateKey1[1-9A-HJ-NP-Za-km-z]+")
@@ -383,8 +405,24 @@ def run_direct_leo(leo: str, name: str) -> bool:
         if not refused:
             print("\n".join(out.splitlines()[-6:]))
         ok = direct and refused
+        for function, args, pattern, private in DIRECT_PUBLIC.get(name, []):
+            ok = public_arguments(leo, copy / name, function, args, pattern, private) and ok
         print(f"{name} (run directly): {'PASS' if ok else 'FAIL'}")
         return ok
+
+
+def public_arguments(leo: str, folder: Path, function: str, args: list[str], pattern: str, private: str) -> bool:
+    """True when `leo run` of `function` works and the arguments it prints for the on-chain code
+    match `pattern` and hold no `private`."""
+    code, out = leo_run(leo, folder, [function, *args])
+    marker = f"function_name: {function},"
+    tail = out.split(marker, 1)[1] if marker in out else ""
+    good = code == 0 and re.match(r"\s*" + pattern, tail) is not None and private not in tail
+    print(f"{function}'s on-chain arguments: {'as written, nothing private among them' if good else 'FAIL'}"
+          f" (exit code {code})")
+    if not good:
+        print("\n".join((tail or out).splitlines()[:12]))
+    return good
 
 
 def run_direct_program(leo: str, name: str) -> bool:
