@@ -869,8 +869,12 @@ export function PrivateSend({ model, draft, input, onEdit }: { model: RequestsMo
 
 // ---- One request, and answering it ----------------------------------------------------------------
 
-/** The id in a request page's query, or null when it is not one. */
-export const idFromQuery = (v: string | null): string | null => (v !== null && /^[0-9]{1,80}$/.test(v) ? v : null);
+/**
+ * The id a request page's address names after "#", or null when it is not one. Only the one way
+ * the app writes an id is taken (decimal, no leading zero), so one request has one address and the
+ * page matches it against the ids kept in the vault.
+ */
+export const idFromAddress = (v: string | null): string | null => (v !== null && /^(0|[1-9][0-9]{0,79})$/.test(v) ? v : null);
 
 export function OneRequest({ id }: { id: string | null }) {
   const { readOne, live } = useRequests();

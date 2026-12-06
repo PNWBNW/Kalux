@@ -264,7 +264,7 @@ export type PostingQuery =
   | { readonly ok: true; readonly poster: string; readonly id: PostingId }
   | { readonly ok: false; readonly problem: "missing" | "bad_poster" | "bad_id" };
 
-/** The poster and id from a posting page's query, checked before anything is read. */
+/** The poster and id a posting page's address names after "#", checked before anything is read. */
 export function parsePostingQuery(params: { get(name: string): string | null } | null): PostingQuery {
   const poster = params?.get("poster") ?? null;
   const id = params?.get("id") ?? null;
