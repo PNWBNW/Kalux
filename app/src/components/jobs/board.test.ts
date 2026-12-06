@@ -271,11 +271,11 @@ describe("one posting", () => {
     expect(await readOne(broken, ANA, sampleId(1))).toMatchObject({ kind: "failed", failure: { reason: "bad_value" } });
   });
 
-  it("takes its address from the query only when both parts are valid", () => {
+  it("takes its address from the fragment only when both parts are valid", () => {
     const q = (s: string) => parsePostingQuery(new URLSearchParams(s));
     const id = sampleId(1);
     expect(q(`poster=${ANA}&id=${id}`)).toEqual({ ok: true, poster: ANA, id });
-    expect(parsePostingQuery(new URLSearchParams(postingHref({ poster: ANA, id }).split("?")[1]))).toEqual({ ok: true, poster: ANA, id });
+    expect(parsePostingQuery(new URLSearchParams(postingHref({ poster: ANA, id }).split("#")[1]))).toEqual({ ok: true, poster: ANA, id });
     expect(q("")).toEqual({ ok: false, problem: "missing" });
     expect(q(`poster=${ANA}`)).toEqual({ ok: false, problem: "missing" });
     expect(q(`poster=${ANA}&id=`)).toEqual({ ok: false, problem: "missing" });
