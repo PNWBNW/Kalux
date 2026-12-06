@@ -25,7 +25,7 @@ are in [`../README.md`](../README.md#kalux_names_v1). In short:
   and nobody can register one of its names in between. `claim_reserved` works before opening.
 - The admin (the account that deployed the program, by direct call only) opens registration once
   (`open_registration`), reserves keys nobody holds and no release hold covers, one at a time
-  (`reserve`) or 16 at a time (`reserve_many`, 0 an empty slot, a key it cannot reserve skipped), reserves a key for one account so that only it may register the name
+  (`reserve`) or 16 at a time (`reserve_many`, 0 an empty slot, a key it cannot reserve skipped), reserves a key for one account so that only it may register the name, and only as a business
   (`reserve_for`, decision 13), unreserves either kind, and can register one reserved name to its
   own account (`claim_reserved`).
 - `assert_business(key, account)` and `assert_person(key, account)` for programs that prefer a
@@ -44,9 +44,10 @@ are in [`../README.md`](../README.md#kalux_names_v1). In short:
 | `tests/test_kalux_names_v1_admin_check.leo` | The admin check: a control, and `open_registration`, `reserve`, `reserve_many`, `reserve_for`, `unreserve` and `claim_reserved` refused when a program calls them (the first four also through `kalux_party_names`), with the owner signing |
 | `admin_tests/test_kalux_names_v1_admin.leo` | Run by `../run_tests.py` against a copy whose admin check reads the signer, each test opening registration before it registers: 7 that must work and 20 that must fail (reservations of every kind, a key inside a hold, all slots empty; `reserve_for` then a third account registering, and the admin itself; claims; the admin's one name) |
 | `admin_tests/test_kalux_names_v1_admin_gate.leo` | Run the same way, with the registration gate as committed (closed): 5 that must work (open then register, reserve and claim while closed, a batch skipping a held key, a key inside a hold and a key reserved for one account) and 4 that must fail (registering before opening: the test program, another account, the account a name is reserved for, after a batch) |
+| `admin_tests/test_kalux_names_v1_admin_kept.leo` | Run the same way as the admin file: a key kept with `reserve_for` registers only as a business. 6 that must work (the account registers it as a business, directly and through `kalux_party_names`; as a person once it is unreserved; another name as a person; a batch sent twice; a batch, then `reserve_for`, then opening, then the account registers it) and 3 that must fail (the account registering it as a person, directly and through `kalux_party_names`; another account registering a kept key that was first in a batch) |
 | `signer_tests/test_kalux_names_v1_signer.leo` | Run as a throwaway signer by `../run_tests.py`: a control that registers, and the six admin functions refused |
 
-102 tests in all: 29 must work, 73 must fail. Run them with `python3 -I programs/run_tests.py
+111 tests in all: 35 must work, 76 must fail. Run them with `python3 -I programs/run_tests.py
 kalux_names_v1` from the repository root. In every pass but the admin pass, the runner reads the
 unset registration gate as open, in its temporary copy, so that the tests can register names; a
 plain `leo test` here runs `tests/` against the program as committed, with registration closed,
@@ -55,7 +56,7 @@ so every test that registers a name fails there.
 ## Before deploying
 
 The admin address is Joshua's (`aleo1z0hm7szzffq864307fvz3hc69xnyaqzy7dftdjcrf0lgnsc5my8sjuwd5z`,
-given 2026-12-04), in the `@admin(address = ...)` annotation on line 371 of `src/main.leo`, the
+given 2026-12-04), in the `@admin(address = ...)` annotation on line 375 of `src/main.leo`, the
 only place in the program it is written (`../run_tests.py` fails unless the annotation names it);
 see [Before deploying](../README.md#before-deploying). Deploy, reserve the names to keep, then
 send `open_registration()`.

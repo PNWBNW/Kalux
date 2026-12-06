@@ -187,7 +187,7 @@ export function fakeJobs(names: Record<string, { address: string; kind: AccountK
       if (!p) return null;
       if (mapping === "postings") {
         const m = (n: string) => text(member(p.facts, n));
-        return `{\n  business: ${p.business},\n  business_key: ${p.businessKey},\n  poster: ${p.poster},\n  work_kind: ${m("work_kind")},\n  place: ${m("place")},\n  pay_type: ${m("pay_type")},\n  pay_min: ${m("pay_min")},\n  pay_max: ${m("pay_max")},\n  field_of_work: ${m("field_of_work")},\n  hiring_key: ${p.hiringKey},\n  posted_at: ${p.postedAt}u32,\n  updated_at: ${p.updatedAt}u32,\n  expires_at: ${p.expiresAt}u32,\n  status: ${p.status}u8\n}`;
+        return `{\n  business: ${p.business},\n  business_key: ${p.businessKey},\n  poster: ${p.poster},\n  work_kind: ${m("work_kind")},\n  place: ${m("place")},\n  pay_type: ${m("pay_type")},\n  currency: ${m("currency")},\n  pay_min: ${m("pay_min")},\n  pay_max: ${m("pay_max")},\n  field_of_work: ${m("field_of_work")},\n  hiring_key: ${p.hiringKey},\n  posted_at: ${p.postedAt}u32,\n  updated_at: ${p.updatedAt}u32,\n  expires_at: ${p.expiresAt}u32,\n  status: ${p.status}u8\n}`;
       }
       if (mapping === "bodies") return p.body;
       if (mapping === "hiring_kems") return p.kem;

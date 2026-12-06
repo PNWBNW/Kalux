@@ -131,7 +131,11 @@ Rules it holds:
   kind for good: **only one of the plain reservations can ever be used by the admin**, and the
   others are only blocked.
 - **A name reserved for one account** (`reserve_for`, `PLAN.md` decision 13): only that account
-  may register it; for everyone else it is reserved. This is how a well-known business gets the
+  may register it, and only as a business: `register` refuses it as a person's name, even from
+  that account (since 2026-12-04, one assert in `register`'s on-chain code;
+  `admin_tests/test_kalux_names_v1_admin_kept.leo`). For everyone else it is reserved. The assert
+  covers the kept key only: the account it was kept for can still register another name as a
+  person first, which fixes its kind, and the kept name then stays unregistered. This is how a well-known business gets the
   name kept back for it, once the admin has checked who it is. `reserve_for` replaces a plain
   reservation of the key, under the same rules (nobody holds it, no release hold covers it), and
   `unreserve` clears either kind. The reservation stays after that account registers the name, so
@@ -171,7 +175,7 @@ mapping registration_open: u8 => bool       // 0u8 => true once the admin has op
 
 | Function | Inputs | Output | Who | Fails when |
 |---|---|---|---|---|
-| `register` | `name: field` (private), `kind: u8`, `field_of_work: u8` | `Final` | Anyone; the caller becomes the owner | Registration is not open yet; the name breaks the rule above; `kind` is not 1 or 2; a business with field of work 0 or a person with any other; the key is reserved, reserved for another account, taken, or inside another account's hold; the caller holds a name; the caller's kind is the other one |
+| `register` | `name: field` (private), `kind: u8`, `field_of_work: u8` | `Final` | Anyone; the caller becomes the owner | Registration is not open yet; the name breaks the rule above; `kind` is not 1 or 2; a business with field of work 0 or a person with any other; the key is reserved, reserved for another account, reserved for the caller and `kind` is not 1 (business), taken, or inside another account's hold; the caller holds a name; the caller's kind is the other one |
 | `release` | none | `Final` | The owner | The caller holds no name |
 | `open_registration` | none | `Final` | The admin, directly | Not a direct call from the admin (a second call changes nothing) |
 | `reserve` | `key: field` | `Final` | The admin, directly | Not a direct call from the admin; the key is 0; someone holds it; it was released less than 365 days ago; it is reserved for one account |
@@ -310,9 +314,13 @@ the hiring key the posting carries.
 
 Since 2026-12-04 the hiring key is hybrid: the posting's `hiring_key` is its P-256 half, and the
 `hiring_kems` mapping (`PostingKey => HiringKem`, `{ alg: u8, length: u16, words: [field; 51] }`)
-holds its ML-KEM-768 encapsulation key under the same key. `post` and `update` take it as one
-more public input, `hiring_kem`, after `hiring_key`, and fail too when its `alg` is not 1 or its
-`length` is not exactly 1,184. 51 fields hold 1,581 bytes, room for ML-KEM-1024's 1,568. An
+holds its ML-KEM encapsulation key under the same key. `post` and `update` take it as one
+more public input, `hiring_kem`, after `hiring_key`, and fail too unless it is `alg` 1 with
+`length` exactly 1,184 (ML-KEM-768) or `alg` 2 with `length` exactly 1,568 (ML-KEM-1024, accepted
+since 2026-12-04, deploy-once D4, so a later app can move to it without an upgrade). 51 fields
+hold 1,581 bytes. The app seals applications with ML-KEM-768 only for now: it shows a posting
+with an ML-KEM-1024 key and says applying to it is not open in this app yet, and refuses to seal
+to it (`hiring_key_not_supported`). An
 application is sent with `kalux_letters_v1`'s `hello`, so it names the applicant's account
 (kalux_letters_v1, the bullet on `Hello`).
 
@@ -321,14 +329,17 @@ application is sent with `kalux_letters_v1`'s `hello`, so it names the applicant
 Constants: `KIND_BUSINESS = 1u8` (kalux_names_v1's), statuses `OPEN = 1u8`, `CLOSED = 2u8`,
 `REMOVED = 3u8`, `BLOCKS_PER_DAY = 28_800u32`, `MAX_DAYS = 30u8`, `BODY_BYTES = 1488u16`
 (48 fields), settings keys `OPEN_CAP = 0u8` and `POSTING_FEE = 1u8`, `DEFAULT_OPEN_CAP = 25u64`,
-`MAX_OPEN_CAP = 1000u64`.
+`MAX_OPEN_CAP = 1000u64`, the hiring key's `KEM_ML_KEM_768 = 1u8` (`KEM_768_BYTES = 1184u16`) and
+`KEM_ML_KEM_1024 = 2u8` (`KEM_1024_BYTES = 1568u16`), and the currencies `facts_ok` accepts,
+`CURRENCY_NONE = 0u8` and `CURRENCY_USD_CENTS = 1u8`.
 
 ```
 struct Facts {
     work_kind: u8,      // 1 full-time, 2 part-time, 3 seasonal, 4 contract, 5 temporary, 6 apprenticeship
     place: u8,          // 1 on site, 2 remote, 3 hybrid
     pay_type: u8,       // 0 not shown, 1 an hour, 2 a day, 3 a week, 4 a month, 5 a year, 6 for the whole job
-    pay_min: u64,       // smallest unit of the currency the app shows; 0 when pay_type is 0
+    currency: u8,       // 0 none (exactly when pay_type is 0), 1 US dollars in cents; 2 USDCx and 3 to 255 held (refused)
+    pay_min: u64,       // in the currency's smallest unit; 0 when pay_type is 0
     pay_max: u64,       // at least pay_min and at least 1 when pay_type is not 0; 0 when it is
     field_of_work: u8,  // 1 to 255
 }
@@ -337,7 +348,7 @@ struct Posting {
     business: field,         // the business name (encoded as above), published by the posting
     business_key: field,     // its key in kalux_names_v1, computed from `business` by `post`
     poster: address,         // the account that posted it
-    work_kind: u8, place: u8, pay_type: u8, pay_min: u64, pay_max: u64, field_of_work: u8,
+    work_kind: u8, place: u8, pay_type: u8, currency: u8, pay_min: u64, pay_max: u64, field_of_work: u8,
     hiring_key: [field; 2],  // P-256 public key for this posting, packed
     posted_at: u32,
     updated_at: u32,
@@ -361,8 +372,8 @@ mapping settings:       u8           => u64      // OPEN_CAP (unset: 25), POSTIN
 
 | Function | Inputs (all public) | Output | Who | Fails when |
 |---|---|---|---|---|
-| `post` | `posting_id: field`, `business: field`, `facts: Facts`, `hiring_key: [field; 2]`, `days: u8`, `body: Body`, `valid_until: u32` | `Final` | The account that owns the business name in kalux_names_v1 | The block height is past `valid_until`; `posting_id` is 0; a fact out of range; a bad key shape; `days` not 1 to 30; `body.length` not 1 to 1,488; the posting fee setting is not 0; `business` has a bit set above its 31 bytes; the caller does not own the name with `business`'s key, or it is not a business name (0 or any field that is not a registered name finds nothing); the caller already used the id; the caller already holds the cap of open postings |
-| `update` | `posting_id: field`, `facts: Facts`, `hiring_key: [field; 2]`, `days: u8`, `body: Body` | `Final` | The account that posted it, while it still owns the name | A fact out of range; a bad key shape; `days` not 1 to 30; `body.length` not 1 to 1,488; the caller has no posting with that id; it is not open, or has expired; the caller no longer owns the business name, or it is no longer a business name. It does not check `posting_id` against 0 (no posting has id 0, since `post` refuses it, so an id of 0 fails as no posting), the posting fee setting or the open-posting cap |
+| `post` | `posting_id: field`, `business: field`, `facts: Facts`, `hiring_key: [field; 2]`, `hiring_kem: HiringKem`, `days: u8`, `body: Body`, `valid_until: u32` | `Final` | The account that owns the business name in kalux_names_v1 | The block height is past `valid_until`; `posting_id` is 0; a fact out of range (with the currency: not 0 exactly when `pay_type` is 0, or not 1 when pay is shown); a bad key shape; a hiring KEM that is not `alg` 1 with 1,184 bytes or `alg` 2 with 1,568; `days` not 1 to 30; `body.length` not 1 to 1,488; the posting fee setting is not 0; `business` has a bit set above its 31 bytes; the caller does not own the name with `business`'s key, or it is not a business name (0 or any field that is not a registered name finds nothing); the caller already used the id; the caller already holds the cap of open postings |
+| `update` | `posting_id: field`, `facts: Facts`, `hiring_key: [field; 2]`, `hiring_kem: HiringKem`, `days: u8`, `body: Body` | `Final` | The account that posted it, while it still owns the name | A fact out of range (the currency as in `post`); a bad key shape; a hiring KEM as in `post`; `days` not 1 to 30; `body.length` not 1 to 1,488; the caller has no posting with that id; it is not open, or has expired; the caller no longer owns the business name, or it is no longer a business name. It does not check `posting_id` against 0 (no posting has id 0, since `post` refuses it, so an id of 0 fails as no posting), the posting fee setting or the open-posting cap |
 | `close` | `posting_id: field` | `Final` | The account that posted it | The caller has no posting with that id; it is not open (an expired open posting can be closed) |
 | `remove` | `poster: address`, `posting_id: field` | `Final` | The admin, directly | Not a direct call from the admin; `poster` has no posting with that id; it is already removed |
 | `set_open_cap` | `cap: u64` | `Final` | The admin, directly | Not a direct call from the admin; `cap` not 1 to 1,000 |
@@ -395,6 +406,13 @@ mapping settings:       u8           => u64      // OPEN_CAP (unset: 25), POSTIN
   against the open-posting cap until then**; the app shows it as expired.
 - **The hiring key's shape**: the first field's lowest byte is 0x02 or 0x03 and nothing is set
   above its 31 bytes; the second field holds at most 2 bytes.
+- **The currency** (since 2026-12-04, deploy-once D5): `currency` is a code from one table shared
+  with every program that shows money (`packages/core/src/currency.ts`): 0 none, 1 US dollars in
+  cents, 2 USDCx in its smallest unit (six decimals), 3 to 255 held. `facts_ok` accepts 0 exactly
+  when `pay_type` is 0, and 1 when pay is shown; it refuses 2 to 255. Code 2 is held until the
+  app shows USDCx pay: an upgrade can widen `facts_ok` then without changing any input. The
+  posting form offers US dollars only, and the board and the posting page name the currency.
+  Kalux never moves the pay itself; the currency only says what the amounts are in.
 - **Reading the board without a server**: read `board_count[0u8]`, then `board_at[n - 1]`,
   `board_at[n - 2]` and so on for newest first, a page at a time, and `postings[key]` and
   `bodies[key]` for each key. A business's own postings: `business_count[account]`, then
@@ -635,9 +653,9 @@ From the same local devnode deployments:
 
 | Program | Program size | Constraints, all functions | Deployment fee (credits) |
 |---|---|---|---|
-| `kalux_names_v1` | 67.97 KB | 441,901 | About 47.2 (see below) |
+| `kalux_names_v1` | 68.10 KB | 441,901 | About 47.2 (see below) |
 | `kalux_letters_v1` | 3.63 KB | 2,288,642 | 11.18 |
-| `kalux_jobs_v1` | 43.94 KB | 298,512 | 30.511620 |
+| `kalux_jobs_v1` | 44.91 KB | 366,792 | 30.511620 at 43.94 KB; not measured since |
 | `kalux_listings_v1` | 27.84 KB | 293,144 | Not measured |
 | `kalux_requests_v1` | 26.94 KB | 498,050 | Not measured |
 | `kalux_cards_v1` | 1.30 KB | 22,500 | Not measured |
@@ -677,6 +695,28 @@ program has no room for another function of this size. Per function: `send` 219,
 `Page` 376,272, `Hello` 376,497. `kalux_jobs_v1` gained the `hiring_kems`
 mapping and the ML-KEM check in `post` and `update`; its size and constraints were not measured
 again. Neither deployment fee was measured again.
+
+With the kept-name assert in `kalux_names_v1` and the ML-KEM-1024 hiring key and the currency in
+`kalux_jobs_v1` (deploy-once slice S1, 2026-12-04, `leo build` and `leo synthesize`, Leo 4.4.6,
+each program measured before and after the change from the same copy):
+
+| Program, function | Constraints before | After | Variables before | After |
+|---|---|---|---|---|
+| `kalux_names_v1` `register` | 168,744 | 168,744 | 206,168 | 206,168 |
+| `kalux_jobs_v1` `post` | 236,226 | 236,761 | 275,990 | 276,877 |
+| `kalux_jobs_v1` `update` | 82,194 | 82,214 | 101,596 | 101,968 |
+
+`register` is unchanged because the new assert is in its on-chain code, which the constraints do
+not count. `post` and `update` grow by the `currency` input and its check, and the second
+accepted hiring key. Every other function of both programs is unchanged: `kalux_names_v1`
+`claim_reserved` 168,744 (206,456 variables), `reserve_many` 22,024, `reserve_for` 12,788,
+`assert_business` and `assert_person` 12,267 each, `reserve` 11,769, `unreserve` 11,766, `release`
+and `open_registration` 10,766 each; `kalux_jobs_v1` `remove` 12,779, `close` 12,278,
+`set_open_cap` 11,447, `set_posting_fee` 11,313. In all, `kalux_names_v1` counts 441,901
+constraints (556,598 variables) and `kalux_jobs_v1` 366,792 (445,844 variables; it was 366,237 and
+444,585). The compiled programs: `kalux_names_v1` 67.97 KB before, 68.10 KB after;
+`kalux_jobs_v1` 44.60 KB before, 44.91 KB after (the table's 43.94 KB, from the review of names as
+keys, was before the hybrid hiring key). Neither deployment fee was measured again.
 
 With `hello` refusing any caller but the signer (the same day, `leo synthesize`, Leo 4.4.6):
 `hello` 1,346,114 constraints (1,381,612 variables), six more than before; every other function
@@ -731,12 +771,12 @@ There is no mapping, so nothing on chain counts anyone's letters.
 
 | What | Where | What it reveals | To whom |
 |---|---|---|---|
-| A posting: business name, poster account, facts, hiring key, body, heights, status | `postings`, `bodies`, `post` and `update` inputs, the caller in the on-chain call | Everything in the posting | Everyone. Postings are public on purpose |
+| A posting: business name, poster account, facts (with the pay's currency), hiring key, body, heights, status | `postings`, `bodies`, `post` and `update` inputs, the caller in the on-chain call | Everything in the posting | Everyone. Postings are public on purpose |
 | The board's order | `board_count`, `board_at` | How many postings were ever made, in what order | Everyone |
 | A business's postings | `business_count`, `business_at`, `open_count` | How many postings a business made and has open | Everyone. A business's postings are public by nature; no person's activity is counted |
 | Moderation | `remove`'s input, the status | That the admin removed a posting, and when | Everyone |
 | Settings | `settings` | The open-posting cap and the fee setting | Everyone |
-| A posting's ML-KEM-768 encapsulation key | `hiring_kems`, `post` and `update` inputs | The ML-KEM half of the posting's hiring key; public, like the P-256 half | Everyone. Public on purpose: applicants seal to it |
+| A posting's ML-KEM encapsulation key (ML-KEM-768, or ML-KEM-1024) | `hiring_kems`, `post` and `update` inputs | The ML-KEM half of the posting's hiring key and which of the two it is; public, like the P-256 half | Everyone. Public on purpose: applicants seal to it |
 | Applicants | Nowhere | Nothing: applications are letters | Nobody |
 
 ### kalux_listings_v1
@@ -782,7 +822,7 @@ Inside the programs the admin can do exactly this, and nothing else:
 
 | Program | The admin can | The admin cannot |
 |---|---|---|
-| `kalux_names_v1` | Open registration, once; reserve a key nobody holds and no release hold covers, one or 16 at a time, for nobody or for one account, and unreserve it; register a reserved name to its own account (one name at a time, like any account) | Take a name from its owner; reserve a key someone holds, or one inside a release hold; move a name between accounts; register a name for another account (`reserve_for` only lets that account register it); skip a hold set by someone else's release; close registration once opened; learn a name from its key other than by guessing, as anyone can |
+| `kalux_names_v1` | Open registration, once; reserve a key nobody holds and no release hold covers, one or 16 at a time, for nobody or for one account, and unreserve it; register a reserved name to its own account (one name at a time, like any account) | Take a name from its owner; reserve a key someone holds, or one inside a release hold; move a name between accounts; register a name for another account (`reserve_for` only lets that account register it, and only as a business); skip a hold set by someone else's release; close registration once opened; learn a name from its key other than by guessing, as anyone can |
 | `kalux_letters_v1` | Nothing (it has no admin function) | Read a letter (the bytes are sealed under a key only the two parties hold); stop or remove one already sent |
 | `kalux_jobs_v1` | Remove a posting; set the open-posting cap; set the posting fee | Edit a posting; post under a business's name; close a posting on its owner's behalf; touch an application |
 | `kalux_listings_v1` | Remove a listing; set the cap of listed listings; set the listing fee | Edit a listing; publish under a business's name; withdraw a listing on its owner's behalf |
@@ -888,9 +928,9 @@ only").
 
    | File | Line | What |
    |---|---|---|
-   | `kalux_names_v1/src/main.leo` | 371 | `@admin(address = ...)` |
+   | `kalux_names_v1/src/main.leo` | 375 | `@admin(address = ...)` |
    | `kalux_letters_v1/src/main.leo` | 140 | `@admin(address = ...)` |
-   | `kalux_jobs_v1/src/main.leo` | 364 | `@admin(address = ...)` |
+   | `kalux_jobs_v1/src/main.leo` | 411 | `@admin(address = ...)` |
    | `kalux_listings_v1/src/main.leo` | 292 | `@admin(address = ...)` |
    | `kalux_requests_v1/src/main.leo` | 286 | `@admin(address = ...)` |
    | `kalux_cards_v1/src/main.leo` | 68 | `@admin(address = ...)` |
@@ -923,7 +963,8 @@ only").
    registration is closed) before that account registers anything else, since an account's first
    registration fixes its kind for good. Then send `open_registration()`. Until then the app shows
    registration as not open. When a well-known business proves who it is, the admin moves its key
-   to `reserve_for(key, its account)` (decision 13), and that account registers the name itself.
+   to `reserve_for(key, its account)` (decision 13), and that account registers the name itself,
+   as a business (`register` refuses it as a person's name).
 6. **Record what was deployed** (program, edition, transaction) in the chain package's program
    table, which is what the app reads.
 7. **The answer key's size.** The app's answer key is crypto's hybrid offer, 1 + 33 + 1,184 =
@@ -931,6 +972,11 @@ only").
    refused today, it would be 1 + 33 + 1,568 = 1,602. Both fit `kalux_requests_v1`'s `AnswerKey`
    of 1,612. Keep it so before deploying: `post` takes the key as an input, and an upgrade can
    never change a function's inputs.
+8. **The currency and the ML-KEM-1024 hiring key are in** (2026-12-04, deploy-once D4 and D5):
+   `Facts` and `Posting` carry `currency: u8`, and `hiring_kem` takes `alg` 2 at 1,568 bytes as
+   well as `alg` 1 at 1,184. Both are in `post`'s and `update`'s inputs, so they had to be in
+   before deploying. What `facts_ok` accepts (currency 0 and 1 today) is on-chain logic an
+   upgrade can widen.
 
 ## Tests
 
@@ -980,6 +1026,13 @@ that line exactly once. **Run directly**: `leo run` on the committed program, no
 `claim` is refused by the caller check (`assert.eq self.caller self.signer`). With the check taken
 out (tried 2026-12-04), the calls in five must-fail tests go through, so those tests fail and so
 does the run.
+
+With the kept names and the currency (before the one deployment, 2026-12-06), `kalux_names_v1`'s
+admin pass has 45 tests (18 must work, 27 must fail: `admin_tests/test_kalux_names_v1_admin_kept.leo`),
+and `kalux_jobs_v1` as deployed has 104 (22 and 82: `tests/test_kalux_jobs_v1_currency.leo`, 15
+tests, 7 more in `tests/test_kalux_jobs_v1_kem.leo` for ML-KEM-1024, and the 5 of
+`tests/test_kalux_jobs_v1_bound.leo` for the last block a post may land in). The six programs
+together have 402 tests (116 must work, 286 must fail).
 
 What the test framework can and cannot do, found by trying it:
 

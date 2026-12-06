@@ -31,9 +31,9 @@
 //     works before opening.
 //   - The admin reserves keys (it publishes hashes; the list of names lives in the app), one at a
 //     time or sixteen at a time, and can reserve a key for one account only, so that only that
-//     account may register the name. It can reserve only a key nobody holds and no release hold
-//     covers, so it cannot take a name from its owner, or a released name from the account that
-//     may take it back. It can unreserve a key, and register a reserved name to its own account.
+//     account may register the name, and only as a business. It can reserve only a key nobody
+//     holds and no release hold covers, so it cannot take a name from its owner, or a released
+//     name from the account that may take it back. It can unreserve a key, and register a reserved name to its own account.
 //   - The admin is the program's owner, the account that deployed it, which the constructor's
 //     @admin annotation fixes. Its functions accept only a direct call from that account: a
 //     program calling them is refused, even in a transaction the admin signs.
@@ -190,6 +190,9 @@ program kalux_names_v1.aleo {
             assert(registration_open.get_or_use(0u8, false));
             assert(!reserved.get_or_use(key, false));
             assert_eq(reserved_for.get_or_use(key, account), account);
+            // A name kept for one account is a business's name (decision 13): that account
+            // registers it as a business, never as a person.
+            assert(!reserved_for.contains(key) || kind == KIND_BUSINESS);
             take_name(key, account, kind, field_of_work);
         };
     }
@@ -253,8 +256,9 @@ program kalux_names_v1.aleo {
         };
     }
 
-    // Admin: reserves a key for one account, so that only `account` may register the name. This is
-    // how a business gets a name kept back for it, once the admin has checked who it is. A plain
+    // Admin: reserves a key for one account, so that only `account` may register the name, and
+    // only as a business (`register` refuses it as a person's name). This is how a business gets
+    // a name kept back for it, once the admin has checked who it is. A plain
     // reservation of the key is replaced. The same rules as `reserve`: nobody holds the key and no
     // release hold covers it.
     fn reserve_for(public key: field, public account: address) -> Final {

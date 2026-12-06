@@ -36,6 +36,7 @@ function posting(over: Record<string, unknown> = {}): JobPosting {
     jobKind: "full-time",
     placeType: "on-site",
     payType: "hourly",
+    currency: "usd",
     payMin: 2800,
     payMax: 3600,
     ...over,
@@ -116,7 +117,7 @@ describe("posting a job", () => {
     expect(p).not.toBeNull();
     expect(p!.business).toBe("cedar-roofing");
     expect(p!.status).toBe("open");
-    expect(p!.posting).toMatchObject({ title: "Roofer, full time", location: "Bend, Oregon", fieldOfWork: "roofing", pay: { type: "hourly", minCents: 2800, maxCents: 3600 } });
+    expect(p!.posting).toMatchObject({ title: "Roofer, full time", location: "Bend, Oregon", fieldOfWork: "roofing", pay: { type: "hourly", currency: "usd", minCents: 2800, maxCents: 3600 } });
     expect(p!.expiresAt - p!.postedAt).toBe(21 * BLOCKS_PER_DAY);
 
     // The vault keeps both private halves, the posting's line, and no send entry.
@@ -512,6 +513,16 @@ describe("what is kept about a send", () => {
     for (const bad of [null, [], { v: 2, entries: [] }, { v: 1, entries: [{}] }, { v: 1, entries: [], extra: 1 }]) expect(parseSends(bad)).toBeNull();
     expect(postingBack({ ...posting(), title: "  spaced  " })).toBeNull();
     expect(postingBack(posting())).toEqual(posting());
+    // The currency is kept with the pay and read back with it; pay kept with no currency, or a
+    // currency this app does not offer, is refused, so nothing is sent from it.
+    const kept = posting();
+    expect(postingBack({ ...kept, pay: { type: "hourly", minCents: 2800, maxCents: 3600 } })).toBeNull();
+    expect(postingBack({ ...kept, pay: { ...kept.pay, currency: "usdcx" } })).toBeNull();
+    expect(postingBack({ ...kept, pay: { ...kept.pay, currency: "none" } })).toBeNull();
+    const hidden = posting({ payType: "not-shown", currency: undefined, payMin: undefined, payMax: undefined });
+    expect(hidden.pay).toEqual({ type: "not-shown", currency: "none", minCents: 0, maxCents: 0 });
+    expect(postingBack(hidden)).toEqual(hidden);
+    expect(postingBack({ ...hidden, pay: { ...hidden.pay, currency: "usd" } })).toBeNull();
     await s.cedar.session.transaction(async (tx) => tx.write(SENDS_COLLECTION, { v: 1, entries: "nope" }));
     expect(await postJob(s.deps, posting(), 30)).toEqual({ ok: false, reason: "damaged" });
     expect(s.port.shield.calls.execute).toEqual([]);
