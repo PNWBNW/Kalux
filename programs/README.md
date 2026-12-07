@@ -1193,17 +1193,19 @@ translation key per record. It fails over any limit below, and when a function o
 key, so nothing skipped passes as small. It marks a sum at 90% of a limit or more as near.
 `--self-test` checks the checks without Leo, with cases that must fail. CI's `leo` job runs both and
 writes the tables to the run's summary. `--write-readme` regenerates the section between the
-two marker lines below; nothing else in this file is generated.
+two marker lines below; nothing else in this file is generated. CI runs the measurement with
+`--check-readme`, which fails when that section's rows differ from the new counts.
 A full run took 751 seconds on 4 cores on 2026-12-07, `kalux_letters_v1` alone 407 of them,
 and that program's synthesis peaked at about 11.4 GB of memory.
 
 ### The limits
 
 The network checks a deployment against limits written in snarkVM. Testnet passed
-`ConsensusVersion::V23` at height 22,079,000 on 2026-12-02 (it read 22,303,664 on 2026-12-07), and
-the first snarkVM release that knows V23 is v5.0.0 (tag `v5.0.0`, commit `33ed5c81`, 2026-12-01;
-v4.13.1 stops at V22), which snarkOS v5.0.0 pins exactly. snarkVM v5.1.0-rc.1 (commit `4cd94986`,
-pinned by snarkOS v5.1.0-rc.1, 2026-12-04) leaves all four limits unchanged. Files and lines are
+`ConsensusVersion::V23` at height 22,079,000 on 2026-12-02 (it read 22,303,664 on 2026-12-07;
+v4.13.1 stops at V22). Every snarkVM release that knows V23 has the four limits below: v5.0.0-rc.1
+(commit `d861c382`, 2026-11-25), v5.0.0 (tag `v5.0.0`, commit `33ed5c81`, 2026-12-01, which
+snarkOS v5.0.0 pins exactly) and v5.1.0-rc.1 (commit `4cd94986`, pinned by snarkOS v5.1.0-rc.1,
+2026-12-04). Which one the validators run cannot be read from the explorer. Files and lines are
 v5.0.0's:
 
 | Limit | Value | Where it is written | Where it is checked |
@@ -1784,6 +1786,11 @@ only").
    under 4,194,304 constraints and 4,194,304 variables, its text under 2,048,000 bytes. Check the
    network's consensus version and the limits against the snarkVM release it runs then (The
    limits); if they moved, change the numbers and their sources in `measure.py` first.
+   `measure.py` does not check the register and plaintext size bound testnet applies to a
+   deployment from V23 (`check_deployment_register_sizes`, snarkVM v5.0.0
+   `synthesizer/process/src/stack/deploy.rs:276-280`), nor that the deploying Leo's snarkVM counts
+   the circuits as Leo 4.4.6 does. A deployment to a local devnode at V23 or later, made with the
+   Leo that will deploy, runs both checks.
 
 ## Tests
 

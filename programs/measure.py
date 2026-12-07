@@ -18,13 +18,12 @@ alone, one after the other, kalux_letters_v1 first (the largest), and nothing is
 network: Leo is given an endpoint that cannot answer, and `--local` builds every import from
 programs/.
 
-The limits are those of the snarkVM release the network runs. Testnet passed
-ConsensusVersion::V23 at height 22,079,000 on 2026-12-02 (it read 22,303,664 on 2026-12-07); the
-first snarkVM release that knows V23 is v5.0.0 (tag v5.0.0, commit 33ed5c81, 2026-12-01; v4.13.1
-stops at V22), which snarkOS v5.0.0 pins (`version = "=5.0.0"`). snarkVM v5.1.0-rc.1 (commit
-4cd94986, pinned by snarkOS v5.1.0-rc.1, 2026-12-04) adds V24 on testnet at height 22,366,000 and
-leaves every limit here unchanged. The lines quoted are v5.0.0's; v5.1.0-rc.1's are the same text
-one line lower in console/network/src/lib.rs.
+Testnet passed ConsensusVersion::V23 at height 22,079,000 on 2026-12-02 (it read 22,303,664 on
+2026-12-07; v4.13.1 stops at V22). Every snarkVM release that knows V23 (v5.0.0-rc.1, commit
+d861c382, 2026-11-25; v5.0.0, commit 33ed5c81, 2026-12-01, which snarkOS v5.0.0 pins; v5.1.0-rc.1,
+commit 4cd94986, 2026-12-04, which adds V24 on testnet at height 22,366,000) has the four limits
+below. Which of them the validators run cannot be read from the explorer. The lines quoted are
+v5.0.0's; v5.1.0-rc.1's are the same text one line lower in console/network/src/lib.rs.
 
   - Constraints: console/network/src/lib.rs:202
       `const MAX_DEPLOYMENT_CONSTRAINTS_V2: u64 = 1 << 22; // 4,194,304 constraints`
@@ -55,11 +54,14 @@ A sum at 90% of a limit or more is marked "near" and does not fail.
 
 Usage:
   python3 -I programs/measure.py --leo <path to leo 4.4.6>
-      [--json FILE] [--markdown FILE] [--write-readme] [program ...]
+      [--json FILE] [--markdown FILE] [--write-readme | --check-readme] [program ...]
   python3 -I programs/measure.py --self-test      (no Leo; the checks themselves, with must-fail cases)
 
 --markdown appends the tables to FILE (CI passes $GITHUB_STEP_SUMMARY). --write-readme replaces
 the measured section of programs/README.md, between its two `measure.py` marker lines.
+--check-readme fails when that section's table rows and list lines differ from this measurement
+(the date, the Leo version and the run time are not compared), so the README cannot keep counts a
+program change made stale.
 """
 
 from __future__ import annotations
@@ -178,9 +180,10 @@ def percent(value: int, limit: int) -> str:
 def markdown(results: list[dict], meta: dict) -> str:
     lines = [
         f"Measured {meta['date']} with `programs/measure.py` ({meta['leo']}; `leo build` and"
-        f" `leo synthesize`, the programs as committed). Limits from snarkVM v5.0.0, the release"
-        f" the network runs (unchanged in v5.1.0-rc.1); where each is written is in \"The limits\""
-        f" above, in programs/README.md. Run time: {meta['seconds']:,.0f} seconds for {len(results)} programs.",
+        f" `leo synthesize`, the programs as committed). Limits from snarkVM v5.0.0, the same in"
+        f" every release that knows V23 (v5.0.0-rc.1 to v5.1.0-rc.1); where each is written is in"
+        f" \"The limits\" above, in programs/README.md. Run time: {meta['seconds']:,.0f} seconds for"
+        f" {len(results)} programs.",
         "",
         "| Program | Program size (bytes) | Deployment, estimated (bytes) | Functions, records | Constraints | Of 4,194,304 | Variables | Of 4,194,304 |",
         "|---|---|---|---|---|---|---|---|",
@@ -245,13 +248,36 @@ def measure_one(leo: str, copy: Path, name: str) -> dict:
     return evaluate(name, len(text), functions, records, data["functions"])
 
 
-def write_readme(section: str) -> None:
-    text = README.read_text()
-    if text.count(MARK_BEGIN) != 1 or text.count(MARK_END) != 1:
-        raise SystemExit("programs/README.md must hold each measure.py marker line exactly once")
+def readme_section(text: str) -> tuple[str, str, str]:
+    """The README split at its marker lines: what is before, between and after them."""
+    if text.count(MARK_BEGIN) != 1 or text.count(MARK_END) != 1 or text.index(MARK_BEGIN) > text.index(MARK_END):
+        raise SystemExit("programs/README.md must hold each measure.py marker line exactly once, begin before end")
     head, rest = text.split(MARK_BEGIN)
-    _, tail = rest.split(MARK_END)
+    between, tail = rest.split(MARK_END)
+    return head, between, tail
+
+
+def write_readme(section: str) -> None:
+    head, _, tail = readme_section(README.read_text())
     README.write_text(head + MARK_BEGIN + "\n\n" + section + "\n" + MARK_END + tail)
+
+
+def compared_lines(section: str) -> list[str]:
+    """The lines --check-readme compares: every table row and every list line, in order.
+
+    The opening sentence (date, Leo version, run time) changes on every run and is left out."""
+    return [line.rstrip() for line in section.splitlines() if line.startswith(("|", "- "))]
+
+
+def readme_differences(section: str, readme_text: str) -> list[str]:
+    """How the README's generated section differs from a fresh one; empty when it is current."""
+    _, between, _ = readme_section(readme_text)
+    fresh, written = compared_lines(section), compared_lines(between)
+    if fresh == written:
+        return []
+    differences = [f"in the README, not measured now: {line}" for line in written if line not in fresh]
+    differences += [f"measured now, not in the README: {line}" for line in fresh if line not in written]
+    return differences or ["the same lines in another order"]
 
 
 def self_test() -> int:
@@ -293,6 +319,27 @@ def self_test() -> int:
     cases.append(("90% of a limit is marked near and passes", near["errors"] == [] and len(near["near"]) == 1))
     under = evaluate("p", 1_000, functions, [], [key("f", first_near - 1, 1), key("g", 0, 1)])
     cases.append(("just under 90% is not marked near", under["near"] == []))
+    section = markdown([good], {"date": "2026-01-01", "leo": "leo x", "seconds": 1.0})
+    readme = f"# Programs\n\n{MARK_BEGIN}\n\n{section}\n{MARK_END}\n\nAfter.\n"
+    cases.append(("a README written from this measurement matches it", readme_differences(section, readme) == []))
+    later = markdown([good], {"date": "2026-02-02", "leo": "leo y", "seconds": 99.0})
+    cases.append(("another date, Leo version or run time still matches", readme_differences(later, readme) == []))
+    stale = evaluate("p", 1_000, functions, records, [key("f", 11, 12), key("g", 20, 22), key("R", 5, 6)])
+    stale_section = markdown([stale], {"date": "2026-01-01", "leo": "leo x", "seconds": 1.0})
+    cases.append(("fails: one constraint count changed since the README was written",
+                  bool(readme_differences(stale_section, readme))))
+    nearer = markdown([exact], {"date": "2026-01-01", "leo": "leo x", "seconds": 1.0})
+    cases.append(("fails: a program now near a limit that the README does not list",
+                  bool(readme_differences(nearer, readme))))
+    dropped = readme.replace(section.splitlines()[-1] + "\n", "")
+    cases.append(("fails: a row missing from the README", bool(readme_differences(section, dropped))))
+    for label, broken in (("no end marker", readme.replace(MARK_END, "")),
+                          ("two begin markers", MARK_BEGIN + "\n" + readme)):
+        try:
+            readme_differences(section, broken)
+            cases.append((f"fails: a README with {label}", False))
+        except SystemExit:
+            cases.append((f"fails: a README with {label}", True))
     failed = [label for label, ok in cases if not ok]
     for label, ok in cases:
         print(f"{'ok  ' if ok else 'FAIL'} {label}")
@@ -306,6 +353,8 @@ def main() -> int:
     parser.add_argument("--json", type=Path, help="write the measurement as JSON to this file")
     parser.add_argument("--markdown", type=Path, help="append the tables as Markdown to this file")
     parser.add_argument("--write-readme", action="store_true", help="replace the measured section of programs/README.md")
+    parser.add_argument("--check-readme", action="store_true",
+                        help="fail when the measured section of programs/README.md differs from this measurement")
     parser.add_argument("--self-test", action="store_true", help="test the checks without Leo, and exit")
     parser.add_argument("programs", nargs="*", default=PROGRAMS)
     args = parser.parse_args()
@@ -321,9 +370,14 @@ def main() -> int:
         print(f"FAIL - program folders not in PROGRAMS: {sorted(found - set(PROGRAMS))};"
               f" in PROGRAMS but no folder: {sorted(set(PROGRAMS) - found)}")
         return 1
-    if args.write_readme and args.programs != PROGRAMS:
-        print("--write-readme measures every program; give no program names with it")
+    if (args.write_readme or args.check_readme) and args.programs != PROGRAMS:
+        print("--write-readme and --check-readme measure every program; give no program names with them")
         return 2
+    if args.write_readme and args.check_readme:
+        print("give --write-readme or --check-readme, not both")
+        return 2
+    if args.check_readme:
+        readme_section(README.read_text())  # fail on broken markers before the long run, not after it
     version = subprocess.run([args.leo, "--version"], capture_output=True, text=True).stdout.strip()
     print(f"{version}; limits: {MAX_DEPLOYMENT_CONSTRAINTS:,} constraints, {MAX_DEPLOYMENT_VARIABLES:,} variables,"
           f" {MAX_PROGRAM_SIZE:,} program bytes, {MAX_TRANSACTION_SIZE:,} transaction bytes (snarkVM v5.0.0)")
@@ -372,8 +426,15 @@ def main() -> int:
                 handle.write("## Program sizes against the deployment limits\n\n" + section)
         if args.write_readme and not failed:
             write_readme(section)
+        if args.check_readme and not failed:
+            differences = readme_differences(section, README.read_text())
+            for line in differences:
+                print(f"FAIL - programs/README.md is out of date: {line}")
+            if differences:
+                print("Run `python3 -I programs/measure.py --leo <leo> --write-readme` and commit the result.")
+                failed.append("programs/README.md is out of date")
     print(f"{len(measured)} of {len(results)} programs measured in {meta['seconds']:,.0f} s;"
-          f" {len(failed)} over a limit or not measured")
+          f" {len(failed)} over a limit, not measured or out of date in the README")
     return 1 if failed else 0
 
 
