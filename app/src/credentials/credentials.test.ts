@@ -21,7 +21,7 @@ import {
 } from "@kalux/core";
 import { NETWORKS, createExplorer, programTable } from "@kalux/chain";
 import { fromBase64Url, toBase64Url } from "@kalux/crypto";
-import { type VaultContext, type VaultSession, createAccount } from "@kalux/vault";
+import { type VaultContext, type VaultSession, createAccount, unlockAccount } from "@kalux/vault";
 import { ADDRESS_A, ADDRESS_B, PASSPHRASE, memoryVault } from "../account/test_support";
 import { type Deps, giveUp as giveUpMessage, loadBook, refresh, sayHello, startConversation } from "../messages/service";
 import { type FakeChain, fakeChain, me, namesTable, randomBytes } from "../messages/test_support";
@@ -50,6 +50,8 @@ import { MAX_SENDS, SENDS_COLLECTION } from "./sends";
 import { type FakeCredentials, ISSUE_FN, REVOKE_FN, fakeCredentials } from "./test_support";
 import type { CredentialsPort } from "./port";
 import { openSeed } from "./seed_seal";
+import { readHeld, showHeld } from "./held";
+import { checkPresentation } from "./reader";
 
 let clockNow = 1_800_000_000_000;
 const now = () => (clockNow += 1000);
@@ -779,5 +781,89 @@ describe("before the programs are live", () => {
     expect(w.anaPort.shield.calls.execute).toEqual([]);
     expect(w.benPort.shield.calls.execute).toEqual([]);
     expect((await bookOf(w.ana)).outbox.entries).toEqual([]);
+  });
+});
+
+describe("holding and showing", () => {
+  it("lists what arrived, kept and asked; shows chosen fields bound or not; the reader's check reads the very text; all of it survives lock and reopen", { timeout: T }, async () => {
+    const w = await connected();
+    const request = await asked(w);
+    const v = await vouched(w, request);
+    expect((await deliverCredential(w.b, v.ref)).ok).toBe(true);
+    expect((await refresh(w.ana.deps)).ok).toBe(true);
+
+    // Before keeping: one ask, one arrival ready to keep, nothing kept. Reading writes nothing and asks Shield nothing.
+    const before = await readHeld(w.a);
+    if (!before.ok) throw new Error(before.reason);
+    expect(before.kept).toEqual([]);
+    expect(before.asks.map((a) => a.kind)).toEqual(["employment"]);
+    expect(before.arrived.map((a) => [a.state, a.issuerName, a.conversationId])).toEqual([["ready", "ben-works", w.anaId]]);
+    expect(await readHeld(w.a)).toEqual(before);
+    expect(w.anaPort.shield.calls.execute).toEqual([]);
+
+    const k = await keepCredential(w.a, w.anaId, before.arrived[0]!.messageId);
+    expect(k.ok).toBe(true);
+    const held = await readHeld(w.a);
+    if (!held.ok) throw new Error(held.reason);
+    expect(held.asks).toEqual([]);
+    expect(held.arrived).toEqual([]);
+    expect(held.kept.map((r) => [r.kind, r.issuerName, r.issuer, r.id, r.status.state])).toEqual([["employment", "ben-works", ADDRESS_B, credentialIdText(v.id), "active"]]);
+    expect(held.kept[0]!.status).toMatchObject({ state: "active", name: "held" });
+    const ref = held.kept[0]!.ref;
+
+    // Show: place 0 always goes; unbound names nobody, bound names this account.
+    expect(await showHeld(w.a, ref, [], false)).toEqual({ ok: false, reason: "nothing_chosen" });
+    expect(await showHeld(w.a, ref, [9], false)).toEqual({ ok: false, reason: "bad_choice" });
+    expect(await showHeld(w.a, "0".repeat(32), [1], false)).toEqual({ ok: false, reason: "no_credential" });
+    const loose = await showHeld(w.a, ref, [1, 3], false);
+    const bound = await showHeld(w.a, ref, [1, 3], true);
+    if (!loose.ok || !bound.ok) throw new Error("show");
+    expect(loose.presentation.bound).toBeUndefined();
+    expect(loose.presentation.facts.map((f) => f.place)).toEqual([0, 1, 3]);
+    expect(bound.presentation.bound?.subject).toBe(ADDRESS_A);
+    expect(loose.text).not.toContain(ADDRESS_A);
+
+    const context = { where: "pasted" as const, sender: null, today: "2026-12", known: [] };
+    const read = await checkPresentation(w.creds.chain, bound.text, context);
+    if (read.state !== "checked") throw new Error(read.state);
+    expect(read.words.heading).toBe("ben-works says:");
+    expect(read.words.notes).toContain(`Issued to account ${ADDRESS_A}; this page cannot tell who gave it to you, or whether that account asked for it.`);
+    expect((await checkPresentation(w.creds.chain, loose.text, context)).state).toBe("checked");
+
+    // Lock, then open the account again with its passphrase: the same list, the same text.
+    w.ana.session.lock();
+    expect(w.ana.session.locked).toBe(true);
+    await expect(readHeld(w.a)).rejects.toThrow();
+    const again = await unlockAccount(w.ana.ctx, { username: "ana-k", role: "worker", passphrase: PASSPHRASE });
+    if (!again.ok) throw new Error(again.reason);
+    const reopened = credDeps({ ...w.ana, session: again.session, deps: { ...w.ana.deps, session: again.session } }, w.creds, w.anaPort);
+    expect(await readHeld(reopened)).toEqual(held);
+    expect(await showHeld(reopened, ref, [1, 3], true)).toEqual(bound);
+    expect(await showHeld(reopened, ref, [1, 3], false)).toEqual(loose);
+
+    // The business withdraws it: the list says so, and so does the reader's check.
+    expect((await revokeCredential(w.b, v.ref, "withdrawn")).kind).toBe("on_chain");
+    const after = await readHeld(reopened);
+    expect(after.ok && after.kept[0]!.status).toMatchObject({ state: "withdrawn" });
+    const late = await checkPresentation(w.creds.chain, bound.text, context);
+    expect(late.state === "checked" && late.words.notes.some((n) => n.startsWith("Withdrawn by the issuer at block"))).toBe(true);
+    expect(w.anaPort.shield.calls.execute.length).toBe(0);
+  });
+
+  it("says what is not live, and what cannot be read, without guessing", { timeout: T }, async () => {
+    const w = await connected();
+    const request = await asked(w);
+    const v = await vouched(w, request);
+    expect((await deliverCredential(w.b, v.ref)).ok).toBe(true);
+    expect((await refresh(w.ana.deps)).ok).toBe(true);
+    const got = await arrivals(w.a, w.anaId);
+    expect((await keepCredential(w.a, w.anaId, got.ok ? got.arrivals[0]!.messageId : "")).ok).toBe(true);
+    w.creds.broken = true;
+    const broken = await readHeld(w.a);
+    expect(broken.ok && broken.kept[0]!.status).toEqual({ state: "unreadable" });
+    w.creds.broken = false;
+    const table = programTable("testnet");
+    const off = await readHeld({ ...w.a, chain: { ...w.creds.chain, table } });
+    expect(off.ok && off.kept[0]!.status).toEqual({ state: "not_live" });
   });
 });
