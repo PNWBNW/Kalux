@@ -29,6 +29,7 @@ import { PAGE_MESSAGES, receive, startWithHello } from "./conversation";
 import { validateCredentialFacts } from "./credential";
 import { credentialId, credentialOpening, holderFromLock, holderLock, prepareCredential } from "./credential_id";
 import { makeMessage } from "./message";
+import { EMPTY_OPPORTUNITIES, MAX_RECEIVED_RESPONSES, MAX_RESPONSE_KEYS, hasResponded } from "./opportunity_vault";
 import type { Name } from "./names";
 import { type Schema, firstVersion, readWith } from "./schema";
 import { fail, isRecord, ok } from "./result";
@@ -38,6 +39,7 @@ const WALLET = "aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px"
 const BUSINESS = "aleo1z0hm7szzffq864307fvz3hc69xnyaqzy7dftdjcrf0lgnsc5my8sjuwd5z";
 const b64 = (n: number, fill = 7) => toBase64Url(new Uint8Array(n).fill(fill));
 const json = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+const SHARED_CONVERSATION = localId();
 
 async function samples(): Promise<Record<string, unknown>> {
   const pair = await generateKeyPair("session");
@@ -60,6 +62,8 @@ async function samples(): Promise<Record<string, unknown>> {
       factSeeds: { [localId()]: b64(32, 4) },
       kemHiring: { [postingId(1)]: b64(64, 5) },
       kemHello: { [localId()]: b64(64, 6) },
+      opportunity: { [postingId(4)]: [{ publicKey: toBase64Url(pair.publicKey), scalar: b64(32, 11) }, { publicKey: toBase64Url(pair.publicKey), scalar: b64(32, 12) }] },
+      kemOpportunity: { [postingId(4)]: [b64(64, 13), b64(64, 14)] },
     },
     conversations: {
       v: 1,
@@ -86,6 +90,13 @@ async function samples(): Promise<Record<string, unknown>> {
       replies: [{ job: "77", revision: 0, words: "Thank you.", onChain: false, at: 9 }],
     },
     ...credentialSamples(),
+    opportunities: {
+      v: 1,
+      posted: [{ opportunityId: postingId(4), title: "Framing crew wanted", createdAt: 10 }],
+      responded: [{ poster: BUSINESS, opportunityId: postingId(5), conversationId: localId(), sentAt: 11 }],
+      markers: [b64(32, 15)],
+      received: [{ conversationId: convId, opportunityId: postingId(4), from: BUSINESS, name: "pine-cleaning", checkedAt: 12 }],
+    },
   };
 }
 
@@ -163,6 +174,31 @@ describe("every collection", () => {
     expect(readCollection("keys", { ...older, pairs: { [localId()]: b64(32) } })).toMatchObject({ ok: true, value: { kind: "keys", value: { kemHiring: {}, kemHello: {} } } });
   });
 
+  it("keys written before the response keys read as having none", () => {
+    const { opportunity: _o, kemOpportunity: _k, ...older } = emptyKeys();
+    expect(readCollection("keys", older)).toMatchObject({ ok: true, value: { kind: "keys", value: { opportunity: {}, kemOpportunity: {} } } });
+    const { kemHiring: _h, kemHello: _e, ...oldest } = older;
+    expect(readCollection("keys", oldest)).toMatchObject({ ok: true, value: { kind: "keys", value: { kemHiring: {}, kemHello: {}, opportunity: {} } } });
+  });
+
+  it("keys keep every response key an opportunity had, up to MAX_RESPONSE_KEYS", async () => {
+    const pair = { publicKey: toBase64Url((await generateKeyPair("session")).publicKey), scalar: b64(32, 1) };
+    const many = (n: number) => ({ ...emptyKeys(), opportunity: { [postingId(4)]: Array(n).fill(pair) }, kemOpportunity: { [postingId(4)]: Array(n).fill(b64(64)) } });
+    expect(readCollection("keys", many(MAX_RESPONSE_KEYS)).ok).toBe(true);
+    expect(readCollection("keys", many(MAX_RESPONSE_KEYS + 1))).toEqual({ ok: false, reason: "damaged" });
+    expect(readCollection("keys", many(0))).toEqual({ ok: false, reason: "damaged" });
+    const one = many(1);
+    for (const bad of [
+      { ...one, kemOpportunity: { [postingId(4)]: [b64(64), b64(64)] } },
+      { ...one, kemOpportunity: { [postingId(5)]: [b64(64)] } },
+      { ...one, kemOpportunity: {} },
+      { ...one, kemOpportunity: { [postingId(4)]: [b64(32)] } },
+      { ...one, opportunity: { [localId()]: [pair] }, kemOpportunity: { [localId()]: [b64(64)] } },
+      (({ kemOpportunity: _, ...rest }) => rest)(one),
+    ])
+      expect(readCollection("keys", bad)).toEqual({ ok: false, reason: "damaged" });
+  });
+
   it("says a version it never wrote, or a newer one, plainly", async () => {
     const all = await samples();
     for (const [name, value] of Object.entries(all)) {
@@ -180,6 +216,20 @@ describe("every collection", () => {
     ["keys with one of the two ML-KEM maps", (({ kemHello: _, ...rest }) => rest)(emptyKeys())],
     ["keys with a prototype entry", JSON.parse(`{"v":1,"markerSecret":null,"hiring":{},"hello":{},"pairs":{"__proto__":"${b64(32)}"},"factSeeds":{}}`)],
     ["applications with a marker twice", { v: 1, entries: [], markers: [b64(32), b64(32)] }],
+    ["opportunities with a marker twice", { ...EMPTY_OPPORTUNITIES, markers: [b64(32), b64(32)] }],
+    ["opportunities with a short marker", { ...EMPTY_OPPORTUNITIES, markers: [b64(31)] }],
+    ["opportunities with one posted twice", { ...EMPTY_OPPORTUNITIES, posted: [{ opportunityId: postingId(4), title: "A", createdAt: 1 }, { opportunityId: postingId(4), title: "B", createdAt: 2 }] }],
+    ["opportunities with a title of 121 bytes", { ...EMPTY_OPPORTUNITIES, posted: [{ opportunityId: postingId(4), title: "a".repeat(121), createdAt: 1 }] }],
+    [
+      "opportunities with one response sent twice",
+      { ...EMPTY_OPPORTUNITIES, responded: [1, 2].map((n) => ({ poster: BUSINESS, opportunityId: postingId(5), conversationId: localId(), sentAt: n })) },
+    ],
+    ["opportunities with a poster that is not an address", { ...EMPTY_OPPORTUNITIES, responded: [{ poster: "aleo1xyz", opportunityId: postingId(5), conversationId: localId(), sentAt: 1 }] }],
+    [
+      "opportunities with two admitted in one conversation",
+      { ...EMPTY_OPPORTUNITIES, received: [4, 5].map((n) => ({ conversationId: SHARED_CONVERSATION, opportunityId: postingId(n), from: BUSINESS, name: "pine-cleaning", checkedAt: 1 })) },
+    ],
+    ["opportunities with an admitted name that is not a name", { ...EMPTY_OPPORTUNITIES, received: [{ conversationId: localId(), opportunityId: postingId(4), from: BUSINESS, name: "Pine", checkedAt: 1 }] }],
     ["drafts with a nested object", { v: 1, entries: [{ id: localId(), kind: "posting", updatedAt: 1, fields: { a: { b: 1 } } }] }],
     ["drafts of an unknown kind", { v: 1, entries: [{ id: localId(), kind: "invoice", updatedAt: 1, fields: {} }] }],
     ["hidden with a name twice", { v: 1, names: ["spam-co", "spam-co"] }],
@@ -197,6 +247,9 @@ describe("every collection", () => {
   it("small helpers answer from what was read", () => {
     expect(hasApplied({ v: 1, entries: [], markers: [b64(32)] }, b64(32))).toBe(true);
     expect(hasApplied({ v: 1, entries: [], markers: [] }, b64(32))).toBe(false);
+    expect(hasResponded({ ...EMPTY_OPPORTUNITIES, markers: [b64(32)] }, b64(32))).toBe(true);
+    expect(hasResponded(EMPTY_OPPORTUNITIES, b64(32))).toBe(false);
+    expect(MAX_RECEIVED_RESPONSES).toBe(MAX_CONVERSATIONS);
     expect(isHidden({ v: 1, names: ["spam-co" as Name] }, "spam-co" as Name)).toBe(true);
   });
 });
@@ -277,7 +330,7 @@ describe("names", () => {
   });
 
   it("the most collections this app makes fit the vault's limit", () => {
-    expect(MAX_TOTAL_PAGES).toBe(334);
+    expect(MAX_TOTAL_PAGES).toBe(333);
     expect(FIXED_COLLECTIONS.length + MAX_CONVERSATIONS + MAX_MY_POSTINGS + MAX_TOTAL_PAGES).toBe(VAULT_COLLECTION_LIMIT);
   });
 

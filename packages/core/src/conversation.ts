@@ -404,6 +404,8 @@ function apply(
   if (conversation.hello.status === "blocked") return refuse("blocked");
   if (message.kind === "hello") return refuse("hello_in_slot");
   if (message.kind === "note") return refuse("local_only");
+  // A response to an opportunity is only ever the first message, sealed to the opportunity's key.
+  if (message.kind === "opportunity_response") return refuse("not_expected");
   if (conversation.hello.status !== "connected") return refuse("not_connected");
   const actionOf = ACTION_OF[message.kind];
   if (!actionOf) return { ok: true, value: conversation };

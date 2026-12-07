@@ -12,12 +12,16 @@ import {
   messageBytes,
   parseMessage,
   postingOf,
+  respondsTo,
 } from "./message";
+import { ADDRESS } from "./conversation";
 import { validateResume } from "./resume";
 import { checkResumeDisclosure, discloseResume, newResumeCommitment } from "./resume_disclosure";
 import { BASE_POINT, messageId, postingId } from "./test_support";
 
 const pid = postingId(7);
+/** An account's address text, in shape. */
+const POSTER = `aleo1${"q".repeat(58)}`;
 
 /** A disclosure of one fact from a one-fact resume, as the JSON object an application carries. */
 function oneFactDisclosure(): Record<string, unknown> {
@@ -55,6 +59,7 @@ export const BODIES: { readonly [K in MessageKind]: unknown } = {
   vouch_request: { kind: "employment", lock: BYTES_32, note: "Could you vouch for my two years on site?" },
   credential: { request: messageId(5), issuerName: "ridge-homes", seed: BYTES_32, facts: FACTS },
   credential_kept: { id: "123456789" },
+  opportunity_response: { poster: POSTER, opportunityId: pid, name: "ridge-homes", note: "We can frame the second floor in March.", listing: "12345" },
 };
 
 const wire = (kind: MessageKind, body: unknown = BODIES[kind], over: Record<string, unknown> = {}) => ({ v: 1, id: messageId(1), kind, body, ...over });
@@ -159,7 +164,7 @@ describe("postingOf", () => {
     for (const kind of MESSAGE_KINDS) {
       const r = parseMessage(wire(kind));
       if (!r.ok) throw new Error(kind);
-      expect(postingOf(r.value)).toBe(["text", "hello", "note", "vouch_request", "credential", "credential_kept"].includes(kind) ? null : pid);
+      expect(postingOf(r.value)).toBe(["text", "hello", "note", "vouch_request", "credential", "credential_kept", "opportunity_response"].includes(kind) ? null : pid);
     }
   });
 });
@@ -183,6 +188,7 @@ describe("sizes fit the envelope", () => {
       vouch_request: { kind: "employment", lock: BYTES_32, note: q(MAX_NOTE_BYTES) },
       credential: { request: messageId(5), issuerName: "a".repeat(31), seed: BYTES_32, facts: LONGEST_FACTS },
       credential_kept: { id: ((1n << 248n) - 1n).toString() },
+      opportunity_response: { poster: POSTER, opportunityId: pid, name: "a".repeat(31), note: q(MAX_NOTE_BYTES), listing: ((1n << 248n) - 1n).toString() },
     };
     for (const kind of MESSAGE_KINDS) {
       const raw = wire(kind, largest[kind]);
@@ -223,5 +229,49 @@ describe("the credential kinds", () => {
     ["a credential_kept with a number, not text", wire("credential_kept", { id: 123 })],
   ])("refuses %s", (_, raw) => {
     expect(parseMessage(raw)).toEqual({ ok: false, reason: "bad_body" });
+  });
+});
+
+describe("a response to an opportunity", () => {
+  const body = BODIES.opportunity_response as Record<string, unknown>;
+
+  it("takes a note left empty and no listing", () => {
+    expect(parseMessage(wire("opportunity_response", { ...body, note: "", listing: null })).ok).toBe(true);
+  });
+
+  it.each([
+    ["no poster", { ...body, poster: undefined }],
+    ["a poster that is not an address's text", { ...body, poster: "ridge-homes" }],
+    ["a poster in capitals", { ...body, poster: POSTER.toUpperCase() }],
+    ["a poster one character short", { ...body, poster: POSTER.slice(0, -1) }],
+    ["an opportunity id of 30 bytes", { ...body, opportunityId: "07".repeat(30) }],
+    ["an opportunity id of zeros", { ...body, opportunityId: "00".repeat(31) }],
+    ["a name that is not valid", { ...body, name: "Ridge Homes" }],
+    ["a note past 2,000 bytes", { ...body, note: "a".repeat(MAX_NOTE_BYTES + 1) }],
+    ["a listing id of 0", { ...body, listing: "0" }],
+    ["a listing id with a leading zero", { ...body, listing: "012" }],
+    ["a listing id of 2^248", { ...body, listing: (1n << 248n).toString() }],
+    ["a listing id as a number", { ...body, listing: 12 }],
+    ["a listing given as a key with its poster", { ...body, listing: { poster: POSTER, id: "12" } }],
+    ["a member of its own", { ...body, account: POSTER }],
+    ["no listing member at all", { poster: POSTER, opportunityId: pid, name: "ridge-homes", note: "" }],
+  ])("refuses %s", (_, b) => {
+    expect(parseMessage(wire("opportunity_response", b))).toEqual({ ok: false, reason: "bad_body" });
+  });
+
+  it("checks its poster with the same shape a conversation checks an address with", () => {
+    expect(ADDRESS.source).toBe("^aleo1[02-9ac-hj-np-z]{58}$");
+    for (const poster of [POSTER, `aleo1${"b".repeat(58)}`, `aleo1${"1".repeat(58)}`, `aleo1${"0".repeat(58)}`])
+      expect(parseMessage(wire("opportunity_response", { ...body, poster })).ok, poster).toBe(ADDRESS.test(poster));
+  });
+
+  it("respondsTo: only the poster and the id it names", () => {
+    const r = parseMessage(wire("opportunity_response"));
+    if (!r.ok) throw new Error("refused");
+    expect(respondsTo(r.value, POSTER, pid)).toBe(true);
+    expect(respondsTo(r.value, `aleo1${"p".repeat(58)}`, pid)).toBe(false);
+    expect(respondsTo(r.value, POSTER, postingId(8))).toBe(false);
+    const application = parseMessage(wire("application"));
+    expect(application.ok && respondsTo(application.value, POSTER, pid)).toBe(false);
   });
 });
