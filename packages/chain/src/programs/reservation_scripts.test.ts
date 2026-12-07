@@ -398,14 +398,35 @@ describe("the checker over a sample chain", () => {
     expect(report.missing.map((m) => [m.batch, m.slot])).toEqual([[1, 16], ...Array.from({ length: 8 }, (_, i) => [3, i + 1])]);
   });
 
-  it("a key kept for one account or held by one is not missing, and is listed", async () => {
-    const { report, net } = await check({ reserved: names40.slice(2), kept: ["sample-1"], held: ["sample-2"] });
+  it("a key kept for one account is not missing, and is listed: done", async () => {
+    const { report, net } = await check({ reserved: names40.slice(1), kept: ["sample-1"] });
     expect(report.verdict).toBe("done");
-    expect(report).toMatchObject({ read: 40, reserved: 38, missing: [], resend: [] });
+    expect(report).toMatchObject({ read: 40, reserved: 39, held: [], missing: [], resend: [] });
+    expect(report.kept).toEqual([{ batch: 1, slot: 1, key: keyOf("sample-1"), name: "sample-1" }]);
+    // Two requests for the kept key: the second finds it.
+    expect(net.calls).toHaveLength(39 + 2);
+  });
+
+  it("a key held by an account is listed and not sent again, but it is never done", async () => {
+    const { report, net } = await check({ reserved: names40.slice(2), kept: ["sample-1"], held: ["sample-2"] });
+    expect(report.verdict).toBe("missing");
+    expect(report).toMatchObject({ read: 40, reserved: 38, missing: [], resend: [], stopped: null });
     expect(report.kept).toEqual([{ batch: 1, slot: 1, key: keyOf("sample-1"), name: "sample-1" }]);
     expect(report.held).toEqual([{ batch: 1, slot: 2, key: keyOf("sample-2"), name: "sample-2" }]);
-    // Two more requests for the kept key (one finds it), three in all for the held one.
+    // Two requests for the kept key, three for the held one.
     expect(net.calls).toHaveLength(38 + 2 + 3);
+  });
+
+  it("every key held by a stranger is never done", async () => {
+    const { report } = await check({ held: names40 });
+    expect(report).toMatchObject({ verdict: "missing", read: 40, reserved: 0, missing: [], resend: [], stopped: null });
+    expect(report.held).toHaveLength(40);
+  });
+
+  it("no batch chosen is could not check, never done, and asks nothing", async () => {
+    const { report, net } = await check({ reserved: names40 }, { batches: [] });
+    expect(report).toEqual({ verdict: "could_not_check", chosen: [], keys: 0, read: 0, reserved: 0, kept: [], held: [], missing: [], resend: [], stopped: { batch: 0, reason: "no_keys", keys: 0 }, notRead: [] });
+    expect(net.calls).toHaveLength(0);
   });
 
   it("reads only the batches chosen", async () => {
@@ -615,7 +636,7 @@ describe("the two commands", () => {
     const run = async (argv: string[], chain: Chain, down?: Reply, extra: Record<string, string> = {}) => {
       const { file, files } = await filesOf();
       const m = memoryIo(chain, { ...files, ...extra }, down);
-      const code = await settle(checkReservedCommand(["--file", `d/${BATCH_FILE_NAME}`, ...argv], m.io), m.vc);
+      const code = await settle(checkReservedCommand(["--file", `d/${BATCH_FILE_NAME}`, "--expect", file.sha256, ...argv], m.io), m.vc);
       return { code, file, ...m };
     };
 
@@ -676,7 +697,7 @@ describe("the two commands", () => {
     it("without a manifest the report names batches and slots, not names", async () => {
       const file = await sampleFile(40);
       const m = memoryIo({ reserved: names40.slice(1) }, { f: file.text });
-      expect(await settle(checkReservedCommand(["--file", "f", "--batches", "1"], m.io), m.vc)).toBe(1);
+      expect(await settle(checkReservedCommand(["--file", "f", "--expect", file.sha256, "--batches", "1"], m.io), m.vc)).toBe(1);
       expect(m.out).toContain("missing in batch 1: slot 1");
     });
 
@@ -714,6 +735,40 @@ describe("the two commands", () => {
       }
     });
 
+    it("every key held by an account: exit 1, said so, and nothing to send again", async () => {
+      const { code, out } = await run([], { held: names40 });
+      expect(code).toBe(1);
+      expect(out).toContain("held by an account: 40");
+      expect(out).toContain("missing: 0");
+      expect(out).toContain("held by an account in batch 1: slots 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 (" + names40.slice(0, 16).join(", ") + ")");
+      expect(out).toContain("held by an account, not by the reservation: look before opening registration");
+      expect(out.some((l) => l.startsWith("resend:"))).toBe(false);
+      expect(out.at(-1)).toBe("verdict: missing");
+    });
+
+    it("a --file that is not the one this checkout writes is could not check without --expect, and runs with it", async () => {
+      const built = await buildReservationBatchFile();
+      if (!built.ok) throw new Error("not built");
+      const firstLine = `${built.value.text.split("\n")[0]}\n`;
+      const words = appReservationOrder().slice(0, RESERVE_BATCH);
+      const one = memoryIo({ reserved: words }, { "one/reservation_batches.txt": firstLine });
+      expect(await settle(checkReservedCommand(["--file", "one/reservation_batches.txt"], one.io), one.vc)).toBe(2);
+      expect(one.out).toEqual(["verdict: could not check"]);
+      expect(one.err.join("\n")).toContain(`The batch file is not the one this checkout writes (SHA-256 ${built.value.sha256}); its own is ${await sha256Hex(firstLine)}. Give --expect <sha256> to check it anyway.`);
+      expect(one.net.calls).toHaveLength(0);
+
+      // The same file, named by its own SHA-256: checked, and done.
+      const named = memoryIo({ reserved: words }, { "one/reservation_batches.txt": firstLine });
+      expect(await settle(checkReservedCommand(["--file", "one/reservation_batches.txt", "--expect", await sha256Hex(firstLine)], named.io), named.vc)).toBe(0);
+      expect(named.out).toContain("batches: 1 (1 of 1)");
+      expect(named.out.at(-1)).toBe("verdict: done");
+
+      // The file this checkout writes needs no --expect.
+      const whole = memoryIo({ reserved: words }, { f: built.value.text });
+      expect(await settle(checkReservedCommand(["--file", "f", "--batches", "1"], whole.io), whole.vc)).toBe(0);
+      expect(whole.out).toContain("batches: 1 (1 of 855)");
+    });
+
     it("with no --file it checks the batches this checkout writes", async () => {
       const built = await buildReservationBatchFile();
       if (!built.ok) throw new Error("not built");
@@ -729,12 +784,12 @@ describe("the two commands", () => {
     it("reads the other network only when told, and refuses a network it does not know", async () => {
       const { file } = await filesOf();
       const m = memoryIo({}, { f: file.text }, json("true"));
-      expect(await settle(checkReservedCommand(["--file", "f", "--network", "mainnet", "--batches", "3"], m.io), m.vc)).toBe(0);
+      expect(await settle(checkReservedCommand(["--file", "f", "--expect", file.sha256, "--network", "mainnet", "--batches", "3"], m.io), m.vc)).toBe(0);
       expect(m.out[0]).toBe("network: mainnet");
       expect(m.net.calls.every((c) => c.url.startsWith(BASE.replace("testnet", "mainnet")))).toBe(true);
       for (const argv of [["--network", "devnet"], ["--batches", "0"], ["--batches", "4"], ["--batches", "2-1"], ["--batches", "1,,2"], ["--page", "0"], ["--page", "65"], ["--rounds", "11"], ["--key", "x"], ["--file", "g"], ["--batches"], ["stray"]]) {
         const bad = memoryIo({}, { f: file.text });
-        expect(await settle(checkReservedCommand(["--file", "f", ...argv], bad.io), bad.vc), argv.join(" ")).toBe(2);
+        expect(await settle(checkReservedCommand(["--file", "f", "--expect", file.sha256, ...argv], bad.io), bad.vc), argv.join(" ")).toBe(2);
         expect(bad.net.calls).toHaveLength(0);
         expect(bad.out).toEqual([]);
       }
@@ -744,7 +799,7 @@ describe("the two commands", () => {
       const built = await buildBatchFile(cut(sampleNames(16 * 25)));
       if (!built.ok) throw new Error("not built");
       const m = memoryIo({}, { f: built.value.text });
-      expect(await settle(checkReservedCommand(["--file", "f", "--page", "25"], m.io), m.vc)).toBe(1);
+      expect(await settle(checkReservedCommand(["--file", "f", "--expect", built.value.sha256, "--page", "25"], m.io), m.vc)).toBe(1);
       expect(m.out.filter((l) => l.startsWith("missing in batch "))).toHaveLength(20);
       expect(m.out).toContain("missing in 5 more batches: see --report");
       expect(m.out).toContain("resend: 1-25");

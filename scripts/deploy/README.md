@@ -77,6 +77,10 @@ node scripts/deploy/check_reserved.mjs --batches 1-200,305      # chosen batches
 node scripts/deploy/check_reserved.mjs --file <file> --expect <sha256> --report <file>
 ```
 
+With `--file`, the file must be the one this checkout writes, or `--expect` must name its
+SHA-256. Without either, a well-formed file that is cut short, out of date or made by hand is
+refused (`could not check`), so it can never read as done for whatever it happens to hold.
+
 Other options: `--manifest <file>`, `--network testnet|mainnet` (testnet unless told), `--page <n>`
 (batches read at a time, 4 unless told), `--rounds <n>` (3 unless told). `--help` lists them.
 
@@ -87,11 +91,17 @@ then `owner_of`. A key is:
 |---|---|---|
 | reserved | The admin's reservation holds | No |
 | kept for one account | `reserve_for` named the one account that may register it | No |
-| held by an account | An account registered the name | No |
+| held by an account | An account holds the name and the reservation does not | Not resendable; blocks done |
 | none of these | Anyone may register it once registration is open | Yes: send its batch again |
 
 Sending a batch again is harmless: a key already reserved stays reserved, and a kept or held key
 is skipped (`programs/README.md`).
+
+A held key cannot come about before registration opens: registering needs registration open,
+and the admin's own claim keeps the reservation, so that name reads as reserved. After it opens,
+a held key means an account registered a name on the list that was never reserved. Either way
+the checker prints "held by an account, not by the reservation: look before opening
+registration" and the verdict is `missing`, never `done`, though there is nothing to send again.
 
 It reads a page of batches at a time. The explorer client tries each request up to four times,
 waits as long as the explorer asks, and pauses after many failures in a row; the checker then
@@ -102,9 +112,9 @@ It prints the counts, the batches with a missing key (`resend: 17,204-206`, in t
 
 | Verdict | Exit code | Meaning |
 |---|---|---|
-| `done` | 0 | Every chosen key was read and none is missing |
-| `missing` | 1 | Every chosen key was read and some are missing |
-| `could not check` | 2 | A key could not be read, or the batch file failed its check. Never treat this as done |
+| `done` | 0 | Every chosen key was read, and none is missing or held |
+| `missing` | 1 | Every chosen key was read, and some are missing or held |
+| `could not check` | 2 | A key could not be read, no key was chosen, or the batch file failed its check. Never treat this as done |
 
 The check stops at the first page it cannot finish and reports what it had read.
 

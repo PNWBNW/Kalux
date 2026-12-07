@@ -7,11 +7,16 @@
 // WHAT A KEY CAN BE (packages/chain `readReservationState`)
 //   reserved   the admin's reservation holds: nobody may register the name;
 //   kept       reserved for one account (the admin's other reservation): only it may;
-//   held       an account holds the name;
+//   held       an account holds the name, and the reservation does not;
 //   free       none of these: MISSING. Sending its batch again reserves it, unless a release
 //              hold covers it.
-//   A kept or held key is not missing: sending its batch again would skip it, and no stranger can
-//   register it.
+//   A kept key is not missing: sending its batch again would skip it, and only the account it is
+//   kept for may register it.
+//   A held key is not missing either, since a resend would skip it too, but it keeps the verdict
+//   from being done. Before registration opens it cannot happen (registering needs registration
+//   open, and the admin's own claim keeps the reservation, so it reads as reserved); after, it
+//   means an account registered a name of the list that was never reserved. Either way someone
+//   must look before registration opens or stays open.
 //
 // PAGING
 //   The batches are read a page at a time (`pageBatches`, 4 unless told: 64 keys). Inside a page
@@ -25,11 +30,13 @@
 //   `waitMs` doubled each round, or the wait the explorer asked for when that is longer.
 //
 // THE VERDICT
-//   done             every chosen key was read, and none is missing;
-//   missing          every chosen key was read, and some are missing: their batches are listed;
-//   could_not_check  any key could not be read. The check stops at the first page it cannot
-//                    finish, says why, and never answers "done" or "missing" for a list it did
-//                    not read in full. What it did read is still reported.
+//   done             every chosen key was read, and none is missing or held;
+//   missing          every chosen key was read, and some are missing (their batches are listed
+//                    to send again) or held (listed, but not to send again);
+//   could_not_check  any key could not be read, or there was no key to read. The check stops at
+//                    the first page it cannot finish, says why, and never answers "done" or
+//                    "missing" for a list it did not read in full. What it did read is still
+//                    reported.
 
 import { type Clock, type Explorer, type ReadFailureReason, type ReservationState, readReservationState, systemClock } from "../../packages/chain/src/index";
 import type { Batch } from "./batch_file";
@@ -49,9 +56,9 @@ export type Verdict = "done" | "missing" | "could_not_check";
 export type KeyAt = { readonly batch: number; readonly slot: number; readonly key: bigint; readonly name: string | null };
 
 export type Stopped = {
-  /** The first batch of the page the check stopped in. */
+  /** The first batch of the page the check stopped in; 0 when no key was chosen. */
   readonly batch: number;
-  /** The read's reason (packages/chain `ReadFailureReason`, or `bad_value`, `bad_input`). */
+  /** The read's reason (packages/chain `ReadFailureReason`, or `bad_value`, `bad_input`), or `no_keys` when no key was chosen. */
   readonly reason: string;
   /** The explorer's last HTTP status for that read, when there was one. */
   readonly status?: number;
@@ -113,6 +120,10 @@ export async function checkReserved(options: CheckOptions): Promise<Report> {
   let stopped: Stopped | null = null;
   let notRead: number[] = [];
   const pages = Math.ceil(batches.length / pageBatches);
+  // No key to read is never done: a list that came out empty must not pass for a list read in full.
+  if (keys === 0) {
+    return { verdict: "could_not_check", chosen, keys, read: 0, reserved: 0, kept, held, missing, resend: [], stopped: { batch: 0, reason: "no_keys", keys: 0 }, notRead: chosen };
+  }
 
   const place = (at: KeyAt, state: ReservationState) => {
     counts.read++;
@@ -164,6 +175,7 @@ export async function checkReserved(options: CheckOptions): Promise<Report> {
   }
 
   const resend = [...new Set(missing.map((at) => at.batch))].sort((a, b) => a - b);
-  const verdict: Verdict = stopped !== null ? "could_not_check" : missing.length > 0 ? "missing" : "done";
+  // A held key is not sent again, but it is not done either.
+  const verdict: Verdict = stopped !== null ? "could_not_check" : missing.length > 0 || held.length > 0 ? "missing" : "done";
   return { verdict, chosen, keys, read: counts.read, reserved: counts.reserved, kept, held, missing, resend, stopped, notRead };
 }

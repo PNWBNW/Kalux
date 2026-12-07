@@ -54,7 +54,8 @@ export const CHECK_USAGE = [
   "",
   "  --file <file>         the batch file to check (default: the one this checkout writes)",
   "  --manifest <file>     its manifest, for names in the report (default: the one beside --file, if any)",
-  "  --expect <sha256>     fail unless the batch file's SHA-256 is this one",
+  "  --expect <sha256>     fail unless the batch file's SHA-256 is this one; without it, a --file",
+  "                        must be the one this checkout writes",
   "  --batches <list>      all (default), or numbers and ranges: 1-200,305",
   "  --network <name>      testnet (default) or mainnet",
   `  --page <n>            batches read at a time (default ${DEFAULT_PAGE_BATCHES})`,
@@ -62,7 +63,7 @@ export const CHECK_USAGE = [
   "  --report <file>       also write the result as JSON",
   "",
   "Takes no key and sends nothing: every request is a read of public data from the explorer.",
-  "Exit code 0: every key read and none missing. 1: keys missing. 2: could not check.",
+  "Exit code 0: every key read, none missing and none held by an account. 1: keys missing or held. 2: could not check.",
 ];
 
 type Flags = Map<string, string>;
@@ -247,6 +248,15 @@ export async function checkReservedCommand(argv: readonly string[], io: Io): Pro
     if (manifest === null && flags.has("manifest")) return couldNotCheck(io, `Cannot read ${manifestPath}`);
     const checked = await verifyBatchFile(text, { ...(manifest === null ? {} : { manifest }), ...(expect === undefined ? {} : { expect }) });
     if (!checked.ok) return couldNotCheck(io, describeProblem(checked.reason));
+    // Without --expect, only the file this checkout writes is checked: a well-formed file that is
+    // cut short, stale or made by hand would otherwise read as done for whatever it holds.
+    if (expect === undefined) {
+      const built = await buildReservationBatchFile();
+      if (!built.ok) return couldNotCheck(io, describeProblem(built.reason));
+      if (checked.value.text !== built.value.text) {
+        return couldNotCheck(io, `The batch file is not the one this checkout writes (SHA-256 ${built.value.sha256}); its own is ${checked.value.sha256}. Give --expect <sha256> to check it anyway.`);
+      }
+    }
     file = checked.value;
   }
 
@@ -277,6 +287,7 @@ export async function checkReservedCommand(argv: readonly string[], io: Io): Pro
   listKeys(io, "kept for one account", report.kept);
   listKeys(io, "held by an account", report.held);
   listKeys(io, "missing", report.missing);
+  if (report.held.length > 0) io.out("held by an account, not by the reservation: look before opening registration");
   if (report.resend.length > 0) io.out(`resend: ${ranges(report.resend)}`);
   if (report.stopped !== null) {
     const s = report.stopped;
