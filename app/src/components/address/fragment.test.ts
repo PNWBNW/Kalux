@@ -15,6 +15,7 @@ import { ADDRESS_KEYS, type AddressKey, addressOf, fragmentHref, fragmentParams 
 import { appRoutes, filledInFolders, linkProblem, linkProblems } from "./test_support";
 import { type AddressWindow, movedOn, watchAddress } from "./useAddress";
 import { CREDENTIALS_PATHS, VOUCH_KEYS, vouchHref } from "../credentials/copy";
+import { ASK_NAME_KEYS, MARKS_PATHS, askNameHref } from "../marks/paths";
 
 // Identifiers never reach the site's host: every link builder writes them after "#", and every
 // page reads them from there and from nowhere else, so a link with them in the query names nothing.
@@ -45,6 +46,7 @@ const BUILT: ReadonlyArray<{ builder: string; href: string; path: string; keys: 
     keys: VOUCH_KEYS,
     values: ["00000000000000000000000000000501", "00000000000000000000000000002015", "00000000000000000000000000000601"],
   },
+  { builder: "askNameHref", href: askNameHref("paypal"), path: MARKS_PATHS.askName, keys: ASK_NAME_KEYS, values: ["paypal"] },
 ];
 
 /** Refuses an href that carries any identifier before "#": in its path or in a query. */
@@ -89,6 +91,7 @@ describe("every link builder", () => {
     expect(at(requestHref("2001")).get("id")).toBe("2001");
     expect(at(threadHref("00000000000000000000000000000501")).get("id")).toBe("00000000000000000000000000000501");
     expect(safeBack(at(logInFor({ poster: POSTER, id: POSTING_ID }, PLACE_PATHS.login)).get("back"))).toBe(postingHref({ poster: POSTER, id: POSTING_ID }));
+    expect(at(askNameHref("paypal")).get("name")).toBe("paypal");
   });
 
   const root = fileURLToPath(new URL("../../", import.meta.url));

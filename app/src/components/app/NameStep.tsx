@@ -1,10 +1,12 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { FIELDS_OF_WORK, type FieldOfWork } from "@kalux/core";
 import { useShield, useWrite } from "@kalux/wallet";
 import { type RegisterOutcome, registerName } from "../../account/flow";
-import { type Availability, type TypedName, availability, checkTypedName } from "../../account/names";
+import { type Availability, type KeptForYou, type TypedName, availability, checkTypedName, readKeptForYou } from "../../account/names";
+import { AskForNameLine } from "../marks/AskForNameLine";
+import { ASK } from "../marks/ask_copy";
 import { putOffName } from "../../account/setup";
 import { saveFieldOfWork, saveMove } from "../../account/store";
 import { Button } from "../ui/Button";
@@ -31,6 +33,8 @@ export function typedNameNote(check: TypedName): { kind: "error" | "warning" | "
       return { kind: "error", text: check.exact ? NAME_STEP.reserved(check.name) : NAME_STEP.tooClose(check.name, check.word) };
     case "look_alike":
       return { kind: "warning", text: NAME_STEP.lookAlike(check.like) };
+    case "kept":
+      return { kind: "ok", text: ASK.nameStep.kept(check.name) };
     case "ok":
       return { kind: "ok", text: NAME_STEP.fits(check.name) };
   }
@@ -95,7 +99,20 @@ export function NameStep() {
   const [outcome, setOutcome] = useState<RegisterOutcome | null>(null);
   const [busy, setBusy] = useState<"check" | "registering" | "later" | null>(null);
   const wallet = account.state?.setup.wallet ?? null;
-  const check = checkTypedName(typed);
+  // A name on the business list passes only when the chain says the admin kept it for this account.
+  const [keptFor, setKeptFor] = useState<{ name: string; wallet: string | null; result: KeptForYou } | null>(null);
+  const first = checkTypedName(typed);
+  const askable = first.state === "reserved" && first.kept === "business" && first.exact ? first.name : null;
+  useEffect(() => {
+    if (askable === null || !isBusiness || !account.namesOpen || session === null) return;
+    const stop = new AbortController();
+    void readKeptForYou(account.chain, askable, wallet, session.role, { signal: stop.signal }).then((result) => {
+      if (!stop.signal.aborted) setKeptFor({ name: askable, wallet, result });
+    });
+    return () => stop.abort();
+  }, [askable, isBusiness, account.namesOpen, account.chain, wallet, session]);
+  const kept = keptFor !== null && keptFor.name === askable && keptFor.wallet === wallet && keptFor.result === "kept" ? [keptFor.name] : [];
+  const check = checkTypedName(typed, [], kept);
   const note = typedNameNote(check);
 
   function fieldOk(): boolean {
@@ -121,7 +138,7 @@ export function NameStep() {
   }
 
   async function checkFree() {
-    if (check.state !== "ok" && check.state !== "look_alike") return setNameError(note?.text ?? NAME_STEP.nameHint);
+    if (check.state !== "ok" && check.state !== "look_alike" && check.state !== "kept") return setNameError(note?.text ?? NAME_STEP.nameHint);
     setBusy("check");
     try {
       setFree({ name: check.name, result: await availability(account.chain, check.name, wallet) });
@@ -134,7 +151,7 @@ export function NameStep() {
     event.preventDefault();
     if (!account.namesOpen) return finishLater();
     if (!session || !fieldOk()) return;
-    if (check.state !== "ok" && check.state !== "look_alike") return setNameError(note?.text ?? NAME_STEP.nameHint);
+    if (check.state !== "ok" && check.state !== "look_alike" && check.state !== "kept") return setNameError(note?.text ?? NAME_STEP.nameHint);
     setNameError(null);
     if (!wallet || shield.state.status !== "connected" || shield.state.address !== wallet) return setOutcome({ state: "wallet", why: "not_connected" });
     setBusy("registering");
@@ -212,6 +229,7 @@ export function NameStep() {
           }}
         />
         ) : null}
+        {open && isBusiness && check.state === "reserved" && check.kept === "business" && check.exact ? <AskForNameLine name={check.name} /> : null}
 
         {open ? (
           <>
@@ -225,7 +243,7 @@ export function NameStep() {
                 {busy === "check" ? NAME_STEP.checking : NAME_STEP.check}
               </Button>
               <Button type="submit" size="large" disabled={busy !== null || !wallet}>
-                {NAME_STEP.register(check.state === "ok" || check.state === "look_alike" ? check.name : NAME_STEP.name.toLowerCase())}
+                {NAME_STEP.register(check.state === "ok" || check.state === "look_alike" || check.state === "kept" ? check.name : NAME_STEP.name.toLowerCase())}
               </Button>
             </div>
           </>
