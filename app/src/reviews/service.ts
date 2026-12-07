@@ -180,7 +180,7 @@ export type AcceptDone = { readonly ok: true; readonly offerId: string; readonly
 export const NOTE_OFFER_SENT = (days: number): string => `You sent a job offer. It can be accepted for ${days} days. Paying for the work happens in Hewn once it is accepted, not here.`;
 export const NOTE_OFFER_ACCEPTED = "You accepted the job offer. Paying for the work happens in Hewn, not here.";
 
-async function held<T, R extends string>(deps: Pick<OffersDeps, "lock">, name: string, run: () => Promise<T>): Promise<T | { ok: false; reason: R | "in_progress" }> {
+export async function held<T, R extends string>(deps: Pick<OffersDeps, "lock">, name: string, run: () => Promise<T>): Promise<T | { ok: false; reason: R | "in_progress" }> {
   if (!deps.lock) return run();
   const h = await deps.lock(name, run);
   return h.held ? h.value : { ok: false, reason: "in_progress" };
@@ -246,7 +246,7 @@ const withoutOffered = (jobs: Jobs, ref: LocalId): Jobs => ({ ...jobs, offered: 
 const withReceived = (jobs: Jobs, r: ReceivedJob): Jobs => ({ ...jobs, received: [...jobs.received.filter((x) => x.job !== r.job), r] });
 
 /** 31 random bytes, not all zero: a nonce or a salt. */
-function fieldBytes(random: OffersDeps["random"]): Uint8Array | null {
+export function fieldBytes(random: OffersDeps["random"]): Uint8Array | null {
   for (let i = 0; i < 4; i++) {
     const b = random(31);
     if (b.length === 31 && b.some((x) => x !== 0)) return b;
@@ -254,7 +254,7 @@ function fieldBytes(random: OffersDeps["random"]): Uint8Array | null {
   return null;
 }
 
-async function height(chain: ChainContext): Promise<number | null> {
+export async function height(chain: ChainContext): Promise<number | null> {
   const h = await chain.explorer.latestHeight({ fresh: true });
   return h.ok ? h.value : null;
 }
@@ -387,7 +387,7 @@ function copyOf<C extends { readonly to: string; readonly acceptBy: number; read
 }
 
 /** Whether any try Shield gave an id for reads as accepted on chain. Null when the explorer could not be read. */
-async function anyAccepted(chain: ChainContext, ids: readonly string[]): Promise<boolean | null> {
+export async function anyAccepted(chain: ChainContext, ids: readonly string[]): Promise<boolean | null> {
   for (const id of ids) {
     const tx = await chain.explorer.transactionStatus(id, { fresh: true });
     if (!tx.ok) return null;
@@ -399,7 +399,7 @@ async function anyAccepted(chain: ChainContext, ids: readonly string[]): Promise
 type TryState = "accepted" | "rejected" | "on_its_way" | "over";
 
 /** Where an earlier try stands: by its transaction id when Shield gave one, else by the time since Shield was asked. */
-async function tryState(deps: Pick<OffersDeps, "chain" | "now">, lastTry: { at: number; transactionId: string | null }): Promise<TryState | null> {
+export async function tryState(deps: Pick<OffersDeps, "chain" | "now">, lastTry: { at: number; transactionId: string | null }): Promise<TryState | null> {
   if (lastTry.transactionId !== null) {
     const read = await deps.chain.explorer.transactionStatus(lastTry.transactionId, { fresh: true });
     if (!read.ok) return null;
