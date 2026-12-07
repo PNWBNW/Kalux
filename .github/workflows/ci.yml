@@ -113,7 +113,10 @@ jobs:
   leo:
     name: Leo programs, tests
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # On 2026-12-07 the tests took about 40 minutes on CI and measure.py about 15 more (751 s locally
+    # on 4 cores); synthesizing kalux_letters_v1 peaks at about 11.4 GB of memory, which fits the
+    # 16 GB runner of a public repository.
+    timeout-minutes: 100
     env:
       LEO_URL: https://github.com/aleo-labs-protocol/leo/releases/download/leo-lang-v4.4.6/leo-lang-v4.4.6-x86_64-unknown-linux-gnu.zip
       LEO_SHA256: 7888ee2f03554590d9ac9d61ba02a8d0833e37b5b24666f79a735317a0ad8902
@@ -132,3 +135,7 @@ jobs:
           ./leo --version
       - name: Leo tests of every program, each with tests that must fail (CLAUDE.md, K-11)
         run: python3 -I programs/run_tests.py --leo "$RUNNER_TEMP/leo/leo"
+      - name: The size checks themselves, with cases that must fail (no Leo)
+        run: python3 -I programs/measure.py --self-test
+      - name: Every program's constraints, variables and size against the network's deployment limits, and the README's table against them
+        run: python3 -I programs/measure.py --leo "$RUNNER_TEMP/leo/leo" --markdown "$GITHUB_STEP_SUMMARY" --check-readme
