@@ -1,8 +1,8 @@
 // Spending a record through the write path, proven with a made-up program. Four functions of
 // chain's table take a record (the reviews program's accept, review, revise and withdraw); this
-// file's tests call none of them, so the path is tested apart from any one program. chain's program names,
-// function table and deployments are extended with `kalux_tickets_v1` for this file only; the write path,
-// the input checks and the fake Shield are the real ones.
+// file's tests call none of them, so the path is tested apart from any one program. chain's program
+// names, function table and deployments are extended with `kalux_tickets_v1` for this file only;
+// the write path, the input checks and the fake Shield are the real ones.
 import type { FunctionSpec, RecordShape } from "@kalux/chain";
 import { describe, expect, it, vi } from "vitest";
 import { createFakeShield, type FakeRecord, type FakeScript } from "./fake_wallet";

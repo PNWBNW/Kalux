@@ -47,17 +47,25 @@ jobs:
         run: pnpm build
       # The tests that read the exported site (app/out) pass or skip without looking when it is not
       # there, as in "Tests" above. Here it is: each runs against it and fails on a sample's marks.
+      # A test file is found by how it names the site: join(appRoot, "out"), resolve(appRoot, "out")
+      # or new URL("../../out/", ...), in either quotes. A new test that reads the site names it one
+      # of those ways, or this step does not run it.
+      # vitest colours its summary on GitHub, so the skipped check reads the output with colour off
+      # and the colour codes stripped, and first proves it finds "skipped" in a coloured line.
       - name: The tests that read the exported site, run again now that it is built (no sample in the real build)
         run: |
+          skipped() { sed 's/\x1b\[[0-9;]*m//g' "$1" | grep -E '^ +Tests .*skipped'; }
+          printf '\033[2m      Tests \033[22m \033[1m\033[32m1 passed\033[39m | \033[33m1 skipped\033[39m (2)\n' > "$RUNNER_TEMP/coloured-sample.txt"
+          skipped "$RUNNER_TEMP/coloured-sample.txt" > /dev/null || { echo "the skipped check misses a coloured summary line"; exit 1; }
           test -f app/out/index.html || { echo "app/out/index.html is not there: the site was not built"; exit 1; }
-          files=$(grep -rlE 'join\(appRoot, "out"\)|new URL\("(\.\./)+out/"' app/src --include='*.test.ts' --include='*.test.tsx' | sed 's#^app/##' | sort)
+          files=$(grep -rlE "(join|resolve)\(appRoot, [\"']out[\"']|new URL\([\"'](\.\./)+out/" app/src --include='*.test.ts' --include='*.test.tsx' | sed 's#^app/##' | sort)
           count=$(printf '%s\n' "$files" | grep -c . || true)
           echo "$count test files read the exported site:"; printf '%s\n' "$files"
           if [ "$count" -lt 12 ]; then echo "expected at least 12 (the marks test among them), found $count"; exit 1; fi
           case "$files" in *src/components/marks/marks.test.tsx*) ;; *) echo "the marks test is not among them"; exit 1;; esac
           set -o pipefail
-          pnpm --filter @kalux/app exec vitest run $files 2>&1 | tee "$RUNNER_TEMP/exported-site-tests.txt"
-          if grep -E '^ +Tests .*skipped' "$RUNNER_TEMP/exported-site-tests.txt"; then echo "a test was skipped with the site built"; exit 1; fi
+          NO_COLOR=1 pnpm --filter @kalux/app exec vitest run $files 2>&1 | tee "$RUNNER_TEMP/exported-site-tests.txt"
+          if skipped "$RUNNER_TEMP/exported-site-tests.txt"; then echo "a test was skipped with the site built"; exit 1; fi
       - name: Stamp the content security policy into every page, then check the export, vercel.json and the root (no api/ folder)
         run: |
           node scripts/stamp_csp.mjs app/out

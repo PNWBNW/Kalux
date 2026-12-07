@@ -18,12 +18,13 @@ alone, one after the other, kalux_letters_v1 first (the largest), and nothing is
 network: Leo is given an endpoint that cannot answer, and `--local` builds every import from
 programs/.
 
-Testnet passed ConsensusVersion::V23 at height 22,079,000 on 2026-11-30 (the block's own
-timestamp; it read 22,303,664 on 2026-12-07; v4.13.1 stops at V22). Every snarkVM release that
-knows V23 (v5.0.0-rc.1, commit d861c382, 2026-11-25; v5.0.0, commit 33ed5c81, 2026-12-01, which
-snarkOS v5.0.0 pins; v5.1.0-rc.1, commit 4cd94986, 2026-12-04, which schedules V24 on testnet at
-height 22,366,000, about 2026-12-08 at 2.2 seconds a block) has the four limits below. Which of them the validators run cannot be read from the explorer. The lines quoted are
-v5.0.0's; v5.1.0-rc.1's are the same text one line lower in console/network/src/lib.rs.
+Testnet passed ConsensusVersion::V23 at height 22,079,000 on 2026-11-30 (the block's own timestamp;
+it read 22,303,664 on 2026-12-07; v4.13.1 stops at V22). Every snarkVM release that knows V23
+(v5.0.0-rc.1, commit d861c382, 2026-11-25; v5.0.0, commit 33ed5c81, 2026-12-01, which snarkOS v5.0.0
+pins; v5.1.0-rc.1, commit 4cd94986, 2026-12-04, which schedules V24 on testnet at height 22,366,000,
+about 2026-12-08 at 2.2 seconds a block) has the four limits below. Which of them the validators run
+cannot be read from the explorer. The lines quoted are v5.0.0's; v5.1.0-rc.1's are the same text one
+line lower in console/network/src/lib.rs.
 
   - Constraints: console/network/src/lib.rs:202
       `const MAX_DEPLOYMENT_CONSTRAINTS_V2: u64 = 1 << 22; // 4,194,304 constraints`
