@@ -14,6 +14,12 @@ describe("variation selectors and the other default-ignorable code points", () =
     }
   });
 
+  it("marks every variation selector invisible, U+FE0F (emoji style) among them", () => {
+    for (const c of [0xfe00, 0xfe0e, 0xfe0f, 0xe0100, 0xe01ef]) expect(isInvisible(c), c.toString(16)).toBe(true);
+    expect(isInvisible(0xfdff)).toBe(false);
+    expect(isInvisible(0xfe10)).toBe(false);
+  });
+
   it("refuses one at the start, at the end of a word, after a space, or twice in a row", () => {
     for (const text of ["\uFE0FKalux", "Kalux\uFE0F", "Kalux \uFE0F", "\u2764\uFE0F\uFE0F", "\u2764\uFE0E\uFE0F", "\u845B\u{E0100}\u{E0101}"]) expect(refused(text), text).toBe(true);
   });
