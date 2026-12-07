@@ -164,7 +164,7 @@ export type RecordFailure =
   | "other_record"
   /** A member missing, extra or out of order. */
   | "wrong_members"
-  /** A member of another type, or one marked public. */
+  /** A member of another type, or one marked public or with no visibility. */
   | "wrong_type"
   | "bad_address"
   /** A deadline above the most `offer` accepts. */
@@ -181,13 +181,16 @@ export type ReviewTicketRecord = { readonly owner: string; readonly business: st
 export type JobAcceptedRecord = { readonly owner: string; readonly offerId: bigint; readonly job: bigint };
 export type AuthoredRecord = { readonly owner: string; readonly job: bigint; readonly revision: 0 | 1 };
 
-const PRIVATE = ["private", undefined] as const;
+/** Every data member of a record is private, as Shield writes it; a member with no visibility is not a record's. */
+const PRIVATE = ["private"] as const;
 
 /**
- * The data members of one record of this program, strictly. `raw` is the plaintext, or the record
- * as listed (`recordName`, `recordPlaintext`, and `programName` when given, which must be this
- * program's id). `_nonce` must be there and public; `_version` may be, public; every data member
- * private or with no visibility, in the program's order, and nothing else.
+ * The data members of one record of this program, strictly, as the wallet's checkRecordText takes
+ * them. `raw` is the plaintext, or the record as listed (`recordName`, `recordPlaintext`, and
+ * `programName` when given, which must be this program's id). The members run: `owner`, the
+ * record's other members in the program's order, then `_nonce` (a public group) and, when there,
+ * `_version` (a public u8) after it, and nothing else. Every data member is private; the decoders
+ * check that member by member. `_nonce` or `_version` anywhere else is not a record.
  */
 function recordMembers(raw: unknown, name: ReviewsRecordName): Result<Map<string, AleoValue>, RecordFailure> {
   let text: unknown = raw;
@@ -200,18 +203,20 @@ function recordMembers(raw: unknown, name: ReviewsRecordName): Result<Map<string
   if (typeof text !== "string") return fail("not_a_record");
   const parsed = parseValue(text);
   if (!parsed.ok || parsed.value.kind !== "struct") return fail("not_a_record");
-  const members = new Map<string, AleoValue>();
-  for (const [n, v] of parsed.value.members) members.set(n, v);
-  const nonce = members.get("_nonce");
-  if (!nonce || nonce.kind !== "literal" || nonce.literal.type !== "group" || nonce.visibility !== "public") return fail("not_a_record");
-  const version = members.get("_version");
-  if (version !== undefined && (version.kind !== "literal" || version.literal.type !== "u8" || version.visibility !== "public")) return fail("not_a_record");
-  members.delete("_nonce");
-  members.delete("_version");
+  const all = [...parsed.value.members];
+  let last = all.pop();
+  if (last !== undefined && last[0] === "_version") {
+    const version = last[1];
+    if (version.kind !== "literal" || version.literal.type !== "u8" || version.visibility !== "public") return fail("not_a_record");
+    last = all.pop();
+  }
+  if (last === undefined || last[0] !== "_nonce") return fail("not_a_record");
+  const nonce = last[1];
+  if (nonce.kind !== "literal" || nonce.literal.type !== "group" || nonce.visibility !== "public") return fail("not_a_record");
+  if (all.some(([n]) => n === "_nonce" || n === "_version")) return fail("not_a_record");
   const expected = Object.keys(REVIEWS_RECORDS[name]);
-  const names = [...members.keys()];
-  if (names.length !== expected.length || !expected.every((n, i) => names[i] === n)) return fail("wrong_members");
-  return ok(members);
+  if (all.length !== expected.length || !expected.every((n, i) => all[i]![0] === n)) return fail("wrong_members");
+  return ok(new Map(all));
 }
 
 const accountIn = (v: AleoValue | undefined): string | null => {
@@ -319,6 +324,8 @@ export type ReviewsInputFailure =
   | RecordFailure
   /** A record input that is not an object as the wallet lists one (a plaintext alone cannot be spent). */
   | "not_listed"
+  /** A record the wallet's listing does not mark unspent: `spent` other than absent or false, or `status` other than absent or "unspent". */
+  | "spent"
   | "zero_address"
   | "bad_nonce"
   | "bad_salt"
@@ -354,13 +361,19 @@ function textInput(words: unknown, min: 0 | 1): Result<string, "text_too_short" 
   return fail(p.reason === "too_short" ? "text_too_short" : p.reason === "too_long" ? "text_too_long" : "bad_text");
 }
 
-/** A record as listed, as a builder takes it: an object with the three members as text. Its contents are checked by `decode`. */
+/** A record as listed, as a builder takes it: an object with the three members as text, marked unspent as the wallet requires. Its contents are checked by `decode`. */
 function listed<T>(record: unknown, decode: (raw: unknown) => Result<T, RecordFailure>): Result<{ readonly given: ListedRecord; readonly value: T }, ReviewsInputFailure> {
   if (typeof record !== "object" || record === null || Array.isArray(record)) return fail("not_listed");
   const r = record as Partial<ListedRecord>;
   if (typeof r.programName !== "string" || typeof r.recordName !== "string" || typeof r.recordPlaintext !== "string") return fail("not_listed");
   const decoded = decode(record);
-  return decoded.ok ? ok({ given: record as ListedRecord, value: decoded.value }) : decoded;
+  if (!decoded.ok) return decoded;
+  // As the wallet's checkRecordInput: only `spent` absent or false, with `status` absent or the
+  // text "unspent" in any letter case, is unspent; any other mark is taken as spent.
+  const { spent, status } = record as { spent?: unknown; status?: unknown };
+  const unspent = (spent === undefined || spent === false) && (status === undefined || (typeof status === "string" && status.toLowerCase() === "unspent"));
+  if (!unspent) return fail("spent");
+  return ok({ given: record as ListedRecord, value: decoded.value });
 }
 
 export type OfferRequest = {

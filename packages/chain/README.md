@@ -864,10 +864,10 @@ account that accepted. Kalux never moves the job's money: the offer is a record,
 | Builder | Inputs | Refuses |
 |---|---|---|
 | `offerInputs({ business, to, nonce, acceptBy, about })` | `to`, `nonce`, `accept_by`, `about` | `bad_address`, `zero_address`, `to_self` (the business itself), `bad_nonce` (not 31 bytes, or all zero), `bad_accept_by` (not a whole number from 0 to `REVIEW_MAX_ACCEPT_BY`), `bad_about` (not 32 bytes) |
-| `acceptInputs(offer, salt, validUntil)` | the `JobOffer` record, `salt`, public `valid_until` | `not_listed`, any record failure, `bad_salt`, `bad_valid_until`, `past_accept_by` |
-| `reviewInputs(ticket, { stars, tags, words, validUntil })` | the `ReviewTicket` record; public `stars`, `tags`, `text`, `valid_until` | `not_listed`, any record failure, `bad_stars` (not 1 to 5), `bad_tags` (not one byte), `text_too_long` (over 992 bytes), `bad_text`, `bad_valid_until`, `past_review_window` |
+| `acceptInputs(offer, salt, validUntil)` | the `JobOffer` record, `salt`, public `valid_until` | `not_listed`, any record failure, `spent`, `bad_salt`, `bad_valid_until`, `past_accept_by` |
+| `reviewInputs(ticket, { stars, tags, words, validUntil })` | the `ReviewTicket` record; public `stars`, `tags`, `text`, `valid_until` | `not_listed`, any record failure, `spent`, `bad_stars` (not 1 to 5), `bad_tags` (not one byte), `text_too_long` (over 992 bytes), `bad_text`, `bad_valid_until`, `past_review_window` |
 | `reviseInputs(authored, { stars, tags, words })` | the `Authored` record; public `stars`, `tags`, `text` | as `review`, and `already_revised` (an `Authored` of revision 1) |
-| `withdrawReviewInputs(authored)` | the `Authored` record | `not_listed`, any record failure |
+| `withdrawReviewInputs(authored)` | the `Authored` record | `not_listed`, any record failure, `spent` |
 | `replyInputs(job, words)` | `job`, `text` (public) | `bad_job`, `text_too_short` (empty), `text_too_long`, `bad_text` |
 | `removeReviewInputs(job)`, `removeReplyInputs(job)` | `job` (public; admin only) | `bad_job` |
 | `setOfferFeeInputs(fee)` | `fee` (public; admin only) | `bad_fee` (not a u64) |
@@ -880,10 +880,15 @@ reply's 1 to 992, packed 31 bytes to a field into 32 fields (Packed bytes, above
 
 Records, read with `decodeJobOfferRecord`, `decodeOfferCopyRecord`, `decodeReviewTicketRecord`,
 `decodeJobAcceptedRecord` and `decodeAuthoredRecord`, from a plaintext or a record as listed: the
-record's name must match; a listing's program must be this one; `_nonce` is a public group and
-`_version` a public u8 when present; every other member private, of its type, in the program's
-order; every account checked with `isAddress`. An offer or ticket to the business itself is
-`to_self`, and an `Authored` of a revision other than 0 or 1 is `bad_revision`.
+record's name must match; a listing's program must be this one. The members are read as the
+wallet's `checkRecordText` reads them: `owner` first, then the record's other members in the
+program's order, each private (a member marked public or with no visibility is `wrong_type`),
+then `_nonce` (a public group) and, when present, `_version` (a public u8) after it; `_nonce` or
+`_version` anywhere else is `not_a_record`. Every account is checked with `isAddress`. An offer or
+ticket to the business itself is `to_self`, and an `Authored` of a revision other than 0 or 1 is
+`bad_revision`. A builder also refuses a record its listing does not mark unspent (`spent`):
+only `spent` absent or false, with `status` absent or "unspent", passes, as in the wallet's
+`checkRecordInput`.
 
 | Reader | Answers |
 |---|---|

@@ -238,6 +238,21 @@ describe("input builders", () => {
     expect(withdrawReviewInputs(TICKET)).toEqual({ ok: false, reason: "other_record" });
   });
 
+  it("a record the listing does not mark unspent is refused, as the wallet's checkRecordInput refuses it", () => {
+    const mark = (over: Record<string, unknown>) => ({ ...AUTHORED, ...over }) as unknown as ListedRecord;
+    for (const over of [{ spent: true }, { spent: "true" }, { spent: 1 }, { spent: null }, { status: "spent" }, { status: 1 }, { status: "" }, { spent: false, status: "Spent" }]) {
+      expect(withdrawReviewInputs(mark(over)), JSON.stringify(over)).toEqual({ ok: false, reason: "spent" });
+      expect(reviseInputs(mark(over), { stars: 4, tags: 1, words: WORDS }), JSON.stringify(over)).toEqual({ ok: false, reason: "spent" });
+    }
+    expect(acceptInputs({ ...OFFER, spent: true }, SALT, 1)).toEqual({ ok: false, reason: "spent" });
+    expect(reviewInputs({ ...TICKET, status: "spent" }, { stars: 5, tags: 0, words: WORDS, validUntil: 1 })).toEqual({ ok: false, reason: "spent" });
+    // Absent, false, and "unspent" in any letter case pass.
+    const { spent: _s, ...unmarked } = AUTHORED;
+    for (const r of [unmarked as ListedRecord, mark({ spent: false }), mark({ status: "unspent" }), mark({ spent: false, status: "UNSPENT" })]) {
+      expect(withdrawReviewInputs(r)).toEqual({ ok: true, value: { program: "kalux_reviews_v1", function: "withdraw", inputs: [r] } });
+    }
+  });
+
   it("reply and the admin's functions", () => {
     const r = replyInputs(88n, WORDS);
     expect(r.ok).toBe(true);
@@ -289,6 +304,41 @@ describe("records", () => {
     expect(decodeJobOfferRecord("not a record")).toEqual({ ok: false, reason: "not_a_record" });
     expect(decodeReviewTicketRecord(plaintext(ticketMembers({ owner: BEN })))).toEqual({ ok: false, reason: "to_self" });
     expect(decodeAuthoredRecord(plaintext(authoredMembers({ revision: "2u8" })))).toEqual({ ok: false, reason: "bad_revision" });
+  });
+
+  it("refuse the shapes the wallet's checkRecordText refuses: _nonce or _version out of place, a member with no visibility", () => {
+    const one = (body: string) => `{ ${body} }`;
+    const owner = `owner: ${ANA}.private`;
+    const data = "job: 88field.private, revision: 0u8.private";
+    const shapes: Record<string, string> = {
+      nonceFirst: one(`_nonce: 5group.public, ${owner}, ${data}`),
+      nonceInside: one(`${owner}, _nonce: 5group.public, ${data}`),
+      versionBeforeNonce: one(`${owner}, ${data}, _version: 1u8.public, _nonce: 5group.public`),
+      versionTwice: one(`${owner}, ${data}, _version: 1u8.public, _nonce: 5group.public, _version: 1u8.public`),
+      versionAlone: one(`${owner}, ${data}, _version: 1u8.public`),
+      versionPrivate: one(`${owner}, ${data}, _nonce: 5group.public, _version: 1u8.private`),
+    };
+    for (const [label, text] of Object.entries(shapes)) {
+      expect(decodeAuthoredRecord(text), label).toEqual({ ok: false, reason: "not_a_record" });
+      expect(withdrawReviewInputs(listed("Authored", text)), label).toEqual({ ok: false, reason: "not_a_record" });
+    }
+    // A member with no visibility suffix is not as Shield writes a record: the owner, a data member, an array item.
+    const bare = [
+      one(`owner: ${ANA}, ${data}, _nonce: 5group.public`),
+      one(`${owner}, job: 88field, revision: 0u8.private, _nonce: 5group.public`),
+      one(`${owner}, job: 88field.private, revision: 0u8, _nonce: 5group.public`),
+    ];
+    for (const text of bare) {
+      expect(decodeAuthoredRecord(text), text).toEqual({ ok: false, reason: "wrong_type" });
+      expect(withdrawReviewInputs(listed("Authored", text)), text).toEqual({ ok: false, reason: "wrong_type" });
+    }
+    const aboutLine = /about: \[ (\S+)\.private, (\S+)\.private \]/;
+    expect(aboutLine.test(OFFER.recordPlaintext)).toBe(true);
+    const bareAbout = OFFER.recordPlaintext.replace(aboutLine, "about: [ $1, $2.private ]");
+    expect(decodeJobOfferRecord(bareAbout)).toEqual({ ok: false, reason: "wrong_type" });
+    // The shape Shield writes still reads, with and without a version.
+    expect(decodeAuthoredRecord(one(`${owner}, ${data}, _nonce: 5group.public, _version: 1u8.public`)).ok).toBe(true);
+    expect(decodeAuthoredRecord(one(`${owner}, ${data}, _nonce: 5group.public`)).ok).toBe(true);
   });
 });
 
