@@ -8,6 +8,7 @@ import { endsIn, payText } from "./board";
 import { JOBS } from "./copy";
 import { postingHref } from "./paths";
 import { NameText, RefusedLine, useShownName } from "../names/ChainName";
+import { MarkPanel } from "../marks/MarkPanel";
 
 // One posting on a list: title, business, where, the kind and field of work, pay if shown, and
 // when it was posted (from its block's time once read) and roughly when it closes. The whole card is one link to the posting.
@@ -49,6 +50,7 @@ export function PostingCard({ posting, name, showStatus = false }: { posting: Ch
         <NameText shown={shown} />
       </p>
       <RefusedLine shown={shown} />
+      <MarkPanel name={posting.business} account={posting.key.poster} variant="card" />
       {name !== "held" || showStatus ? (
         <div className="mt-2 flex flex-wrap gap-2">
           {showStatus ? <StatusMark status={posting.status} /> : null}

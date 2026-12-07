@@ -20,6 +20,7 @@ import { Chip, SampleTag } from "../ui/Tag";
 import { DIRECTORY } from "./copy";
 import { DIRECTORY_PATHS, listingHref } from "./paths";
 import { NameText, RefusedLine, shownText, useShownName } from "../names/ChainName";
+import { MarkPanel } from "../marks/MarkPanel";
 import { type ListPhase, busy } from "./reads";
 
 // Small parts the directory pages share: a read's failure with a retry, the "not live yet" state,
@@ -129,6 +130,7 @@ export function ListingCard({ item, name, height, showStatus = false, actions }:
         <NameText shown={shown} />
       </p>
       <RefusedLine shown={shown} />
+      <MarkPanel name={l.business} account={l.key.poster} variant="card" />
       {name !== "held" || showStatus ? (
         <div className="mt-2 flex flex-wrap gap-2">
           {showStatus ? <StatusMark stored={l.stored} /> : null}

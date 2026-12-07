@@ -29,6 +29,7 @@ import { DIRECTORY_PATHS, profileHref } from "./paths";
 import { type OneState, useListing, useProfileCard } from "./reads";
 import { SAMPLE_BUILD, useDirectorySource } from "./source";
 import { NameText, RefusedLine, useShownName } from "../names/ChainName";
+import { MarkPanel } from "../marks/MarkPanel";
 
 // One listing, by the account that published it and its id in the address. Anyone can open it.
 // The address is checked before anything is read; a removed listing is never shown. The business's
@@ -132,6 +133,7 @@ export function ListingDetail({ item, height, contact, card }: { item: ReadListi
         )}
       </p>
       <RefusedLine shown={shown} />
+      <MarkPanel name={l.business} account={l.key.poster} />
       {l.businessName !== "held" ? (
         <div className="mt-6 max-w-2xl">
           <Banner kind="warning" title={l.businessName === "not_held" ? DIRECTORY.listing.nameNotHeld.title : DIRECTORY.listing.nameUnchecked.title}>
