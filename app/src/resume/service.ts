@@ -41,6 +41,7 @@ import {
 } from "@kalux/core";
 import { FACT_SEED_BYTES, fromBase64Url, toBase64Url } from "@kalux/crypto";
 import type { VaultSession, VaultTransaction } from "@kalux/vault";
+import { VaultError } from "@kalux/vault";
 
 export const RESUME_COLLECTION = "resume";
 const KEYS_COLLECTION = "keys";
@@ -166,7 +167,14 @@ export type LoadResult = { readonly ok: true; readonly kept: Kept } | { readonly
 
 /** The resume as kept, read inside a transaction the caller holds (apply reads it with its own collections). */
 export async function readKept(tx: VaultTransaction): Promise<LoadResult> {
-  const read = await readBoth(tx);
+  let read: Read;
+  try {
+    read = await readBoth(tx);
+  } catch (error) {
+    // A row that will not open (the vault's DAMAGED or ROLLED_BACK) reads as damaged, as a value of the wrong shape does; any other error still throws.
+    if (error instanceof VaultError && (error.code === "DAMAGED" || error.code === "ROLLED_BACK")) return { ok: false, reason: "damaged" };
+    throw error;
+  }
   return read.ok ? { ok: true as const, kept: keptFrom(read.stored, read.keys) } : read;
 }
 

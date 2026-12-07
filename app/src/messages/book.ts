@@ -25,7 +25,7 @@ import {
   pageOut,
   readCollection,
 } from "@kalux/core";
-import type { VaultTransaction } from "@kalux/vault";
+import { VaultError, type VaultTransaction } from "@kalux/vault";
 import { EMPTY_OUTBOX, OUTBOX_COLLECTION, type Outbox, parseOutbox } from "./outbox";
 import { EMPTY_SEEN, SEEN_COLLECTION, type Seen, parseSeen } from "./seen";
 
@@ -43,6 +43,13 @@ export type Book = {
 };
 
 export type BookRead = { readonly ok: true; readonly book: Book } | { readonly ok: false; readonly reason: "keys_damaged" | "index_damaged" | "outbox_damaged" | "seen_damaged" };
+
+/**
+ * Whether an error from a vault read is a stored row that will not open: a ciphertext that does
+ * not authenticate (DAMAGED) or an older one put back (ROLLED_BACK). Such a row costs its own
+ * collection only. Every other error (locked, missing, busy, timed out) is not one.
+ */
+export const isUnreadableRow = (error: unknown): boolean => error instanceof VaultError && (error.code === "DAMAGED" || error.code === "ROLLED_BACK");
 
 /** Reads every conversation this account keeps. Missing collections read as empty. */
 export async function readBook(tx: Pick<VaultTransaction, "read">): Promise<BookRead> {
@@ -68,7 +75,15 @@ export async function readBook(tx: Pick<VaultTransaction, "read">): Promise<Book
   const damaged: LocalId[] = [];
   for (const line of index.entries) {
     const name = conversationCollection(line.id);
-    const raw = await tx.read(name);
+    let raw: unknown;
+    try {
+      raw = await tx.read(name);
+    } catch (error) {
+      // A row that will not open costs this conversation only; any other error still stops the read.
+      if (!isUnreadableRow(error)) throw error;
+      damaged.push(line.id);
+      continue;
+    }
     const read = raw === undefined ? null : readCollection(name, raw);
     if (read && read.ok && read.value.kind === "conversation") conversations.set(line.id, read.value.value);
     else damaged.push(line.id);

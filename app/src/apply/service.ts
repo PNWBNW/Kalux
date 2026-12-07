@@ -85,6 +85,7 @@ import { HELLO_BYTES, type NameCheck, helloInputs } from "@kalux/chain";
 import type { JsonObject } from "@kalux/crypto";
 import type { VaultSession, VaultTransaction } from "@kalux/vault";
 import { type Book, hasRoom, putConversation, readBook, writeBook } from "../messages/book";
+import { isUnreadableRow } from "../messages/book";
 import { gather } from "../messages/incoming";
 import type { Me, NameLookup } from "../messages/incoming";
 import type { LettersPort, SendOutcome, SendStage } from "../messages/letters";
@@ -790,7 +791,14 @@ export async function loadPageData(session: ApplyDeps["session"]): Promise<{ ok:
     if (postings === null) return { ok: false as const, reason: "postings_damaged" };
     const lists: Record<string, ApplicantList> = {};
     for (const p of postings) {
-      const raw = await tx.read(applicantsCollection(p.ref));
+      let raw: unknown;
+      try {
+        raw = await tx.read(applicantsCollection(p.ref));
+      } catch (error) {
+        // A list whose row will not open is left out, as one of the wrong shape is; any other error still throws.
+        if (isUnreadableRow(error)) continue;
+        throw error;
+      }
       if (raw === undefined) continue;
       const r = readCollection(applicantsCollection(p.ref), raw);
       if (r.ok && r.value.kind === "applicants" && r.value.value.postingId === p.postingId) lists[p.postingId] = r.value.value;
