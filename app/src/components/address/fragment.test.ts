@@ -14,6 +14,7 @@ import { PLACE_PATHS } from "../../account/setup";
 import { ADDRESS_KEYS, type AddressKey, addressOf, fragmentHref, fragmentParams } from "./fragment";
 import { appRoutes, filledInFolders, linkProblem, linkProblems } from "./test_support";
 import { type AddressWindow, movedOn, watchAddress } from "./useAddress";
+import { CREDENTIALS_PATHS, VOUCH_KEYS, vouchHref } from "../credentials/copy";
 
 // Identifiers never reach the site's host: every link builder writes them after "#", and every
 // page reads them from there and from nowhere else, so a link with them in the query names nothing.
@@ -37,6 +38,13 @@ const BUILT: ReadonlyArray<{ builder: string; href: string; path: string; keys: 
   { builder: "closeHref", href: closeHref(POSTING_ID), path: POST_PATHS.close, keys: POST_ID_KEYS, values: [POSTING_ID] },
   { builder: "requestHref", href: requestHref("2001"), path: REQUESTS_PATHS.one, keys: REQUEST_KEYS, values: ["2001"] },
   { builder: "threadHref", href: threadHref("00000000000000000000000000000501"), path: MESSAGES_PATHS.thread, keys: THREAD_KEYS, values: ["00000000000000000000000000000501"] },
+  {
+    builder: "vouchHref",
+    href: vouchHref("00000000000000000000000000000501", "00000000000000000000000000002015", "00000000000000000000000000000601"),
+    path: CREDENTIALS_PATHS.vouch,
+    keys: VOUCH_KEYS,
+    values: ["00000000000000000000000000000501", "00000000000000000000000000002015", "00000000000000000000000000000601"],
+  },
 ];
 
 /** Refuses an href that carries any identifier before "#": in its path or in a query. */

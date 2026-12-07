@@ -17,7 +17,7 @@
  * registered name) or carries such a name inside it (`back`, the page to come back to after
  * logging in), so each is only ever written after "#".
  */
-export const ADDRESS_KEYS = ["poster", "id", "name", "back"] as const;
+export const ADDRESS_KEYS = ["poster", "id", "name", "back", "request", "replaces"] as const;
 export type AddressKey = (typeof ADDRESS_KEYS)[number];
 
 /** What a page reads its identifiers from: the fragment, parsed. */
