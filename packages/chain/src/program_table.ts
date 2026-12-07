@@ -24,6 +24,14 @@ const MAX_EDITION = 0xffff;
  */
 export const CREDITS_PROGRAM_ID = "credits.aleo";
 
+/**
+ * The programs' admin account: the address every program's constructor names in `@admin` (Joshua's
+ * dedicated admin account, given 2026-12-04; a public address, never a key). A reader's page says
+ * so when this account is the one acting, as the credentials reader does of an issuer.
+ * `program_table.test.ts` holds it to every annotation and to `programs/run_tests.py`.
+ */
+export const ADMIN_ACCOUNT = "aleo1z0hm7szzffq864307fvz3hc69xnyaqzy7dftdjcrf0lgnsc5my8sjuwd5z";
+
 /** A program's id on chain: its name and `.aleo`. */
 export const programId = (name: ProgramName): string => `${name}.aleo`;
 

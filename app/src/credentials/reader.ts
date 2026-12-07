@@ -12,16 +12,17 @@
 // read that fails refuses nothing and reports nothing: the page says the network could not be
 // read, and the reader may try again. No part of a report is made from a guess.
 //
-// The words a page shows are core's (`credentialWords`), with three things added here
-// (`readerWords`): the standing (a replaced or withdrawn credential, or one past the expiry its
-// issuer wrote, goes in the warnings before the facts, so a page never shows it as a plain pass);
-// the issuer's account, always; and the issuer's name decided as every other name read from the
-// chain is (../account/chain_names.ts): a name the app keeps back, unless the admin kept it for
-// this issuer and the issuer holds it, is not shown as a name: the account stands in its place.
+// The words a page shows are core's (`credentialWords`, which puts a replaced or withdrawn
+// credential, or one past the expiry its issuer wrote, first among the warnings, so a page never
+// shows it as a plain pass), with two things added here (`readerWords`): the issuer's account,
+// always; and the issuer's name decided as every other name read from the chain is
+// (../account/chain_names.ts): a name the app keeps back, unless the admin kept it for this issuer
+// and the issuer holds it, is not shown as a name: the account stands in its place.
 //
 // Nothing is written, sent or kept: the check runs in the browser and its result lives on the page.
 
 import {
+  ADMIN_ACCOUNT,
   CREDENTIALS_PROGRAM,
   type ChainContext,
   NAMES_PROGRAM,
@@ -49,7 +50,6 @@ import {
   judgeCredential,
 } from "@kalux/core";
 import { refusalOf } from "../account/chain_names";
-import { ADMIN_ACCOUNT } from "./admin";
 
 export type ReaderRefusal =
   | PresentationRefusal
@@ -64,12 +64,11 @@ export type ReaderTrouble =
   /** A read failed: the explorer could not be reached, or answered with something the program cannot hold. */
   | "unreadable";
 
-/** Core's words, with what a reader's page needs beside them. */
+/**
+ * Core's words (with their standing, `expired` and `checked`: a page says "Checked" only for an
+ * active credential within its expiry), with what a reader's page needs beside them.
+ */
 export type ReaderWords = CredentialWords & {
-  /** What the chain says of it now. A page says "Checked" only while it is active. */
-  readonly standing: CredentialReport["status"]["state"];
-  /** Whether the expiry its issuer wrote has passed (false when it has none, or this page cannot tell). */
-  readonly expired: boolean;
   /** The issuing account, shown in every report. */
   readonly issuer: string;
   /** "name": the heading names the issuer by its name; "account": the name is one this app keeps back, so the account stands in its place. */
@@ -161,10 +160,10 @@ function withoutName(text: string): string {
 }
 
 /**
- * The sentences a reader's page shows for a report: core's `credentialWords`, then the standing and
- * a passed expiry first among the warnings, the issuer's account among the notes, and the issuer's
- * name taken out when this app keeps it back (shown as the account in its place). A look-alike
- * warning still quotes the name, so the reader sees what it looks like.
+ * The sentences a reader's page shows for a report: core's `credentialWords` (the standing and a
+ * passed expiry already first among its warnings), the issuer's account among the notes, and the
+ * issuer's name taken out when this app keeps it back (shown as the account in its place). A
+ * look-alike warning still quotes the name, so the reader sees what it looks like.
  */
 export function readerWords(report: CredentialReport): ReaderWords {
   const name = report.checked.issuerName;
@@ -183,19 +182,5 @@ export function readerWords(report: CredentialReport): ReaderWords {
       notes: marked.notes.map(withoutName),
     };
   }
-  const first: string[] = [];
-  const s = report.status;
-  if (s.state === "replaced") first.push(`Replaced by its issuer at block ${s.at}: ask for the newer one.`);
-  if (s.state === "withdrawn") first.push(`Withdrawn by its issuer at block ${s.at}.`);
-  const expired = report.expiry?.passed === true;
-  if (expired && report.expiry) first.push(`Past the expiry its issuer wrote, ${report.expiry.month}.`);
-  return {
-    ...w,
-    warnings: [...first, ...w.warnings],
-    notes: [`Issued by account ${issuer}.`, ...w.notes],
-    standing: s.state,
-    expired,
-    issuer,
-    named,
-  };
+  return { ...w, notes: [`Issued by account ${issuer}.`, ...w.notes], issuer, named };
 }

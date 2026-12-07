@@ -16,10 +16,9 @@ checking).
 | `seed_seal.ts` | The worker's offer in a `vouch_request`, and the seed sealed to it in the `credential` message, so only the worker's account opens it |
 | `held.ts` | The worker's side after keeping: the list (kept, asked, arrived) with each status read from the chain, one kept credential, and its presentation with the facts chosen, bound or not |
 | `reader.ts` | A reader's check of a pasted presentation: core's checks, chain's `isAddress` on the issuer and the bound subject, the chain reads, then core's judgement and words |
-| `admin.ts` | The programs' admin account, which a reader is warned about when it is the issuer |
 | `test_support.ts` | Tests only: a fake credentials program and names program behind a scripted explorer, and a port that asks wallet's fake Shield before the fake applies the call |
 | `credentials.test.ts` | The logic over the fake chain, between a worker and a business connected in messages |
-| `reader.test.ts`, `admin.test.ts` | The reader's every report and refusal over a scripted chain; the admin account matches the programs' tests |
+| `reader.test.ts` | The reader's every report and refusal over a scripted chain |
 
 `../messages/own_sent.ts` records a message this side sent by its kind: a `credential` through
 core's `recordCredentialSent` (a note under the same id, never the seed), anything else through
@@ -125,9 +124,11 @@ the programs' admin as issuer, "still employed when issued" at its block, and th
 "<name> says:". A read that fails says nothing about the credential (`unreadable`, or `not_live`
 before the program is in the table); nothing is refused for it.
 
-`readerWords` adds three things to core's words. A replaced or withdrawn credential, or one past
-the expiry its issuer wrote, is named first among the warnings, and the page's banner then says so
-in place of "Checked". Every report names the issuing account. The issuer's name is decided as
+Core's `credentialWords` names a replaced or withdrawn credential, or one past the expiry its
+issuer wrote, first among the warnings, and gives `checked` only for an active credential within
+its expiry (and not set apart); the page's banner says "Checked" only then, and otherwise leads with
+what is wrong. The programs' admin account the reader warns about is chain's `ADMIN_ACCOUNT`.
+`readerWords` adds two things to core's words. Every report names the issuing account. The issuer's name is decided as
 every chain name is (`../account/chain_names.ts`): a name the app keeps back, unless the admin
 kept it for the issuer and the issuer holds it, never heads the report; the account stands in its
 place with the plain line, and the name is quoted only in the look-alike warning.
