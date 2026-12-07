@@ -123,13 +123,15 @@ Written and tested, not deployed (`programs/README.md` has each one's contract):
 - `kalux_reviews_v1`: a business makes a job offer to one account; accepting it gives that account
   a one-use review ticket in the same transaction, which it spends on one public review of the
   business. The reviewer's account is never stored. It cannot tell a real customer from a second
-  account the business controls. No payment of any kind (decisions 17 and 18).
+  account the business controls. No payment of any kind (decision 17); who may review is
+  decision 18.
 - `kalux_credentials_v1`: a business holding a business name issues a credential under an opaque
   id and can mark it replaced or withdrawn. Public: the issuing account, its name's key, a status
   and two heights; the person, their account and the words are never inputs.
 - `kalux_marks_v1`: a marker account the admin adds checks a business's domain off chain and
-  signs a mark of up to 400 days on a name key; the holder accepts it on chain, naming the checks,
-  domain and evidence it read, before the app shows it ("Domain checked: <domain>", decision 19).
+  signs a mark of up to 400 days of 28,800 blocks (about 295 days at the 2.2 seconds a block
+  measured 2026-12-07) on a name key; the holder accepts it on chain, naming the checks, domain
+  and evidence it read, before the app shows it ("Domain checked: <domain>", decision 19).
 - `kalux_opportunities_v1`: the business-to-business board. A business posts under its business
   name with a hybrid response key; responses are signed hellos through `kalux_letters_v1`, so the
   program holds and counts none.
