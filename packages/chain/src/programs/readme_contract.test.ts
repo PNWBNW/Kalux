@@ -1,0 +1,131 @@
+// The reviews and credentials bindings against programs/README.md, the contract they are written
+// from: every function its interface table lists, with each input's name, visibility and type
+// where the table gives one, and every struct, record and mapping its code block declares. The
+// bindings are held against the Leo source in their own tests; this file closes the triangle.
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { type FunctionSpec, inputSpecs } from "../function_table";
+import { CREDENTIALS_PROGRAM, REVIEWS_PROGRAM } from "../program_names";
+import { CREDENTIAL_KEY_STRUCT, CREDENTIAL_STRUCT, CREDENTIALS_FUNCTIONS, CREDENTIALS_MAPPINGS } from "./credentials";
+import { REVIEW_REPLY_STRUCT, REVIEW_SLOT_STRUCT, REVIEW_STRUCT, REVIEW_TEXT_STRUCT, REVIEWS_FUNCTIONS, REVIEWS_MAPPINGS, REVIEWS_RECORDS } from "./reviews";
+
+const README = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "programs", "README.md"), "utf8");
+
+/** A program's section: from its `## <name>` heading to the next heading of that level. */
+function section(program: string): string {
+  const start = README.indexOf(`\n## ${program}\n`);
+  expect(start, program).toBeGreaterThan(-1);
+  const end = README.indexOf("\n## ", start + 1);
+  return README.slice(start, end === -1 ? undefined : end);
+}
+
+type Input = { name: string; visibility: "public" | "private"; type: string | null };
+
+/** The rows of the section's function table: `| \`name\` | \`input\`, ... | ...`, each input as the table writes it. */
+function functionRows(text: string, names: readonly string[]): Record<string, Input[]> {
+  const header = /^\| Function \| Inputs([^|]*)\|/m.exec(text);
+  expect(header).not.toBeNull();
+  const fallback = /all public/.test(header![1]!) ? "public" : "private";
+  const out: Record<string, Input[]> = {};
+  for (const line of text.split("\n")) {
+    const row = /^\| `(\w+)` \| ([^|]*) \|/.exec(line);
+    if (!row || !names.includes(row[1]!)) continue;
+    out[row[1]!] = [...row[2]!.matchAll(/`([^`]+)`/g)].map((m) => {
+      const item = /^(public |private )?(\w+)(?:: (.+))?$/.exec(m[1]!.trim())!;
+      return { name: item[2]!, visibility: item[1] ? (item[1].trim() as "public" | "private") : fallback, type: item[3]?.trim() ?? null };
+    });
+  }
+  return out;
+}
+
+/** The structs, records and mappings of the section's code blocks. A member written without a type has type null. */
+function declarations(text: string) {
+  const code = [...text.matchAll(/```\n([\s\S]*?)```/g)].map((m) => m[1]!.replace(/\/\/[^\n]*/g, "")).join("\n");
+  const shapes: Record<string, [string, string | null][]> = {};
+  for (const m of code.matchAll(/(?:struct|record) (\w+)\s*\{([^}]*)\}/g)) {
+    shapes[m[1]!] = m[2]!
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((s) => {
+        const [n, t] = s.split(":").map((x) => x.trim());
+        return [n!, t ?? null];
+      });
+  }
+  const mappings: Record<string, { key: string; value: string }> = {};
+  for (const m of code.matchAll(/mapping (\w+):\s*(\S+)\s*=>\s*(\w+)/g)) mappings[m[1]!] = { key: m[2]!, value: m[3]! };
+  return { shapes, mappings };
+}
+
+function expectTable(functions: Record<string, FunctionSpec>, rows: Record<string, Input[]>) {
+  expect(Object.keys(rows).sort()).toEqual(Object.keys(functions).sort());
+  for (const [name, spec] of Object.entries(functions)) {
+    const ours = inputSpecs(spec);
+    const theirs = rows[name]!;
+    expect(theirs.map((i) => i.name), name).toEqual(ours.map((i) => i.name));
+    expect(theirs.map((i) => i.visibility), name).toEqual(ours.map((i) => i.visibility));
+    theirs.forEach((input, i) => {
+      if (input.type !== null) expect(input.type, `${name}/${input.name}`).toBe(ours[i]!.type);
+    });
+  }
+}
+
+/** A table such as REVIEW_STRUCT against a declaration whose members may leave out their types. */
+function expectShape(declared: [string, string | null][] | undefined, ours: object, what: string) {
+  expect(declared, what).toBeDefined();
+  const pairs = Object.entries(ours);
+  expect(declared!.map(([n]) => n), what).toEqual(pairs.map(([n]) => n));
+  declared!.forEach(([n, t], i) => {
+    if (t !== null) expect(t, `${what}.${n}`).toBe(pairs[i]![1]);
+  });
+}
+
+describe("programs/README.md: kalux_reviews_v1", () => {
+  const text = section(REVIEWS_PROGRAM);
+
+  it("lists every function with the inputs the binding sends", () => {
+    expectTable(REVIEWS_FUNCTIONS as Record<string, FunctionSpec>, functionRows(text, Object.keys(REVIEWS_FUNCTIONS)));
+    // The three records spent are the ones the table names.
+    const rows = functionRows(text, Object.keys(REVIEWS_FUNCTIONS));
+    expect([rows.accept![0], rows.review![0], rows.revise![0], rows.withdraw![0]]).toEqual([
+      { name: "offer", visibility: "private", type: "JobOffer" },
+      { name: "ticket", visibility: "private", type: "ReviewTicket" },
+      { name: "authored", visibility: "private", type: "Authored" },
+      { name: "authored", visibility: "private", type: "Authored" },
+    ]);
+  });
+
+  it("declares the structs, records and mappings the binding reads", () => {
+    const { shapes, mappings } = declarations(text);
+    expectShape(shapes.Review, REVIEW_STRUCT, "Review");
+    expectShape(shapes.Text, REVIEW_TEXT_STRUCT, "Text");
+    expectShape(shapes.Reply, REVIEW_REPLY_STRUCT, "Reply");
+    expectShape(shapes.Slot, REVIEW_SLOT_STRUCT, "Slot");
+    for (const [name, fields] of Object.entries(REVIEWS_RECORDS)) expectShape(shapes[name], fields, name);
+    expect(mappings).toEqual(REVIEWS_MAPPINGS);
+  });
+});
+
+describe("programs/README.md: kalux_credentials_v1", () => {
+  const text = section(CREDENTIALS_PROGRAM);
+
+  it("lists both functions with the inputs the binding sends", () => {
+    expectTable(CREDENTIALS_FUNCTIONS as Record<string, FunctionSpec>, functionRows(text, Object.keys(CREDENTIALS_FUNCTIONS)));
+  });
+
+  it("declares the structs and the mapping the binding reads", () => {
+    const { shapes, mappings } = declarations(text);
+    expectShape(shapes.CredentialKey, CREDENTIAL_KEY_STRUCT, "CredentialKey");
+    expectShape(shapes.Credential, CREDENTIAL_STRUCT, "Credential");
+    expect(mappings).toEqual(CREDENTIALS_MAPPINGS);
+  });
+
+  it("writes the id and the holder commitment as core makes them: two steps, lock then holder", () => {
+    const flat = text.replace(/\s+/g, " ");
+    expect(flat).toContain("first 31 bytes of `taggedHash(KALUX::CREDENTIAL_ID::v1, the issuer's address text, the holder commitment, the facts' root)`");
+    expect(flat).toContain("`taggedHash(KALUX::CREDENTIAL_HOLDER::v1, the worker's address text, lock)`");
+    expect(flat).toContain("`lock = taggedHash(KALUX::CREDENTIAL_SECRET::v1, the worker's 32-byte secret)`");
+  });
+});
