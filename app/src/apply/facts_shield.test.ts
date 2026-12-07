@@ -2,7 +2,8 @@
 // letters program in chain's table for this test only (its deployments are replaced, as the
 // wallet's own tests do; the real table lists nothing). The applicant's application goes through
 // the pinned-edition check and one Shield request; the record that call would make is handed to
-// the business's fake Shield, which reads it back; the business opens it and checks the facts.
+// the business's fake Shield, which reads it back; the business opens it and checks the facts, and
+// the credentials against the record's sender with the reader's check over a scripted explorer.
 
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
@@ -12,10 +13,12 @@ import { createFakeShield, readRecords, sendWrite } from "@kalux/wallet";
 import { ADDRESS_A, ADDRESS_B } from "../account/test_support";
 import { LETTERS } from "../messages/letters";
 import { lettersPort } from "../messages/wallet_port";
-import { fakeChain, namesTable, randomBytes, recordText } from "../messages/test_support";
+import { ADDRESS_C, fakeChain, namesTable, randomBytes, recordText } from "../messages/test_support";
 import { editResume, loadResume, rootOf } from "../resume/service";
 import { apply, loadPageData, receiveApplications } from "./service";
-import { keepPosting, party } from "./test_support";
+import { checkAttached } from "./credentials";
+import { keepCredential, keepPosting, party } from "./test_support";
+import { fakeCredentials } from "../credentials/test_support";
 import { receivedOn } from "./view";
 
 const PROGRAM = `${LETTERS}.aleo`;
@@ -96,6 +99,8 @@ const CLOCK = {
 
 const NAMES = namesTable({ "ana-k": { address: ADDRESS_A, kind: "person" }, "cedar-roofing": { address: ADDRESS_B, kind: "business" } });
 
+const CREDENTIAL = { kind: "employment", expires: "", fields: { role: "Site lead", from: "2024-03", to: "", place: "Yakima", hours: "full-time", summary: "" } };
+
 const FACTS = [
   { kind: "skill", fields: { name: "Roof repair" } },
   { kind: "experience", fields: { role: "Roofer", employer: "Hill Roofing", from: "2019-04" } },
@@ -169,6 +174,58 @@ describe("resume facts through the real write path and fake Shield", () => {
     const ex = explorer();
     const letters = lettersPort({ write: (r) => sendWrite({ port: shield, explorer: ex.explorer, clock: CLOCK }, r), records: () => readRecords(shield, ex.explorer.network, LETTERS) });
     expect(await apply({ ...ana.deps, letters }, posting, { note: "", facts: kept.kept.facts })).toEqual({ ok: false, reason: "too_long" });
+    expect(shield.calls.execute).toEqual([]);
+    expect(ex.asked).toEqual([]);
+  });
+
+  it("credentials: one Shield request after the edition check, bound to the account Shield signs for, and the business checks them", async () => {
+    const chain = fakeChain();
+    const ana = await party(chain, ADDRESS_A, "ana-k", "person", NAMES);
+    const cedar = await party(chain, ADDRESS_B, "cedar-roofing", "business", NAMES);
+    const posting = await keepPosting(cedar, "Site lead");
+    const creds = fakeCredentials();
+    creds.register("ridge-homes", ADDRESS_C, "business");
+    const kept = await keepCredential(ana, CREDENTIAL, { subject: ADDRESS_A, issuer: ADDRESS_C, name: "ridge-homes" });
+    creds.put(ADDRESS_C, kept.id, "ridge-homes");
+
+    const shield = createFakeShield({ address: ADDRESS_A, connect: ["approve"], execute: [{ value: { transactionId: transactionId(9) } }] });
+    await shield.connect("testnet" as never, "DECRYPT_UPON_REQUEST" as never, [PROGRAM]);
+    const ex = explorer();
+    const letters = lettersPort({ write: (r) => sendWrite({ port: shield, explorer: ex.explorer, clock: CLOCK }, r), records: () => readRecords(shield, ex.explorer.network, LETTERS) });
+    const out = await apply({ ...ana.deps, letters }, posting, { note: "", facts: [], credentials: [{ ref: kept.ref, chosen: [1, 2] }] });
+    expect(out.ok && out.outcome).toEqual({ kind: "on_chain" });
+    expect(shield.calls.execute).toHaveLength(1);
+    expect(shield.calls.execute[0]).toMatchObject({ program: PROGRAM, function: HELLO });
+    expect(JSON.stringify(shield.calls.execute[0]!.inputs)).not.toContain("ridge-homes");
+
+    const inputs = shield.calls.execute[0]!.inputs as string[];
+    const record = { recordName: "Hello", recordPlaintext: recordText(inputs, ADDRESS_B, ADDRESS_A) };
+    const theirs = createFakeShield({ address: ADDRESS_B, connect: ["approve"], records: { [PROGRAM]: { value: [record] } } });
+    await theirs.connect("testnet" as never, "DECRYPT_UPON_REQUEST" as never, [PROGRAM]);
+    const theirLetters = lettersPort({ write: (r) => sendWrite({ port: theirs, explorer: ex.explorer, clock: CLOCK }, r), records: () => readRecords(theirs, ex.explorer.network, LETTERS) });
+    expect((await receiveApplications({ ...cedar.deps, letters: theirLetters })).ok).toBe(true);
+    const page = await loadPageData(cedar.session);
+    if (!page.ok) throw new Error();
+    const [row] = receivedOn(page.data.book, page.data.lists[posting.postingId]!);
+    // The sender is the account Shield signed for, as the record names it.
+    expect(row?.sender).toBe(ADDRESS_A);
+    const [o] = await checkAttached(creds.chain, row!.credentials, row!.sender, { today: "2026-12", known: [] });
+    expect(o?.state === "checked" && [o.report.holder.state, o.words.checked]).toEqual(["sender", true]);
+  });
+
+  it("credentials too long for one record: refused before the edition check and before Shield is asked", async () => {
+    const chain = fakeChain();
+    const ana = await party(chain, ADDRESS_A, "ana-k", "person", NAMES);
+    const cedar = await party(chain, ADDRESS_B, "cedar-roofing", "business", NAMES);
+    const posting = await keepPosting(cedar, "Site lead");
+    const long = { ...CREDENTIAL, fields: { ...CREDENTIAL.fields, summary: "Ran a crew of six on steep roofs, through two winters. ".repeat(18).trim() } };
+    const picks = [];
+    for (let i = 0; i < 3; i++) picks.push({ ref: (await keepCredential(ana, long, { subject: ADDRESS_A, issuer: ADDRESS_C, name: "ridge-homes" })).ref, chosen: [1, 2, 3, 4, 5, 6] });
+    const shield = createFakeShield({ address: ADDRESS_A, connect: ["approve"], execute: [{ value: { transactionId: transactionId(10) } }] });
+    await shield.connect("testnet" as never, "DECRYPT_UPON_REQUEST" as never, [PROGRAM]);
+    const ex = explorer();
+    const letters = lettersPort({ write: (r) => sendWrite({ port: shield, explorer: ex.explorer, clock: CLOCK }, r), records: () => readRecords(shield, ex.explorer.network, LETTERS) });
+    expect(await apply({ ...ana.deps, letters }, posting, { note: "", facts: [], credentials: picks })).toEqual({ ok: false, reason: "too_long" });
     expect(shield.calls.execute).toEqual([]);
     expect(ex.asked).toEqual([]);
   });

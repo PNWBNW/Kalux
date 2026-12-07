@@ -337,12 +337,39 @@ describe("the report and its words", () => {
     expect(report(shown([1])).openAtIssue).toBe(false);
   });
 
-  it("replaced and withdrawn, with the block", () => {
-    expect(allWords(report(shown(), { entry: { issuerKey: NAME_KEY, status: 2, issuedAt: 1_200, changedAt: 1_500 } }))).toContain(
-      "Replaced by the issuer at block 1500: ask for the newer one.",
-    );
-    expect(allWords(report(shown(), { entry: { issuerKey: NAME_KEY, status: 3, issuedAt: 1_200, changedAt: 1_600 } }))).toContain("Withdrawn by the issuer at block 1600.");
-    expect(allWords(report())).toContain("Its issuer has not replaced or withdrawn it.");
+  it("replaced and withdrawn, with the block, as the first warning and said once", () => {
+    const replaced = credentialWords(report(shown(), { entry: { issuerKey: NAME_KEY, status: 2, issuedAt: 1_200, changedAt: 1_500 } }));
+    expect(replaced.warnings[0]).toBe("Replaced by its issuer at block 1500: ask for the newer one.");
+    expect([replaced.standing, replaced.checked]).toEqual(["replaced", false]);
+    expect(replaced.notes.join(" ")).not.toMatch(/Replaced|not replaced/);
+    const withdrawn = credentialWords(report(shown(), { entry: { issuerKey: NAME_KEY, status: 3, issuedAt: 1_200, changedAt: 1_600 } }));
+    expect(withdrawn.warnings[0]).toBe("Withdrawn by its issuer at block 1600.");
+    expect([withdrawn.standing, withdrawn.checked]).toEqual(["withdrawn", false]);
+    const active = credentialWords(report());
+    expect(active.notes).toContain("Its issuer has not replaced or withdrawn it.");
+    expect([active.standing, active.expired, active.checked, active.warnings]).toEqual(["active", false, true, []]);
+  });
+
+  it("checked only for an active credential within its expiry, and never one set apart", () => {
+    const raw = { ...EMPLOYMENT, expires: "2026-06" };
+    // Withdrawn and past its expiry: both warnings, before anything else, in that order.
+    const both = credentialWords(report(shown([1], false, raw), { entry: { issuerKey: NAME_KEY, status: 3, issuedAt: 1_200, changedAt: 1_300 } }, { today: "2026-12" }));
+    expect(both.warnings.slice(0, 2)).toEqual(["Withdrawn by its issuer at block 1300.", "Past the expiry its issuer wrote, 2026-06."]);
+    expect([both.standing, both.expired, both.checked]).toEqual(["withdrawn", true, false]);
+    // Past the expiry while active: the expiry leads, ahead of a look-alike or any other warning.
+    const past = credentialWords(report(shown([1], false, raw), { admin: ISSUER }, { today: "2026-12" }));
+    expect(past.warnings).toEqual(["Past the expiry its issuer wrote, 2026-06.", "Issued by this app's admin account."]);
+    expect([past.standing, past.expired, past.checked]).toEqual(["active", true, false]);
+    expect(past.notes.join(" ")).not.toContain("Past the expiry");
+    // Within it, and when the month is unknown: checked, and nothing claims it has not passed.
+    expect(credentialWords(report(shown([1], false, raw), {}, { today: "2026-06" })).checked).toBe(true);
+    const unknown = credentialWords(report(shown([1], false, raw), {}, { today: null }));
+    expect([unknown.expired, unknown.checked]).toEqual([false, true]);
+    // Set apart (bound to another account than the sender): never checked.
+    const other = credentialWords(report(shown([1], true), {}, { where: "application", sender: OTHER }));
+    expect([other.setApart, other.checked]).toEqual([true, false]);
+    const sender = credentialWords(report(shown([1], true), {}, { where: "application", sender: SUBJECT }));
+    expect([sender.setApart, sender.checked]).toEqual([false, true]);
   });
 
   it("the name now: released by the issuer, or held by another account, and the credential stays what it was", () => {

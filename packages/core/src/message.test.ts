@@ -2,6 +2,7 @@ import { HYBRID_OFFER_BYTES, MAX_MESSAGE_BYTES, encodeRecord, open, seal, toBase
 import { CREDENTIAL_SUMMARY_BYTES, credentialRecords } from "./credential";
 import { describe, expect, it } from "vitest";
 import {
+  MAX_APPLICATION_CREDENTIALS,
   MAX_NOTE_BYTES,
   MAX_SEALED_SEED_BYTES,
   MAX_TERMS_BYTES,
@@ -155,6 +156,44 @@ describe("an application's disclosure", () => {
   it("counts toward the message's size: one past the envelope's limit is refused as too large", () => {
     const big = { pad: "a".repeat(MAX_MESSAGE_BYTES) };
     expect(parseMessage(wire("application", { ...(BODIES.application as object), disclosure: big }))).toEqual({ ok: false, reason: "too_large" });
+  });
+});
+
+describe("an application's credentials", () => {
+  const P = { format: "kalux-credential-shown", v: 1 };
+  const withCreds = (credentials: unknown) => wire("application", { ...(BODIES.application as object), credentials });
+
+  it("are absent when none are attached, and an application without them reads as before", () => {
+    const r = parseMessage(wire("application"));
+    expect(r.ok && r.value.kind === "application" && r.value.body.credentials).toBe(undefined);
+  });
+
+  it("are 1 to 4 JSON objects, read as they came: the reader's check judges each", () => {
+    for (let n = 1; n <= MAX_APPLICATION_CREDENTIALS; n++) {
+      const raw = withCreds(Array.from({ length: n }, (_, i) => ({ ...P, i })));
+      expect(parseMessage(raw), String(n)).toEqual({ ok: true, value: raw });
+    }
+    // Something that is not a presentation still reads: the business's check refuses it alone.
+    expect(parseMessage(withCreds([{ format: "something else" }])).ok).toBe(true);
+  });
+
+  it("refuse a fifth, an empty list, and anything but a list of objects", () => {
+    expect(MAX_APPLICATION_CREDENTIALS).toBe(4);
+    const cases: [string, unknown][] = [
+      ["five", Array.from({ length: 5 }, () => P)],
+      ["an empty list", []],
+      ["null", null],
+      ["one object, not in a list", P],
+      ["text", [JSON.stringify(P)]],
+      ["a list inside the list", [[P]]],
+      ["null inside the list", [P, null]],
+      ["a gap", (() => { const a: unknown[] = []; a[1] = P; return a; })()],
+    ];
+    for (const [what, credentials] of cases) expect(parseMessage(withCreds(credentials)), what).toEqual({ ok: false, reason: "bad_body" });
+  });
+
+  it("count toward the message's size", () => {
+    expect(parseMessage(withCreds([{ pad: "a".repeat(MAX_MESSAGE_BYTES) }]))).toEqual({ ok: false, reason: "too_large" });
   });
 });
 

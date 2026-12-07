@@ -1,18 +1,21 @@
 # Applying to a job
 
 Both sides of an application, as functions over the vault, the letters port and the names
-program. The pages are in `components/apply`; the words in `components/apply/copy.ts`.
+program. The pages are in `components/apply`; the words in `components/apply/copy.ts`, with those
+for resume facts in `facts_copy.ts` and for credentials in `credentials_copy.ts`.
 
 | File | What |
 |---|---|
 | `service.ts` | Drafting (exactly what will be sent), applying, retrying, giving up; the business reading its applications; what the pages read |
 | `applying.ts` | The app's own vault collection `applying`: applications sealed and handed to Shield, not yet on chain, and the title of each posting applied to |
 | `view.ts` | Rows for "Your applications" and for the applications received on one posting, each received one with its attached facts checked by the reader's check and the other applications on the posting under the same root |
-| `room.ts` | How much room one hello record has left for resume facts, before anything is sealed: what each fact costs, how many more fit, the most that fit beside the note |
+| `room.ts` | How much room one hello record has left, in bytes, before anything is sealed: what each resume fact costs, what the attached credentials take, how many more facts fit, and what to leave off when it does not fit |
+| `credentials.ts` | Credentials in an application: the kept ones to pick from, their bound presentations made from the vault, and the business's check of each against the hello's sender |
 | `test_support.ts` | Tests only: a business with a posting and its hiring key, a worker, over the messages' fake chain |
 | `apply.test.ts` | The logic over the fake chain and the fake wallet |
 | `facts.test.ts` | Applying with 0, 1 and many resume facts over the fake chain: the business checks them, the same root links two applications, a changed disclosure shows as failed, the room is refused before sealing, lock and reopen |
-| `facts_shield.test.ts` | The same through the wallet's real write path and fake Shield, with the letters program put in chain's table for that test only |
+| `credentials.test.ts` | Applying with credentials over the fake chain and a scripted explorer: checked against the sender, set apart when bound to another account or none, a fifth refused, too long refused with what to drop, the room equal to the draft, lock and reopen, credentials that do not read, one credential sent twice |
+| `facts_shield.test.ts` | Facts and credentials through the wallet's real write path and fake Shield, with the letters program put in chain's table for that test only |
 
 ## How it works
 
@@ -76,6 +79,42 @@ names the others, because one applicant may carry facts from another person's re
 person holds both names. Each set of facts that passes carries a line saying it is not proof that
 any fact is true. Applications to two different postings are not compared.
 
+## Credentials
+
+The applicant attaches up to four credentials they keep (the `credentials` collection the
+credentials slice writes), each with the fields they tick; a credential's kind and its expiry
+always go. Every one is bound: core's `presentCredential` names this account and the credential's
+secret, made from the vault with the same code as the Show page (`../credentials/held.ts`). The
+presentations go in the application's body (`credentials`, absent when there are none), inside
+the sealed parcel. Before sending, the page runs the check the business's app runs, on the very
+presentations that will go, with this account as the sender. A name warning can differ: the
+business compares issuer names with the names it knows, and the applicant's preview uses this
+account's. When the application is sent they are made from the vault again; one no longer
+kept, picked twice, or with no field ticked is refused before anything is sealed.
+
+Room, in bytes: a bound credential takes about 1,000 bytes with one short field, about 1,300
+with two, about 2,300 for an employment with five fields and no summary, and up to about 4,200 with
+every field at its longest and a 1,000-byte summary (a test holds the first and the last). The list adds 17 bytes and
+a comma between two. The count of four (core's `MAX_APPLICATION_CREDENTIALS`) is a ceiling only:
+four two-field skills fit beside a 31-character name, two of the longest do not. `room.ts`
+measures the application exactly as the draft does (a test holds them equal) and, when it does not
+fit, says what to leave off: each single credential or fact whose removal alone makes it fit, the
+smallest loss first, or, when none does, the fewest together, the one that saves most first. The
+page shows that line inside the refusal, before Shield is asked.
+
+The business runs the reader's check (`../credentials/reader.ts`, the Check page's code) on each
+credential of an application it opened, with `where: "application"` and the hello's sender (the
+conversation's other account) as the account it must be bound to. Each report says "Checked" only
+for an active credential within its expiry, issued to that account; one replaced or withdrawn, or
+past its expiry, says so first. One issued to another account, or not tied to any, is set apart,
+below the others. One that fails is shown as failed, and the rest of the application still reads.
+This app never attaches one credential twice, but another app can: a repeat (the same issuer and
+id as an earlier one, `repeatsOf`) is shown once, with a line naming the first, so it reads as one
+vouch. On the applicant's side, credentials that do not read are said not to read, never that
+none is kept.
+While the credentials or names program is absent from chain's table, each says the check cannot
+read yet, on both sides.
+
 ## What is not stopped (rule K-04)
 
 - **A second account.** Applying once is this app's rule, kept in the applicant's vault. The
@@ -87,7 +126,12 @@ any fact is true. Applications to two different postings are not compared.
 - **Two applications from one name.** The name's account can apply twice from another device or
   another app. Both are kept and the later one is marked.
 - **Long applications.** An application goes as one hello record. A note with many resume facts
-  can be too long for it; the page says how many more fit and refuses before anything is sealed.
+  or long credentials can be too long for it; the page says how many more facts fit and what to
+  leave off, and refuses before anything is sealed.
+- **What a credential proves.** That its issuer committed to the words shown and that the chain
+  holds it under the issuer's account and name, issued to the account that sent the application.
+  Not that the words are true. A business can keep the presentation and show it to others: it is
+  bound to the applicant's account, so it names them wherever it goes.
 - **Linked applications.** Every application with facts carries the resume's root until the
   applicant changes the resume or makes a new root. Businesses who compare roots can tell they were
   shown parts of one resume. The Apply panel says so and offers "Make a new root". A fact sent

@@ -14,7 +14,9 @@
 // hello record (measured with the disclosure inside, so too many facts are refused here, never
 // after Shield signs), and a posting this account has applied to before (core's applied marker, kept in
 // the vault's `applications` collection, written when the application is sealed, before Shield is
-// asked). Nothing is shown as sent until the chain accepted it.
+// asked). Nothing is shown as sent until the chain accepted it. Credentials the applicant keeps go
+// in the same body, each a bound presentation made from the vault (credentials.ts), measured in
+// bytes with the rest, at most MAX_APPLICATION_CREDENTIALS of them.
 //
 // The business's side. Every hello record under one of its postings' application lookup ids is
 // opened with that posting's hiring key (its P-256 pair and ML-KEM seed); the name in it is looked
@@ -32,6 +34,7 @@
 import {
   type ConversationKeys,
   type LocalId,
+  MAX_APPLICATION_CREDENTIALS,
   type Message,
   type MyApplications,
   type MyPosting,
@@ -79,6 +82,7 @@ import {
   utf8,
 } from "@kalux/crypto";
 import { HELLO_BYTES, type NameCheck, helloInputs } from "@kalux/chain";
+import type { JsonObject } from "@kalux/crypto";
 import type { VaultSession, VaultTransaction } from "@kalux/vault";
 import { type Book, hasRoom, putConversation, readBook, writeBook } from "../messages/book";
 import { gather } from "../messages/incoming";
@@ -87,6 +91,7 @@ import type { LettersPort, SendOutcome, SendStage } from "../messages/letters";
 import type { OutboxProblem } from "../messages/outbox";
 import { type Kept, type ShowRefusal, EMPTY_KEPT, disclosureForApplication, readKept } from "../resume/service";
 import type { HoldLock } from "../locks/hold";
+import { type AttachRefusal, type CredentialPick, type KeptToAttach, presentationsFor, readKeptToAttach } from "./credentials";
 import { APPLYING_COLLECTION, type Applying, type ApplyingEntry, MAX_APPLYING, entryFor, parseApplying, withEntry, withTitle, withoutEntry, withoutTitle } from "./applying";
 
 export const APPLICATIONS_COLLECTION = "applications";
@@ -131,14 +136,18 @@ export type PostingToApply = {
 };
 
 /**
- * What the applicant chose to send: a short note and resume facts, named by their words as the
- * page showed them. The facts go as a disclosure made from the resume in the vault; none chosen,
- * none attached.
+ * What the applicant chose to send: a short note, resume facts named by their words as the page
+ * showed them, and kept credentials with the fields to show. The facts go as a disclosure made
+ * from the resume in the vault, the credentials as bound presentations made from the vault; none
+ * chosen, none attached.
  */
-export type ApplicationChoice = { readonly note: string; readonly facts: readonly ResumeFact[] };
+export type ApplicationChoice = { readonly note: string; readonly facts: readonly ResumeFact[]; readonly credentials?: readonly CredentialPick[] };
 
-/** What a draft is made of: the note, and the disclosure of the chosen facts (null for none). */
-export type DraftInput = { readonly note: string; readonly disclosure: ResumeDisclosure | null };
+/**
+ * What a draft is made of: the note, the disclosure of the chosen facts (null for none), and the
+ * presentations of the chosen credentials (none when absent or empty).
+ */
+export type DraftInput = { readonly note: string; readonly disclosure: ResumeDisclosure | null; readonly credentials?: readonly JsonObject[] };
 
 const EMPTY_APPLICATIONS: MyApplications = { v: 1, entries: [], markers: [] };
 
@@ -217,6 +226,8 @@ export type DraftRefusal =
   /** The posting's hiring key uses ML-KEM-1024 (alg 2): kalux_jobs_v1 takes it, this app cannot seal to it yet. */
   | "hiring_key_not_supported"
   | "too_long"
+  /** More credentials than MAX_APPLICATION_CREDENTIALS: refused even when they would fit. */
+  | "too_many_credentials"
   | "bad_note";
 
 /** Why the chosen resume facts could not be attached. Nothing is sealed. */
@@ -239,8 +250,11 @@ export type Draft = {
 /** The largest parcel an application seals into: the one-time key, the envelope's overhead, the packing's marker and the JSON. */
 export const largestParcel = (message: Message<"application">): number => APPLICATION_OVERHEAD + 1 + utf8(JSON.stringify(message)).length;
 
-/** The body an application carries, cleaned as it will be sent. */
-const bodyOf = (postingId: PostingId, name: Name, input: DraftInput) => ({ postingId, name, note: cleanBlock(input.note), disclosure: input.disclosure === null ? null : { ...input.disclosure } });
+/** The body an application carries, cleaned as it will be sent. The credentials list is left out when none are attached. */
+const bodyOf = (postingId: PostingId, name: Name, input: DraftInput): Message<"application">["body"] => {
+  const body = { postingId, name, note: cleanBlock(input.note), disclosure: input.disclosure === null ? null : { ...input.disclosure } };
+  return input.credentials && input.credentials.length > 0 ? { ...body, credentials: [...input.credentials] } : body;
+};
 
 /**
  * The largest parcel an application with this note and disclosure seals into, whether or not it
@@ -265,6 +279,8 @@ export function draftApplication(me: Me, posting: PostingToApply, input: DraftIn
   // Only ML-KEM-768 hiring keys are sealed to; a posting with an ML-KEM-1024 key is read, never applied to.
   // (A key that is neither is refused later, as bad_hiring_key, before anything is sealed.)
   if (isMlKem1024Offer(posting.hiringOffer)) return { ok: false, reason: "hiring_key_not_supported" };
+  // A ceiling, refused even when they would fit; the room in bytes is checked below.
+  if ((input.credentials?.length ?? 0) > MAX_APPLICATION_CREDENTIALS) return { ok: false, reason: "too_many_credentials" };
   const body = bodyOf(posting.postingId, me.name, input);
   const made = makeMessage(DRAFT_ID, "application", body);
   if (!made.ok) return { ok: false, reason: made.reason === "too_large" ? "too_long" : "bad_note" };
@@ -280,7 +296,7 @@ export const isMlKem1024Offer = (offer: Uint8Array): boolean =>
 
 // ---- Applying ---------------------------------------------------------------------------------
 
-export type ApplyRefusal = DraftRefusal | FactsRefusal | "already_applied" | "bad_hiring_key" | "full" | "posting_unchecked" | "in_progress" | string;
+export type ApplyRefusal = DraftRefusal | FactsRefusal | AttachRefusal | "already_applied" | "bad_hiring_key" | "full" | "posting_unchecked" | "in_progress" | string;
 
 export type Delivery =
   | { readonly ok: true; readonly outcome: SendOutcome; readonly entry: ApplyingEntry | null }
@@ -330,10 +346,14 @@ export async function apply(deps: ApplyDeps, shown: PostingToApply, choice: Appl
   // The posting and the note first, before the resume is touched.
   const bare = draftApplication(deps.me, shown, { note: choice.note, disclosure: null });
   if (!bare.ok) return bare;
+  if ((choice.credentials?.length ?? 0) > MAX_APPLICATION_CREDENTIALS) return { ok: false, reason: "too_many_credentials" };
   const attached = await attachedFacts(deps, choice.facts);
   if (!attached.ok) return attached;
-  const input: DraftInput = { note: choice.note, disclosure: attached.disclosure };
-  // Measured with the disclosure inside: too many facts are refused here, before anything is sealed.
+  const presented = await presentationsFor(deps, choice.credentials ?? []);
+  if (!presented.ok) return presented;
+  const input: DraftInput = { note: choice.note, disclosure: attached.disclosure, credentials: presented.credentials };
+  // Measured with the disclosure and the credentials inside: too many facts, or credentials too
+  // long, are refused here, before anything is sealed.
   const first = draftApplication(deps.me, shown, input);
   if (!first.ok) return first;
   // The page may have been open a while: the posting may have closed, ended or changed its key.
@@ -754,6 +774,11 @@ export type PageData = {
   readonly lists: Readonly<Record<string, ApplicantList>>;
   /** The resume this account keeps, with its commitment (null until first shown), to choose facts from when applying. */
   readonly resume: Kept;
+  /**
+   * The credentials this account keeps, newest first, to attach when applying. Null when the
+   * collection does not read: the page says so, and never that none is kept.
+   */
+  readonly credentials: readonly KeptToAttach[] | null;
 };
 
 /** Everything the application pages show, read in one transaction. Nothing is written. */
@@ -773,7 +798,9 @@ export async function loadPageData(session: ApplyDeps["session"]): Promise<{ ok:
     // A resume that does not read is shown as none: applying then attaches no facts.
     const kept = await readKept(tx);
     const resume = kept.ok ? kept.kept : EMPTY_KEPT;
-    return { ok: true as const, data: { ...read.store, postings, lists, resume } };
+    // Credentials that do not read can attach none, and the page says they did not read.
+    const credentials = await readKeptToAttach(tx);
+    return { ok: true as const, data: { ...read.store, postings, lists, resume, credentials } };
   });
 }
 

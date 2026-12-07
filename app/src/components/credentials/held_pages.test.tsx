@@ -158,6 +158,12 @@ describe("Show a credential", () => {
     expect(t).toContain(H.show.copy);
     expect(t).toContain(H.show.save);
     expect(t).toContain(H.show.sendNote);
+    expect(t).toContain(H.show.applyNote);
+    // Only the part not built carries the "Being built" tag: the Apply panel line sits outside its box.
+    const box = readable(html.show!.slice(html.show!.lastIndexOf("border-dashed border-line-strong")));
+    expect(box).toContain(H.show.sendTag);
+    expect(box).toContain(H.show.sendNote);
+    expect(box).not.toContain(H.show.applyNote);
   });
 
   it("asks for a field first, says what is not live, and what is not kept", () => {

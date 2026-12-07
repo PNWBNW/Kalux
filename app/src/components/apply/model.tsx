@@ -25,6 +25,9 @@ import {
   receiveApplications,
   toApply,
 } from "../../apply/service";
+import { type AttachRefusal, type CredentialPick, checkAttached, knownNamesIn, presentationsFor } from "../../apply/credentials";
+import { type ReaderOutcome, monthOf } from "../../credentials/reader";
+import type { JsonObject } from "@kalux/crypto";
 import { holdLock } from "../../locks/hold";
 import type { Me } from "../../messages/incoming";
 import { chainLookup } from "../../messages/names_lookup";
@@ -36,6 +39,9 @@ import { programOpen, walletFor } from "../messages/model";
 export type ReceiveState = { readonly busy: boolean; readonly report: ReceiveReport | null; readonly failed: boolean };
 
 /** How an action ended. `shown`: the outcome is already on the page, as the application's own state. */
+/** The bound presentations of picked credentials, made from the vault, or why not. */
+export type Presented = { readonly ok: true; readonly credentials: readonly JsonObject[] } | { readonly ok: false; readonly reason: AttachRefusal | "not_ready" | "unexpected" };
+
 export type ApplyResult = { readonly ok: true } | { readonly ok: false; readonly reason: string; readonly shown?: boolean };
 
 export type ApplyModel = {
@@ -61,6 +67,15 @@ export type ApplyModel = {
   prepareResume(): Promise<ResumeResult>;
   /** A new root over the same facts: what is attached after it cannot be matched to what went before. */
   newRoot(): Promise<ResumeResult>;
+  /** The bound presentations of the picked credentials, as the application would carry them. Nothing is written or sent. */
+  present(picks: readonly CredentialPick[]): Promise<Presented>;
+  /** The reader's check of each credential, against `sender` as the account that sends them (the hello's sender, or this account in a preview). */
+  checkCredentials(credentials: readonly JsonObject[], sender: string | null): Promise<ReaderOutcome[]>;
+  /**
+   * Checks already made, by conversation, for a page rendered without a browser (the tests and the
+   * sample): the received list shows these at once instead of checking again.
+   */
+  readonly checked?: Readonly<Record<string, readonly ReaderOutcome[]>>;
 };
 
 /** How a change to the resume's root ended. */
@@ -194,6 +209,24 @@ export function LiveApply({ children }: { children: ReactNode }) {
     [session, data, reload],
   );
 
+  const present = useCallback(
+    async (picks: readonly CredentialPick[]): Promise<Presented> => {
+      if (!session) return { ok: false, reason: "not_ready" };
+      try {
+        return await presentationsFor({ session }, picks);
+      } catch {
+        return { ok: false, reason: "unexpected" };
+      }
+    },
+    [session],
+  );
+
+  const book = data?.book ?? null;
+  const checkCredentials = useCallback(
+    (credentials: readonly JsonObject[], sender: string | null) => checkAttached(chain, credentials, sender, { today: monthOf(Date.now()), known: book ? knownNamesIn(book) : [] }),
+    [chain, book],
+  );
+
   const model: ApplyModel = {
     sample: false,
     me,
@@ -210,6 +243,8 @@ export function LiveApply({ children }: { children: ReactNode }) {
     checkApplications,
     prepareResume: () => rootEdit("prepare"),
     newRoot: () => rootEdit("new_root"),
+    present,
+    checkCredentials,
   };
 
   return <ApplyModelProvider value={model}>{children}</ApplyModelProvider>;

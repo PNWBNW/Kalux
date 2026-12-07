@@ -32,7 +32,10 @@
 // { issuer, id }, kalux_names_v1's entries for the name's key, the subject's
 // kind) and `judgeCredential` refuses a credential that was never issued, or
 // issued under another name's key, and reports the rest without refusing.
-// `credentialWords` turns the report into the sentences a page shows.
+// `credentialWords` turns the report into the sentences a page shows, the
+// standing first: a replaced or withdrawn credential, or one past the expiry
+// its issuer wrote, leads its warnings, and `checked` is true only for an
+// active one within its expiry, so every reader in the app says the same.
 //
 // A credential is its issuer's word, no more: every kind reads as
 // "<name> says:", never as a bare "Licence", and no sentence here says a
@@ -420,6 +423,15 @@ export function judgeCredential(checked: CheckedPresentation, chain: CredentialC
 /** A report as sentences. `warnings` go before the facts, `notes` after them. */
 export type CredentialWords = {
   readonly setApart: boolean;
+  /** What the chain says of it now: a page never shows a replaced or withdrawn credential as a plain pass. */
+  readonly standing: CredentialReport["status"]["state"];
+  /** Whether the expiry its issuer wrote has passed (false when it has none, or the reader's month is unknown). */
+  readonly expired: boolean;
+  /**
+   * Whether a page may call it checked: active, within the expiry its issuer wrote (or with none, or
+   * a month the page cannot tell), and not set apart. Anything else leads with its warning instead.
+   */
+  readonly checked: boolean;
   readonly warnings: readonly string[];
   /** "<name> says:", always: a credential is its issuer's word. */
   readonly heading: string;
@@ -450,6 +462,12 @@ export function credentialWords(report: CredentialReport): CredentialWords {
   const c = report.checked;
   const name = c.issuerName;
   const warnings: string[] = [];
+  // The standing and a passed expiry come first, before anything else is said of it.
+  const s = report.status;
+  if (s.state === "replaced") warnings.push(`Replaced by its issuer at block ${s.at}: ask for the newer one.`);
+  if (s.state === "withdrawn") warnings.push(`Withdrawn by its issuer at block ${s.at}.`);
+  const expired = report.expiry?.passed === true;
+  if (expired && report.expiry) warnings.push(`Past the expiry its issuer wrote, ${report.expiry.month}.`);
   if (report.holder.state === "other_account") warnings.push("Issued to another account, not the one that sent it.");
   if (report.holder.state === "not_tied") warnings.push("Not tied to this sender.");
   if (report.looksLike !== null) warnings.push(`"${name}" looks like "${report.looksLike}".`);
@@ -469,13 +487,12 @@ export function credentialWords(report: CredentialReport): CredentialWords {
   }
 
   const notes: string[] = [`Issued at block ${report.issuedAt}.`];
-  if (report.status.state === "active") notes.push("Its issuer has not replaced or withdrawn it.");
-  else if (report.status.state === "replaced") notes.push(`Replaced by the issuer at block ${report.status.at}: ask for the newer one.`);
-  else notes.push(`Withdrawn by the issuer at block ${report.status.at}.`);
+  // A replaced or withdrawn credential, and a passed expiry, are said among the warnings, once.
+  if (s.state === "active") notes.push("Its issuer has not replaced or withdrawn it.");
   if (report.expiry) {
     const { month, passed } = report.expiry;
     if (passed === null) notes.push(`Its issuer wrote an expiry of ${month}; this page cannot tell whether it has passed.`);
-    else notes.push(passed ? `Past the expiry its issuer wrote, ${month}.` : `Expires ${month}, as ${name} wrote it.`);
+    else if (!passed) notes.push(`Expires ${month}, as ${name} wrote it.`);
   }
   const nameNow = {
     held_by_issuer: `${name} is still held by the account that issued this.`,
@@ -490,5 +507,14 @@ export function credentialWords(report: CredentialReport): CredentialWords {
   if (h.state === "someone") notes.push("Issued to someone; this page cannot tell who.");
   notes.push(`This is ${name}'s word, no more.`);
 
-  return { setApart: report.setApart, warnings, heading: `${name} says:`, facts, notes };
+  return {
+    setApart: report.setApart,
+    standing: s.state,
+    expired,
+    checked: s.state === "active" && !expired && !report.setApart,
+    warnings,
+    heading: `${name} says:`,
+    facts,
+    notes,
+  };
 }

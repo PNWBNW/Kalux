@@ -9,6 +9,10 @@ import { utf8 } from "@kalux/crypto";
 import { type MyApplicationRow, type Received, myApplicationRows, receivedOn } from "../../apply/view";
 import { draftApplication, toApply } from "../../apply/service";
 import { type Room, factCosts, measureRoom } from "../../apply/room";
+import { type CredentialPick, type KeptToAttach, presentationBytes } from "../../apply/credentials";
+import type { ReaderOutcome } from "../../credentials/reader";
+import { AttachCredentials, CredentialsPreview, DropLine, ReceivedCredentials } from "./AttachCredentials";
+import { APPLY_CREDENTIALS } from "./credentials_copy";
 import { EMPTY_KEPT, type Kept, rootOf, showKept } from "../../resume/service";
 import { PATHS } from "../app/AppShell";
 import { EmptyState } from "../app/EmptyState";
@@ -23,7 +27,7 @@ import { FactPicker, FactText, ReaderView } from "../resume/parts";
 import { RESUME_PATHS } from "../resume/paths";
 import { APPLY } from "./copy";
 import { APPLY_FACTS } from "./facts_copy";
-import { type ApplyModel, type ApplyResult, useApplyModel } from "./model";
+import { type ApplyModel, type ApplyResult, type Presented, useApplyModel } from "./model";
 import { NameText, RefusedLine, shownText, useShownName } from "../names/ChainName";
 
 // The application parts of a posting's page and "Your applications": the Apply panel, where one
@@ -154,11 +158,40 @@ function MineHere({ row, model }: { row: MyApplicationRow; model: ApplyModel }) 
 }
 
 function refusalText(r: Extract<ApplyResult, { ok: false }>): string {
-  return (APPLY.panel.refusal as Record<string, string>)[r.reason] ?? APPLY.panel.refusedOther[r.reason] ?? APPLY_FACTS.refusal[r.reason] ?? APPLY.panel.refusedGeneric;
+  return (
+    (APPLY.panel.refusal as Record<string, string>)[r.reason] ??
+    APPLY.panel.refusedOther[r.reason] ??
+    APPLY_FACTS.refusal[r.reason] ??
+    (APPLY_CREDENTIALS.refusal as Record<string, string>)[r.reason] ??
+    APPLY.panel.refusedGeneric
+  );
 }
 
-/** The form: a note, the resume facts to attach, exactly what will be sent and to whom, and Send. */
-export function ApplyForm({ posting, model, initialNote = "", initialChosen = [] }: { posting: ChainPosting; model: ApplyModel; initialNote?: string; initialChosen?: readonly number[] }) {
+/**
+ * What the form starts from before its own reads, for a page rendered without a browser (the tests):
+ * the credentials as made for `initialCredentials`, and the business's check of them.
+ */
+export type CredentialsPreset = { readonly presented: Presented; readonly outcomes: readonly ReaderOutcome[] | null };
+
+const picksKey = (picks: readonly CredentialPick[]) => JSON.stringify(picks);
+const NO_KEPT: readonly KeptToAttach[] = [];
+
+/** The form: a note, the resume facts and credentials to attach, exactly what will be sent and to whom, and Send. */
+export function ApplyForm({
+  posting,
+  model,
+  initialNote = "",
+  initialChosen = [],
+  initialCredentials = [],
+  preset,
+}: {
+  posting: ChainPosting;
+  model: ApplyModel;
+  initialNote?: string;
+  initialChosen?: readonly number[];
+  initialCredentials?: readonly CredentialPick[];
+  preset?: CredentialsPreset;
+}) {
   const id = useId();
   const [note, setNote] = useState(initialNote);
   const [chosen, setChosen] = useState<ReadonlySet<number>>(() => new Set(initialChosen));
@@ -181,6 +214,63 @@ export function ApplyForm({ posting, model, initialNote = "", initialChosen = []
     setChosen(new Set());
   }, [listKey]);
 
+  // Credentials: the picks in the order attached, those no longer kept here left out (another tab).
+  // Null when the collection did not read: none can be attached, and the panel says so.
+  const credentialsDamaged = model.data?.credentials === null;
+  const keptCredentials = model.data?.credentials ?? NO_KEPT;
+  const [credPicks, setCredPicks] = useState<readonly CredentialPick[]>(initialCredentials);
+  const picks = useMemo(() => credPicks.filter((p) => keptCredentials.some((k) => k.ref === p.ref)), [credPicks, keptCredentials]);
+  const key = picksKey(picks);
+  const [presented, setPresented] = useState<{ key: string; result: Presented } | null>(() => (preset ? { key: picksKey(initialCredentials), result: preset.presented } : null));
+  const [outcomes, setOutcomes] = useState<{ key: string; list: readonly ReaderOutcome[] } | null>(() =>
+    preset?.outcomes ? { key: picksKey(initialCredentials), list: preset.outcomes } : null,
+  );
+  const present = model.present;
+  const checkCredentials = model.checkCredentials;
+  const myAddress = me?.address ?? null;
+  // Made from the vault each time the picks change: the very presentations Send will make again.
+  useEffect(() => {
+    if (presented?.key === key) return;
+    let stop = false;
+    if (picks.length === 0) {
+      setPresented({ key, result: { ok: true, credentials: [] } });
+      return;
+    }
+    present(picks)
+      .then((result) => {
+        if (!stop) setPresented({ key, result });
+      })
+      .catch(() => {
+        if (!stop) setPresented({ key, result: { ok: false, reason: "unexpected" } });
+      });
+    return () => {
+      stop = true;
+    };
+    // `key` stands for the picks' contents.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, present]);
+  const current = presented?.key === key ? presented.result : null;
+  const credentials = current?.ok ? current.credentials : [];
+  // The business's own check, run on those very presentations, with this account as the sender.
+  useEffect(() => {
+    if (!current?.ok || current.credentials.length === 0 || outcomes?.key === key) return;
+    let stop = false;
+    checkCredentials(current.credentials, myAddress)
+      .then((list) => {
+        if (!stop) setOutcomes({ key, list });
+      })
+      .catch(() => {
+        if (!stop) setOutcomes({ key, list: current.credentials.map(() => ({ state: "unknown", reason: "unreadable" }) as const) });
+      });
+    return () => {
+      stop = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current, key, checkCredentials, myAddress]);
+  const sizes = useMemo(() => new Map(picks.flatMap((p, i) => (credentials[i] ? [[p.ref, presentationBytes(credentials[i])] as const] : []))), [picks, credentials]);
+  const credentialsReady = picks.length === 0 || current?.ok === true;
+  const credentialsRefused = current && !current.ok ? ((APPLY_CREDENTIALS.refusal as Record<string, string>)[current.reason] ?? APPLY.panel.refusedGeneric) : null;
+
   const picked = useMemo(() => [...chosen].filter((i) => i < kept.facts.length).sort((a, b) => a - b), [chosen, kept]);
   const costs = useMemo(() => factCosts(kept), [kept]);
   const shown = useMemo(() => (kept.commitment && picked.length > 0 ? showKept(kept, picked) : null), [kept, picked]);
@@ -188,18 +278,18 @@ export function ApplyForm({ posting, model, initialNote = "", initialChosen = []
   const reader = useMemo(() => (shown?.ok ? checkResumeDisclosure(shown.value.text) : null), [shown]);
   const disclosure = shown?.ok ? shown.value.disclosure : null;
   const factsReady = picked.length === 0 || disclosure !== null;
-  const draft = me ? draftApplication(me, target, { note, disclosure }) : null;
-  const room = me?.name ? measureRoom(target.postingId, me.name, note, costs, picked) : null;
+  const draft = me ? draftApplication(me, target, { note, disclosure, credentials }) : null;
+  const room = me?.name ? measureRoom(target.postingId, me.name, note, costs, picked, picks.map((p) => sizes.get(p.ref) ?? 0)) : null;
   const noteBytes = utf8(note).length;
   const over = noteBytes - MAX_NOTE_BYTES;
-  const canSend = model.lettersOpen && model.connected && draft?.ok === true && factsReady && !busy && model.stage === "idle";
+  const canSend = model.lettersOpen && model.connected && draft?.ok === true && factsReady && credentialsReady && !busy && model.stage === "idle";
 
   async function send() {
     if (!canSend) return;
     setBusy(true);
     setRefused(null);
     try {
-      const r = await model.apply(target, { note, facts: picked.map((i) => kept.facts[i] as ResumeFact) });
+      const r = await model.apply(target, { note, facts: picked.map((i) => kept.facts[i] as ResumeFact), credentials: picks });
       if (!r.ok && !r.shown) setRefused(refusalText(r));
     } finally {
       setBusy(false);
@@ -274,6 +364,13 @@ export function ApplyForm({ posting, model, initialNote = "", initialChosen = []
         />
       </div>
 
+      {model.data ? (
+        <div className="mt-6">
+          <AttachCredentials id={id} kept={keptCredentials} damaged={credentialsDamaged} picks={picks} sizes={sizes} onChange={setCredPicks} />
+          {room && picks.length > 0 ? <p className="mt-3 text-step--1 text-text">{APPLY_CREDENTIALS.roomLine(room.credentials)}</p> : null}
+        </div>
+      ) : null}
+
       <section aria-labelledby={`${id}-preview`} className="mt-6 rounded-md border border-line bg-bg p-4">
         <h3 id={`${id}-preview`} className="text-step-1 font-bold">
           {APPLY.panel.previewTitle}
@@ -302,11 +399,14 @@ export function ApplyForm({ posting, model, initialNote = "", initialChosen = []
             )}
           </Row>
           <Row term={APPLY_FACTS.preview.facts}>{picked.length === 0 ? APPLY_FACTS.preview.none : APPLY_FACTS.preview.count(picked.length)}</Row>
+          <Row term={APPLY_CREDENTIALS.preview.row}>{picks.length === 0 ? APPLY_CREDENTIALS.preview.none : APPLY_CREDENTIALS.preview.count(picks.length)}</Row>
         </dl>
         {draft?.ok ? <p className="mt-3 max-w-text text-step--1 text-muted">{APPLY.panel.oneLetter}</p> : null}
         <p className="mt-2 max-w-text text-step--1 text-muted">{APPLY.panel.whoReads}</p>
         <p className="mt-2 max-w-text text-step--1 text-muted">{APPLY.panel.prover}</p>
       </section>
+
+      <CredentialsPreview id={id} count={credentials.length} outcomes={outcomes?.key === key ? outcomes.list : null} />
 
       {reader ? (
         <section aria-labelledby={`${id}-reader`} className="mt-6 rounded-md border border-line bg-bg p-4">
@@ -347,6 +447,13 @@ export function ApplyForm({ posting, model, initialNote = "", initialChosen = []
         <div className="mt-4">
           <Banner kind="warning">
             <p>{APPLY.panel.refusal[draft.reason]}</p>
+            {draft.reason === "too_long" ? <DropLine room={room} picks={picks} kept={keptCredentials} facts={kept.facts} /> : null}
+          </Banner>
+        </div>
+      ) : credentialsRefused ? (
+        <div className="mt-4">
+          <Banner kind="warning">
+            <p>{credentialsRefused}</p>
           </Banner>
         </div>
       ) : null}
@@ -706,6 +813,7 @@ export function ReceivedOn({ posting, model }: { posting: ChainPosting; model: A
                 </Row>
               </dl>
               <ReceivedFacts row={r} />
+              <ReceivedCredentialsSection row={r} model={model} />
               <Link href={threadHref(r.conversationId)} className={LINK}>
                 {APPLY.received.open}
               </Link>
@@ -748,6 +856,19 @@ function ReceivedFacts({ row }: { row: Received }) {
           )}
         </div>
       )}
+    </section>
+  );
+}
+
+/** The credentials attached to one application received, under the name it claims. */
+function ReceivedCredentialsSection({ row, model }: { row: Received; model: ApplyModel }) {
+  const id = useId();
+  return (
+    <section aria-labelledby={`${id}-creds`} className="mt-4">
+      <h3 id={`${id}-creds`} className="text-step-1 font-bold [overflow-wrap:anywhere]">
+        {APPLY_CREDENTIALS.received.heading} <bdi>{row.name}</bdi>
+      </h3>
+      <ReceivedCredentials row={row} model={model} />
     </section>
   );
 }

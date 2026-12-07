@@ -19,7 +19,13 @@ import { RESUME } from "../resume/copy";
 import { rootText } from "@kalux/core";
 import { rootOf } from "../../resume/service";
 import { type ApplyModel, ApplyModelProvider } from "./model";
-import { SAMPLE_PICK, type SampleQuery, loadSample, samplePosting } from "./sample";
+import { SAMPLE_PICK, type SampleQuery, loadSample, samplePicks, samplePosting, samplePreset } from "./sample";
+import * as credentialsCopy from "./credentials_copy";
+import { HELD } from "../credentials/held_copy";
+import { checkAttached } from "../../apply/credentials";
+import { receivedOn } from "../../apply/view";
+import { ReceivedCredentials } from "./AttachCredentials";
+import { factCosts, measureRoom } from "../../apply/room";
 
 // The application pages without a browser: every word in copy.ts, and each state of the Apply
 // panel, "Your applications" and the applications a business received, filled from the sample
@@ -30,6 +36,7 @@ const { explorer } = scriptedExplorer();
 const realChain = { explorer };
 const A = copy.APPLY;
 const F = factsCopy.APPLY_FACTS;
+const C = credentialsCopy.APPLY_CREDENTIALS;
 
 const render = (node: ReactNode, model: ApplyModel | null) => renderToStaticMarkup(<ApplyModelProvider value={model}>{node}</ApplyModelProvider>);
 
@@ -55,6 +62,8 @@ function copyStrings(value: unknown): string[] {
 }
 
 const html: Record<string, string> = {};
+let overFacts: number[] = [];
+let overLeft = 0;
 
 beforeAll(async () => {
   const worker = await sample();
@@ -67,7 +76,53 @@ beforeAll(async () => {
   const none = await sample({ resume: "none" });
   const asking = { ...worker.model, stage: "asking_wallet" as const, data: worker.model.data && { ...worker.model.data, applying: { ...worker.model.data.applying, entries: worker.model.data.applying.entries.map((e) => ({ ...e, status: "asking" as const, problem: null })) } } };
 
+  // Credentials attached on the Apply panel, as the form makes them: two, then the most, then the
+  // ones that do not fit beside the long resume's facts.
+  const two = samplePicks(0, 1);
+  const four = samplePicks(0, 1, 2, 3);
+  const withSummary = samplePicks([0, [1, 2, 3, 4, 5, 6]]);
+  const presetTwo = await samplePreset(two);
+  const presetFour = await samplePreset(four);
+  const presetSummary = await samplePreset(withSummary);
+  const presetAbsent = await samplePreset(two, true);
+  // The most of the long resume's facts that fit alone, so that the long credential then does not.
+  const longKept = long.model.data!.resume;
+  const costs = factCosts(longKept);
+  const summarySize = presetSummary.presented.ok ? JSON.stringify(presetSummary.presented.credentials[0]).length : 0;
+  let mostFacts = 0;
+  for (let k = 1; k <= 24; k++) {
+    const r = measureRoom(long.posting.key.id, long.model.me!.name!, "", costs, Array.from({ length: k }, (_, i) => i));
+    if (r && r.left >= 0) mostFacts = k;
+  }
+  overFacts = Array.from({ length: mostFacts }, (_, i) => i);
+  const overRoom = measureRoom(long.posting.key.id, long.model.me!.name!, "", costs, overFacts, [summarySize]);
+  overLeft = overRoom?.left ?? 0;
+  // The real build's chain: the credentials program absent from the table, so the check says it cannot read yet.
+  const realOutcomes = presetTwo.presented.ok ? await checkAttached(realChain, presetTwo.presented.credentials, worker.model.me!.address, { today: "2026-12", known: [] }) : [];
+  const longWithCredentials = { ...long.model, data: long.model.data && { ...long.model.data, credentials: worker.model.data!.credentials } };
+  const withKept = (credentials: NonNullable<ApplyModel["data"]>["credentials"]): ApplyModel => ({ ...worker.model, data: worker.model.data && { ...worker.model.data, credentials } });
+  // Another app's application carrying one credential twice: the business's page shows it once.
+  const bData = business.model.data!;
+  const twoRow = Object.values(bData.lists)
+    .flatMap((l) => receivedOn(bData.book, l))
+    .find((r) => (business.model.checked?.[r.conversationId]?.length ?? 0) >= 2)!;
+  const twoChecked = business.model.checked![twoRow.conversationId]!;
+  const repeatModel: ApplyModel = { ...business.model, checked: { ...business.model.checked, [twoRow.conversationId]: [twoChecked[0]!, twoChecked[1]!, twoChecked[0]!] } };
+  const repeatRow = { ...twoRow, credentials: [twoRow.credentials[0]!, twoRow.credentials[1]!, twoRow.credentials[0]!] };
+
   Object.assign(html, {
+    credTwo: render(<ApplyForm posting={worker.posting} model={worker.model} initialCredentials={two} preset={presetTwo} />, worker.model),
+    credFour: render(<ApplyForm posting={worker.posting} model={worker.model} initialCredentials={four} preset={presetFour} />, worker.model),
+    credAbsent: render(<ApplyForm posting={worker.posting} model={workerAbsent.model} initialCredentials={two} preset={presetAbsent} />, workerAbsent.model),
+    credReal: render(<ApplyForm posting={worker.posting} model={realAbsent} initialCredentials={two} preset={{ presented: presetTwo.presented, outcomes: realOutcomes }} />, realAbsent),
+    credEmpty: render(
+      <ApplyForm posting={worker.posting} model={worker.model} initialCredentials={[{ ref: two[0]!.ref, chosen: [] }]} preset={{ presented: { ok: false, reason: "credential_empty" }, outcomes: null }} />,
+      worker.model,
+    ),
+    credOver: render(<ApplyForm posting={long.posting} model={longWithCredentials} initialChosen={overFacts} initialCredentials={withSummary} preset={presetSummary} />, longWithCredentials),
+    credNone: render(<PostingDetail posting={worker.posting} signedIn applyOpen />, withKept([])),
+    credDamaged: render(<PostingDetail posting={worker.posting} signedIn applyOpen />, withKept(null)),
+    receivedRepeat: render(<ReceivedCredentials row={repeatRow} model={repeatModel} />, repeatModel),
     visitor: render(<PostingDetail posting={worker.posting} signedIn={false} applyOpen />, null),
     form: render(<PostingDetail posting={worker.posting} signedIn applyOpen />, worker.model),
     formAbsent: render(<PostingDetail posting={worker.posting} signedIn applyOpen />, workerAbsent.model),
@@ -98,7 +153,7 @@ beforeAll(async () => {
 }, 60_000);
 
 describe("the application pages' words", () => {
-  const words = [...copyStrings(copy), ...copyStrings(factsCopy)];
+  const words = [...copyStrings(copy), ...copyStrings(factsCopy), ...copyStrings(credentialsCopy)];
   let everything = "";
   beforeAll(() => {
     everything = [...words, ...Object.values(html).flatMap((h) => [readable(h), ...spoken(h)])].join("\n").toLowerCase();
@@ -201,7 +256,7 @@ describe("applying", () => {
     // the resume is sent unless chosen, and attaching nothing is allowed.
     expect(t).toContain(F.legend);
     expect(t).toContain("Finish carpentry");
-    expect((html.form!.match(/type="checkbox"/g) ?? []).length).toBe(8);
+    expect((html.form!.match(/<input id="[^"]*-facts-fact-\d+"[^>]*type="checkbox"/g) ?? []).length).toBe(8);
     expect(html.form).not.toMatch(/<input[^>]*type="checkbox"[^>]*checked/);
     expect(t).toContain(F.preview.none);
     expect(t).toContain(F.room.heading);
@@ -311,7 +366,7 @@ describe("attaching resume facts", () => {
     const t = readable(html.formNoResume!);
     expect(t).toContain(F.noResume);
     expect(html.formNoResume).toMatch(/href="\/resume\/?"/);
-    expect(html.formNoResume).not.toContain('type="checkbox"');
+    expect(html.formNoResume).not.toMatch(/<input id="[^"]*-fact-\d+"[^>]*type="checkbox"/);
   });
 });
 
@@ -417,6 +472,160 @@ describe("applications received", () => {
   });
 });
 
+describe("attaching credentials", () => {
+  it("lists the credentials kept here, each with Attach, and says every one goes bound to this account", () => {
+    const t = readable(html.form!);
+    expect(t).toContain(C.legend);
+    expect(t).toContain(C.hint(4));
+    expect(t).toContain(C.bound);
+    expect(t).toContain(C.count(0, 4));
+    expect(t.split(C.attach).length - 1).toBe(5);
+    for (const name of ["sample-valley-farms", "sample-harbor-cafe", "sample-north-clinic"]) expect(t).toContain(`${C.from} ${name}`);
+    // Nothing is attached unless picked.
+    expect(html.form).not.toMatch(/<input id="[^"]*-cred-[^"]*-attach"[^>]*checked/);
+    expect(t).toContain(`${C.preview.row} ${C.preview.none}`);
+  });
+
+  it("with none kept, says how to get one and points to Your credentials", () => {
+    const t = readable(html.credNone!);
+    expect(t).toContain(C.none);
+    expect(html.credNone).toMatch(/href="\/credentials\/?"[^>]*>Go to your credentials/);
+    expect(html.credNone).not.toMatch(/-cred-[^"]*-attach/);
+  });
+
+  it("when the credentials do not read, says so and never that none is kept", () => {
+    const t = readable(html.credDamaged!);
+    expect(t).toContain(C.damaged);
+    expect(t).not.toContain(C.none);
+    expect(html.credDamaged).not.toMatch(/-cred-[^"]*-attach/);
+  });
+
+  it("shows the fields of each attached one, what it takes of the record, and the business's own check of the very credentials that go", () => {
+    const h = html.credTwo!;
+    const t = readable(h);
+    expect(t).toContain(C.count(2, 4));
+    expect(t).toContain(C.fieldsLegend);
+    // The summary is left off unless ticked; the other filled fields are ticked.
+    expect(h).toMatch(/<input id="[^"]*-place-1"[^>]*checked/);
+    expect(h).not.toMatch(/<input id="[^"]*-place-6"[^>]*checked/);
+    expect((t.match(/Takes [\d,]+ bytes of the record\./g) ?? []).length).toBe(2);
+    expect(t).toMatch(/The credentials attached take [\d,]+ bytes of the record\./);
+    expect(t).toContain(C.preview.count(2));
+    expect(t).toContain(C.preview.heading);
+    expect(t).toContain(C.preview.text);
+    // Both checked against this account as the sender: issued to it, active and within any expiry.
+    expect(t.split(HELD.check.okTitle).length - 1).toBe(2);
+    expect(t).toContain("Issued to the account that sent it.");
+    expect(t).toContain(C.preview.item(1, 2));
+    expect(t).toContain(C.preview.item(2, 2));
+    expect(t).not.toContain(HELD.check.setApartTitle);
+    expect(h).not.toMatch(new RegExp(`<button[^>]*aria-disabled="true"[^>]*>${A.panel.send}</button>`));
+    // Each report's headings sit one level under the section's h3.
+    expect(h).toMatch(/<h4[^>]*>[^<]*sample-valley-farms[^<]*says:/);
+    expect(h).not.toMatch(/<h3[^>]*>[^<]*says:/);
+  });
+
+  it("allows at most four: a fifth cannot be ticked, and the line under it says why", () => {
+    const h = html.credFour!;
+    const t = readable(h);
+    expect(t).toContain(C.count(4, 4));
+    expect(t).toContain(C.full(4));
+    // The fifth stays reachable by keyboard, with its line as its description: aria-disabled, not disabled.
+    const fifth = h.match(/<input id="[^"]*-cred-[^"]*-attach"[^>]*aria-disabled="true"[^>]*>/g) ?? [];
+    expect(fifth).toHaveLength(1);
+    expect(fifth[0]).not.toMatch(/\sdisabled=/);
+    const fifthId = /id="([^"]+)"/.exec(fifth[0]!)![1]!;
+    expect(fifth[0]).toContain(`aria-describedby="${fifthId}-hint"`);
+    expect(h).toMatch(new RegExp(`id="${fifthId}-hint"[^>]*>${C.full(4)}<`));
+    expect(t).toContain(C.ceiling(4));
+  });
+
+  it("refuses an application that does not fit before anything is sealed, with a line saying what to drop", () => {
+    expect(overFacts.length).toBeGreaterThan(0);
+    expect(overLeft).toBeLessThan(0);
+    const h = html.credOver!;
+    const t = readable(h);
+    expect(t).toContain(A.panel.refusal.too_long);
+    expect(t).toContain(C.drop.over(-overLeft));
+    expect(t).toContain(C.drop.any);
+    // The long credential is one of the things to leave off, named by its kind and issuer.
+    expect(t).toMatch(new RegExp(`${C.drop.credential} Employment, from sample-valley-farms`));
+    expect(h).toMatch(new RegExp(`<button[^>]*aria-disabled="true"[^>]*>${A.panel.send}</button>`));
+  });
+
+  it("refuses a credential with no field ticked, and offers no Send", () => {
+    const t = readable(html.credEmpty!);
+    expect(t).toContain(C.noFields);
+    expect(t).toContain(C.refusal.credential_empty);
+    expect(html.credEmpty).toMatch(new RegExp(`<button[^>]*aria-disabled="true"[^>]*>${A.panel.send}</button>`));
+  });
+
+  it("with the programs absent, says the check cannot read yet, over chain's own bindings on the real build", () => {
+    for (const page of ["credAbsent", "credReal"]) {
+      const t = readable(html[page]!);
+      expect(t, page).toContain(HELD.check.unknownTitle.not_live);
+      expect(t, page).not.toContain(HELD.check.okTitle);
+    }
+    // The real build offers no Send while the letters program is absent.
+    expect(html.credReal).not.toMatch(new RegExp(`>${A.panel.send}</button>`));
+  });
+});
+
+describe("credentials received", () => {
+  const items = () => readable(html.received!).split(`${A.received.claimed} `).slice(1);
+  const of = (name: string) => items().filter((t) => t.startsWith(`${name} `));
+
+  it("names the applicant in each heading and checks each credential against the account that sent the application", () => {
+    const heads = [...html.received!.matchAll(/<h3[^>]*>(.*?)<\/h3>/g)].map((m) => readable(m[1]!).trim());
+    for (const name of ["sample-ana", "sample-jon-b", "sample-lee-m", "sample-kim-r", "sample-bo-t"]) expect(heads, name).toContain(`${C.received.heading} ${name}`);
+    const first = of("sample-ana").find((t) => t.includes(C.received.text));
+    expect(first).toContain(HELD.check.okTitle);
+    expect(first).toContain("Issued to the account that sent it.");
+    // The second, replaced by its issuer: never "Checked".
+    expect(first).toContain(HELD.check.revokedTitle.replaced);
+    expect(first).toMatch(/Replaced by its issuer at block [\d,]+: ask for the newer one\./);
+  });
+
+  it("sets apart one issued to another account, and one tied to none", () => {
+    const [jon] = of("sample-jon-b");
+    const [lee] = of("sample-lee-m");
+    for (const t of [jon!, lee!]) {
+      expect(t).toContain(C.received.setApartHeading);
+      expect(t).toContain(C.received.setApartText);
+      expect(t).toContain(HELD.check.setApartTitle);
+      expect(t).not.toContain(HELD.check.okTitle);
+    }
+    expect(jon).toContain("Not tied to this sender.");
+    expect(lee).toContain("Issued to another account, not the one that sent it.");
+  });
+
+  it("says a credential past its expiry is past it, and shows none when none came", () => {
+    const [bo] = of("sample-bo-t");
+    expect(bo).toContain(HELD.check.expiredTitle);
+    expect(bo).toContain("Past the expiry its issuer wrote");
+    expect(bo).toContain(HELD.check.okTitle);
+    const [kim] = of("sample-kim-r");
+    expect(kim).toContain(`${C.received.heading} sample-kim-r ${C.received.none}`);
+  });
+
+  it("shows one credential sent twice by another app once, and says the repeat is the same one", () => {
+    const t = readable(html.receivedRepeat!);
+    expect(t).toContain(C.received.repeatedHeading);
+    expect(t).toContain(C.received.repeated(3, 3, 1));
+    expect(t).toContain(C.preview.item(1, 3));
+    expect(t).toContain(C.preview.item(2, 3));
+    // Two reports, not three: the repeat has its line only.
+    expect((html.receivedRepeat!.match(/>Credential \d of 3<\/p>/g) ?? []).length).toBe(2);
+    expect(t.split(C.preview.item(3, 3)).length - 1).toBe(1);
+  });
+
+  it("with the programs absent, says nothing either way", () => {
+    const t = readable(html.receivedAbsent!);
+    expect(t).toContain(HELD.check.unknownTitle.not_live);
+    expect(t).not.toContain(HELD.check.okTitle);
+  });
+});
+
 describe("the pages' markup", () => {
   it("gives every field a label and points every aria reference at something on the page", () => {
     for (const [page, h] of Object.entries(html)) {
@@ -508,7 +717,7 @@ describe("the sample never ships", () => {
     expect(exported.length).toBeGreaterThan(10);
     for (const path of exported) {
       const text = readFileSync(path, "utf8");
-      for (const mark of ["SAMPLE-FIXTURE-APPLY", "sample-ana", "sample-jon-b", "sample-kim-r", "sample-bo-t", "Sample: I can start next Monday", "Sample Pine Builders", "Sample Company 24", "Sample: stair building", "Sample: Records clerk"]) expect(text.includes(mark), `${path}: ${mark}`).toBe(false);
+      for (const mark of ["SAMPLE-FIXTURE-APPLY", "Sample: harvest crew lead", "Sample: night porter", "sample-ana", "sample-jon-b", "sample-kim-r", "sample-bo-t", "Sample: I can start next Monday", "Sample Pine Builders", "Sample Company 24", "Sample: stair building", "Sample: Records clerk"]) expect(text.includes(mark), `${path}: ${mark}`).toBe(false);
     }
   });
 });

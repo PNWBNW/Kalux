@@ -18,7 +18,7 @@ nothing in this package has read a Kalux program from the chain.
 | `networks.ts` | Testnet and mainnet: explorer base, wallet network, network id; `pickNetwork` |
 | `program_names.ts` | The program names and the `Deployment` type |
 | `deployments.ts` | The one data file of what is deployed where (empty today) |
-| `program_table.ts` | The table built from it, checked on load; `isDeployed`, `programEntry`, `deployedProgramId`; `CREDITS_PROGRAM_ID` |
+| `program_table.ts` | The table built from it, checked on load; `isDeployed`, `programEntry`, `deployedProgramId`; `CREDITS_PROGRAM_ID`; `ADMIN_ACCOUNT`, the address every program's `@admin` names (a test holds it to each annotation and to `programs/run_tests.py`) |
 | `function_table.ts` | The function table: each program's functions, each input's shape, the admin flag, the programs each touches |
 | `explorer.ts` | The explorer client: `createExplorer` and its reads |
 | `explorer_paths.ts` | Building explorer addresses, refusing anything that is not a valid Aleo id or literal |

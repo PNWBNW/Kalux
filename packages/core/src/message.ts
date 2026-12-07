@@ -26,6 +26,11 @@ export const MESSAGE_VERSION = 1;
 
 /** The most bytes of UTF-8 in a plain message. */
 export const MAX_TEXT_BYTES = 4_000;
+/**
+ * The most credential presentations one application carries. A ceiling only: what really limits
+ * them is the one signed hello the application goes in, measured in bytes before it is sealed.
+ */
+export const MAX_APPLICATION_CREDENTIALS = 4;
 /** The note sent with an application, a reply, an acceptance, a refusal or a withdrawal. */
 export const MAX_NOTE_BYTES = 2_000;
 /** The terms of an offer. */
@@ -66,8 +71,21 @@ export type MessageBody = {
    * JSON object a disclosure is, or null when the applicant attached none. Only its outer shape is
    * checked here: a reader runs `checkResumeDisclosure` on it, so a disclosure that fails that
    * check is shown as failed and the rest of the application is still read.
+   *
+   * `credentials`: presentations of credentials the applicant keeps (credential_disclosure.ts),
+   * each the JSON object a presentation is, 1 to MAX_APPLICATION_CREDENTIALS of them; absent when
+   * the applicant attached none (never an empty list, so "none" has one form). As with the
+   * disclosure only the outer shape is checked here: the business runs the reader's check on each,
+   * with the hello's sender as the account it must be bound to, and one that fails is shown as
+   * failed beside the rest.
    */
-  application: { readonly postingId: PostingId; readonly name: Name; readonly note: string; readonly disclosure: JsonObject | null };
+  application: {
+    readonly postingId: PostingId;
+    readonly name: Name;
+    readonly note: string;
+    readonly disclosure: JsonObject | null;
+    readonly credentials?: readonly JsonObject[];
+  };
   application_reply: { readonly postingId: PostingId; readonly reply: ApplicationReply; readonly note: string };
   interview: { readonly postingId: PostingId; readonly when: string; readonly where: string; readonly note: string };
   offer: { readonly postingId: PostingId; readonly terms: string };
@@ -158,11 +176,23 @@ const isRecordText = (v: unknown): v is string => {
 /** An attached disclosure's outer shape: null, or one JSON object (never an array). */
 const isAttachment = (v: unknown): boolean => v === null || isRecord(v);
 
+/** Attached credentials' outer shape: a list of 1 to MAX_APPLICATION_CREDENTIALS JSON objects, no gaps. */
+const isCredentialList = (v: unknown): boolean =>
+  Array.isArray(v) &&
+  v.length >= 1 &&
+  v.length <= MAX_APPLICATION_CREDENTIALS &&
+  Array.from({ length: v.length }, (_, i) => i).every((i) => Object.hasOwn(v, i) && isRecord(v[i]));
+
 /** The check for each kind's body at version 1. Each takes exactly its own fields and no others. */
 const BODY: { readonly [K in MessageKind]: (b: Record<string, unknown>) => boolean } = {
   text: (b) => hasOnlyKeys(b, ["text"]) && isText(b.text, block(MAX_TEXT_BYTES, true)),
   application: (b) =>
-    hasOnlyKeys(b, ["postingId", "name", "note", "disclosure"]) && isPostingId(b.postingId) && isName(b.name) && isText(b.note, NOTE) && isAttachment(b.disclosure),
+    hasOnlyKeys(b, ["postingId", "name", "note", "disclosure"], ["credentials"]) &&
+    isPostingId(b.postingId) &&
+    isName(b.name) &&
+    isText(b.note, NOTE) &&
+    isAttachment(b.disclosure) &&
+    (!Object.hasOwn(b, "credentials") || isCredentialList(b.credentials)),
   application_reply: (b) =>
     hasOnlyKeys(b, ["postingId", "reply", "note"]) &&
     isPostingId(b.postingId) &&

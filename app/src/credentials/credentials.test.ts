@@ -850,7 +850,7 @@ describe("holding and showing", () => {
     const after = await readHeld(reopened);
     expect(after.ok && after.kept[0]!.status).toMatchObject({ state: "withdrawn" });
     const late = await checkPresentation(w.creds.chain, bound.text, context);
-    expect(late.state === "checked" && late.words.notes.some((n) => n.startsWith("Withdrawn by the issuer at block"))).toBe(true);
+    expect(late.state === "checked" && late.words.warnings[0]?.startsWith("Withdrawn by its issuer at block")).toBe(true);
     expect(w.anaPort.shield.calls.execute.length).toBe(0);
   });
 

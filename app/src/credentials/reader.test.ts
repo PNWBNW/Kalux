@@ -3,7 +3,7 @@
 // the bound subject, and the two ways nothing can be said (not live, unreadable).
 
 import { describe, expect, it } from "vitest";
-import { CREDENTIALS_PROGRAM, NAMES_PROGRAM, buildProgramTable } from "@kalux/chain";
+import { ADMIN_ACCOUNT, CREDENTIALS_PROGRAM, NAMES_PROGRAM, buildProgramTable } from "@kalux/chain";
 import {
   type CredentialPresentation,
   type ReaderContext,
@@ -16,7 +16,6 @@ import {
   validateCredentialFacts,
 } from "@kalux/core";
 import { ADDRESS_A, ADDRESS_B } from "../account/test_support";
-import { ADMIN_ACCOUNT } from "./admin";
 import { type ReaderOutcome, checkPresentation, checkPresentationText, monthOf } from "./reader";
 import { type FakeCredentials, fakeCredentials } from "./test_support";
 
@@ -133,10 +132,10 @@ describe("the reader's check, reported", () => {
   it("reports replaced and withdrawn with their heights", async () => {
     const a = world();
     a.creds.put(BUSINESS, a.m.id, NAME, { status: 2, issuedAt: 6_000_000, changedAt: 6_000_500 });
-    expect(words(await checkPresentation(a.creds.chain, a.m.text, PASTED))).toContain("Replaced by the issuer at block 6000500: ask for the newer one.");
+    expect(words(await checkPresentation(a.creds.chain, a.m.text, PASTED))).toContain("Replaced by its issuer at block 6000500: ask for the newer one.");
     const b = world();
     b.creds.put(BUSINESS, b.m.id, NAME, { status: 3, issuedAt: 6_000_000, changedAt: 6_000_700 });
-    expect(words(await checkPresentation(b.creds.chain, b.m.text, PASTED))).toContain("Withdrawn by the issuer at block 6000700.");
+    expect(words(await checkPresentation(b.creds.chain, b.m.text, PASTED))).toContain("Withdrawn by its issuer at block 6000700.");
   });
 
   it("reports the name released by the issuer, then held by another account, and the credential stays what it was", async () => {
@@ -177,7 +176,7 @@ describe("the reader's check, standing and the issuer's name", () => {
   it("never reads a replaced, withdrawn or expired credential as a plain pass: the standing is the first warning", async () => {
     const active = world();
     const a = await checkPresentation(active.creds.chain, active.m.text, PASTED);
-    expect(a.state === "checked" && [a.words.standing, a.words.expired, a.words.warnings]).toEqual(["active", false, []]);
+    expect(a.state === "checked" && [a.words.standing, a.words.expired, a.words.checked, a.words.warnings]).toEqual(["active", false, true, []]);
 
     const replaced = world();
     replaced.creds.put(BUSINESS, replaced.m.id, NAME, { status: 2, issuedAt: 6_000_000, changedAt: 6_000_500 });
