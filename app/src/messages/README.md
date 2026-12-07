@@ -211,8 +211,13 @@ Stated plainly on the pages that describe messages:
   declined or blocked, up to the 1,500 conversations an account keeps, after which new hellos wait.
 - A conversation that started from a hello cannot be started over yet.
 - Each conversation keeps up to 50 pages of older messages, and the account up to the total core
-  allows (`MAX_TOTAL_PAGES`); past that, a page of older messages is given up when a conversation
-  fills.
+  allows (`MAX_TOTAL_PAGES`) less the app's own collections (`OWN_COLLECTIONS` in `book.ts`: the
+  outbox, the hellos seen, and each feature's own lists: sends, asks, accepts, responses, kept
+  requests and leases, 13 today); past that, a page of older messages is given up when a
+  conversation fills. `own_collections.test.ts` fails when a collection the app declares as a
+  `*COLLECTION*` constant is not counted, or when one is written by a string or by a constant
+  without COLLECTION in its name (a name built by a helper is not followed), and checks that a
+  saved-account file and a restore from it keep every one.
 - There is no reporting or rate limit on chain: the letters program has no public state. Blocking
   is this account's own choice, kept in its vault.
 

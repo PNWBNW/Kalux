@@ -187,11 +187,12 @@ nothing is sent.
 - An acceptance try Shield gave no transaction id for, which landed while Shield's list still shows
   the offer unspent, is sent again after the wait; the chain refuses the second, and the page then
   says not to start work for an offer that was accepted. The ticket shows on the next look.
-- No nav entry: the page is reached from the panel's "All job offers" link.
+- Linked from each door's Your side (`SIDE_PLACES`, `components/app/SidePage.tsx`) and from the
+  panel's "All job offers" link; not in the top bar.
 - Seen only against the fake Shield; the record probe (`packages/wallet/RECORD_PROBE.md`) is still
   to be run.
-- No nav entry for `/reviews/` either: it is reached from the "Review this job" links beside
-  accepted offers.
+- `/reviews/` is linked from each door's Your side too, and from the "Review this job" links
+  beside accepted offers.
 - The page offers no "Tell the business first" step of its own: it links to the conversation.
 - A business reads the reviews of its own account a page at a time on `/reviews/`; a revision of a
   review it replied to shows the reply form again for the new version.
