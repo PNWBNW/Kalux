@@ -83,7 +83,8 @@ export function ProfileReviewsView({ phase, pages, height, busy, sample = false,
             {sum.average !== null ? (
               <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="text-step-2 font-bold">{sum.average.toFixed(1)}</span>
-                <Stars n={Math.round(sum.average)} size={20} />
+                {/* Whole stars only, never rounded up; the average beside them and the sentence below carry the number. */}
+                <Stars n={Math.floor(sum.average)} size={20} hidden />
                 <span className="text-muted">({sum.shown.toLocaleString("en-US")})</span>
               </p>
             ) : null}

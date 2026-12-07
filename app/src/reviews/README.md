@@ -143,10 +143,14 @@ its withdrawal, the reply) and each transaction id Shield gave; one found there 
 never sent again. Then it sends the same words, never different ones. **Give up** forgets a change
 that surely never went (a revision or a withdrawal puts the review back as it was; a review is
 removed), and one that can no longer land (a review past the last block any try named, a revision
-or a reply whose review moved on). Any other is marked given up, never sent again, and finished
-by `checkReviews` once the chain shows it. A revision, a withdrawal and a reply name no last
-block, so one given up while it may still land is kept until the chain answers; spending the
-same record twice is refused, so at most one of a job's changes lands. One change per job, and
+or a reply whose review moved on, or a change or reply whose every try has a transaction id the
+chain holds as rejected). Any other is marked given up, never sent again, and finished by
+`checkReviews` once the chain shows it, or forgotten there once it can no longer land by the same
+rules. A revision, a withdrawal and a reply name no last block, so one given up while it may still
+land is kept until the chain answers; spending the same record twice is refused, so at most one of
+a job's changes lands. For that reason a revision given up never holds up a withdrawal:
+`withdrawReview` goes ahead from the review before the revision (a revision the chain shows by then
+is finished first, and the withdrawal spends the record it gave back). One change per job, and
 one reply per job and revision, runs at a time (`kalux-review-<job>`, `kalux-reply-<job>-<revision>`).
 
 ### What a profile shows

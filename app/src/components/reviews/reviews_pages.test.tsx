@@ -93,6 +93,21 @@ describe("the words", () => {
     expect(READER_NOTICE).toMatch(/proving service/);
   });
 
+  it("say before posting what stays in the chain's history, and what the writer and the business must leave out (K-04)", () => {
+    expect(REVIEWS.form.wordsHint).toMatch(/^Do not name people\./);
+    expect(REVIEWS.form.what).toContain("Withdrawing clears the review from what the reviews program shows now, but the chain's history keeps the words for good. So does a revision: the words it replaced stay in the chain's history.");
+    expect(REVIEWS.form.what.join(" ")).toMatch(/last hour before the time to review this job ends.*deadline can be worked out/);
+    expect(REVIEWS.withdraw.confirm).toBe(
+      "Withdrawing clears the stars, tags and words from what the reviews program shows now and hides the business's reply. The chain's history still keeps them. It cannot be undone, and this job cannot be reviewed again.",
+    );
+    expect(REVIEWS.reply.what).toContain("Do not name or describe the customer: the review does not say who wrote it, and your reply must not either.");
+    expect(REVIEWS.reply.what).toContain("If the review is withdrawn or removed, your reply is hidden with it. The chain's history still keeps your words.");
+    // No line promises an erasure: every line about clearing says the history keeps it.
+    for (const line of [...REVIEWS.form.what, REVIEWS.withdraw.confirm, ...REVIEWS.reply.what]) {
+      if (/clears|hidden/.test(line) && !/the chain keeps that a review/.test(line)) expect(line, line).toMatch(/history/);
+    }
+  });
+
   it("never call a review verified or a writer a verified customer (K-04)", () => {
     for (const s of all) expect(/verified/i.test(s), s).toBe(false);
   });
@@ -170,6 +185,21 @@ describe("the page, a customer", () => {
     expect(yourState(written(1), null)).toBe("posted");
   });
 
+  it("a revision given up never holds up withdrawing: the withdraw button is offered, revising is not", () => {
+    const prior = written(1);
+    const entry = { job: "1", change: "revise" as const, status: "given_up" as const, problem: "uncertain" as const, mayHaveLanded: true, lastTry: { at: 1, transactionId: null }, landBy: null, txIds: [], prior };
+    const store = (e: object) => ({ jobs: { v: 1 as const, offered: [], received: [received(1)] }, reviews: { v: 1 as const, written: [written(1, { revision: 1, onChain: false })], replies: [] }, sends: { v: 1 as const, authored: [e as typeof entry], replies: [] } });
+    const t = readable(render(<ReviewsPage />, model({ store: store(entry) })));
+    expect(t).toContain(REVIEWS.yours.givenUpLine);
+    expect(t).toContain(REVIEWS.withdraw.button);
+    expect(t).not.toContain(REVIEWS.revise.button);
+    expect(t).not.toContain(REVIEWS.yours.retry);
+    // A withdrawal given up, or a review given up, offers nothing more.
+    for (const e of [{ ...entry, change: "withdraw" as const }, { ...entry, change: "write" as const, prior: null }]) {
+      expect(readable(render(<ReviewsPage />, model({ store: store(e) })))).not.toContain(REVIEWS.withdraw.button);
+    }
+  });
+
   it("no accepted job: says what a review needs and links to job offers", () => {
     const html = render(<ReviewsPage />, model());
     expect(readable(html)).toContain(REVIEWS.page.noJobs);
@@ -244,6 +274,29 @@ describe("the reviews on a profile", () => {
     expect(t).toContain(REVIEWS.review.gap);
     expect(t).not.toContain(MOVED_MARK);
     expect(t).not.toContain(REVIEWS.profile.soFar);
+  });
+
+  it("a reply to the earlier version says so under a revised review", () => {
+    const base = samplePage(false).entries.find((e) => e.kind === "review" && e.review.reply !== null);
+    if (!base || base.kind !== "review") throw new Error("the sample has no reply");
+    const page = (revision: 0 | 1) => ({ ...samplePage(false), entries: [{ ...base, review: { ...base.review, revision, revised: revision === 1 } }] });
+    const earlier = view({ pages: [page(1)] });
+    expect(earlier).toContain(REVIEWS.reply.toEarlier);
+    const same = view({ pages: [page(0)] });
+    expect(same).toContain(REVIEWS.reply.fromBusiness);
+    expect(same).not.toContain(REVIEWS.reply.toEarlier);
+  });
+
+  it("an average of 4.5 fills four stars, never five, and leaves the number to the words", () => {
+    const base = samplePage(false);
+    const reviews = base.entries.filter((e) => e.kind === "review").slice(0, 2);
+    const pages = [{ ...base, leftOut: 0, entries: reviews.map((e, i) => (e.kind === "review" ? { ...e, review: { ...e.review, stars: i === 0 ? 5 : 4 } } : e)) }];
+    const html = renderToStaticMarkup(<ProfileReviewsView phase="read" pages={pages} height={HEIGHT} busy={false} onMore={() => {}} onRetry={() => {}} />);
+    expect(readable(html)).toContain(REVIEWS.profile.average(4.5));
+    const rating = html.slice(html.indexOf("4.5"), html.indexOf("(2)"));
+    expect(count(rating, 'fill="currentColor"')).toBe(4);
+    expect(rating).not.toContain("5 of 5 stars");
+    expect(rating).toContain('aria-hidden="true"');
   });
 
   it("the moved-name mark, and 'read so far' while more remain", () => {

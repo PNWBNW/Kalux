@@ -186,6 +186,8 @@ function YourReview({ written: w, model }: { written: WrittenReview; model: Revi
   const busy = model.stage !== "idle";
   const ready = model.live && model.connected && !busy;
   const settled = entry === null && w.onChain && !w.withdrawn;
+  // A revision given up never holds up a withdrawal: both spend the same record, so at most one lands.
+  const canWithdraw = settled || (entry !== null && entry.change === "revise" && entry.status === "given_up" && entry.prior !== null && !entry.prior.withdrawn);
   const tags = tagsFromByte(w.tags);
   return (
     <div className="mt-4">
@@ -218,9 +220,9 @@ function YourReview({ written: w, model }: { written: WrittenReview; model: Revi
         </div>
       ) : null}
       {settled && w.revision === 1 ? <p className="mt-2 max-w-text text-step--1 text-muted">{REVIEWS.yours.revisedLine}</p> : null}
-      {settled && !revising && !confirming ? (
+      {canWithdraw && !revising && !confirming ? (
         <div className="mt-3 flex flex-wrap gap-3">
-          {w.revision === 0 ? (
+          {settled && w.revision === 0 ? (
             <Button variant="secondary" disabled={!ready} onClick={() => setRevising(true)}>
               {REVIEWS.revise.button}
             </Button>
@@ -247,7 +249,7 @@ function YourReview({ written: w, model }: { written: WrittenReview; model: Revi
           />
         </div>
       ) : null}
-      {settled && confirming ? (
+      {canWithdraw && confirming ? (
         <div className="mt-3">
           <Banner kind="warning" title={REVIEWS.withdraw.confirm} />
           <div className="mt-3 flex flex-wrap gap-3">

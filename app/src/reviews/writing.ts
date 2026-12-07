@@ -272,6 +272,29 @@ function authorCannotLand(change: AuthorChange, review: ChainReview | null): boo
 /** Whether a try of an entry was ever handed to Shield (and so may be on its way). */
 const handed = (e: { mayHaveLanded: boolean; status: string; lastTry: unknown }): boolean => e.mayHaveLanded || e.status === "asking" || e.status === "given_up" || e.lastTry !== null;
 
+/**
+ * Whether the chain refused every try of an entry, so none can land: the last try has a
+ * transaction id that reads as rejected, and so does every id kept. A rejected transaction is in a
+ * block for good and never becomes accepted. False when any try is unaccounted for (no id, or an id
+ * the chain does not hold yet); null when the explorer could not be read.
+ */
+async function allRejected(deps: Pick<ReviewsDeps, "chain" | "now">, e: { readonly lastTry: { at: number; transactionId: string | null } | null; readonly txIds: readonly string[] }): Promise<boolean | null> {
+  if (e.lastTry === null || e.lastTry.transactionId === null || e.txIds.length === 0) return false;
+  const last = await tryState(deps, e.lastTry);
+  if (last === null) return null;
+  if (last !== "rejected") return false;
+  for (const id of e.txIds) {
+    const tx = await deps.chain.explorer.transactionStatus(id, { fresh: true });
+    if (!tx.ok) return null;
+    if (!tx.value.present || tx.value.status === "accepted") return false;
+  }
+  return true;
+}
+
+/** Whether two reads of an entry are the same entry, unchanged: the check before acting on what was read outside the transaction. */
+const sameTries = (a: { status: string; lastTry: { at: number } | null; txIds: readonly string[] }, b: { status: string; lastTry: { at: number } | null; txIds: readonly string[] }): boolean =>
+  a.status === b.status && a.lastTry?.at === b.lastTry?.at && a.txIds.join(",") === b.txIds.join(",");
+
 // ---- The author: finishing and forgetting --------------------------------------------------------
 
 function finishAuthor(s: ReviewStore, job: string): ReviewStore {
@@ -366,11 +389,18 @@ export async function writeReview(deps: ReviewsDeps, job: string, input: ReviewI
   });
 }
 
-/** The kept review a revision or a withdrawal starts from: on chain, shown, and with no change on its way. */
-function startingPoint(store: ReviewStore, job: string): WrittenReview | ReviewRefusal {
+/**
+ * The kept review a revision or a withdrawal starts from: on chain, shown, and with no change on its
+ * way. One exception: a withdrawal may follow a revision that was given up, starting from the review
+ * before it. Both spend the same Authored record, so at most one of the two can land, and the
+ * author's right to withdraw is never held up by a revision that may never land.
+ */
+function startingPoint(store: ReviewStore, job: string, change: "revise" | "withdraw"): WrittenReview | ReviewRefusal {
   const w = writtenOf(store.reviews, job);
   if (!w) return "no_review";
-  if (authorSendOf(store.sends, job) || !w.onChain) return "in_progress";
+  const e = authorSendOf(store.sends, job);
+  if (e && change === "withdraw" && e.change === "revise" && e.status === "given_up" && e.prior !== null) return e.prior.withdrawn ? "already_withdrawn" : e.prior;
+  if (e || !w.onChain) return "in_progress";
   if (w.withdrawn) return "already_withdrawn";
   return w;
 }
@@ -393,7 +423,7 @@ export async function reviseReview(deps: ReviewsDeps, job: string, input: Review
   return held(deps, reviewLock(job), async (): Promise<ReviewDone> => {
     const store = await loadReviewStore(deps.session);
     if (!store) return { ok: false, reason: "damaged" };
-    const start = startingPoint(store, job);
+    const start = startingPoint(store, job, "revise");
     if (typeof start === "string") return { ok: false, reason: start };
     if (start.revision >= 1) return { ok: false, reason: "already_revised" };
     const all = await records(deps);
@@ -406,7 +436,7 @@ export async function reviseReview(deps: ReviewsDeps, job: string, input: Review
     if (!call.ok) return { ok: false, reason: call.reason === "already_revised" ? "already_revised" : "bad_input" };
     const at = deps.now();
     const kept = await change<null, ReviewRefusal>(deps.session, (s) => {
-      const now = startingPoint(s, job);
+      const now = startingPoint(s, job, "revise");
       if (typeof now === "string") return { refused: now };
       if (s.sends.authored.length >= MAX_AUTHOR_SENDS) return { refused: "full" };
       const next: WrittenReview = { ...now, stars: words.stars, tags: words.tags, words: words.words, revision: 1, onChain: false, at };
@@ -424,21 +454,26 @@ export async function withdrawReview(deps: ReviewsDeps, job: string, onStage?: (
   return held(deps, reviewLock(job), async (): Promise<ReviewDone> => {
     const store = await loadReviewStore(deps.session);
     if (!store) return { ok: false, reason: "damaged" };
-    const start = startingPoint(store, job);
+    const start = startingPoint(store, job, "withdraw");
     if (typeof start === "string") return { ok: false, reason: start };
     const all = await records(deps);
     if (all === null) return { ok: false, reason: "records_unreadable" };
-    const refused = chainAllows(await chainReview(deps.chain, job), "withdraw");
+    const review = await chainReview(deps.chain, job);
+    const refused = chainAllows(review, "withdraw");
     if (refused) return { ok: false, reason: refused };
+    // A revision given up that the chain now shows is finished first, so the withdrawal starts from it.
+    const pending = authorSendOf(store.sends, job);
+    if (pending && review !== "unreadable" && authorLanded(pending.change, review)) await finishedAuthor(deps, job);
     const authored = authoredFor(deps, all, job);
     if (!authored) return { ok: false, reason: "no_record" };
     const call = withdrawReviewInputs(authored.record);
     if (!call.ok) return { ok: false, reason: "bad_input" };
     const at = deps.now();
     const kept = await change<null, ReviewRefusal>(deps.session, (s) => {
-      const now = startingPoint(s, job);
+      const now = startingPoint(s, job, "withdraw");
       if (typeof now === "string") return { refused: now };
-      if (s.sends.authored.length >= MAX_AUTHOR_SENDS) return { refused: "full" };
+      const replaced = authorSendOf(s.sends, job);
+      if (!replaced && s.sends.authored.length >= MAX_AUTHOR_SENDS) return { refused: "full" };
       const next: WrittenReview = { ...now, stars: 0, tags: 0, words: "", withdrawn: true, onChain: false, at };
       const entry: AuthorSend = { job, change: "withdraw", status: "asking", problem: null, mayHaveLanded: false, lastTry: { at, transactionId: null }, landBy: null, txIds: [], prior: now };
       return { store: { ...s, reviews: withWritten(s.reviews, next), sends: withAuthorSend(s.sends, entry) }, value: null };
@@ -521,7 +556,8 @@ export async function retryReview(deps: ReviewsDeps, job: string, onStage?: (sta
  * Gives up a review, revision or withdrawal that did not go. One surely never sent is forgotten:
  * a review is removed from the vault, a revision or withdrawal puts back the review as it was.
  * One found on chain is finished. One that can no longer land (a review past the last block any
- * try names, a revision of a review no longer shown) is forgotten. Any other is marked given up,
+ * try names, a revision of a review no longer shown, a change the chain refused at every try) is
+ * forgotten. Any other is marked given up,
  * never sent again, and finished once the chain shows it.
  */
 export async function giveUpReview(deps: ReviewsDeps, job: string): Promise<ReviewGiveUp> {
@@ -549,6 +585,9 @@ export async function giveUpReview(deps: ReviewsDeps, job: string): Promise<Revi
       return { ok: true, result: "landed" };
     }
     if (authorCannotLand(entry.change, review)) return forget();
+    const rejected = await allRejected(deps, entry);
+    if (rejected === null) return { ok: false, reason: "chain_unreadable" };
+    if (rejected) return forget();
     if (entry.change === "write" && entry.landBy !== null) {
       const h = await height(deps.chain);
       if (h === null) return { ok: false, reason: "chain_unreadable" };
@@ -718,6 +757,9 @@ export async function giveUpReply(deps: ReviewsDeps, job: string, revision: 0 | 
       return { ok: true, result: "landed" };
     }
     if (replyCannotLand(review, revision)) return forget();
+    const rejected = await allRejected(deps, entry);
+    if (rejected === null) return { ok: false, reason: "chain_unreadable" };
+    if (rejected) return forget();
     const r = await change<null, ReviewRefusal>(deps.session, (s) => {
       const now = replySendOf(s.sends, job, revision);
       if (!now) return { refused: "no_entry" };
@@ -729,12 +771,16 @@ export async function giveUpReply(deps: ReviewsDeps, job: string, revision: 0 | 
 
 // ---- Bringing the kept changes up to date -------------------------------------------------------------
 
+/** Whether an entry was read as refused on chain for every try, and is still that same entry. */
+const isRefused = <E extends AuthorSend | ReplySend>(read: E | undefined, now: E): boolean => read !== undefined && sameTries(read, now) && (!("change" in read) || !("change" in now) || read.change === now.change);
+
 export type ReviewsCheck = { readonly ok: true; readonly landed: number; readonly cleared: number } | { readonly ok: false; readonly reason: ReviewRefusal };
 
 /**
  * Reads the chain for every change on its way and brings the vault up to date: a change found on
  * chain is finished; a given-up one that can no longer land (a review past the last block its tries
- * named, a revision or a reply whose review moved on) is forgotten. Entries the chain does not
+ * named, a revision or a reply whose review moved on, or one the chain refused at every try) is
+ * forgotten. Entries the chain does not
  * answer for are left as they are.
  */
 export async function checkReviews(deps: ReviewsDeps): Promise<ReviewsCheck> {
@@ -748,6 +794,11 @@ export async function checkReviews(deps: ReviewsDeps): Promise<ReviewsCheck> {
     if (r !== "unreadable") read.set(job, r);
   }
   const h = await height(deps.chain);
+  // Given-up entries every try of which the chain refused, as read: forgotten below if still the same.
+  const refusedAuthor = new Map<string, AuthorSend>();
+  const refusedReply = new Map<string, ReplySend>();
+  for (const e of store.sends.authored) if (e.status === "given_up" && read.has(e.job) && (await allRejected(deps, e)) === true) refusedAuthor.set(e.job, e);
+  for (const e of store.sends.replies) if (e.status === "given_up" && read.has(e.job) && (await allRejected(deps, e)) === true) refusedReply.set(`${e.job}.${e.revision}`, e);
   const r = await change<{ landed: number; cleared: number }, never>(deps.session, (s) => {
     let next = s;
     let landed = 0;
@@ -758,7 +809,7 @@ export async function checkReviews(deps: ReviewsDeps): Promise<ReviewsCheck> {
       if (authorLanded(e.change, review)) {
         next = finishAuthor(next, e.job);
         landed++;
-      } else if (e.status === "given_up" && (authorCannotLand(e.change, review) || (e.change === "write" && e.landBy !== null && h !== null && h > e.landBy + SETTLED_BLOCKS))) {
+      } else if (e.status === "given_up" && (authorCannotLand(e.change, review) || (e.change === "write" && e.landBy !== null && h !== null && h > e.landBy + SETTLED_BLOCKS) || isRefused(refusedAuthor.get(e.job), e))) {
         next = forgetAuthor(next, e);
         cleared++;
       }
@@ -769,7 +820,7 @@ export async function checkReviews(deps: ReviewsDeps): Promise<ReviewsCheck> {
       if (replyLanded(review, e.revision)) {
         next = finishReply(next, e.job, e.revision);
         landed++;
-      } else if (e.status === "given_up" && replyCannotLand(review, e.revision)) {
+      } else if (e.status === "given_up" && (replyCannotLand(review, e.revision) || isRefused(refusedReply.get(`${e.job}.${e.revision}`), e))) {
         next = forgetReply(next, e.job, e.revision);
         cleared++;
       }

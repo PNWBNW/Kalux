@@ -80,7 +80,7 @@ export const REVIEWS = {
     starsLegend: "Stars",
     tagsLegend: "Tags (optional)",
     wordsLabel: "Your words (optional)",
-    wordsHint: "Leave out street addresses, email addresses and phone numbers: a review with one is refused before anything is sent.",
+    wordsHint: "Do not name people. Leave out street addresses, email addresses and phone numbers: a review with one is refused before anything is sent.",
     whatTitle: "What is public",
     what: [
       "Public while the review is shown: the stars, the tags, your words, the business account it is about, the job's id and the block it was written in.",
@@ -88,6 +88,8 @@ export const REVIEWS = {
       ...WRITER_NOTICE,
       "The fee is paid privately. If Shield cannot pay it privately, nothing is sent.",
       "You can revise it once, and withdraw it. Withdrawing clears it and hides the reply; the chain keeps that a review of this job was withdrawn.",
+      "Withdrawing clears the review from what the reviews program shows now, but the chain's history keeps the words for good. So does a revision: the words it replaced stay in the chain's history.",
+      "If you post in about the last hour before the time to review this job ends, the review also shows the block that time ends at, from which the job offer's deadline can be worked out.",
     ],
     button: "Post the review",
     sending: "Posting",
@@ -118,7 +120,8 @@ export const REVIEWS = {
   },
   withdraw: {
     button: "Withdraw the review",
-    confirm: "Withdrawing clears the stars, tags and words and hides the business's reply. It cannot be undone, and this job cannot be reviewed again.",
+    confirm:
+      "Withdrawing clears the stars, tags and words from what the reviews program shows now and hides the business's reply. The chain's history still keeps them. It cannot be undone, and this job cannot be reviewed again.",
     yes: "Yes, withdraw it",
     cancel: "Keep it",
   },
@@ -129,11 +132,14 @@ export const REVIEWS = {
     what: [
       "Public: your reply's words and the block it was added in, under the review.",
       "One reply to each version of a review. If the customer revises it, you can reply again.",
+      "Do not name or describe the customer: the review does not say who wrote it, and your reply must not either.",
+      "If the review is withdrawn or removed, your reply is hidden with it. The chain's history still keeps your words.",
       "The fee is paid privately. If Shield cannot pay it privately, nothing is sent.",
     ],
     button: "Post the reply",
     sending: "Posting",
     fromBusiness: "Reply from the business",
+    toEarlier: "Reply from the business, to the earlier version",
     yours: "Your reply",
     unread: "The reply to this review did not read, so it is left out.",
     states: { asking: "Waiting for Shield", failed: "Not sent", uncertain: "May have been sent", given_up: "Given up", posted: "Posted" },

@@ -27,10 +27,11 @@ export function ActLine({ result }: { result: { readonly ok: boolean; readonly l
   );
 }
 
-/** Five stars, the first `n` filled, read out as "n of 5 stars". */
-export function Stars({ n, size = 18 }: { n: number; size?: number }) {
+/** Five stars, the first `n` filled, read out as "n of 5 stars"; `hidden` when words beside them carry the number. */
+export function Stars({ n, size = 18, hidden = false }: { n: number; size?: number; hidden?: boolean }) {
+  const label = hidden ? { "aria-hidden": true as const } : { role: "img", "aria-label": REVIEWS.stars.of(n) };
   return (
-    <span className="inline-flex items-center gap-0.5 text-primary" role="img" aria-label={REVIEWS.stars.of(n)}>
+    <span className="inline-flex items-center gap-0.5 text-primary" {...label}>
       {[1, 2, 3, 4, 5].map((i) => (
         <Star key={i} aria-hidden="true" size={size} strokeWidth={1.75} fill={i <= n ? "currentColor" : "none"} />
       ))}
@@ -89,7 +90,7 @@ export function ShownReviewView({ review, height, children }: { review: ShownRev
       <Words text={review.words} />
       {review.reply ? (
         <div className="mt-4 border-l-2 border-line-strong pl-4">
-          <p className="text-step--1 font-semibold">{REVIEWS.reply.fromBusiness}</p>
+          <p className="text-step--1 font-semibold">{review.reply.revision === review.revision ? REVIEWS.reply.fromBusiness : REVIEWS.reply.toEarlier}</p>
           <p className="text-step--1 text-muted">
             <WrittenAt at={review.reply.repliedAt} height={height} reply />
           </p>

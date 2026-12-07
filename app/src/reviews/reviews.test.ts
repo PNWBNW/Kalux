@@ -347,6 +347,89 @@ describe("when a send fails", () => {
     expect((await kept(t.ana)).reviews.written[0]).toMatchObject({ withdrawn: true, onChain: true });
   });
 
+  it("a revision Shield lost that the chain refused: given up, it is forgotten, and the review can be withdrawn", async () => {
+    const t = await accepted();
+    await writeReview(t.ana.offers, t.job, GOOD);
+    t.ana.port.ends.push({ outcome: { kind: "maybe", detail: "unknown", transactionId: "x" }, lands: false });
+    await reviseReview(t.ana.offers, t.job, { stars: 1 });
+    const id = (await kept(t.ana)).sends.authored[0]!.txIds[0]!;
+    clock += RESEND_WAIT_MS + 1;
+    // Not on chain yet: it may still land, so it is given up and kept.
+    expect(await giveUpReview(t.ana.offers, t.job)).toEqual({ ok: true, result: "given_up" });
+    // The chain refuses it: the next check forgets it and puts back the review as it was.
+    t.fake.txs.set(id, "rejected");
+    expect(await checkReviews(t.ana.offers)).toEqual({ ok: true, landed: 0, cleared: 1 });
+    expect((await kept(t.ana)).sends.authored).toEqual([]);
+    expect((await kept(t.ana)).reviews.written[0]).toMatchObject({ revision: 0, stars: 4, onChain: true });
+    expect(await withdrawReview(t.ana.offers, t.job)).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
+    expect(t.fake.reviews.get(t.job)).toMatchObject({ status: 2, revision: 0 });
+  });
+
+  it("a change or a reply the chain refused at every try is forgotten on give up, whatever it was", async () => {
+    const t = await accepted();
+    await writeReview(t.ana.offers, t.job, GOOD);
+    t.ana.port.ends.push({ outcome: { kind: "maybe", detail: "unknown", transactionId: "x" }, lands: false });
+    await withdrawReview(t.ana.offers, t.job);
+    t.fake.txs.set((await kept(t.ana)).sends.authored[0]!.txIds[0]!, "rejected");
+    clock += RESEND_WAIT_MS + 1;
+    expect(await giveUpReview(t.ana.offers, t.job)).toEqual({ ok: true, result: "removed" });
+    expect((await kept(t.ana)).reviews.written[0]).toMatchObject({ withdrawn: false, stars: 4, onChain: true });
+    // A reply: one refused on chain no longer blocks replying to that version.
+    t.ben.port.ends.push({ outcome: { kind: "maybe", detail: "unknown", transactionId: "x" }, lands: false });
+    await replyToReview(t.ben.offers, t.job, "Thanks.");
+    const replyId = (await kept(t.ben)).sends.replies[0]!.txIds[0]!;
+    clock += RESEND_WAIT_MS + 1;
+    expect(await giveUpReply(t.ben.offers, t.job, 0)).toEqual({ ok: true, result: "given_up" });
+    expect(await replyToReview(t.ben.offers, t.job, "Thanks.")).toEqual({ ok: false, reason: "in_progress" });
+    t.fake.txs.set(replyId, "rejected");
+    expect(await checkReviews(t.ben.offers)).toEqual({ ok: true, landed: 0, cleared: 1 });
+    expect(await replyToReview(t.ben.offers, t.job, "Thanks.")).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
+    // And on give up itself, with the refusal already on chain.
+    await reviseReview(t.ana.offers, t.job, { stars: 5 });
+    t.ben.port.ends.push({ outcome: { kind: "maybe", detail: "unknown", transactionId: "x" }, lands: false });
+    await replyToReview(t.ben.offers, t.job, "Glad it worked out.");
+    t.fake.txs.set((await kept(t.ben)).sends.replies[0]!.txIds[0]!, "rejected");
+    clock += RESEND_WAIT_MS + 1;
+    expect(await giveUpReply(t.ben.offers, t.job, 1)).toEqual({ ok: true, result: "removed" });
+    expect((await kept(t.ben)).reviews.replies.map((r) => r.revision)).toEqual([0]);
+  });
+
+  it("a withdrawal after a revision given up is sent, and starts from the review before it", async () => {
+    const t = await accepted();
+    await writeReview(t.ana.offers, t.job, GOOD);
+    t.ana.port.ends.push({ outcome: { kind: "maybe", detail: "unknown", transactionId: null }, lands: false });
+    await reviseReview(t.ana.offers, t.job, { stars: 1 });
+    clock += RESEND_WAIT_MS + 1;
+    expect(await giveUpReview(t.ana.offers, t.job)).toEqual({ ok: true, result: "given_up" });
+    // A second revision still waits; a withdrawal does not.
+    expect(await reviseReview(t.ana.offers, t.job, { stars: 2 })).toEqual({ ok: false, reason: "in_progress" });
+    let before: unknown = null;
+    t.ana.port.before = async () => {
+      before = (await kept(t.ana)).sends.authored;
+    };
+    expect(await withdrawReview(t.ana.offers, t.job)).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
+    expect(before).toEqual([expect.objectContaining({ change: "withdraw", status: "asking", prior: expect.objectContaining({ revision: 0, stars: 4, onChain: true }) })]);
+    expect(t.fake.reviews.get(t.job)).toMatchObject({ status: 2, revision: 0 });
+    const s = await kept(t.ana);
+    expect(s.sends.authored).toEqual([]);
+    expect(s.reviews.written[0]).toMatchObject({ withdrawn: true, onChain: true });
+  });
+
+  it("a revision given up that lands later is finished when a withdrawal reads the chain, and the withdrawal spends its record", async () => {
+    const t = await accepted();
+    await writeReview(t.ana.offers, t.job, GOOD);
+    t.ana.port.ends.push({ outcome: { kind: "maybe", detail: "unknown", transactionId: null }, lands: false });
+    await reviseReview(t.ana.offers, t.job, { stars: 1 });
+    clock += RESEND_WAIT_MS + 1;
+    expect(await giveUpReview(t.ana.offers, t.job)).toEqual({ ok: true, result: "given_up" });
+    // The lost revision reaches the chain after all.
+    expect(t.fake.run(ADDRESS_A, t.ana.port.sent.at(-1)!)).toBe("accepted");
+    expect(await withdrawReview(t.ana.offers, t.job)).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
+    expect(t.fake.reviews.get(t.job)).toMatchObject({ status: 2, revision: 1 });
+    expect(t.fake.held.filter((h) => h.recordName === "Authored").map((h) => h.spent)).toEqual([true, true]);
+    expect((await kept(t.ana)).reviews.written[0]).toMatchObject({ revision: 1, withdrawn: true, onChain: true });
+  });
+
   it("a reply Shield lost: retry finds it on chain; one declined and given up is forgotten", async () => {
     const t = await accepted();
     await writeReview(t.ana.offers, t.job, GOOD);
