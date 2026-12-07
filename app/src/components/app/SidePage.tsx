@@ -14,6 +14,8 @@ import { POST_PATHS } from "../post/paths";
 import { DIRECTORY } from "../directory/copy";
 import { DIRECTORY_PATHS } from "../directory/paths";
 import { REQUESTS, REQUESTS_PATHS } from "../requests/copy";
+import { ASK } from "../marks/ask_copy";
+import { MARKS_PATHS } from "../marks/paths";
 import { RESUME } from "../resume/copy";
 import { RESUME_PATHS } from "../resume/paths";
 import { Button, buttonClass } from "../ui/Button";
@@ -96,6 +98,11 @@ export function BusinessSide({ field }: { field: FieldOfWork }) {
       <p>
         <Link href={REQUESTS_PATHS.home} className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
           {REQUESTS.side.business}
+        </Link>
+      </p>
+      <p>
+        <Link href={MARKS_PATHS.mine} className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
+          {ASK.mine.title}
         </Link>
       </p>
       <div className="mt-8 grid gap-8 lg:grid-cols-3 lg:gap-6">

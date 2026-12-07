@@ -99,3 +99,61 @@ in a throwaway copy of the app, and every label there carries the Sample tag. Th
 no shipped file imports the sample. The test that the exported site holds none of it runs only
 where `app/out` exists: CI runs the tests before it builds, so there it is reported as skipped, and
 the import checks are what hold it until a CI step runs that test after the build.
+
+## Asking for a name or a mark, and accepting one (slice M5)
+
+Two pages, both for a business account: "Your mark" (`/mark/`) and "Ask for your name"
+(`/mark/name/`, the name after `#`). The name step links to the second under its refusal of a
+business's own name on the list (never under an impostor form such as `paypal-help`).
+
+- **The token** (`ask.ts`, core's `markToken`): one line, `kalux-mark v1 network=<n> name=<name>
+  account=<aleo1…>`, for the file `https://<domain>/.well-known/kalux.txt` or a TXT record at
+  `_kalux.<domain>`. Before it is built the page says what it makes public, and a box must be
+  ticked. `planAsk` runs core's `planMark` (D16) with a placeholder marker, so a request no marker
+  could ever mark is refused here: a subdomain, a shared host, a suffix, a domain that reads like
+  the app's words or another business's kept name, and, for a kept name, a domain whose first part
+  is not one of that business's own names on the list.
+- **What is kept**: the request (kind, name, domain, account, network, whether a marker would
+  have to judge the domain, when) in the vault collection `mark_asks`, newest first, ten at most;
+  the token is rebuilt from it, never stored. Nothing is sent: there is no contact address and no
+  named marker yet, and the page says so. A request for a mark checks first that the names program
+  shows this account holding the name as a business's (when the program is live).
+- **The name step** (`account/names.ts`): `checkTypedName(typed, known, keptForYou)` lets an exact
+  business-list name through as `kept` only when it is in `keptForYou`, which `readKeptForYou`
+  fills from `reserved_for` when it names the connected account and the account is a business.
+  Look-alikes, the app's own words and names off the list are refused as before, and nothing is
+  read for them.
+- **Accepting** (`accept.ts`): `readOwnMark` reads the mark on the account's own name fresh and
+  says what it is (none, another account's, ended, expired, accepted, not held, could not check,
+  or waiting). A waiting mark is judged as if accepted now (chain's `markStanding` and the marking
+  rule); one no page would show is refused before signing, with why. `acceptMark` reads it again
+  just before Shield is asked: if it is not the mark the page showed, nothing is signed. It sends
+  `accept_mark` with the checks, domain length, domain and evidence of the mark the page showed,
+  with a public fee (the holder's account is public in a mark by design), so a mark whose checks,
+  domain or evidence change on chain after that read makes the program refuse the accept. The
+  program binds only those four: a mark written again with the same four but another marker, made
+  height or end (the same marker renewing it for fewer days, or another marker) is accepted in its
+  place. So once the accept reaches the chain, `readAfterAccept` reads the mark again and compares
+  every member but the accept height with the mark the page showed: `accepted` (the page says it
+  now shows) only when they match and chain's six rules and the marking rule show it;
+  `accepted_other` when another mark was accepted; `accepted_hidden` when it shows on no page now;
+  `unconfirmed` when it does not read back accepted yet. Whether `accept_mark` should also take
+  the marker and the end height is a program change, open for Joshua (PLAN.md, decision 19).
+  A waiting mark no page would show is given no words (`shown` is null), so a look-alike domain is
+  never drawn in the label's form; the "Made by" line calls the account a marker the admin named
+  only when the markers mapping bears that out.
+- **An accept that may still land** (`pending.ts`): `accept_mark` names no last block, so before
+  Shield is asked the mark the page showed is kept in the vault collection `mark_accepts`. While it
+  is kept and the chain still reads that same mark waiting, Accept is not offered (`pending`, and
+  the page says "An accept may still land. Read again later.") for `MARK_ACCEPT_WAIT_MS` (15
+  minutes, this app's choice, as for postings) after Shield was asked; after that Accept is offered
+  again under a warning that the earlier one may still land and that a second accept would then be
+  refused with its public fee paid. The entry goes when a read shows the mark accepted, changed,
+  ended, expired or gone, and when Shield did not send the accept. A lock and reopen, and the
+  account file, keep it (`ask.test.ts`). Nothing is signed when it cannot be kept first.
+- **Not deployed**: while the build's table has no marks program, `readOwnMark` and `acceptMark`
+  read and build nothing, and the wallet's pinned-edition check stops any write before Shield.
+
+The sample (`components/marks/sample.tsx`, marked `SAMPLE-FIXTURE-MARK-ASKS`) is imported by no
+route; `components/marks/ask_pages.test.tsx` checks that and that the exported site holds none
+of it.
