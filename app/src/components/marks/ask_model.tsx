@@ -12,6 +12,7 @@ import { type ReactNode, createContext, useCallback, useContext, useEffect, useM
 import { type AcceptDone, type OwnMark, acceptMark, readOwnMark } from "../../marks/accept";
 import { type AskInput, type AskRefusal, type Asks, type MarkAsk, checkHeld, keepAsk, loadAsks, planAsk, removeAsk } from "../../marks/ask";
 import { marksLive } from "../../marks/live";
+import { type PendingStanding, settlePending } from "../../marks/pending";
 import { marksPort } from "../../marks/port";
 import { useAccount } from "../app/session";
 import { walletFor } from "../messages/model";
@@ -40,6 +41,8 @@ export type MarkAsksModel = {
   readonly asks: Asks | null | undefined;
   /** The mark on this account's name; undefined before the first read. */
   readonly own: OwnMark | undefined;
+  /** Whether an accept of the waiting mark may still land (pending.ts); undefined before the first read. */
+  readonly pending: PendingStanding | undefined;
   keep(input: AskInput): Promise<KeepResult>;
   remove(ask: MarkAsk): Promise<ActResult>;
   accept(): Promise<ActResult>;
@@ -64,6 +67,10 @@ export function acceptLine(done: AcceptDone): ActResult {
   switch (o.kind) {
     case "accepted":
       return { ok: true, line: O.accepted };
+    case "accepted_other":
+      return { ok: false, line: O.acceptedOther };
+    case "accepted_hidden":
+      return { ok: false, line: O.acceptedHidden };
     case "unconfirmed":
       return { ok: false, line: O.unconfirmed };
     case "maybe":
@@ -89,6 +96,7 @@ export function LiveMarkAsks({ children }: { children: ReactNode }) {
   const live = marksLive(chain);
   const [asks, setAsks] = useState<Asks | null | undefined>(undefined);
   const [own, setOwn] = useState<OwnMark | undefined>(undefined);
+  const [pending, setPending] = useState<PendingStanding | undefined>(undefined);
   const [busy, setBusy] = useState(false);
 
   const refresh = useCallback(async () => {
@@ -99,11 +107,21 @@ export function LiveMarkAsks({ children }: { children: ReactNode }) {
       setAsks(null);
     }
     if (role !== "business") return setOwn(undefined);
+    let read: OwnMark;
     try {
-      setOwn(await readOwnMark(chain, name, wallet));
+      read = await readOwnMark(chain, name, wallet);
     } catch {
-      setOwn({ kind: "failed" });
+      read = { kind: "failed" };
     }
+    // An accept handed to Shield earlier, on this device or another tab, may still land.
+    let held: PendingStanding;
+    try {
+      held = await settlePending(session, name, read, Date.now());
+    } catch {
+      held = { kind: "damaged" };
+    }
+    setOwn(read);
+    setPending(held);
   }, [session, role, chain, name, wallet]);
 
   useEffect(() => {
@@ -151,17 +169,19 @@ export function LiveMarkAsks({ children }: { children: ReactNode }) {
     // Nothing is read again or built while the programs are absent.
     if (!live) return { ok: false, line: ASK.outcome.refusal.not_live };
     if (own?.kind !== "waiting" || name === null || wallet === null) return { ok: false, line: ASK.outcome.refusal.not_waiting };
+    if (!session) return { ok: false, line: ASK.outcome.notSent };
+    if (pending?.kind === "holding") return { ok: false, line: ASK.outcome.refusal.pending };
     if (!connected) return { ok: false, line: ASK.outcome.wallet };
     setBusy(true);
     try {
-      return acceptLine(await acceptMark({ chain, port }, name, wallet, own.mark));
+      return acceptLine(await acceptMark({ chain, port, session }, name, wallet, own.mark));
     } catch {
       return { ok: false, line: ASK.outcome.notSent };
     } finally {
       setBusy(false);
       await refresh();
     }
-  }, [live, own, name, wallet, connected, chain, port, refresh]);
+  }, [live, own, pending, session, name, wallet, connected, chain, port, refresh]);
 
   const value: MarkAsksModel = {
     sample: false,
@@ -174,6 +194,7 @@ export function LiveMarkAsks({ children }: { children: ReactNode }) {
     busy: busy || (write.stage !== "idle" && write.stage !== "wallet_still_open"),
     asks,
     own,
+    pending,
     keep,
     remove,
     accept,

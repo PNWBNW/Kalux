@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { NETWORKS, createExplorer } from "@kalux/chain";
 import { type Name, parseMarkToken } from "@kalux/core";
-import { createAccount } from "@kalux/vault";
+import { MemoryStore, createAccount, exportAccount, importAccount, unlockAccount, vaultContext } from "@kalux/vault";
 import { ADDRESS_A, ADDRESS_B, PASSPHRASE, memoryVault } from "../account/test_support";
 import { ASKS_COLLECTION, type Asker, MAX_ASKS, type MarkAsk, askToken, checkHeld, domainAsTyped, keepAsk, loadAsks, parseAsks, planAsk, removeAsk } from "./ask";
+import { keepPending, loadPending } from "./pending";
 import { fakeMarks } from "./test_support";
 
 // Asking for a name or a mark (business-mark.md, slice M5): the token built from the connected
@@ -147,5 +148,26 @@ describe("the requests in the vault", () => {
     expect(parseAsks({ v: 1, asks: [ask(1), ask(1)] })).toBeNull();
     expect(parseAsks({ v: 2, asks: [] })).toBeNull();
     expect(parseAsks({ v: 1, asks: [{ ...ask(1), token: "x" }] })).toBeNull();
+  });
+
+  it("a kept request, and an accept that may still land, survive a lock and reopen and travel in the account file", async () => {
+    const ctx = memoryVault();
+    const made = await createAccount(ctx, { username: "cedar", role: "business", passphrase: PASSPHRASE });
+    if (!made.ok) throw new Error("account");
+    expect(await keepAsk(made.session, ask(1))).toEqual({ ok: true });
+    const f = fakeMarks();
+    const mark = f.mark("cedar-roofing", { holder: ADDRESS_A, by: ADDRESS_B, checks: 1, domain: "cedar-1.com" });
+    expect(await keepPending(made.session, { name: "cedar-roofing" as Name, mark, at: AT })).toBe(true);
+    const file = await exportAccount(ctx, made.session);
+    made.session.lock();
+    const back = await unlockAccount(ctx, { username: "cedar", role: "business", passphrase: PASSPHRASE });
+    if (!back.ok) throw new Error(back.reason);
+    expect((await loadAsks(back.session))?.asks.map((a) => a.domain)).toEqual(["cedar-1.com"]);
+    expect(await loadPending(back.session)).toEqual({ name: "cedar-roofing", mark, at: AT });
+    const other = vaultContext({ store: new MemoryStore() });
+    const opened = await importAccount(other, { file, username: "cedar", role: "business", passphrase: PASSPHRASE });
+    if (!opened.ok) throw new Error(opened.reason);
+    expect((await loadAsks(opened.session))?.asks.map((a) => a.domain)).toEqual(["cedar-1.com"]);
+    expect(await loadPending(opened.session)).toEqual({ name: "cedar-roofing", mark, at: AT });
   });
 });

@@ -17,7 +17,8 @@ import { Banner, CheckField, TextField } from "../app/Field";
 import { StepHeading } from "../app/StepFrame";
 import { Button } from "../ui/Button";
 import { SampleTag } from "../ui/Tag";
-import { ASK, askRefusalLine, tokenPlaces } from "./ask_copy";
+import { MARK_ACCEPT_WAIT_MS } from "../../marks/pending";
+import { ASK, askRefusalLine, markerOf, tokenPlaces } from "./ask_copy";
 import { type ActResult, type MarkAsksModel, useMarkAsks } from "./ask_model";
 import { MarkPanel } from "./MarkPanel";
 import { MARKS_PATHS } from "./paths";
@@ -185,7 +186,11 @@ function Waiting({ model, own }: { model: MarkAsksModel; own: Extract<OwnMark, {
     setResult(null);
     setResult(await model.accept());
   }, [model]);
-  const shown = own.shown;
+  // The words are drawn only for a mark that would show: one that would not (a look-alike domain
+  // among them) is never drawn in the label's own form.
+  const shown = own.wouldNotShow === null ? own.shown : null;
+  const held = model.pending?.kind === "holding";
+  const mayLand = model.pending?.kind === "may_land" || model.pending?.kind === "damaged";
   return (
     <section aria-labelledby="waiting-title" className="mt-10">
       <SectionHeading id="waiting-title" model={model}>
@@ -205,15 +210,29 @@ function Waiting({ model, own }: { model: MarkAsksModel; own: Extract<OwnMark, {
           </ul>
         </div>
       ) : null}
-      <p className="mt-4 max-w-text break-words text-step--1 text-muted">{O.marked(own.mark.by, own.mark.markedAt, own.mark.expiresAt)}</p>
+      <p className="mt-4 max-w-text break-words text-step--1 text-muted">{O.marked(own.mark.by, own.mark.markedAt, own.mark.expiresAt, markerOf(own.wouldNotShow))}</p>
       {own.wouldNotShow !== null ? (
         <div className="mt-4">
           <Banner kind="warning" title={O.wouldNotShow}>
             {O.why[own.wouldNotShow]}
           </Banner>
         </div>
+      ) : held ? (
+        <div className="mt-4">
+          <Banner kind="info" title={O.pendingHolding}>
+            {O.pendingHoldingLine(MARK_ACCEPT_WAIT_MS / 60_000)}
+          </Banner>
+          <Button variant="secondary" className="mt-3" disabled={model.busy} aria-disabled={model.busy} onClick={() => void model.refresh()}>
+            {O.readAgain}
+          </Button>
+        </div>
       ) : (
         <div className="mt-4">
+          {mayLand ? (
+            <div className="mb-4">
+              <Banner kind="warning" title={O.pendingMayLand} />
+            </div>
+          ) : null}
           <p className="max-w-text">{O.acceptPublic}</p>
           {!model.connected ? <p className="mt-3 text-step--1 text-muted">{O.connect}</p> : null}
           <Button className="mt-4" disabled={model.busy || !model.connected} aria-disabled={model.busy || !model.connected} onClick={() => void accept()}>

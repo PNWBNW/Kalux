@@ -9,6 +9,17 @@ import type { AcceptRefusal, WouldNotShow } from "../../marks/accept";
 
 const block = (n: number) => n.toLocaleString("en-US");
 
+/** What the markers mapping says of the account that made a waiting mark. */
+export type MarkerWord = "named" | "retired" | "unknown";
+
+/**
+ * The marker's standing for the "Made by" line. Rule 4 of chain's `markStanding` is checked before
+ * rules 5 and 6 and the marking rule, so only `marker_unknown` and `marker_void` say anything
+ * against the marker; every other reason, or none, means the admin named it and has not retired it.
+ */
+export const markerOf = (wouldNotShow: WouldNotShow | null): MarkerWord =>
+  wouldNotShow === "marker_unknown" ? "unknown" : wouldNotShow === "marker_void" ? "retired" : "named";
+
 export const ASK = {
   beingBuilt: "Being built",
   sample: "Sample",
@@ -137,13 +148,25 @@ export const ASK = {
     accepted: "You accepted this mark. It shows beside your name:",
     waitingLead: "A marker made this mark on your name. It shows nowhere until you accept it.",
     label: "It would read:",
-    marked: (by: string, at: number, ends: number) => `Made by the account ${by}, a marker named by the ${PRODUCT_NAME} admin, at block ${block(at)}. It ends at block ${block(ends)}.`,
+    /** Who made the mark, said only as far as the markers mapping bears it out (`markerOf`). */
+    marked: (by: string, at: number, ends: number, marker: MarkerWord) =>
+      marker === "named"
+        ? `Made by the account ${by}, a marker named by the ${PRODUCT_NAME} admin, at block ${block(at)}. It ends at block ${block(ends)}.`
+        : marker === "retired"
+          ? `Made by the account ${by}, a marker the admin retired, at block ${block(at)}. It ends at block ${block(ends)}.`
+          : `Made by the account ${by} at block ${block(at)}. It ends at block ${block(ends)}.`,
     checked: "What the marker says was checked",
     acceptPublic:
-      "Accepting is a public transaction from your Shield account, with a public network fee. It says this business accepts these exact checks and this domain. If the mark changes after you read it, the accept fails and nothing is accepted.",
+      "Accepting is a public transaction from your Shield account, with a public network fee. It says this business accepts these exact checks, this domain and this evidence. If any of them change after you read it, the accept fails. Who made the mark and when it ends are not part of the accept: once the network takes it, this page reads the mark again and says so if it is not the one shown here.",
     accept: "Accept this mark",
     accepting: "Approve the request in Shield. Waiting for the network to take it.",
     connect: "Connect Shield to the account linked to this one to accept.",
+    /** An accept of this same mark was handed to Shield and may still land (pending.ts). */
+    pendingHolding: "An accept may still land. Read again later.",
+    pendingHoldingLine: (minutes: number) =>
+      `You asked Shield to accept this mark, and the network has not shown it accepted yet. Accept is offered again ${minutes} minutes after you asked.`,
+    pendingMayLand:
+      "An earlier accept of this mark may still land. If it does, another accept is refused by the network and its public fee is still paid.",
     wouldNotShow: "This mark would show on no page, so it cannot be accepted here:",
     why: {
       marker_unknown: "The account that made it is not a marker the admin named.",
@@ -157,6 +180,9 @@ export const ASK = {
   /** How an accept ended. */
   outcome: {
     accepted: "Accepted. The mark now shows beside your name.",
+    acceptedOther:
+      "The network took the accept, but the mark accepted on your name is not the one this page showed: who made it, or when it was made or ends, changed while Shield was asking. Read it again below. Ending a mark from this app is being built.",
+    acceptedHidden: "The network took the accept, but the mark does not show beside your name right now. Read it again below.",
     unconfirmed: "The network took the request, but the mark does not read as accepted yet. Look again in a moment.",
     declined: "You declined in Shield. Nothing was sent.",
     notSent: "The mark was not accepted. Nothing changed on your account.",
@@ -169,6 +195,8 @@ export const ASK = {
       changed: "The mark changed since you read it. Nothing was signed. Read it again below before you accept.",
       would_not_show: "This mark would show on no page, so nothing was signed.",
       not_acceptable: "This mark cannot be accepted. Nothing was signed.",
+      pending: "An accept of this mark may still land. Nothing was signed. Read again later.",
+      not_kept: "The accept could not be kept on this device first, so nothing was signed. Try again in a moment.",
     } satisfies Record<AcceptRefusal, string>,
   },
 } as const;

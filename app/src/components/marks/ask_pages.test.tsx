@@ -13,7 +13,7 @@ import { AskForNameLine } from "./AskForNameLine";
 import { AskNamePage, YourMarkPage } from "./AskPages";
 import * as askCopy from "./ask_copy";
 import { ASK, askRefusalLine } from "./ask_copy";
-import { type MarkAsksModel, MarkAsksProvider } from "./ask_model";
+import { type MarkAsksModel, MarkAsksProvider, acceptLine } from "./ask_model";
 
 // The pages of asking for a name or a mark and of accepting one (business-mark.md, slice M5),
 // drawn over the app's own readers on a fake marks program, and the proof that their sample never
@@ -44,6 +44,7 @@ function model(over: Partial<MarkAsksModel> = {}): MarkAsksModel {
     busy: false,
     asks: ASKS,
     own: { kind: "none" },
+    pending: { kind: "none" },
     keep: async () => ({ ok: false, refusal: { reason: "damaged" } }),
     remove: no,
     accept: no,
@@ -93,6 +94,62 @@ describe("Your mark", () => {
     expect(text).toContain(ASK.own.wouldNotShow);
     expect(text).toContain(ASK.own.why.marker_void);
     expect(text).not.toContain(ASK.own.accept);
+  });
+
+  it("a mark whose marker the admin never named: the page never calls that account a named marker", async () => {
+    const OTHER = "aleo1duqxkqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqnpuhcg";
+    const own = await waitingFor((f) => f.set(NAME, { by: OTHER }));
+    const text = page(model({ own }));
+    expect(text).toContain(ASK.own.why.marker_unknown);
+    expect(text).toContain(`Made by the account ${OTHER} at block`);
+    // The page's lead says what a mark is in general; the waiting mark's own line never names this account a marker.
+    expect(text).not.toContain(`${OTHER}, a marker named by`);
+    expect(text).not.toContain(ASK.own.accept);
+    // A retired marker is said to be retired; a named one is said to be named.
+    expect(page(model({ own: await waitingFor((f) => f.addMarker(MARKER, f.height - 5 * 28_800)) }))).toContain("a marker the admin retired");
+    expect(page(model({ own: await waitingFor() }))).toContain("a marker named by the Kalux admin");
+  });
+
+  it("a look-alike domain is never drawn in the label's form, under It would read or as a check sentence", async () => {
+    const own = await waitingFor((f) => f.mark(NAME, { holder: ADDRESS_A, by: MARKER, checks: 1, domain: "paypa1.com" }));
+    expect(own.kind === "waiting" && own.wouldNotShow).toBe("look_alike");
+    const text = page(model({ own }));
+    expect(text).toContain(ASK.own.why.look_alike);
+    expect(text).not.toContain("Domain checked: paypa1.com");
+    expect(text).not.toContain("paypa1");
+    expect(text).not.toContain(ASK.own.label);
+    expect(text).not.toContain("checked that the website paypa1.com");
+    expect(text).not.toContain(ASK.own.accept);
+  });
+
+  it("an accept that may still land: no Accept, only Read again, until the wait is over; then a warning above it", async () => {
+    const own = await waitingFor();
+    const held = renderToStaticMarkup(
+      <MarkAsksProvider value={model({ own, pending: { kind: "holding", at: 1 } })}>
+        <YourMarkPage />
+      </MarkAsksProvider>,
+    );
+    expect(readable(held)).toContain(ASK.own.pendingHolding);
+    expect(readable(held)).toContain(ASK.own.readAgain);
+    expect(held).not.toContain(ASK.own.accept);
+    for (const pending of [{ kind: "may_land", at: 1 }, { kind: "damaged" }] as const) {
+      const text = page(model({ own, pending }));
+      expect(text).toContain(ASK.own.pendingMayLand);
+      expect(text).toContain(ASK.own.accept);
+    }
+    expect(page(model({ own }))).not.toContain(ASK.own.pendingMayLand);
+  });
+
+  it("an accept that reached the chain says the mark shows only when the mark read again is the one shown and shows", () => {
+    expect(acceptLine({ ok: true, outcome: { kind: "accepted" } })).toEqual({ ok: true, line: ASK.outcome.accepted });
+    for (const kind of ["accepted_other", "accepted_hidden", "unconfirmed"] as const) {
+      const said = acceptLine({ ok: true, outcome: { kind } });
+      expect(said.ok, kind).toBe(false);
+      expect(said.line, kind).not.toContain("now shows");
+    }
+    expect(acceptLine({ ok: false, reason: "pending", now: null }).line).toBe(ASK.outcome.refusal.pending);
+    expect(ASK.own.acceptPublic).toContain("these exact checks, this domain and this evidence");
+    expect(ASK.own.acceptPublic).not.toContain("If the mark changes");
   });
 
   it("while the marks program is not live: being built, and nothing to accept", () => {
@@ -198,7 +255,10 @@ describe("the words", () => {
       O.none("cedar"),
       O.notHeld("cedar"),
       O.otherHolder("cedar"),
-      O.marked(MARKER, 1, 2),
+      O.marked(MARKER, 1, 2, "named"),
+      O.marked(MARKER, 1, 2, "retired"),
+      O.marked(MARKER, 1, 2, "unknown"),
+      O.pendingHoldingLine(15),
     ];
   };
 

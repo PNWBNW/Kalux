@@ -123,6 +123,7 @@ export function SampleMarkAsks({ children }: { children: ReactNode }) {
     busy: false,
     asks: query === null ? undefined : { v: 1, asks: name === null ? asks.asks.filter((a) => a.kind === "name") : asks.asks },
     own,
+    pending: { kind: "none" },
     keep: async (input) => {
       const planned = planAsk(input, { role, name, wallet: ME }, "testnet", AT + 86_400_000);
       if (!planned.ok) return planned;

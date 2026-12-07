@@ -25,6 +25,7 @@ import {
   nameMappingKey,
   packMarkDomain,
 } from "@kalux/chain";
+import type { VaultSession, VaultTransaction } from "@kalux/vault";
 import { type FakeShield, createFakeShield } from "@kalux/wallet";
 import { markValueText } from "../components/marks/sample_marks";
 import type { MarksPort, SendOutcome, SendStage } from "./port";
@@ -51,8 +52,37 @@ export const DROP_FN = dropMarkInputs().function;
 
 export const DAY = 28_800;
 
+/**
+ * A vault session's transactions over a plain map, for logic tests that need no key derivation.
+ * Values go through JSON, as the vault's sealed collections do; a transaction that throws writes
+ * nothing. The tests of a lock, a reopen and an account file use the real vault.
+ */
+export function memorySession(): Pick<VaultSession, "transaction"> & { readonly data: Map<string, string> } {
+  const data = new Map<string, string>();
+  return {
+    data,
+    async transaction<T>(work: (tx: VaultTransaction) => T | Promise<T>): Promise<T> {
+      const staged = new Map<string, string | null>();
+      const tx = {
+        read: async (name: string) => {
+          const v = staged.has(name) ? staged.get(name) : data.get(name);
+          return v === undefined || v === null ? undefined : JSON.parse(v);
+        },
+        write: (name: string, value: unknown) => void staged.set(name, JSON.stringify(value)),
+        remove: (name: string) => void staged.set(name, null),
+        list: () => [...new Set([...data.keys(), ...staged.keys()])].filter((n) => (staged.has(n) ? staged.get(n) !== null : true)),
+      } as unknown as VaultTransaction;
+      const value = await work(tx);
+      for (const [k, v] of staged) if (v === null) data.delete(k); else data.set(k, v);
+      return value;
+    },
+  };
+}
+
 export type FakeMarks = {
   readonly chain: ChainContext;
+  /** The account's vault, as acceptMark keeps an accept that may still land in it. */
+  readonly session: ReturnType<typeof memorySession>;
   readonly asked: string[];
   height: number;
   /** While true every read of the marks mapping fails. */
@@ -145,6 +175,7 @@ export function fakeMarks(): FakeMarks {
 
   const fake: FakeMarks = {
     chain: { explorer, table: MARKS_LIVE },
+    session: memorySession(),
     asked,
     height: 6_000_000,
     broken: false,
