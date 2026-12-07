@@ -235,7 +235,15 @@ function build(): Built {
     const c = counted.get(s.key) ?? { forms: 0, impostor: 0 };
     return { sector: s.key, label: s.label, organisations: s.organisations.length, forms: c.forms, impostor: c.impostor };
   });
-  built = { order, sorted: [...order].sort(), dropped, counts, forms };
+  // Frozen, each list and each entry: the same values are handed to every caller, so one caller's
+  // change must never reach the next (or the reservation order the admin sends).
+  built = Object.freeze({
+    order: Object.freeze(order),
+    sorted: Object.freeze([...order].sort()),
+    dropped: Object.freeze(dropped),
+    counts: Object.freeze(counts.map((c) => Object.freeze(c))),
+    forms: Object.freeze(forms.map((f) => Object.freeze(f))),
+  });
   return built;
 }
 
