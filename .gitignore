@@ -10,6 +10,7 @@ Thumbs.db
 node_modules/
 .next/
 out/
+out-landing/
 *.tsbuildinfo
 next-env.d.ts
 coverage/

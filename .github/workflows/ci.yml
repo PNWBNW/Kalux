@@ -28,6 +28,8 @@ jobs:
         run: python3 -I scripts/check_secrets.py
       - name: Every package stays in its layer, and nothing imports from Hewn (CLAUDE.md, K-02, K-07 to K-09)
         run: python3 -I scripts/check_boundaries.py
+      - name: The credential format's known answers, derived without any package, match the tests
+        run: python3 -I packages/core/scripts/credential_known_answers.py --check
       - uses: pnpm/action-setup@v6 # version comes from package.json "packageManager"
       - uses: actions/setup-node@v7
         with:
@@ -39,10 +41,60 @@ jobs:
         run: pnpm typecheck
       - name: Tests
         run: pnpm test
+      - name: Tests of the hosting scripts (stamping, vercel.json, the landing-only build)
+        run: pnpm exec vitest run --dir scripts
       - name: Build the static site
         run: pnpm build
+      - name: Stamp the content security policy into every page, then check the export, vercel.json and the root (no api/ folder)
+        run: |
+          node scripts/stamp_csp.mjs app/out
+          node scripts/check_hosting.mjs app/out
       - name: No known vulnerability, moderate or worse, in what is installed
         run: pnpm audit --audit-level moderate
+
+  site:
+    name: The site as the host serves it, in a browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # A browser for the checks only, never part of the site or the lockfile: an exact version,
+      # published 2026-09-04, installed without its install scripts outside the repository.
+      PLAYWRIGHT_VERSION: 1.63.0
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install (lockfile must match exactly)
+        run: pnpm install --frozen-lockfile
+      - name: Build the whole site and stamp every page
+        run: |
+          pnpm build
+          node scripts/stamp_csp.mjs app/out
+          node scripts/check_hosting.mjs app/out
+      - name: Build the landing-only site (decision D11 C), stamp it, and check it holds no program id
+        run: |
+          node scripts/build_landing.mjs
+          node scripts/stamp_csp.mjs app/out-landing
+          node scripts/check_hosting.mjs --landing app/out-landing
+      - name: Install Playwright and its Chromium
+        run: |
+          npm install --no-save --no-package-lock --ignore-scripts --prefix "$RUNNER_TEMP/browser" "playwright@$PLAYWRIGHT_VERSION"
+          node "$RUNNER_TEMP/browser/node_modules/playwright/cli.js" install --with-deps chromium
+      - name: Every page at 375 and 1440 px, under vercel.json's headers, with no policy violation and no other host
+        env:
+          NODE_PATH: ${{ runner.temp }}/browser/node_modules
+        run: |
+          node scripts/check_site.mjs app/out
+          node scripts/check_site.mjs app/out-landing
+      - name: Identifiers stay after "#" in the address (check_fragment.mjs, against the whole site)
+        env:
+          NODE_PATH: ${{ runner.temp }}/browser/node_modules
+        run: node scripts/check_fragment.mjs
 
   leo:
     name: Leo programs, tests

@@ -7,6 +7,7 @@ import { CUSTOMERS, LABELS, SAMPLES } from "./copy";
 import { SectionIntro } from "./SectionIntro";
 import { DIRECTORY_PATHS } from "../directory/paths";
 import { LANDING_DIRECTORY } from "../nav/copy";
+import { LANDING_ONLY } from "./site_build";
 
 // For customers: a sample listing and a sample request at the left, the words at the
 // right. On a phone the words come first. The page's one link into the app is here: the
@@ -25,12 +26,15 @@ export function ForCustomers() {
           <p>{CUSTOMERS.text}</p>
         </SectionIntro>
         <CheckList items={CUSTOMERS.points} className="mt-8" />
+        {/* The landing-only build holds no directory to link to. */}
+        {!LANDING_ONLY && <>
         <p className="mt-8 max-w-text">
           <a href={DIRECTORY_PATHS.all} className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4 hover:no-underline">
             {LANDING_DIRECTORY.link}
           </a>
         </p>
         <p className="mt-1 max-w-text text-step--1 text-muted">{LANDING_DIRECTORY.note}</p>
+        </>}
       </div>
       <div className="flex flex-col gap-4 lg:order-1 lg:col-span-6">
         <div role="group" aria-label={SAMPLES.listingLabel} className="lg:mr-16">
