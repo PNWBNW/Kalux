@@ -16,6 +16,10 @@ import { DIRECTORY_PATHS } from "../directory/paths";
 import { REQUESTS, REQUESTS_PATHS } from "../requests/copy";
 import { ASK } from "../marks/ask_copy";
 import { MARKS_PATHS } from "../marks/paths";
+import { OFFERS, OFFERS_PATHS } from "../reviews/copy";
+import { REVIEWS, REVIEWS_PATHS } from "../reviews/review_copy";
+import { HELD, HELD_PATHS } from "../credentials/held_copy";
+import { CREDENTIALS_PATHS } from "../credentials/copy";
 import { RESUME } from "../resume/copy";
 import { RESUME_PATHS } from "../resume/paths";
 import { Button, buttonClass } from "../ui/Button";
@@ -31,6 +35,44 @@ import { StepHeading } from "./StepFrame";
 // place is empty and says what will be there, because nothing is on chain yet.
 
 const label = (field: FieldOfWork) => FIELDS_OF_WORK.byKey(field)?.label ?? field;
+
+const PLACE_LINK = "inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4";
+
+/**
+ * The places a door reaches beyond the top bar (docs/COMPONENTS.md keeps the bar to the five
+ * places, Messages and Profile): job offers and reviews for every door, a person's credentials for
+ * a worker, the credentials a business vouched and the check of one for a business. Each page also
+ * opens from its panel in a conversation.
+ */
+export const SIDE_PLACES: Readonly<Record<Role, readonly { readonly href: string; readonly label: string }[]>> = {
+  worker: [
+    { href: HELD_PATHS.mine, label: HELD.tabs.mine },
+    { href: OFFERS_PATHS.home, label: OFFERS.nav },
+    { href: REVIEWS_PATHS.home, label: REVIEWS.nav },
+  ],
+  customer: [
+    { href: OFFERS_PATHS.home, label: OFFERS.nav },
+    { href: REVIEWS_PATHS.home, label: REVIEWS.nav },
+  ],
+  business: [
+    { href: OFFERS_PATHS.home, label: OFFERS.nav },
+    { href: REVIEWS_PATHS.home, label: REVIEWS.nav },
+    { href: CREDENTIALS_PATHS.vouched, label: HELD.tabs.vouched },
+    { href: HELD_PATHS.check, label: HELD.tabs.check },
+  ],
+};
+
+function SidePlaces({ role, className = "" }: { role: Role; className?: string }) {
+  return (
+    <p className={`flex flex-wrap gap-x-6 ${className}`}>
+      {SIDE_PLACES[role].map((p) => (
+        <Link key={p.href} href={p.href} className={PLACE_LINK}>
+          {p.label}
+        </Link>
+      ))}
+    </p>
+  );
+}
 
 export function Unfinished({ noWallet, onBack, busy }: { noWallet: boolean; onBack: () => void; busy: boolean }) {
   return (
@@ -60,6 +102,7 @@ export function WorkerSide() {
           </div>
         </EmptyState>
       </div>
+      <SidePlaces role="worker" className="mt-6" />
     </section>
   );
 }
@@ -105,6 +148,7 @@ export function BusinessSide({ field }: { field: FieldOfWork }) {
           {ASK.mine.title}
         </Link>
       </p>
+      <SidePlaces role="business" />
       <div className="mt-8 grid gap-8 lg:grid-cols-3 lg:gap-6">
         {parts.map((p) => (
           <section key={p.id} aria-labelledby={`${p.id}-title`}>
@@ -141,6 +185,7 @@ export function CustomerSide() {
           {REQUESTS.side.customer}
         </Link>
       </p>
+      <SidePlaces role="customer" className="mt-2" />
       <SelectField id={`${id}-field`} label={SIDE.customer.filter} className="mt-8 max-w-sm" value={field} onChange={(e) => setField(e.target.value as FieldOfWork | "")}>
         <option value="">{SIDE.customer.any}</option>
         {FIELDS_OF_WORK.entries
