@@ -426,7 +426,7 @@ export type ChainOpportunity = OpportunityParts & {
   /** The status at `height`: open, closed, expired (from `expiresAt` on) or removed. */
   readonly status: OpportunityStatus;
   readonly height: number;
-  /** `held` while `owner_of[business_key]` is the poster; `not_held` once it is not; `unchecked` when the names program could not be read. The app shows an opportunity only while it is `held`. */
+  /** `held` while `owner_of[business_key]` is the poster; `not_held` once it is not; `unchecked` when the names program could not be read. A page is to show an opportunity only while it is `held`. */
   readonly businessName: NameCheck;
 };
 
@@ -742,8 +742,12 @@ export type FieldList = "field" | "any";
 export type FieldCursor = { readonly field: number; readonly any: number };
 
 export type FieldPage = {
-  /** How many opportunities each list has ever had. */
-  readonly totals: { readonly field: number; readonly any: number };
+  /**
+   * How many opportunities each list has ever had, as read for this page; null for a list this page
+   * did not read: one its cursor says is read to its start, and `field` when field 0 is asked for
+   * alone. A page that shows a count keeps it from the first page.
+   */
+  readonly totals: { readonly field: number | null; readonly any: number | null };
   /** This page, newest first, each entry with the list it came from and its index there. */
   readonly entries: readonly { readonly from: FieldList; readonly entry: PageEntry<ChainOpportunity> }[];
   /** The cursor for the next, older page, or null when both lists are read to their start. */
@@ -805,7 +809,8 @@ export async function readFieldOpportunities(
     return lists[from][at[from] - 1]!.index;
   };
   const next = { field: merged ? nextOf("field", own.value, before?.field) : 0, any: nextOf("any", any.value, before?.any) };
-  return ok({ totals: { field: own.value.total, any: any.value.total }, entries, next: next.field === 0 && next.any === 0 ? null : next });
+  const totals = { field: merged && before?.field !== 0 ? own.value.total : null, any: before?.any === 0 ? null : any.value.total };
+  return ok({ totals, entries, next: next.field === 0 && next.any === 0 ? null : next });
 }
 
 const decodeU32 = (v: AleoValue): Result<number, string> => {

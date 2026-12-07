@@ -138,7 +138,8 @@ export type MarksInputFailure =
   | "bad_evidence"
   | "bad_days"
   | "bad_void_from"
-  | "bad_mark";
+  | "bad_mark"
+  | "not_acceptable";
 
 const call = (fn: MarksFunction, inputs: string[]): MarksCall => ({ program: MARKS_PROGRAM, function: fn, inputs });
 
@@ -154,13 +155,14 @@ export function addMarkerInputs(marker: string): Result<MarksCall, MarksInputFai
 /**
  * `retire_marker(marker, void_from)`, the admin's: every mark and end the marker made at or after
  * `voidFrom` stops counting. A whole number up to 2^32 - 2: the largest u32 means "trusted", which
- * the program can never set again. On chain only: a call that is not the admin's own; a marker
- * never added; `voidFrom` not below the stored one, or above the current height.
+ * the program can never set again. Refuses the zero address, which is never added. On chain only:
+ * a call that is not the admin's own; a marker never added; `voidFrom` not below the stored one, or above the current height.
  */
 export function retireMarkerInputs(marker: string, voidFrom: number): Result<MarksCall, MarksInputFailure> {
-  if (!isAddress(marker)) return fail("bad_address");
+  const m = addressInput(marker);
+  if (!m.ok) return m;
   if (!isWhole(voidFrom, 0, MARKER_TRUSTED - 1)) return fail("bad_void_from");
-  return ok(call("retire_marker", [marker, lit("u32", voidFrom)]));
+  return ok(call("retire_marker", [m.value, lit("u32", voidFrom)]));
 }
 
 export type MarkRequest = {
@@ -182,6 +184,7 @@ export type MarkRequest = {
 /**
  * `mark(key, account, checks, domain_len, domain, evidence, days)`. Refuses everything the program
  * refuses in its circuit: the account is the marker's own, the zero address or not an address; a
+ * marker that is the zero address (never added, so the program would refuse it in finalize); a
  * name that is not valid (its key is computed here from the name, so a key is never typed in);
  * checks that break the program's rule (core's `markChecksFailure`: at least one bit, bit 4 only
  * with bit 1 or 2, a domain exactly with bit 1 or 2); evidence 0 or not a field; days outside 1
@@ -198,7 +201,8 @@ export function markInputs(request: MarkRequest): Result<MarksCall, MarksInputFa
   if (!key.ok) return fail("bad_name");
   const a = addressInput(account);
   if (!a.ok) return a;
-  if (!isAddress(marker)) return fail("bad_address");
+  const m = addressInput(marker);
+  if (!m.ok) return m;
   if (account === marker) return fail("own_account");
   if (domain !== null && typeof domain !== "string") return fail("bad_domain");
   if (markChecksFailure(checks, domain !== null) !== null) return fail("bad_checks");
@@ -230,10 +234,11 @@ export function unmarkInputs(nameOrKey: string | bigint): Result<MarksCall, Mark
  * only that one. The inputs are the mark's own, exactly as `readMark` decoded it, the domain's
  * length and fields as stored (never packed again), so the program's on-chain check that each
  * equals the stored mark passes only for the mark the holder was shown. A mark replaced in
- * between makes the accept fail. Refuses a value that is not a mark this reader decoded. On chain
- * only: the signer holds no name, or not a business name; no mark for its key; the mark's holder
- * is another account; any of the four differs from the stored mark; already accepted, ended or
- * expired.
+ * between makes the accept fail. Refuses a value that is not a mark this reader decoded
+ * (`bad_mark`), and a mark already accepted or ended by anyone, an end that does not count
+ * included, as the program does (`not_acceptable`). On chain only: the signer holds no name, or not
+ * a business name; no mark for its key; the mark's holder is another account; any of the four
+ * differs from the stored mark; expired (that needs the height).
  */
 export function acceptMarkInputs(mark: ChainMark): Result<MarksCall, MarksInputFailure> {
   if (typeof mark !== "object" || mark === null) return fail("bad_mark");
@@ -241,6 +246,9 @@ export function acceptMarkInputs(mark: ChainMark): Result<MarksCall, MarksInputF
   if (!isWhole(checks, 1, 255) || !isWhole(domainLength, 0, 0xffff)) return fail("bad_mark");
   if (!Array.isArray(domainFields) || domainFields.length !== MARK_DOMAIN_FIELDS || domainFields.some((f) => typeof f !== "bigint" || f < 0n || f >= FIELD_MODULUS)) return fail("bad_mark");
   if (typeof evidence !== "bigint" || evidence <= 0n || evidence >= FIELD_MODULUS) return fail("bad_mark");
+  const { acceptedAt, endedBy } = mark;
+  if (!isWhole(acceptedAt, 0, 0xffff_ffff) || (endedBy !== null && typeof endedBy !== "string")) return fail("bad_mark");
+  if (acceptedAt !== 0 || endedBy !== null) return fail("not_acceptable");
   return ok(call("accept_mark", [lit("u8", checks), lit("u16", domainLength), fieldArray(domainFields), lit("field", evidence)]));
 }
 

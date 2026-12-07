@@ -845,10 +845,10 @@ domain sizes, and every function's inputs with the table in `programs/README.md`
 | Builder | Refuses |
 |---|---|
 | `addMarkerInputs(marker)` (admin) | `bad_address`, `zero_address` |
-| `retireMarkerInputs(marker, voidFrom)` (admin) | `bad_address`, `bad_void_from` (not 0 to 2^32 - 2; the largest u32 means trusted) |
-| `markInputs({ name, account, marker, checks, domain, evidence, days })` | `bad_name`, `bad_address`, `zero_address`, `own_account` (the account is the marker's), `bad_checks` (core's `markChecksFailure`), `bad_domain` (core's `parseMarkDomain`), `bad_evidence` (0 or not a field), `bad_days` (not 1 to 400) |
+| `retireMarkerInputs(marker, voidFrom)` (admin) | `bad_address`, `zero_address`, `bad_void_from` (not 0 to 2^32 - 2; the largest u32 means trusted) |
+| `markInputs({ name, account, marker, checks, domain, evidence, days })` | `bad_name`, `bad_address`, `zero_address` (the account or the marker), `own_account` (the account is the marker's), `bad_checks` (core's `markChecksFailure`), `bad_domain` (core's `parseMarkDomain`), `bad_evidence` (0 or not a field), `bad_days` (not 1 to 400) |
 | `unmarkInputs(nameOrKey)` | `bad_name`, `bad_key` |
-| `acceptMarkInputs(mark)` | `bad_mark` (not a mark this reader decoded) |
+| `acceptMarkInputs(mark)` | `bad_mark` (not a mark this reader decoded), `not_acceptable` (already accepted, or ended by anyone, as the program refuses; expiry is left to the chain, which knows the height) |
 | `dropMarkInputs()` | Nothing: it has no inputs |
 
 `markInputs` takes the name and computes its key, so a key is never typed in. A check bit the app
@@ -925,14 +925,14 @@ no longer held (`update`); not open (`close`); a caller that is not the signer (
 |---|---|
 | `readOpportunity(ctx, poster, id, { height? })` | One `ChainOpportunity` (the facts, field of work, heights, `stored` and `status` at the height, body bytes, the whole response offer and its algorithm, and `businessName`), or null |
 | `readOpportunityBoardPage(ctx, { size, before?, height? })` | A page of the whole board, newest first |
-| `readFieldOpportunities(ctx, fieldOfWork, { size, before?, height? })` | Field n merged with field 0 by `posted_at`, newest first, the field's own first on a tie; each entry says which list it came from; the cursor holds a `before` index per list. Field 0 alone gives only those open to any field |
+| `readFieldOpportunities(ctx, fieldOfWork, { size, before?, height? })` | Field n merged with field 0 by `posted_at`, newest first, the field's own first on a tie; each entry says which list it came from; the cursor holds a `before` index per list. `totals` gives each list's count as read for this page, null for a list not read (one the cursor says is done, and `field` for field 0 alone). Field 0 alone gives only those open to any field |
 | `readBusinessOpportunities(ctx, account, { size, before?, height? })` | A page of one account's own |
 | `readOpportunityBoardCount(ctx)`, `readOpportunityOpenCount(ctx, account)` | The counts; 0 when unset |
 | `readOpportunitySettings(ctx)` | `{ openCap, opportunityFee, postingAllowed }`; unset means 10 and 0 |
 
 `businessName` is `held` while `owner_of` (read by the key computed from the name the opportunity
 publishes) is the poster, `not_held` once it is not, and `unchecked` when the names program could
-not be read. The app shows an opportunity only while it is `held`. The status is worked out here:
+not be read. A page is to show an opportunity only while it is `held`. The status is worked out here:
 removed, closed, expired from `expires_at` on, else open.
 
 One bad entry is a gap at its place, never a blank page. An opportunity is `bad_value` (a

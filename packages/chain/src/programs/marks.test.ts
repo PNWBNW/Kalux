@@ -193,6 +193,7 @@ describe("input builders", () => {
       [{ account: "aleo1xyz" }, "bad_address"],
       [{ account: ZERO_ADDRESS }, "zero_address"],
       [{ marker: "nope" }, "bad_address"],
+      [{ marker: ZERO_ADDRESS }, "zero_address"],
       [{ account: BEN }, "own_account"],
       [{ checks: 0 }, "bad_checks"],
       [{ checks: 256 }, "bad_checks"],
@@ -222,6 +223,7 @@ describe("input builders", () => {
     expect(retireMarkerInputs(BEN, MARKER_TRUSTED - 1).ok).toBe(true);
     for (const bad of [MARKER_TRUSTED, -1, 1.5]) expect(retireMarkerInputs(BEN, bad)).toEqual({ ok: false, reason: "bad_void_from" });
     expect(retireMarkerInputs("x", 1)).toEqual({ ok: false, reason: "bad_address" });
+    expect(retireMarkerInputs(ZERO_ADDRESS, 1)).toEqual({ ok: false, reason: "zero_address" });
     for (const u of [unmarkInputs("abc"), unmarkInputs(ABC_KEY)]) {
       expect(u).toEqual({ ok: true, value: { program: "kalux_marks_v1", function: "unmark", inputs: [`${ABC_KEY}field`] } });
       if (u.ok) expectConforms(MARKS_FUNCTIONS.unmark, u.value.inputs, STRUCTS);
@@ -234,13 +236,20 @@ describe("input builders", () => {
 
   it("accept_mark sends back the stored mark's four members, the fields as stored", () => {
     // A field set past 2^248 inside the length: the program stores it, so the accept must send it as is.
-    const stored = { ...MARK, domainFields: [(1n << 250n) + 5n, ...Array(8).fill(0n)] };
+    const stored = { ...PENDING, domainFields: [(1n << 250n) + 5n, ...Array(8).fill(0n)] };
     const a = acceptMarkInputs(stored);
     expect(a).toEqual({ ok: true, value: { program: "kalux_marks_v1", function: "accept_mark", inputs: ["1u8", "16u16", `[${[(1n << 250n) + 5n, ...Array(8).fill(0n)].map((f) => `${f}field`).join(", ")}]`, `${EVIDENCE}field`] } });
     if (a.ok) expectConforms(MARKS_FUNCTIONS.accept_mark, a.value.inputs, STRUCTS);
-    const ok = acceptMarkInputs(MARK);
+    const ok = acceptMarkInputs(PENDING);
     expect(ok.ok && ok.value.inputs[2]).toBe(`[${handFields(ascii(DOMAIN), 9).map((f) => `${f}field`).join(", ")}]`);
-    for (const bad of [null, { ...MARK, checks: 0 }, { ...MARK, domainFields: MARK.domainFields.slice(1) }, { ...MARK, evidence: 0n }, { ...MARK, domainLength: 70_000 }]) expect(acceptMarkInputs(bad as ChainMark)).toEqual({ ok: false, reason: "bad_mark" });
+    for (const bad of [null, { ...PENDING, checks: 0 }, { ...PENDING, domainFields: PENDING.domainFields.slice(1) }, { ...PENDING, evidence: 0n }, { ...PENDING, domainLength: 70_000 }, { ...PENDING, acceptedAt: -1 }, { ...PENDING, endedBy: 5 }]) expect(acceptMarkInputs(bad as ChainMark)).toEqual({ ok: false, reason: "bad_mark" });
+  });
+
+  it("accept_mark refuses a mark the program would refuse as already accepted or ended", () => {
+    // main.leo accept_mark: assert_eq(current.accepted_at, 0u32) and assert_eq(current.ended_by, NOBODY), whoever ended it.
+    expect(acceptMarkInputs(MARK)).toEqual({ ok: false, reason: "not_acceptable" });
+    for (const endedBy of [ANA, BEN]) expect(acceptMarkInputs({ ...PENDING, endedAt: MARKED + 10, endedBy })).toEqual({ ok: false, reason: "not_acceptable" });
+    expect(SOURCE).toMatch(/assert_eq\(current\.accepted_at, 0u32\);\s*assert_eq\(current\.ended_by, NOBODY\);/);
   });
 });
 
@@ -258,6 +267,8 @@ const MARK: ChainMark = {
   endedAt: 0,
   endedBy: null,
 };
+/** The same mark before the holder accepts it. */
+const PENDING: ChainMark = { ...MARK, acceptedAt: 0 };
 
 /** A Mark value as the explorer returns one. */
 function markText(m: ChainMark, extra = ""): string {

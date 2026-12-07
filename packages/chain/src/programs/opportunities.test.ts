@@ -556,8 +556,11 @@ describe("pages", () => {
     if (!second.ok) throw new Error(second.reason);
     expect(second.value.entries.map((e) => [e.from, e.entry.kind === "item" ? e.entry.item.key.id : e.entry.reason])).toEqual([["any", 22n], ["any", 21n], ["field", 11n]]);
     expect(second.value.next).toBeNull();
+    // Both lists still had entries before the cursor, so both counts were read again.
+    expect(second.value.totals).toEqual({ field: 3, any: 3 });
     // Field 0 alone: only those open to any field.
     const any = await drive(readFieldOpportunities(ctx, ANY_FIELD, { size: 10, height: 50 }), vc);
+    expect(any.ok && any.value.totals).toEqual({ field: null, any: 3 });
     expect(any.ok && any.value.entries.map((e) => [e.from, e.entry.kind === "item" ? e.entry.item.key.id : null])).toEqual([["any", 23n], ["any", 22n], ["any", 21n]]);
     expect(any.ok && any.value.next).toBeNull();
   });
@@ -579,6 +582,10 @@ describe("pages", () => {
     expect(rest.ok && rest.value.next).toBeNull();
     const done = await drive(readFieldOpportunities(ctx, 4, { size: 3, height: 50, before: { field: 0, any: 1 } }), vc);
     expect(done.ok && [done.value.entries.map((e) => e.from), done.value.next]).toEqual([["any"], null]);
+    // A list the cursor says is read to its start is not read again: its total is null, never 0.
+    expect(done.ok && done.value.totals).toEqual({ field: null, any: 3 });
+    const neither = await drive(readFieldOpportunities(ctx, 4, { size: 3, height: 50, before: { field: 0, any: 0 } }), vc);
+    expect(neither).toEqual({ ok: true, value: { totals: { field: null, any: null }, entries: [], next: null } });
   });
 
   it("refuses a field or cursor it cannot read, and fails on a count it cannot read", async () => {
