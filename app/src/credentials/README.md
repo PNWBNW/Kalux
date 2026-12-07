@@ -1,18 +1,25 @@
-# Credentials: asking and vouching
+# Credentials: asking, vouching, keeping and showing
 
 A worker asks a business it worked with for a credential, and the business vouches in answer
-(slice C4; PLAN.md decision 20; the design in work-history.md). These are functions over the vault,
-the messages flow, a credentials port and chain's `kalux_credentials_v1` and names bindings. The
-pages are in `components/credentials`; the words in `components/credentials/copy.ts`. Reading and
-showing kept credentials to someone else is a later slice.
+(slice C4; PLAN.md decision 20; the design in work-history.md). The worker then lists what it
+keeps, shows chosen facts to a reader, and anyone checks a credential they were given (slice C5).
+These are functions over the vault, the messages flow, a credentials port and chain's
+`kalux_credentials_v1` and names bindings. The pages are in `components/credentials`; the words in
+`components/credentials/copy.ts` (asking and vouching) and `held_copy.ts` (keeping, showing,
+checking).
 
 | File | What |
 |---|---|
 | `service.ts` | Asking, vouching, issuing and retrying, giving up, delivering the words, settling what arrived, the list with each status read from the chain, replacing and withdrawing, and the worker's checking and keeping |
 | `sends.ts` | The vault collection `credential_sends`: each issue or revoke handed to Shield and not yet seen on chain, and the `credential` message followed until it is seen delivered |
 | `port.ts` | The one way a credentials write leaves: the wallet's write path, with a public fee |
+| `seed_seal.ts` | The worker's offer in a `vouch_request`, and the seed sealed to it in the `credential` message, so only the worker's account opens it |
+| `held.ts` | The worker's side after keeping: the list (kept, asked, arrived) with each status read from the chain, one kept credential, and its presentation with the facts chosen, bound or not |
+| `reader.ts` | A reader's check of a pasted presentation: core's checks, chain's `isAddress` on the issuer and the bound subject, the chain reads, then core's judgement and words |
+| `admin.ts` | The programs' admin account, which a reader is warned about when it is the issuer |
 | `test_support.ts` | Tests only: a fake credentials program and names program behind a scripted explorer, and a port that asks wallet's fake Shield before the fake applies the call |
 | `credentials.test.ts` | The logic over the fake chain, between a worker and a business connected in messages |
+| `reader.test.ts`, `admin.test.ts` | The reader's every report and refusal over a scripted chain; the admin account matches the programs' tests |
 
 `../messages/own_sent.ts` records a message this side sent by its kind: a `credential` through
 core's `recordCredentialSent` (a note under the same id, never the seed), anything else through
@@ -25,8 +32,9 @@ write to the vault in the same transaction that puts the message in the outbox.
 Only in a connected conversation, only of an account the names program shows holding a business
 name (read when asking). `askForCredential` makes a 32-byte secret, keeps it in the `credentials`
 collection as a pending ask, and puts a `vouch_request` carrying the secret's lock (core's
-`holderLock`) in the outbox, in one vault transaction: the secret is in the vault before Shield is
-asked, and it never leaves the account. One approval in Shield.
+`holderLock`) and an offer to seal the seed to (`seed_seal.ts`, below) in the outbox, in one vault
+transaction: the secret is in the vault before Shield is asked, and it never leaves the account.
+The offer makes the request longer than one letter, so it goes as a page. One approval in Shield.
 
 ## The business vouches
 
@@ -53,18 +61,25 @@ refused before anything is written, a replacement included.
 
 Once the chain shows it, `deliverCredential` writes the stage `delivered` and the message id to
 follow, and puts the `credential` message (the name it was issued under, the seed, the 8 records)
-in the outbox, in one vault transaction, before Shield is asked. When it lands it is recorded as
+in the outbox, in one vault transaction, before Shield is asked. The seed in it is sealed to the
+request's offer; a request without a usable offer is refused (`bad_offer`), and so is a delivery
+whose request is no longer in the conversation (`no_request`). When it lands it is recorded as
 core's note, never with its seed. `settle` (run when the conversation or the list opens) marks
 issued what the chain now shows, stops following deliveries seen in their conversation, and on each
 `credential_kept` from that worker deletes the seed from `vouched` (core's `vouchedAfterKept`, which
 changes only a delivered entry of that worker and that id).
 
-That is the list's copy only. A `credential` message short enough for one letter (992 bytes sealed)
-goes by the letters program's `send`, which gives the signer a copy of the record; that copy is
-sealed under the pair key the business's vault keeps for the conversation, and the business's
-account can still open it (own-slot reading in `messages/incoming.ts`). A longer one goes as pages,
-which leave the signer no copy. The pages say so; closing the gap (a path with no signer copy, or a
-seed only the worker can open) is a design point for Joshua.
+Deleting the list's copy is enough because the message never carried the seed in a form the
+business can open. No letters function leaves the signer unable to read what it sent: `send` gives
+the signer a record of its own, and a signer can decrypt its own transaction's private inputs again
+from its view key. So the seed is sealed to the worker alone (`seed_seal.ts`): the worker's
+`vouch_request` carries a hybrid offer of its own key pair for the conversation and an ML-KEM key
+from that pair's private scalar and the ask's secret; the business answers it with a one-time key
+pair and seals the seed under the pair key that gives. The message, now longer than one letter,
+goes as one page. After `credential_kept`, nothing the business holds opens the seed: not its list,
+not the message it sent (its outbox, the conversation's own-slot reading), not the conversation's
+key; `credentials.test.ts` shows it. Before then the list holds the seed by design, and a business
+that changes its own app can keep it anyway (work-history.md, section 5).
 
 Stages, in order: `saved` (kept, not on chain), `issued`, `delivered` (written before the opening
 is sent), `kept` (the seed deleted from the list).
@@ -86,13 +101,39 @@ credential is ready only when the chain shows the kept one replaced. `keepCreden
 ready one: the opening replaces the ask (or the credential it replaces) in the `credentials`
 collection and `credential_kept` goes in the outbox, in one vault transaction, checked again there
 against what is kept. One approval in Shield. When that message is given up without landing,
-`tellKept` sends it again; until the business reads one, its list keeps the seed.
+`tellKept` sends it again; until the business reads one, its list keeps the seed. An arrival the
+worker does not keep is set aside: nothing is kept and nothing is sent, and `readHeld` lists it
+under what arrived.
+
+## Showing and checking
+
+`readHeld` lists what is kept (each with its status read by chain's `readCredential` and whether
+the business still holds the name it vouched under), the asks not yet answered, and what arrived
+and was not kept. `showHeld` makes a presentation of one kept credential with core's
+`presentCredential`: the chosen fields, and the worker's account only when the worker turns that
+on (off by default). Nothing is written or sent; the worker copies the text or saves it as a file.
+
+`checkPresentation` is the reader's check, the same for pasted text and for the Show page's own
+preview. Core's `checkCredentialPresentation` checks every shown word against the root; then
+chain's `isAddress` runs on the issuer and, when bound, the subject (`bad_address`, nothing read);
+then the chain is read in parallel (the credential entry, the owner, release and reservation of
+the name's key, and whether the bound subject is a business account), and core's
+`judgeCredential` and `credentialWords` give the report: a look-alike of a name this account knows,
+the programs' admin as issuer, "still employed when issued" at its block, and the heading
+"<name> says:". A read that fails says nothing about the credential (`unreadable`, or `not_live`
+before the program is in the table); nothing is refused for it.
 
 ## What is left open
 
-- The outbox entry of a `credential` message holds the message, seed included, until it lands; one
-  given up while it may have landed keeps it until the outbox is tidied. The worker's received
+- The outbox entry of a `credential` message holds the message until it lands (its seed sealed to
+  the worker, so the business cannot open it); one given up while it may have landed keeps it until
+  the outbox is tidied. The worker's received
   `credential` message stays in the worker's own conversation with its seed (their own vault).
-- Setting aside, listing, showing and checking kept credentials is the reader's slice (C5).
+- Attaching a credential to an application or sending it in a conversation is not built: the Show
+  page says so, and gives a copy or a file.
+- A `vouch_request` goes as a page, which gives the signer no record, so the worker's other devices
+  do not see the request message itself.
+- Delivery needs the request message still in the conversation, to read its offer.
+- The reader's report does not yet use the issuer's card height or its listing as context.
 - Nothing here is live: until `kalux_credentials_v1` is deployed, every write is refused as not live
   before Shield is asked, and nothing is read.

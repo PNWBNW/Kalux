@@ -111,7 +111,7 @@ export function ReaderReport({ outcome, headingLevel = 2, headingId }: { outcome
       </div>
       {w.warnings.length > 0 ? (
         <Banner kind="warning" title={H.check.warningsHeading}>
-          <ul className="grid list-disc gap-1 pl-5 break-words">
+          <ul className="grid list-disc gap-1 pl-5 [overflow-wrap:anywhere]">
             {w.warnings.map((t) => (
               <li key={t}>{t}</li>
             ))}
@@ -119,19 +119,19 @@ export function ReaderReport({ outcome, headingLevel = 2, headingId }: { outcome
         </Banner>
       ) : null}
       <section className="rounded-md border border-line bg-surface p-4 sm:p-5">
-        <Hd className="text-step-2 font-bold break-words">{w.heading}</Hd>
+        <Hd className="text-step-2 font-bold [overflow-wrap:anywhere]">{w.heading}</Hd>
         <dl className="mt-3 grid gap-2">
           {w.facts.map((f) => (
             <div key={`${f.label}:${f.value}`} className="grid gap-x-4 sm:grid-cols-[12rem_minmax(0,1fr)]">
               <dt className="text-step--1 font-semibold text-muted">{f.label}</dt>
-              <dd className="min-w-0 break-words whitespace-pre-line text-text">{f.value}</dd>
+              <dd className="min-w-0 whitespace-pre-line text-text [overflow-wrap:anywhere]">{f.value}</dd>
             </div>
           ))}
         </dl>
       </section>
       <section>
         <Hd className="text-step-1 font-bold">{H.check.notesHeading}</Hd>
-        <ul className="mt-2 grid max-w-text list-disc gap-1 pl-5 break-words text-muted">
+        <ul className="mt-2 grid max-w-text list-disc gap-1 pl-5 text-muted [overflow-wrap:anywhere]">
           {w.notes.map((t) => (
             <li key={t}>{t}</li>
           ))}
