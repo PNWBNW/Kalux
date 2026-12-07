@@ -1,5 +1,5 @@
 // This app's programs, by name. With deployments.ts and program_table.ts, the only place a program
-// is named (rule K-09). Planned programs are listed too; whether one is deployed is the table's
+// is named (rule K-09). All ten are written and tested; whether one is deployed is the table's
 // business, not this list's.
 
 export const PROGRAM_NAMES = [

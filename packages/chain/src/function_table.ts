@@ -5,8 +5,8 @@
 // calls from it.
 //
 // It is a copy of the programs' signatures (programs/README.md and each program's src/main.leo):
-// function_table.test.ts reads each main.leo and fails if the two disagree. A planned program that
-// is not written yet has no functions, so nothing can be sent to it.
+// function_table.test.ts reads each main.leo and fails if the two disagree. A program with no
+// functions listed could not be written to; all ten programs have theirs.
 
 import type { LiteralType } from "./literal";
 import type { ProgramName } from "./program_names";

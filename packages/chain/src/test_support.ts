@@ -248,7 +248,7 @@ export function expectConforms(spec: FunctionSpec, inputs: readonly string[], st
 }
 
 
-/** A testnet program table in which the three written programs are deployed (their pins are made up). */
+/** A testnet program table in which the names, letters and jobs programs are deployed (their pins are made up). */
 export const DEPLOYED_TABLE = buildProgramTable("testnet", {
   kalux_names_v1: { edition: 0, sha256: "1".repeat(64) },
   kalux_letters_v1: { edition: 0, sha256: "2".repeat(64) },
