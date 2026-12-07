@@ -48,7 +48,7 @@ business mark (domain checked), Opportunities (business to business). Mainnet co
 
 | What | Why it matters | Since |
 |---|---|---|
-| A DNS record for `kalux.hewnaccounting.com`, and a static host for it | The landing page has nowhere to be seen until it exists | 2026-12-03 |
+| A DNS record for `kalux.hewnaccounting.com`, and a static host for it | The landing page has nowhere to be seen until it exists. The host's settings are written (`vercel.json`, deploy-once S7): a Vercel project on this repository builds the landing-only site (no program id in it, decision D11 C) with every page's policy stamped; CI checks it in a browser. Creating the project and the DNS record are his | 2026-12-03 |
 | A lawyer's read of `LICENSE` | Before the repository is made public | 2026-12-03 |
 | Deploying programs to testnet (his admin key) | Slices 5 to 12 run against real programs only after this | 2026-12-03 |
 | Decision 14 below | The sizes of structs and inputs are fixed once the programs are deployed | 2026-12-04 |

@@ -294,4 +294,62 @@ nothing, and the page says so and reads nothing from the network. The skip link 
 without writing `#main` over the fragment. A test walks every builder and refuses any identifier
 in a path or query, scans the app's source for anything that writes or reads before `#`, and each
 page's test checks the links it renders. That `useAddress` follows the address is checked in a
-browser by `scripts/check_fragment.mjs`, which CI does not run yet.
+browser by `scripts/check_fragment.mjs`, run in CI's site job against the stamped export.
+
+## Hosting
+
+The site is a static export (`output: "export"` in `app/next.config.ts`) served by a static host
+from `vercel.json` at the repository root. Nothing runs on a server: `vercel.json` sets no
+framework, functions, rewrites, redirects, routes or environment, and may hold no key but
+`$schema`, `framework`, `installCommand`, `buildCommand`, `outputDirectory`, `cleanUrls`,
+`trailingSlash` and `headers`. The repository root holds no `api/` folder, from which a host would
+build server functions whatever `vercel.json` says.
+
+**Two builds.** `vercel.json` builds one of exactly two pairs of build command and output folder
+(`BUILDS` in `scripts/site_policy.mjs`):
+
+- The landing-only site (decision D11 C), built now: `node scripts/build_landing.mjs` sets
+  `KALUX_SITE=landing`, so `next.config.ts` writes into `app/out-landing` and the landing page
+  leaves out its one link to the directory. Only the landing page, the page for a wrong address
+  and the route group `(landing)` (for the legal pages, none yet) are built. The script then
+  fails the build on any program id (`kalux_…_vN`) in any output file, any page of the signed-in
+  app, any link to a file the build does not hold, and any file the build compiles that reaches
+  `@kalux/chain`, `@kalux/wallet` or `components/app/` through its imports, however many files
+  away (relative and `@/` imports are followed; the packages below the chain never import it,
+  which `scripts/check_boundaries.py` enforces).
+- The whole site, once the programs are deployed: `pnpm build` into `app/out`.
+
+**Two content security policies.** After either build, `scripts/stamp_csp.mjs` writes a policy
+into each page, in a `<meta>` right after the charset, as the first policy in `<head>`: scripts
+only from the site's own files or matching the SHA-256 of one of that page's inline scripts; no
+`'unsafe-inline'`, `'unsafe-eval'` or `'wasm-unsafe-eval'`; `connect-src` the site and the
+explorer origin read from `packages/chain/src/networks.ts`. It checks every page again after
+stamping. The host also sends a policy as a header on every response, the outer of the two; the
+browser enforces both, so its `script-src 'self' 'unsafe-inline'` grants nothing the page's own
+policy does not. The header adds what a `<meta>` cannot carry: `frame-ancestors 'none'` and
+`upgrade-insecure-requests`.
+
+**Headers.** Exactly three rules, in order: every path gets the policy, `Referrer-Policy`,
+`X-Content-Type-Options`, `X-Frame-Options`, `Cross-Origin-Opener-Policy`,
+`Cross-Origin-Resource-Policy`, `Strict-Transport-Security` and `Permissions-Policy`; files under
+`/_next/static/`, whose names carry their hash, are cached for good; everything else is
+revalidated on every load. Each path gets each header once.
+
+**What checks it.**
+
+- `scripts/hosting.test.mjs` (CI's check job, `pnpm exec vitest run --dir scripts`): stamping,
+  the policies, `vercel.json`, the export checks and the landing-only checks, each with inputs
+  that must fail.
+- `scripts/check_hosting.mjs`, after each build in CI: `vercel.json`, the root, the export's
+  files, every page's stamped policy, each header once on every path the export serves, no dead
+  link; with `--landing`, the landing-only checks above.
+- `scripts/check_site.mjs`, in CI's site job: every page of both exports in headless Chromium at
+  375 px (light) and 1440 px (dark), served with `vercel.json`'s headers. It fails on any policy
+  violation, script error, unexpected status, file of the site answered with an error or not at
+  all, and request to any host but the site and the explorer. The same job deletes a script of
+  the landing page from a copy of the export and expects this check to fail.
+- `scripts/check_fragment.mjs`, in the same job: identifiers stay after `#`.
+
+Not done here: the host's project, its settings and the DNS record are Joshua's (`PLAN.md`,
+"Waiting on Joshua"). The site job installs Playwright with npm outside the lockfile; whether
+that stays, or Playwright becomes a root development dependency, is Joshua's ruling under K-13.

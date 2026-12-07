@@ -1,11 +1,10 @@
 import type { ListingKey } from "@kalux/chain";
 import { listingIdText } from "../../directory/directory";
 import { fragmentHref } from "../address/fragment";
+import { DIRECTORY_PATHS } from "./path_names";
 
-// Where the directory pages live. The directory, one listing and a profile are open to anyone; a
-// business's own listings and an account's own card need its account.
-
-export const DIRECTORY_PATHS = { all: "/directory/", listing: "/directory/listing/", yours: "/directory/yours/", card: "/card/", profile: "/profile/" } as const;
+// Where the directory pages live (path_names.ts) and the addresses of one listing and one profile.
+export { DIRECTORY_PATHS };
 
 /** The keys of a listing's address, and of a profile's. */
 export const LISTING_KEYS = ["poster", "id"] as const;

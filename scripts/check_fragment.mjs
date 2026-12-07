@@ -1,10 +1,10 @@
 // Identifiers in the address, checked in a headless browser against the built site (app/out).
 //
-// NOT IN CI YET. The app's own tests have no browser, so they cannot run `useAddress`, which follows
-// the address (app/src/components/address/useAddress.ts): they check its parts and each page
-// rendered at a given address. This script checks `useAddress` itself. It is meant to join the
-// hosting slice's headless-browser job (deploy-once S7) when that job exists; until then it runs
-// only when someone runs it, and the repository has no browser dependency of its own.
+// The app's own tests have no browser, so they cannot run `useAddress`, which follows the address
+// (app/src/components/address/useAddress.ts): they check its parts and each page rendered at a
+// given address. This script checks `useAddress` itself. CI runs it in the "site" job, after the
+// export is stamped (scripts/stamp_csp.mjs), with a Playwright installed outside the repository:
+// the repository has no browser dependency of its own.
 //
 //   pnpm build
 //   NODE_PATH=<a folder with playwright in it> node scripts/check_fragment.mjs
