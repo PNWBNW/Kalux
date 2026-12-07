@@ -4,15 +4,30 @@
 // refusal made before anything is signed.
 
 import { describe, expect, it } from "vitest";
-import { type AccountKind, type LocalId, type Message, type MessageId, type VouchedEntry, holderLock, messageIdFrom, parseCredentialIdText } from "@kalux/core";
+import {
+  type AccountKind,
+  type LocalId,
+  MAX_VOUCHED,
+  type Message,
+  type MessageId,
+  type VouchedEntry,
+  credentialIdText,
+  holderLock,
+  localIdFrom,
+  messageIdFrom,
+  parseCredentialIdText,
+  prepareCredential,
+  validateCredentialFacts,
+} from "@kalux/core";
 import { NETWORKS, createExplorer, programTable } from "@kalux/chain";
 import { fromBase64Url, toBase64Url } from "@kalux/crypto";
 import { type VaultContext, type VaultSession, createAccount } from "@kalux/vault";
 import { ADDRESS_A, ADDRESS_B, PASSPHRASE, memoryVault } from "../account/test_support";
-import { type Deps, loadBook, refresh, sayHello, startConversation } from "../messages/service";
+import { type Deps, giveUp as giveUpMessage, loadBook, refresh, sayHello, startConversation } from "../messages/service";
 import { type FakeChain, fakeChain, me, namesTable, randomBytes } from "../messages/test_support";
 import {
   type CredentialsDeps,
+  VOUCHED_COLLECTION,
   WAIT_MS,
   arrivals,
   askForCredential,
@@ -27,9 +42,11 @@ import {
   revokeCredential,
   sendIssue,
   settle,
+  tellKept,
   vouch,
   vouchRoom,
 } from "./service";
+import { MAX_SENDS, SENDS_COLLECTION } from "./sends";
 import { type FakeCredentials, ISSUE_FN, REVOKE_FN, fakeCredentials } from "./test_support";
 import type { CredentialsPort } from "./port";
 
@@ -258,7 +275,8 @@ describe("vouching", () => {
     const v = await vouch(w.b, w.benId, request, ROOFER);
     if (!v.ok) throw new Error();
     expect(await sendIssue(w.b, v.ref)).toEqual({ kind: "refused", reason: "may_be_on_its_way" });
-    expect(await giveUp(w.b, v.ref)).toEqual({ ok: true, kept: true });
+    // Giving up waits too: the try may still land.
+    expect(await giveUp(w.b, v.ref)).toEqual({ ok: false, reason: "may_be_on_its_way" });
     expect((await entryOf(w.b, v.ref))?.stage).toBe("saved");
     clockNow += WAIT_MS;
     expect(await sendIssue(w.b, v.ref)).toEqual({ kind: "on_chain" });
@@ -300,6 +318,9 @@ describe("delivering, keeping and settling", () => {
     expect(mine.some((m) => m.message.kind === "credential")).toBe(false);
     expect(mine.some((m) => m.message.kind === "note")).toBe(true);
     expect(JSON.stringify(benBook.conversations.get(w.benId))).not.toContain(seed);
+    // A short letter leaves the signer a copy on chain, sealed under the pair key this account
+    // keeps: the pages say so, and never that the business can no longer open what it sent.
+    expect(w.chain.log.filter((r) => r.owner === ADDRESS_B && r.from === ADDRESS_B && !r.page).length).toBeGreaterThan(0);
     expect(await deliverCredential(w.b, v.ref)).toEqual({ ok: false, reason: "delivered" });
 
     // Ana reads it: it fits her ask and the chain.
@@ -448,6 +469,229 @@ describe("the list, replacing and withdrawing", () => {
   });
 });
 
+const refOf = (): LocalId => {
+  const r = localIdFrom(randomBytes(16));
+  if (!r.ok) throw new Error();
+  return r.value;
+};
+
+/** Fills Ben's list with made-up entries for Ana until it holds `total`. */
+async function padVouched(w: World, total: number): Promise<void> {
+  const facts = validateCredentialFacts({ ...ROOFER, kind: "employment" });
+  if (!facts.ok) throw new Error();
+  const store = (await loadStore(w.b))!;
+  const extra: VouchedEntry[] = [];
+  while (store.vouched.entries.length + extra.length < total) {
+    const made = prepareCredential({ issuer: ADDRESS_B, issuerName: "ben-works", subject: ADDRESS_A, lock: randomBytes(32), facts: facts.value, seed: randomBytes(32) });
+    if (!made.ok) continue;
+    const p = made.value;
+    const request = messageIdFrom(randomBytes(16));
+    if (!request.ok) throw new Error();
+    extra.push({
+      ref: refOf(),
+      conversationId: w.benId,
+      request: request.value,
+      issuer: p.issuer,
+      issuerName: p.issuerName,
+      subject: p.subject,
+      lock: toBase64Url(p.lock),
+      holder: toBase64Url(p.holder),
+      root: toBase64Url(p.root),
+      id: credentialIdText(p.id),
+      facts: p.records.map((r) => toBase64Url(r)),
+      seed: toBase64Url(p.seed),
+      stage: "issued",
+      createdAt: 1,
+    });
+  }
+  await w.ben.session.transaction(async (tx) => tx.write(VOUCHED_COLLECTION, { v: 1, entries: [...store.vouched.entries, ...extra] }));
+}
+
+describe("what the review found", () => {
+  it("sets aside a credential the business since replaced, and never keeps it in place of the newer one", { timeout: T }, async () => {
+    const w = await connected();
+    const request = await asked(w);
+    const first = await vouched(w, request);
+    expect((await deliverCredential(w.b, first.ref)).ok).toBe(true);
+    expect((await refresh(w.ana.deps)).ok).toBe(true);
+    const got = await arrivals(w.a, w.anaId);
+    expect((await keepCredential(w.a, w.anaId, got.ok ? got.arrivals[0]!.messageId : "")).ok).toBe(true);
+    expect(await revokeCredential(w.b, first.ref, "replaced")).toEqual({ kind: "on_chain" });
+    const second = await vouch(w.b, w.benId, request, ROOFER, first.ref);
+    if (!second.ok) throw new Error(second.reason);
+    expect((await deliverCredential(w.b, second.ref)).ok).toBe(true);
+    expect((await refresh(w.ana.deps)).ok).toBe(true);
+    const both = await arrivals(w.a, w.anaId);
+    const [old, fresh] = both.ok ? both.arrivals : [];
+    expect([old!.state, fresh!.state]).toEqual(["kept", "ready"]);
+    expect((await keepCredential(w.a, w.anaId, fresh!.messageId)).ok).toBe(true);
+
+    // The old one, replaced on chain, is set aside: it is not taken back in place of the new one.
+    const after = await arrivals(w.a, w.anaId);
+    expect(after.ok && after.arrivals.map((a) => [a.state, a.id])).toEqual([
+      ["replaced", first.id],
+      ["kept", second.id],
+    ]);
+    const sent = w.anaPort.shield.calls.execute.length;
+    const lettersBefore = w.chain.log.length;
+    expect(await keepCredential(w.a, w.anaId, old!.messageId)).toEqual({ ok: false, reason: "replaced" });
+    const held = (await loadStore(w.a))!.held.entries;
+    expect(held.map((e) => (e.state === "kept" ? parseCredentialIdText(e.id) : null))).toEqual([second.id]);
+    expect(w.anaPort.shield.calls.execute).toHaveLength(sent);
+    expect(w.chain.log).toHaveLength(lettersBefore);
+  });
+
+  it("sets aside one withdrawn before it was kept, and one that would replace a kept credential still active", { timeout: T }, async () => {
+    const w = await connected();
+    const request = await asked(w);
+    const first = await vouched(w, request);
+    expect((await deliverCredential(w.b, first.ref)).ok).toBe(true);
+    expect((await refresh(w.ana.deps)).ok).toBe(true);
+    expect(await revokeCredential(w.b, first.ref, "withdrawn")).toEqual({ kind: "on_chain" });
+    const withdrawn = await arrivals(w.a, w.anaId);
+    expect(withdrawn.ok && withdrawn.arrivals.map((a) => a.state)).toEqual(["withdrawn"]);
+    expect(await keepCredential(w.a, w.anaId, withdrawn.ok ? withdrawn.arrivals[0]!.messageId : "")).toEqual({ ok: false, reason: "withdrawn" });
+
+    // A business that issues a second one for the same ask, without marking the kept one replaced.
+    const w2 = await connected();
+    const request2 = await asked(w2);
+    const one = await vouched(w2, request2);
+    expect((await deliverCredential(w2.b, one.ref)).ok).toBe(true);
+    expect((await refresh(w2.ana.deps)).ok).toBe(true);
+    const a1 = await arrivals(w2.a, w2.anaId);
+    expect((await keepCredential(w2.a, w2.anaId, a1.ok ? a1.arrivals[0]!.messageId : "")).ok).toBe(true);
+    expect(await revokeCredential(w2.b, one.ref, "replaced")).toEqual({ kind: "on_chain" });
+    const two = await vouch(w2.b, w2.benId, request2, ROOFER, one.ref);
+    if (!two.ok) throw new Error(two.reason);
+    expect((await deliverCredential(w2.b, two.ref)).ok).toBe(true);
+    expect((await refresh(w2.ana.deps)).ok).toBe(true);
+    w2.creds.entry(ADDRESS_B, one.id)!.status = 1;
+    const a2 = await arrivals(w2.a, w2.anaId);
+    expect(a2.ok && a2.arrivals.map((a) => a.state)).toEqual(["kept", "kept_other"]);
+    expect(await keepCredential(w2.a, w2.anaId, a2.ok ? a2.arrivals[1]!.messageId : "")).toEqual({ ok: false, reason: "kept_other" });
+    const held = (await loadStore(w2.a))!.held.entries;
+    expect(held.map((e) => (e.state === "kept" ? parseCredentialIdText(e.id) : null))).toEqual([one.id]);
+  });
+
+  it("leaves a vouch refused before Shield (another tab holds it) one that can be tried again or given up", { timeout: T }, async () => {
+    const w = await connected();
+    const request = await asked(w);
+    const busy = { ...w.b, lock: async () => ({ held: false as const }) };
+    const v = await vouch(busy, w.benId, request, ROOFER);
+    if (!v.ok) throw new Error(v.reason);
+    expect(v.outcome).toEqual({ kind: "refused", reason: "in_progress" });
+    expect((await loadStore(w.b))!.sends.sends.map((s) => s.status)).toEqual(["waiting"]);
+    expect(w.benPort.shield.calls.execute).toEqual([]);
+    // Tried again once the lock is free: the same id goes.
+    expect(await sendIssue(w.b, v.ref)).toEqual({ kind: "on_chain" });
+    expect((await entryOf(w.b, v.ref))?.stage).toBe("issued");
+    expect(w.creds.entry(ADDRESS_B, v.id)?.status).toBe(1);
+  });
+
+  it("drops an entry never handed to Shield when given up, so the request can be answered again", { timeout: T }, async () => {
+    const w = await connected();
+    const request = await asked(w);
+    w.creds.broken = true;
+    const v = await vouch(w.b, w.benId, request, ROOFER);
+    if (!v.ok) throw new Error(v.reason);
+    expect(v.outcome).toEqual({ kind: "refused", reason: "unreadable" });
+    expect((await loadStore(w.b))!.sends.sends.map((s) => s.status)).toEqual(["waiting"]);
+    expect(await vouch(w.b, w.benId, request, ROOFER)).toEqual({ ok: false, reason: "already_vouched" });
+    // Never handed to Shield: sure, so no chain read is needed to give it up.
+    expect(await giveUp(w.b, v.ref)).toEqual({ ok: true, kept: false });
+    const store = (await loadStore(w.b))!;
+    expect([store.vouched.entries, store.sends.sends]).toEqual([[], []]);
+    w.creds.broken = false;
+    expect((await vouchRoom(w.b, w.benId, request)).ok).toBe(true);
+    expect(w.benPort.shield.calls.execute).toEqual([]);
+  });
+
+  it("reads the chain before giving up a try whose end was not known: kept when it landed, dropped when not", { timeout: T }, async () => {
+    const w = await connected();
+    const request = await asked(w);
+    w.creds.failNext(ADDRESS_B, { kind: "maybe", detail: "timed_out" });
+    const v = await vouch(w.b, w.benId, request, ROOFER);
+    if (!v.ok) throw new Error();
+    clockNow += WAIT_MS;
+    w.creds.broken = true;
+    expect(await giveUp(w.b, v.ref)).toEqual({ ok: false, reason: "unreadable" });
+    w.creds.broken = false;
+    expect(await giveUp(w.b, v.ref)).toEqual({ ok: true, kept: false });
+    expect((await loadStore(w.b))!.vouched.entries).toEqual([]);
+
+    const request2 = await asked(w);
+    w.creds.failNext(ADDRESS_B, { outcome: { kind: "maybe", detail: "timed_out" }, lands: true });
+    const landed = await vouch(w.b, w.benId, request2, ROOFER);
+    if (!landed.ok) throw new Error();
+    clockNow += WAIT_MS;
+    expect(await giveUp(w.b, landed.ref)).toEqual({ ok: true, kept: true });
+    expect((await entryOf(w.b, landed.ref))?.stage).toBe("issued");
+    expect((await loadStore(w.b))!.sends.sends).toEqual([]);
+  });
+
+  it("refuses a replacement when the list is full, and never writes a list that would read as damaged", { timeout: 300_000 }, async () => {
+    const w = await connected();
+    const request = await asked(w);
+    const first = await vouched(w, request);
+    expect(await revokeCredential(w.b, first.ref, "replaced")).toEqual({ kind: "on_chain" });
+    await padVouched(w, MAX_VOUCHED);
+    expect((await loadStore(w.b))!.vouched.entries).toHaveLength(MAX_VOUCHED);
+    const calls = w.benPort.shield.calls.execute.length;
+    expect(await vouchRoom(w.b, w.benId, request, first.ref)).toEqual({ ok: false, reason: "full" });
+    expect(await vouch(w.b, w.benId, request, ROOFER, first.ref)).toEqual({ ok: false, reason: "full" });
+    expect(w.benPort.shield.calls.execute).toHaveLength(calls);
+    const store = await loadStore(w.b);
+    expect(store?.vouched.entries).toHaveLength(MAX_VOUCHED);
+    expect((await readVouched(w.b)).ok).toBe(true);
+    // Removing the replaced one makes room for its replacement.
+    expect(await clearEntry(w.b, first.ref)).toEqual({ ok: true });
+    expect((await loadStore(w.b))!.vouched.entries).toHaveLength(MAX_VOUCHED - 1);
+  });
+
+  it("refuses a new send when as many as can be kept are waiting", { timeout: T }, async () => {
+    const w = await connected();
+    const request = await asked(w);
+    const waiting = Array.from({ length: MAX_SENDS }, () => ({ ref: refOf(), action: "revoke", why: "withdrawn", status: "failed", problem: "declined", at: 1 }));
+    await w.ben.session.transaction(async (tx) => tx.write(SENDS_COLLECTION, { v: 1, sends: waiting, deliveries: [] }));
+    expect(await vouch(w.b, w.benId, request, ROOFER)).toEqual({ ok: false, reason: "too_many_waiting" });
+    const store = await loadStore(w.b);
+    expect(store?.sends.sends).toHaveLength(MAX_SENDS);
+    expect(store?.vouched.entries).toEqual([]);
+    expect(w.benPort.shield.calls.execute).toEqual([]);
+  });
+
+  it("lets the worker tell the business again when the first credential_kept did not go", { timeout: T }, async () => {
+    const w = await connected();
+    const request = await asked(w);
+    const v = await vouched(w, request);
+    expect((await deliverCredential(w.b, v.ref)).ok).toBe(true);
+    expect((await refresh(w.ana.deps)).ok).toBe(true);
+    const got = await arrivals(w.a, w.anaId);
+    const messageId = got.ok ? got.arrivals[0]!.messageId : "";
+    w.chain.failNext(ADDRESS_A, { kind: "not_sent", problem: "declined", detail: "declined" });
+    const k = await keepCredential(w.a, w.anaId, messageId);
+    expect(k.ok && k.delivery.ok && k.delivery.outcome).toMatchObject({ kind: "not_sent", problem: "declined" });
+    // Kept, and the message is still in the outbox to try again: nothing more to offer yet.
+    const kept = await arrivals(w.a, w.anaId);
+    expect(kept.ok && kept.arrivals.map((a) => [a.state, a.told])).toEqual([["kept", true]]);
+    expect(await tellKept(w.a, w.anaId, messageId)).toEqual({ ok: false, reason: "told" });
+    // Given up: now nothing tells the business, so the page offers to.
+    const entry = (await bookOf(w.ana)).outbox.entries.find((e) => e.message.kind === "credential_kept")!;
+    expect((await giveUpMessage(w.ana.deps, entry.id)).ok).toBe(true);
+    const untold = await arrivals(w.a, w.anaId);
+    expect(untold.ok && untold.arrivals.map((a) => [a.state, a.told])).toEqual([["kept", false]]);
+    const t = await tellKept(w.a, w.anaId, messageId);
+    expect(t.ok && t.delivery.ok && t.delivery.outcome).toEqual({ kind: "on_chain" });
+    const told = await arrivals(w.a, w.anaId);
+    expect(told.ok && told.arrivals.map((a) => [a.state, a.told])).toEqual([["kept", true]]);
+    expect(await tellKept(w.a, w.anaId, messageId)).toEqual({ ok: false, reason: "told" });
+    expect((await refresh(w.ben.deps)).ok).toBe(true);
+    expect((await settle(w.b)).ok).toBe(true);
+    const after = await entryOf(w.b, v.ref);
+    expect([after?.stage, after?.seed]).toEqual(["kept", null]);
+  });
+});
+
 describe("before the programs are live", () => {
   it("refuses every write with the real table: Shield is never asked and nothing is read", { timeout: T }, async () => {
     const w = await connected();
@@ -475,6 +719,7 @@ describe("before the programs are live", () => {
     expect(await revokeCredential(b, ref, "withdrawn")).toEqual({ kind: "refused", reason: "not_live" });
     expect(await deliverCredential(b, ref)).toEqual({ ok: false, reason: "not_live" });
     expect(await keepCredential(a, w.anaId, id.value)).toEqual({ ok: false, reason: "not_live" });
+    expect(await tellKept(a, w.anaId, id.value)).toEqual({ ok: false, reason: "not_live" });
     expect(asked).toEqual([]);
     expect(w.anaPort.shield.calls.execute).toEqual([]);
     expect(w.benPort.shield.calls.execute).toEqual([]);

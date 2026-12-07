@@ -20,7 +20,7 @@ import {
   parseLocalId,
 } from "@kalux/core";
 import type { RevokeReason } from "@kalux/chain";
-import { type Arrival, type AskRefusal, type Room, type VouchedRow, heldIn, requestIn, vouchedIn } from "../../credentials/service";
+import { type Arrival, type AskRefusal, type Room, type VouchedRow, WAIT_MS, heldIn, requestIn, vouchedIn } from "../../credentials/service";
 import { PATHS } from "../app/AppShell";
 import { EmptyState } from "../app/EmptyState";
 import { Banner, FieldError, SelectField, TextField } from "../app/Field";
@@ -264,6 +264,28 @@ function PersonPanel({ conversation, model, data, name, reload }: { conversation
                     }
                   >
                     {busy === `keep-${a.messageId}` ? C.panel.person.keeping : C.panel.person.keep}
+                  </Button>
+                </div>
+              ) : null}
+              {a.state === "kept" && !a.told ? (
+                <div className="mt-3">
+                  <p className="max-w-text text-step--1 text-muted">{C.panel.person.tellKeptNote}</p>
+                  <Button
+                    className="mt-3"
+                    variant="secondary"
+                    disabled={!writable || running}
+                    onClick={() =>
+                      void act(
+                        `tell-${a.messageId}`,
+                        async () => {
+                          const r = await model.tellKept(conversation.id, a.messageId);
+                          return r.ok ? { ok: true } : { ok: false, reason: r.reason };
+                        },
+                        C.panel.person.refusals,
+                      )
+                    }
+                  >
+                    {busy === `tell-${a.messageId}` ? C.panel.person.telling : C.panel.person.tellKept}
                   </Button>
                 </div>
               ) : null}
@@ -782,7 +804,9 @@ function VouchedItem({
     o.kind === "refused" ? { ok: false as const, reason: o.reason ?? "" } : o.kind === "on_chain" ? { ok: true as const, text: C.vouched.outcome.on_chain as string } : { ok: false as const, reason: o.kind === "maybe" ? "maybe" : (o.problem ?? "") };
 
   const sendWords = send ? (send.status === "asking" ? C.vouched.send.asking : send.problem === "uncertain" ? C.vouched.send.uncertain : C.vouched.send.failed) : null;
-  const stopped = send !== null && send.status !== "waiting" && model.stage === "idle";
+  // A saved entry can always be tried again or given up, unless Shield was asked for it less than
+  // WAIT_MS ago and its answer is not known here yet (the service refuses then too).
+  const stopped = model.stage === "idle" && (send === null || send.status !== "asking" || Date.now() - send.at >= WAIT_MS);
   const mayDeliver = entry.seed !== null && (entry.stage === "issued" || (entry.stage === "delivered" && delivery === "lost"));
 
   return (
@@ -848,7 +872,7 @@ function VouchedItem({
                 onClick={() =>
                   void act("giveup", async () => {
                     const r = await model.giveUp(entry.ref);
-                    return r.ok ? { ok: true, text: C.vouched.outcome.given_up as string } : r;
+                    return r.ok ? { ok: true, text: (r.kept ? C.vouched.outcome.found : C.vouched.outcome.given_up) as string } : r;
                   })
                 }
               >

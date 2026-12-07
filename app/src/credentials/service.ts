@@ -54,6 +54,8 @@ import {
   type MessageId,
   type OpenedCredential,
   type Problem,
+  MAX_HELD_CREDENTIALS,
+  MAX_VOUCHED,
   type Vouched,
   type VouchedEntry,
   canAskForCredential,
@@ -80,7 +82,7 @@ import type { HoldLock } from "../locks/hold";
 import { type Book, readBook } from "../messages/book";
 import { type Delivery as MessageDelivery, type Deps as MessagesDeps, loadBook, sendMessage } from "../messages/service";
 import type { CredentialsPort, SendOutcome, SendStage } from "./port";
-import { type CredentialSend, type Sends, SENDS_COLLECTION, deliveryOf, parseSends, sendOf, withDelivery, withSend, withoutDelivery, withoutSend } from "./sends";
+import { type CredentialSend, MAX_DELIVERIES, MAX_SENDS, type Sends, SENDS_COLLECTION, deliveryOf, parseSends, sendOf, withDelivery, withSend, withoutDelivery, withoutSend } from "./sends";
 
 export const CREDENTIALS_COLLECTION = "credentials";
 export const VOUCHED_COLLECTION = "vouched";
@@ -142,6 +144,13 @@ function writeStore(tx: Pick<VaultTransaction, "write">, before: Store, after: S
   if (after.sends !== before.sends) tx.write(SENDS_COLLECTION, after.sends);
 }
 
+/** "full" when a list would hold more than core reads back, "too_many_waiting" when the sends would; null when it all fits. */
+export function overLimit(store: Store): "full" | "too_many_waiting" | null {
+  if (store.vouched.entries.length > MAX_VOUCHED || store.held.entries.length > MAX_HELD_CREDENTIALS) return "full";
+  if (store.sends.sends.length > MAX_SENDS || store.sends.deliveries.length > MAX_DELIVERIES) return "too_many_waiting";
+  return null;
+}
+
 type Work<T> = { readonly store: Store; readonly value: T } | { readonly refused: string };
 
 async function changeIn<T>(tx: VaultTransaction, fn: (store: Store) => Work<T> | Promise<Work<T>>): Promise<{ ok: true; value: T } | { ok: false; reason: string }> {
@@ -149,6 +158,10 @@ async function changeIn<T>(tx: VaultTransaction, fn: (store: Store) => Work<T> |
   if (read === null) return { ok: false, reason: "damaged" };
   const out = await fn(read);
   if ("refused" in out) return { ok: false, reason: out.refused };
+  // Never write more than the collections read back: a list past its limit would read as damaged,
+  // and everything in it with it.
+  const tooMany = overLimit(out.store);
+  if (tooMany !== null) return { ok: false, reason: tooMany };
   writeStore(tx, read, out.store);
   return { ok: true, value: out.value };
 }
@@ -285,6 +298,7 @@ export type VouchRefusal =
   | "subject_is_business"
   | "not_replaced"
   | "unreadable"
+  | "too_many_waiting"
   | "damaged";
 
 export type Request = { readonly id: MessageId; readonly kind: CredentialKind; readonly note: string; readonly lock: Uint8Array };
@@ -344,7 +358,9 @@ export async function vouchRoom(deps: CredentialsDeps, conversationId: LocalId, 
     if (read === null || !read.ok) return no("unreadable");
     if (read.value === null || read.value.status !== "replaced") return no("not_replaced");
     prefill = factsOf(old);
-  } else if (!canVouch(store.vouched)) return no("full");
+  }
+  // A replacement is a new entry too: the replaced one stays listed until it is removed.
+  if (!canVouch(store.vouched)) return no("full");
   if (answered(store.vouched, conversationId, requestId, replaces)) return no("already_vouched");
   if (c.them.name === null) return no("their_name_not_held");
   const [myOwner, myInfo, theirOwner, theirInfo] = await Promise.all([
@@ -398,7 +414,7 @@ export async function vouch(deps: CredentialsDeps, conversationId: LocalId, requ
   const p = prepared;
   const ref = newRef(deps);
   const kept = await change(deps, (store) => {
-    if (replaces === null && !canVouch(store.vouched)) return { refused: "full" };
+    if (!canVouch(store.vouched)) return { refused: "full" };
     if (answered(store.vouched, conversationId, requestId, replaces)) return { refused: "already_vouched" };
     const entry: VouchedEntry = {
       ref,
@@ -431,7 +447,7 @@ export type IssueOutcome =
   | { readonly kind: "on_chain" }
   | { readonly kind: "not_sent"; readonly problem: string }
   | { readonly kind: "maybe" }
-  | { readonly kind: "refused"; readonly reason: "not_live" | "no_entry" | "not_yours" | "unreadable" | "may_be_on_its_way" | "in_progress" | "damaged" };
+  | { readonly kind: "refused"; readonly reason: "not_live" | "no_entry" | "not_yours" | "unreadable" | "may_be_on_its_way" | "in_progress" | "too_many_waiting" | "damaged" };
 
 const outcomeOfSend = (o: SendOutcome): IssueOutcome => (o.kind === "on_chain" ? o : o.kind === "maybe" ? { kind: "maybe" } : { kind: "not_sent", problem: o.problem });
 
@@ -474,7 +490,7 @@ async function sendIssueHeld(deps: CredentialsDeps, ref: LocalId, onStage?: (sta
     const asking: CredentialSend = { ref, action: "issue", why: null, status: "asking", problem: null, at: deps.now() };
     return { store: { ...s, sends: withSend(s.sends, asking) }, value: null };
   });
-  if (!ready.ok) return { kind: "refused", reason: ready.reason === "may_be_on_its_way" ? "may_be_on_its_way" : ready.reason === "damaged" ? "damaged" : "no_entry" };
+  if (!ready.ok) return { kind: "refused", reason: ready.reason === "may_be_on_its_way" || ready.reason === "damaged" || ready.reason === "too_many_waiting" ? ready.reason : "no_entry" };
   const sent = await deps.port.send(call.value, onStage);
   if (sent.kind === "on_chain") await markIssued(deps, ref);
   else await failed(deps, ref, sent);
@@ -501,28 +517,51 @@ async function failed(deps: CredentialsDeps, ref: LocalId, sent: Exclude<SendOut
 }
 
 /**
- * Gives up a write that did not land. An issue that surely did not reach the chain takes its entry
- * with it (the seed and the words: nothing was issued). One that may have landed keeps the entry,
- * which the list then reads from the chain. A revoke's send entry just goes.
+ * Gives up a write that did not land. While a try may still be on its way (Shield was asked less
+ * than WAIT_MS ago and its end is not known) nothing changes. A revoke's send entry just goes. An
+ * issue is dropped with its entry (the seed and the words) when it surely never reached the
+ * chain: never handed to Shield ("waiting"), or ended without landing. Otherwise (its end was not
+ * known, or no try is followed) the chain is read first: an entry it shows is kept and marked
+ * issued, and one it does not show is dropped.
  */
 export async function giveUp(deps: CredentialsDeps, ref: LocalId): Promise<{ ok: true; kept: boolean } | { ok: false; reason: string }> {
-  return held(
-    deps,
-    ref,
-    async () => {
-      const done = await change<boolean>(deps, (s) => {
-        const send = sendOf(s.sends, ref);
-        if (!send) return { refused: "no_send" };
-        if (send.status === "asking" && deps.now() - send.at < WAIT_MS) return { refused: "may_be_on_its_way" };
-        const sure = send.status === "failed" && send.problem !== "uncertain";
-        const entry = s.vouched.entries.find((e) => e.ref === ref);
-        const drop = send.action === "issue" && sure && entry?.stage === "saved";
-        return { store: { ...s, sends: withoutSend(s.sends, ref), vouched: drop ? withoutVouched(s.vouched, ref) : s.vouched }, value: !drop };
-      });
-      return done.ok ? { ok: true as const, kept: done.value } : done;
-    },
-    { ok: false, reason: "in_progress" },
-  );
+  return held(deps, ref, () => giveUpHeld(deps, ref), { ok: false, reason: "in_progress" });
+}
+
+async function giveUpHeld(deps: CredentialsDeps, ref: LocalId): Promise<{ ok: true; kept: boolean } | { ok: false; reason: string }> {
+  const store = await loadStore(deps);
+  if (store === null) return { ok: false, reason: "damaged" };
+  const send = sendOf(store.sends, ref);
+  const entry = store.vouched.entries.find((e) => e.ref === ref);
+  // An entry not yet seen on chain can be given up with or without a send followed.
+  const issuing = entry !== undefined && entry.stage === "saved" && (send === undefined || send.action === "issue");
+  if (!issuing) {
+    if (!send) return { ok: false, reason: "no_send" };
+    if (maybeOnItsWay(send, deps.now())) return { ok: false, reason: "may_be_on_its_way" };
+    const done = await change(deps, (s) => ({ store: { ...s, sends: withoutSend(s.sends, ref) }, value: true }));
+    return done.ok ? { ok: true, kept: true } : done;
+  }
+  if (send && maybeOnItsWay(send, deps.now())) return { ok: false, reason: "may_be_on_its_way" };
+  const sure = send !== undefined && (send.status === "waiting" || (send.status === "failed" && send.problem !== "uncertain"));
+  if (!sure) {
+    if (!credentialsOpen(deps.chain)) return { ok: false, reason: "not_live" };
+    const id = parseCredentialIdText(entry.id);
+    if (id === null || !isAddress(entry.issuer)) return { ok: false, reason: "damaged" };
+    const onChain = await readCredential(deps.chain, entry.issuer, id);
+    if (!onChain.ok) return { ok: false, reason: "unreadable" };
+    if (onChain.value !== null) {
+      await markIssued(deps, ref);
+      return { ok: true, kept: true };
+    }
+  }
+  const done = await change<boolean>(deps, (s) => {
+    const now = s.vouched.entries.find((e) => e.ref === ref);
+    const nowSend = sendOf(s.sends, ref);
+    // Changed since it was read (another tab): give up nothing.
+    if (!now || now.stage !== "saved" || nowSend?.status !== send?.status || nowSend?.at !== send?.at) return { refused: "in_progress" };
+    return { store: { ...s, sends: withoutSend(s.sends, ref), vouched: withoutVouched(s.vouched, ref) }, value: false };
+  });
+  return done.ok ? { ok: true, kept: done.value } : done;
 }
 
 // ---- Delivering the opening ------------------------------------------------------------------------
@@ -736,7 +775,7 @@ async function revokeHeld(deps: CredentialsDeps, ref: LocalId, why: RevokeReason
     if (maybeOnItsWay(send, deps.now())) return { refused: "may_be_on_its_way" };
     return { store: { ...s, sends: withSend(s.sends, { ref, action: "revoke", why, status: "asking", problem: null, at: deps.now() }) }, value: null };
   });
-  if (!ready.ok) return { kind: "refused", reason: ready.reason === "may_be_on_its_way" ? "may_be_on_its_way" : "damaged" };
+  if (!ready.ok) return { kind: "refused", reason: ready.reason === "may_be_on_its_way" || ready.reason === "too_many_waiting" ? ready.reason : "damaged" };
   const sent = await deps.port.send(call.value, onStage);
   if (sent.kind === "on_chain") await change(deps, (s) => ({ store: { ...s, sends: withoutSend(s.sends, ref) }, value: null }));
   else await failed(deps, ref, sent);
@@ -766,6 +805,12 @@ export type ArrivalState =
   | "waiting"
   /** Already kept. */
   | "kept"
+  /** On chain, and the business has since marked it replaced: the newer one is the one to keep. */
+  | "replaced"
+  /** On chain, and the business has since withdrawn it. */
+  | "withdrawn"
+  /** Another credential is kept for this ask and the chain does not show that one replaced. */
+  | "kept_other"
   /** Set aside, with the reason. */
   | "malformed"
   | "bad_facts"
@@ -782,6 +827,8 @@ export type Arrival = {
   readonly issuerName: string | null;
   readonly facts: CredentialFacts | null;
   readonly id: bigint | null;
+  /** For a kept one: whether a `credential_kept` for it was sent, or is on its way, from this account. */
+  readonly told: boolean;
 };
 
 /** The ask, or the kept credential, a `credential` message answers, as `openDelivery` takes it. */
@@ -795,24 +842,46 @@ function askFor(held: HeldCredentials, request: string): { ask: AskForCheck; ref
   return { ask: { kind: o.value.facts.kind, subject: o.value.subject, secret: e.opening.secret, issuer: o.value.issuer }, ref: e.ref, keptId: e.id };
 }
 
-async function check(deps: CredentialsDeps, held: HeldCredentials, c: Conversation, m: Message<"credential">): Promise<{ arrival: Arrival; opened: OpenedCredential | null; ref: LocalId | null }> {
-  const base = { messageId: m.id, request: m.body.request, issuerName: null, facts: null, id: null };
+type Checked = { arrival: Arrival; opened: OpenedCredential | null; ref: LocalId | null; keptId: string | null };
+
+async function check(deps: CredentialsDeps, held: HeldCredentials, c: Conversation, m: Message<"credential">): Promise<Checked> {
+  const base = { messageId: m.id, request: m.body.request, issuerName: null, facts: null, id: null, told: false };
   const found = askFor(held, m.body.request);
-  if (!found) return { arrival: { ...base, state: "no_ask" }, opened: null, ref: null };
+  if (!found) return { arrival: { ...base, state: "no_ask" }, opened: null, ref: null, keptId: null };
+  const checked = await checkFound(deps, c, m, base, found);
+  return { ...checked, ref: found.ref, keptId: found.keptId };
+}
+
+async function checkFound(
+  deps: CredentialsDeps,
+  c: Conversation,
+  m: Message<"credential">,
+  base: Omit<Arrival, "state">,
+  found: NonNullable<ReturnType<typeof askFor>>,
+): Promise<{ arrival: Arrival; opened: OpenedCredential | null }> {
   // The issuer must be the account this conversation is with, the one the ask went to.
   if (c.them.address === null || !isAddress(c.them.address) || !isAddress(found.ask.issuer) || !isAddress(found.ask.subject) || found.ask.issuer !== c.them.address)
-    return { arrival: { ...base, state: "other_issuer" }, opened: null, ref: found.ref };
+    return { arrival: { ...base, state: "other_issuer" }, opened: null };
   const opened = openDelivery(found.ask, m.body);
-  if (!opened.ok) return { arrival: { ...base, state: opened.reason === "bad_ask" ? "malformed" : opened.reason }, opened: null, ref: found.ref };
+  if (!opened.ok) return { arrival: { ...base, state: opened.reason === "bad_ask" ? "malformed" : opened.reason }, opened: null };
   const o = opened.value;
   const arrival = { ...base, issuerName: o.issuerName, facts: o.facts, id: o.id };
-  if (found.keptId === credentialIdText(o.id)) return { arrival: { ...arrival, state: "kept" }, opened: o, ref: found.ref };
-  if (!present(deps.chain, CREDENTIALS_PROGRAM)) return { arrival: { ...arrival, state: "unreadable" }, opened: o, ref: found.ref };
+  if (found.keptId === credentialIdText(o.id)) return { arrival: { ...arrival, state: "kept" }, opened: o };
+  if (!present(deps.chain, CREDENTIALS_PROGRAM)) return { arrival: { ...arrival, state: "unreadable" }, opened: o };
   const read = await readCredential(deps.chain, o.issuer, o.id);
-  if (!read.ok) return { arrival: { ...arrival, state: "unreadable" }, opened: o, ref: found.ref };
-  if (read.value === null) return { arrival: { ...arrival, state: "waiting" }, opened: o, ref: found.ref };
-  if (!credentialIssuedUnder(read.value, o.issuerName)) return { arrival: { ...arrival, state: "other_name" }, opened: o, ref: found.ref };
-  return { arrival: { ...arrival, state: "ready" }, opened: o, ref: found.ref };
+  if (!read.ok) return { arrival: { ...arrival, state: "unreadable" }, opened: o };
+  if (read.value === null) return { arrival: { ...arrival, state: "waiting" }, opened: o };
+  if (!credentialIssuedUnder(read.value, o.issuerName)) return { arrival: { ...arrival, state: "other_name" }, opened: o };
+  // Replaced or withdrawn since it was sent: never kept, and never in place of what is kept.
+  if (read.value.status !== "active") return { arrival: { ...arrival, state: read.value.status }, opened: o };
+  if (found.keptId !== null) {
+    // It would take the place of the credential kept for this ask: only once the business marked that one replaced.
+    const keptId = parseCredentialIdText(found.keptId);
+    const kept = keptId === null ? null : await readCredential(deps.chain, found.ask.issuer, keptId);
+    if (kept === null || !kept.ok) return { arrival: { ...arrival, state: "unreadable" }, opened: o };
+    if (kept.value === null || kept.value.status !== "replaced") return { arrival: { ...arrival, state: "kept_other" }, opened: o };
+  }
+  return { arrival: { ...arrival, state: "ready" }, opened: o };
 }
 
 /** Every `credential` message the other side sent in this conversation, each checked against this account's asks and the chain. */
@@ -826,9 +895,17 @@ export async function arrivals(deps: CredentialsDeps, conversationId: LocalId): 
   const out: Arrival[] = [];
   for (const m of c.messages) {
     if (m.mine || m.message.kind !== "credential") continue;
-    out.push((await check(deps, store.held, c, m.message as Message<"credential">)).arrival);
+    const a = (await check(deps, store.held, c, m.message as Message<"credential">)).arrival;
+    out.push(a.state === "kept" && a.id !== null ? { ...a, told: toldKept(book.book, c, credentialIdText(a.id)) } : a);
   }
   return { ok: true, arrivals: out };
+}
+
+/** Whether this account sent `credential_kept` for `id` in this conversation, or has one on its way (not given up). */
+export function toldKept(book: Book, c: Conversation, id: string): boolean {
+  const isIt = (m: Message) => m.kind === "credential_kept" && (m as Message<"credential_kept">).body.id === id;
+  if (c.messages.some((m) => m.mine && isIt(m.message))) return true;
+  return book.outbox.entries.some((e) => e.conversationId === c.id && e.status !== "given_up" && isIt(e.message));
 }
 
 export type Kept = { readonly ok: true; readonly id: bigint; readonly delivery: MessageDelivery } | { readonly ok: false; readonly reason: ArrivalState | string };
@@ -857,12 +934,43 @@ export async function keepCredential(deps: CredentialsDeps, conversationId: Loca
     const done = await changeIn(tx, (s) => {
       const e = s.held.entries.find((x) => x.ref === ref);
       if (!e || e.request !== (m.message as Message<"credential">).body.request) return { refused: "no_ask" };
+      // What is kept for this ask must still be what was checked (another tab may have kept another).
+      if ((e.state === "kept" ? e.id : null) !== checked.keptId) return { refused: "kept_other" };
       const kept: KeptCredential = { state: "kept", ref, conversationId, request: e.request, opening: credentialOpening(o), id, keptAt: deps.now() };
       return { store: { ...s, held: withHeld(s.held, kept) }, value: null };
     });
     return done.ok ? null : done.reason;
   }, onStage);
   return delivery.ok ? { ok: true, id: o.id, delivery } : { ok: false, reason: delivery.reason };
+}
+
+export type Told = { readonly ok: true; readonly delivery: MessageDelivery } | { readonly ok: false; readonly reason: ArrivalState | "told" | string };
+
+/**
+ * Sends `credential_kept` again for a credential kept from this conversation, when none was sent
+ * and none is on its way (the first was given up without landing). Until the business reads it, it
+ * keeps the part that opens the credential.
+ */
+export async function tellKept(deps: CredentialsDeps, conversationId: LocalId, messageId: string, onStage?: (stage: SendStage) => void): Promise<Told> {
+  if (!credentialsOpen(deps.chain)) return { ok: false, reason: "not_live" };
+  const store = await loadStore(deps);
+  if (store === null) return { ok: false, reason: "damaged" };
+  const book = await loadBook(deps.messages.session);
+  if (!book.ok) return { ok: false, reason: book.reason };
+  const c = book.book.conversations.get(conversationId);
+  const m = c?.messages.find((x) => !x.mine && x.message.id === messageId && x.message.kind === "credential");
+  if (!c || !m) return { ok: false, reason: "no_message" };
+  const checked = await check(deps, store.held, c, m.message as Message<"credential">);
+  if (checked.arrival.state !== "kept" || checked.arrival.id === null) return { ok: false, reason: checked.arrival.state };
+  const id = credentialIdText(checked.arrival.id);
+  if (toldKept(book.book, c, id)) return { ok: false, reason: "told" };
+  const delivery = await sendMessage(deps.messages, conversationId, "credential_kept", { id }, async (tx) => {
+    // Checked again inside the transaction that queues it: another tab may have sent it meanwhile.
+    const now = await readBook(tx);
+    const nowC = now.ok ? now.book.conversations.get(conversationId) : undefined;
+    return now.ok && nowC && !toldKept(now.book, nowC, id) ? null : "told";
+  }, onStage);
+  return delivery.ok ? { ok: true, delivery } : { ok: false, reason: delivery.reason };
 }
 
 /** This account's asks and kept credentials in one conversation. */

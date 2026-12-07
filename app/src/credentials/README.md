@@ -44,19 +44,30 @@ sign `issue(id)` (chain's `issueCredentialInputs`, through the wallet's executor
 pinned-edition check). A retry (`sendIssue`) reads the chain first: an issue that landed while its
 answer was lost is marked issued and never sent twice, and while a try may still be on its way
 (Shield asked less than 15 minutes ago, its end not known) nothing is signed. Every retry sends the
-same id. `giveUp` drops an issue Shield surely did not send, with its entry and seed; one that may
-have landed stays listed.
+same id. `giveUp` waits the same 15 minutes; then it drops an issue Shield surely did not send
+(never handed to it, or it ended without landing), with its entry and seed. When its end was not
+known, it reads the chain first: an entry the chain holds stays listed and is marked issued, one it
+does not hold is dropped. A saved entry can always be tried again or given up from the list.
+Writes that would take a list past what core reads back (500 vouched, 40 held, 100 sends) are
+refused before anything is written, a replacement included.
 
 Once the chain shows it, `deliverCredential` writes the stage `delivered` and the message id to
 follow, and puts the `credential` message (the name it was issued under, the seed, the 8 records)
 in the outbox, in one vault transaction, before Shield is asked. When it lands it is recorded as
 core's note, never with its seed. `settle` (run when the conversation or the list opens) marks
 issued what the chain now shows, stops following deliveries seen in their conversation, and on each
-`credential_kept` from that worker deletes the seed (core's `vouchedAfterKept`, which changes only a
-delivered entry of that worker and that id).
+`credential_kept` from that worker deletes the seed from `vouched` (core's `vouchedAfterKept`, which
+changes only a delivered entry of that worker and that id).
+
+That is the list's copy only. A `credential` message short enough for one letter (992 bytes sealed)
+goes by the letters program's `send`, which gives the signer a copy of the record; that copy is
+sealed under the pair key the business's vault keeps for the conversation, and the business's
+account can still open it (own-slot reading in `messages/incoming.ts`). A longer one goes as pages,
+which leave the signer no copy. The pages say so; closing the gap (a path with no signer copy, or a
+seed only the worker can open) is a design point for Joshua.
 
 Stages, in order: `saved` (kept, not on chain), `issued`, `delivered` (written before the opening
-is sent), `kept` (the seed deleted).
+is sent), `kept` (the seed deleted from the list).
 
 `readVouched` lists every entry, newest first, with its status read by chain's `readCredential`.
 `revokeCredential` marks one replaced or withdrawn (`revoke(id, why)`, one approval, public fee),
@@ -69,9 +80,13 @@ of the old. `clearEntry` removes a replaced or withdrawn entry from the list onl
 
 `arrivals` checks each `credential` message the other side sent: it must answer an ask kept here,
 come from the account the ask went to, open with the ask's secret (core's `openDelivery`), and be
-on chain under that issuer with the key of the name it gives. `keepCredential` keeps only a ready
-one: the opening replaces the ask (or the credential it replaces) in the `credentials` collection
-and `credential_kept` goes in the outbox, in one vault transaction. One approval in Shield.
+on chain under that issuer with the key of the name it gives, and still active there: one the
+business since marked replaced or withdrew is set aside. One that would take the place of a kept
+credential is ready only when the chain shows the kept one replaced. `keepCredential` keeps only a
+ready one: the opening replaces the ask (or the credential it replaces) in the `credentials`
+collection and `credential_kept` goes in the outbox, in one vault transaction, checked again there
+against what is kept. One approval in Shield. When that message is given up without landing,
+`tellKept` sends it again; until the business reads one, its list keeps the seed.
 
 ## What is left open
 

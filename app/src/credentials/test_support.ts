@@ -59,6 +59,8 @@ export type FakeCredentials = {
   height: number;
   /** While true the credentials mapping answers nothing, as before a transaction is in a block. */
   hidden: boolean;
+  /** While true every read of the credentials mapping fails, as when the explorer cannot be reached. */
+  broken: boolean;
   /** Every call that reached the fake, with its caller, whether it landed or not. */
   readonly calls: { readonly by: string; readonly call: CredentialsCall; readonly fee: boolean }[];
   /** Registers a name as the names program holds it. */
@@ -118,6 +120,7 @@ export function fakeCredentials(): FakeCredentials {
   const fetch: FetchLike = async (url) => {
     const path = decodeURIComponent(url.startsWith(base) ? url.slice(base.length) : url).replace(/^testnet\//, "");
     asked.push(path);
+    if (fake.broken && path.startsWith(creds)) return new Response("unavailable", { status: 503 });
     return new Response(JSON.stringify(answer(path) ?? null), { status: 200, headers: { "content-type": "application/json" } });
   };
   const explorer = createExplorer({ network: NETWORKS.testnet, fetch, random: () => 0.5, maxAttempts: 1, cacheMs: { mapping: 0, height: 0 } });
@@ -152,6 +155,7 @@ export function fakeCredentials(): FakeCredentials {
     asked,
     height: 6_000_000,
     hidden: false,
+    broken: false,
     calls,
     register(name, address, kind) {
       const key = nameKey(name);

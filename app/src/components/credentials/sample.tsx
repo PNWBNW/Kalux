@@ -146,7 +146,7 @@ export function sampleModel(q: SampleQuery): CredentialsModel {
     },
     sends: EMPTY_SENDS,
   } as unknown as Store;
-  const arrival: Arrival = { messageId: mid(13), request: mid(11), state: "ready", issuerName: "cedar-roofing", facts: ROOFER, id: 1001n };
+  const arrival: Arrival = { messageId: mid(13), request: mid(11), state: "ready", issuerName: "cedar-roofing", facts: ROOFER, id: 1001n, told: false };
   const room: Room = { ok: true, request: { id: mid(21), kind: "employment", note: "Weekend crew lead, spring and summer 2025.", lock: new Uint8Array(32) }, them: { name: "maya-r", address: ADDRESS_THEM }, prefill: null };
   return {
     sample: true,
@@ -163,6 +163,7 @@ export function sampleModel(q: SampleQuery): CredentialsModel {
     forgetAsk: no,
     arrivals: async () => ({ ok: true, arrivals: [arrival] }),
     keep: no,
+    tellKept: no,
     settle: async () => {},
     room: async () => (q.absent ? { ok: false, reason: "not_live" } : room),
     vouch: no,

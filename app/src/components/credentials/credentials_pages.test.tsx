@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { type Conversation, type MessageId, makeMessage } from "@kalux/core";
 import { scriptedExplorer } from "../../account/test_support";
-import { type Room, credentialsOpen } from "../../credentials/service";
+import { type Arrival, type Room, WAIT_MS, credentialsOpen } from "../../credentials/service";
 import { EM_DASH, FISHING, readable, spoken, strings } from "../copy_rules";
 import { at, linkProblems } from "../address/test_support";
 import { PanelView, VouchView, VouchedView, vouchTarget } from "./CredentialsPages";
@@ -42,6 +42,7 @@ function copyStrings(value: unknown): string[] {
 }
 
 const html: Record<string, string> = {};
+let arrivalOf: () => Arrival;
 let room: Room;
 
 beforeAll(async () => {
@@ -52,6 +53,8 @@ beforeAll(async () => {
   room = await sampleRoom({ as: "business", absent: false, stage: "idle" });
   const arrivals = await person.arrivals(worker.id);
   if (!arrivals.ok) throw new Error();
+  const first = arrivals.arrivals[0]!;
+  arrivalOf = () => first;
   const held = person.store!.held.entries;
   const ready = { askRefusal: null, held, arrivals: arrivals.arrivals, vouched: [] };
   const target = { id: SAMPLE_BUSINESS_CONVERSATION, request: SAMPLE_REQUEST, replaces: null };
@@ -272,6 +275,58 @@ describe("credentials you vouched", () => {
     expect(t).not.toContain(C.vouched.replace);
     expect(readable(html.vouchedEmpty!)).toContain(C.vouched.empty);
     expect(readable(html.vouchedDamaged!)).toContain(C.damaged);
+  });
+});
+
+describe("what the review found", () => {
+  const offers = (h: string) => {
+    const t = readable(h);
+    return { tryAgain: t.includes(C.vouched.tryAgain), giveUp: t.includes(C.vouched.giveUp) };
+  };
+
+  it("offers trying again and giving up for every saved credential, unless Shield was just asked", () => {
+    const biz = sample({ as: "business" });
+    const saved = sampleRows().find((r) => r.entry.stage === "saved")!;
+    const send = saved.send!;
+    const view = (row: typeof saved) => render(<VouchedView rows={[row]} failure={null} model={biz} />, biz);
+    // No send followed (an uncertain try given up), and one kept but never handed to Shield.
+    expect(offers(view({ ...saved, send: null }))).toEqual({ tryAgain: true, giveUp: true });
+    expect(offers(view({ ...saved, send: { ...send, status: "waiting", problem: null } }))).toEqual({ tryAgain: true, giveUp: true });
+    expect(offers(view({ ...saved, send: { ...send, status: "failed", problem: "uncertain" } }))).toEqual({ tryAgain: true, giveUp: true });
+    // Shield asked a moment ago: nothing to press until its end is known or the wait is over.
+    expect(offers(view({ ...saved, send: { ...send, status: "asking", problem: null, at: Date.now() } }))).toEqual({ tryAgain: false, giveUp: false });
+    expect(offers(view({ ...saved, send: { ...send, status: "asking", problem: null, at: Date.now() - WAIT_MS } }))).toEqual({ tryAgain: true, giveUp: true });
+    // Nothing to send for one the network holds.
+    const issued = sampleRows().find((r) => r.entry.stage === "issued")!;
+    expect(offers(view(issued))).toEqual({ tryAgain: false, giveUp: false });
+  });
+
+  it("sets aside a credential the business replaced or withdrew, with nothing to keep", () => {
+    const person = sample();
+    const worker = sampleConversations.worker();
+    for (const state of ["replaced", "withdrawn", "kept_other"] as const) {
+      const h = render(<PanelView conversation={worker} model={person} data={{ askRefusal: null, held: [], arrivals: [{ ...arrivalOf(), state }], vouched: [] }} />, person);
+      expect(readable(h)).toContain(C.panel.person.states[state]);
+      expect(readable(h)).not.toContain(C.panel.person.keep);
+    }
+  });
+
+  it("offers telling the business again only for a kept one nobody was told about", () => {
+    const person = sample();
+    const worker = sampleConversations.worker();
+    const panel = (told: boolean) => readable(render(<PanelView conversation={worker} model={person} data={{ askRefusal: null, held: [], arrivals: [{ ...arrivalOf(), state: "kept", told }], vouched: [] }} />, person));
+    expect(panel(false)).toContain(C.panel.person.tellKept);
+    expect(panel(false)).toContain(C.panel.person.tellKeptNote);
+    expect(panel(true)).not.toContain(C.panel.person.tellKept);
+    expect(panel(true)).toContain(C.panel.person.keptLine);
+  });
+
+  it("never says the business can no longer open what it sent: its own letter can keep a sealed copy", () => {
+    const all = copyStrings(copy).join("\n").toLowerCase();
+    expect(all).not.toContain("deleted from this account");
+    expect(all).not.toContain("the business deletes");
+    expect(C.panel.business.stage.kept).toContain("sealed copy");
+    expect(C.privacy.items.join(" ")).toContain("can still open that copy");
   });
 });
 

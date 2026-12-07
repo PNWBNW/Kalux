@@ -25,6 +25,7 @@ import {
   type Kept,
   type RevokeOutcome,
   type Room,
+  type Told,
   type Store,
   type Vouch,
   type VouchedRow,
@@ -42,6 +43,7 @@ import {
   revokeCredential,
   sendIssue,
   settle,
+  tellKept,
   vouch,
   vouchRoom,
 } from "../../credentials/service";
@@ -77,6 +79,8 @@ export type CredentialsModel = {
   forgetAsk(ref: LocalId): Promise<Done>;
   arrivals(id: LocalId): Promise<{ ok: true; arrivals: Arrival[] } | { ok: false; reason: string }>;
   keep(id: LocalId, messageId: string): Promise<Kept>;
+  /** Sends `credential_kept` again for a kept one whose first was given up. */
+  tellKept(id: LocalId, messageId: string): Promise<Told>;
   // The business's.
   settle(): Promise<void>;
   room(id: LocalId, request: string, replaces: LocalId | null): Promise<Room>;
@@ -199,6 +203,7 @@ export function LiveCredentials({ children }: { children: ReactNode }) {
     forgetAsk: (ref) => run((d) => forgetAsk(d, ref), not("unexpected")),
     arrivals: (id) => run((d) => arrivals(d, id), not("unexpected")),
     keep: (id, messageId) => (blocked && blocked !== "not_live" ? Promise.resolve(not(blocked)) : run((d) => keepCredential(d, id, messageId), not("unexpected"))),
+    tellKept: (id, messageId) => (blocked && blocked !== "not_live" ? Promise.resolve(not(blocked)) : run((d) => tellKept(d, id, messageId), not("unexpected"))),
     settle: async () => {
       await run((d) => settle(d), null);
     },
