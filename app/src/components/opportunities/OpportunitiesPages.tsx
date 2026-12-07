@@ -13,6 +13,8 @@ import { Banner } from "../app/Field";
 import { Button, buttonClass } from "../ui/Button";
 import { OPPORTUNITIES, refusalText } from "./copy";
 import { LiveOpportunities, type OpportunitiesModel, type Row, useOpportunitiesModel } from "./model";
+import { Board } from "./BoardPages";
+import { LiveResponding } from "./respond_model";
 import { Actions, CloseConfirm, Done, OpportunityFormView, PendingList, PostButton, SampleMark, SendBanners, StandingLine, daysLeft } from "./OpportunitiesParts";
 import { OpportunityCard, viewOf } from "./OpportunityCard";
 import { OPPORTUNITIES_PATHS, opportunityIdIn } from "./paths";
@@ -20,8 +22,9 @@ import { OPPORTUNITIES_PATHS, opportunityIdIn } from "./paths";
 // The opportunity pages: the home, "Post an opportunity", "Edit the opportunity", "Close the
 // opportunity" and "Your opportunities". Each needs an open account, and the last four a
 // business's; each reads and sends through the opportunities model (model.tsx). With the program
-// absent, as on the real build today, each shows what would be sent and sends nothing. Browsing
-// other businesses' opportunities and responding are the next part: there is no respond button.
+// absent, as on the real build today, each shows what would be sent and sends nothing. The home
+// also carries the board of open opportunities (./BoardPages.tsx), whose cards open one
+// opportunity in place, where a business responds.
 
 const O = OPPORTUNITIES;
 
@@ -92,6 +95,9 @@ export function OpportunitiesHome() {
             <Link href={OPPORTUNITIES_PATHS.yours} className={buttonClass("secondary", "medium")}>
               {O.home.yours}
             </Link>
+            <Link href={OPPORTUNITIES_PATHS.sent} className={buttonClass("secondary", "medium")}>
+              {O.home.sent}
+            </Link>
           </div>
           <div className="mt-4">
             <StandingLine model={model} />
@@ -103,8 +109,8 @@ export function OpportunitiesHome() {
           <EmptyState title={who.title} line={who.line} />
         </div>
       )}
-      <div className="mt-8 max-w-3xl">
-        <EmptyState title={O.home.next.title} line={O.home.next.line} tag={O.beingBuilt} />
+      <div className="mt-12">
+        <Board />
       </div>
     </div>
   );
@@ -366,17 +372,20 @@ export function OpportunitiesFrame({ back = false, children }: { back?: boolean;
   );
 }
 
-// The five routes, each on the open account (LiveOpportunities). Nothing here imports the sample
-// fixture (sample.tsx): only a page added for screenshots does, never a route of the app.
+// The five routes, each on the open account (LiveOpportunities, and LiveResponding for the board).
+// Nothing here imports the sample fixtures (sample.tsx, sample_responses.ts): only a page added for
+// screenshots does, never a route of the app.
 
 function Live({ back = false, children }: { back?: boolean; children: ReactNode }) {
   return (
     <AppShell place="inside">
       <LiveOpportunities>
-        <Page>
-          {back ? <Back /> : null}
-          {children}
-        </Page>
+        <LiveResponding>
+          <Page>
+            {back ? <Back /> : null}
+            {children}
+          </Page>
+        </LiveResponding>
       </LiveOpportunities>
     </AppShell>
   );

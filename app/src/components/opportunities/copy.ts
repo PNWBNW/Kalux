@@ -2,7 +2,8 @@
 // and a business's own list. Plain and direct, no dashes for pauses, nothing from fishing. What is
 // not live says so (rule K-04): the opportunities program is written and tested and not deployed,
 // so nothing is posted until it is, and no page says an opportunity was made before the chain has
-// it. Browsing other businesses' opportunities and responding to them are the next part.
+// it. The board, one opportunity's page with Respond and "Your responses" have their words in
+// ./respond_copy.ts; responses received are the next part.
 
 import { OPPORTUNITY_BODY_BYTES as BODY_BYTES } from "@kalux/chain";
 import { MAX_RESPONSE_KEYS, OPPORTUNITY_TEXT_LIMITS, PRODUCT_NAME } from "@kalux/core";
@@ -30,9 +31,9 @@ export const OPPORTUNITIES = {
     lead: "Businesses post work to subcontract, supplies, partnerships and referrals, offered or sought, for other businesses to find.",
     business: "Post an opportunity for other businesses to read, and keep track of the ones you posted.",
     notBusiness: { title: "Only a business posts opportunities", line: "Worker and customer accounts do not post them." },
-    next: { title: "Browsing and responding are being built", line: "Reading other businesses' opportunities and sending a sealed response to one come in the next part. Until then these pages are for posting your own." },
     post: "Post an opportunity",
     yours: "Your opportunities",
+    sent: "Your responses",
   },
 
   closed: {
@@ -126,7 +127,7 @@ export const OPPORTUNITIES = {
     privateHeading: "What stays in this account",
     privateItems: [
       "The private halves of the opportunity's response keys: a P-256 key and an ML-KEM-768 seed for each, kept encrypted in this account on this device. Responses open only with them.",
-      "The responses you receive, and who sent them, once responding is built.",
+      "The responses you receive, and who sent them, once receiving responses is built.",
     ],
     prover: "Shield's proving service sees the whole opportunity, since all of it is public, and which account sends it.",
   },
@@ -259,7 +260,7 @@ export const OPPORTUNITIES = {
       "Anyone can see that you closed it, and when.",
       "The opportunities program has no way to open a closed opportunity again. To offer or seek it again, post a new one.",
     ],
-    keeps: "Its response keys stay in this account, so responses sealed to it can still be opened once responding is built.",
+    keeps: "Its response keys stay in this account, so responses sealed to it can still be opened once receiving responses is built.",
     confirm: "I understand that closing cannot be undone",
     confirmHint: "Tick this to close it.",
     expired: "It has expired already, and still counts toward your open opportunities until you close it.",
