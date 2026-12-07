@@ -29,6 +29,7 @@ export type CryptoErrorCode =
   | "bad_message"
   | "too_large"
   | "bad_posting_id"
+  | "bad_opportunity"
   | "bad_record"
   | "bad_leaves"
   | "bad_index";

@@ -6,7 +6,8 @@ other implementations: the Rust reference BLAKE3 (through its Python binding),
 OpenSSL (through `cryptography`) for P-256, HKDF-SHA256 and AES-256-GCM, and
 kyber-py (a pure-Python ML-KEM written from FIPS 203) for ML-KEM-768.
 src/known_answers.test.ts holds the values this prints, and opens the
-envelopes and the parcel sealed here.
+envelopes and the two parcels (an application and a response to an
+opportunity) sealed here.
 
 It needs three Python packages that are not dependencies of this project:
 
@@ -180,6 +181,27 @@ def derive():
         tagged_hash("APPLICATION_LOOKUP", posting),
         compact({"name": "Sample Applicant", "note": "Sealed outside the app."}),
         run(90, 12),
+        False,
+    )
+
+    # Responding to an opportunity (README, "Responding to an opportunity"): the same hiring key
+    # pair and seed stand in for an opportunity's response key, under the opportunity's own tags.
+    # The poster is an address's text in shape only (aleo1, then the bech32 alphabet twice, cut to 58).
+    poster = ("aleo1" + ("qpzry9x8gf2tvdw0s3jn54khce6mua7l" * 2)[:58]).encode()
+    assert len(poster) == 63
+    opportunity = run(1, 31)
+    out["opportunity lookup id of the sample poster"] = tagged_hash("OPPORTUNITY_LOOKUP", poster)
+    out["responded marker (secret 64..95, sample poster, id 1..31)"] = tagged_hash("RESPONDED_MARKER", run(64, 32), poster, opportunity)
+    response_offer, response_answer, response_pair = hybrid(
+        "HYBRID_OPPORTUNITY_PAIR", poster + opportunity, private_hiring, public_hiring, run(190, 64), private_one_time, public_one_time, run(40, 32)
+    )
+    assert response_offer == hiring_offer
+    out["response pair key"] = response_pair
+    out["response parcel"] = response_answer + seal(
+        hkdf(response_pair, "OPPORTUNITY_KEY", b""),
+        tagged_hash("OPPORTUNITY_LOOKUP", poster),
+        compact({"name": "sample-works", "note": "Sealed outside the app."}),
+        run(100, 12),
         False,
     )
 

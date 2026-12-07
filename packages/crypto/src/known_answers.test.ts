@@ -7,7 +7,7 @@
 // The values were also computed outside this package, from the README's
 // description alone, with other implementations (the reference BLAKE3, and
 // OpenSSL for P-256, HKDF and AES-GCM, kyber-py for ML-KEM-768), and they agree. The envelopes and
-// the parcel below were sealed by that other code, so opening them shows
+// the parcels below were sealed by that other code, so opening them shows
 // the written construction is the one the code follows.
 //
 // The code that computed them is ../scripts/known_answers.py. Its header
@@ -33,6 +33,7 @@ import { answerOfferDerived, answerWith, completeOffer, hybridOffer, offerTag } 
 import { importKeyPair } from "./keys";
 import { lookupId } from "./lookup";
 import { merkleRoot } from "./merkle";
+import { openResponse, opportunityLookupId, respondedMarker } from "./opportunity";
 import { TAGS, taggedHash } from "./tags";
 
 const hex = (s: string) => fromHex(s) as Uint8Array<ArrayBuffer>;
@@ -168,6 +169,59 @@ describe("known answers: the application exchange", () => {
     // The same parcel under the old construction's posting id, or with another ML-KEM seed, does not open.
     expect((await openApplication({ postingId: utf8("posting-0002"), hiring, kemSeed, parcel })).ok).toBe(false);
     expect((await openApplication({ postingId, hiring, kemSeed: run(191, 64), parcel })).ok).toBe(false);
+  });
+});
+
+describe("known answers: responding to an opportunity", () => {
+  // An address's text in shape only: aleo1, then the bech32 alphabet twice, cut to 58 characters.
+  const poster = `aleo1${"qpzry9x8gf2tvdw0s3jn54khce6mua7l".repeat(2).slice(0, 58)}`;
+  const opportunityId = run(1, 31);
+
+  it("the poster's lookup id and a responder's marker", () => {
+    expect(toHex(opportunityLookupId(poster))).toBe("fbb0a9188a8b062b678ca6b30878ae5927bb470f3e8276a9c6f31eec21e7064b");
+    expect(toHex(respondedMarker(run(64, 32), poster, opportunityId))).toBe("68ffa8ac8c3f54a5e22ece7a2e2d52ea7900c291dda3960a136e3a2076f9a725");
+  });
+
+  it("opens a response sealed outside this package, to the same pair key, and only under its poster and id", async () => {
+    // The hiring key's pair and seed stand in for the opportunity's response key.
+    const pair = await testKey(PUBLIC_HIRING, 33);
+    const kemSeed = run(190, 64);
+    const parcel = hex(
+      `
+      01026f164ae27af5f3d2610d3e972fc62a8a3f6897f200bbc67fd014cddd86da5e5c1dde2a250323b83bb4fe5178cfdc4c23973a09363c8cb2fc6952
+      080113bc12753ba0a0eda55ac29d23b3123b562f0064320c1e5943f6d80a0447562d9d8f074cea1bb535a095b3ae24987a1f7d57a66e1cfe8c70bae6
+      2799c1b46b457f7247ba97305fda9e1d789b816ed67a985987379c0a5cc4934a3cc87130b2ed20ece16ad2dc03ad66361cca7a39e54d3fd338932c78
+      da32df177064ae3f96a640daa25f8138808af785aeb20bae9ab3614e5b01c53a864bb841762c9bff996e83ecbf6854ce2a773025d151a376cba03c9b
+      6eda9002b8bd95c90e86ac805e9f8bd843a9eddbed2b2dfec1f526c316dbbdfd8458d07093b822e9e066c76e0c5c7457a595ac927d04ab1a45185164
+      52428cc76dc34ba4beb0f70298f2e69d1c7b6ac8ed8cd36544baf9409e6052724e0279a72069805818b4c509936821bbdbca4ff7115278cc2790ebef
+      349c1f0f9473f6b3a4ad7af10a5164b241b2d9cd88ad99766890f4ddb601a43bbe09e9baba74784c8a344f38220a3cb8cef6384bcd56c91b2a779485
+      77b84beb8021dd7832f79105479c0743bee187a46b336d9a0f9bc4a1ae65146a443c69fd4c89e63ff89be7dc132b8851605436d4673ac3c379dfabee
+      faad275bb76940bdf4c739756fc8ee7159bf9058b2547490a53f44b003aa79c16c8db3c74344b0d0d623679e50c9cf0e5748673cbab68f556ed7ee45
+      7b073a9a74386fd238a6a67e8a8ce9c5e2d2a153d5d3da3a802d0a73fb6341180d425411dedc124c6651f88609266e72b5c18fa0ea4a4a283d1653a1
+      69ea5942e7cb2143b6e8698f44057006dd3bd6ec0e5a6b0dd4c33647f10817bf19301b84deaa7ae9b62e968166b2792631602c524bc29015fe83fae6
+      c1ffcb9273530d8ff0634831e7ee68d0c9673880ce17f1080ff91ed9d30c01636d7d7481e2ffa6e0e9b429a815a181b9b40c715e65a60df98a717ba0
+      5cac210937b991c3bba4aff537fe05bfc93ed1bffc5595b866ade39471127e1c83198d219ec928e324282481c01b575edc749a4f2799d3b7968b56c3
+      fe602dcd49af9fdbb85b61d192565843b78813f560c95c65f06ebac4a3ee689ce3be38688c1b7f91344f9523188445b893586848abed38164a6555ea
+      7bc0bb51ed4d4b86955deecc1496c16de84fcca29911e1b0002178d1012873c59e22f5ed7354cc5846abfeab82b821a47e2be0ea09c574f2778e7f48
+      994a380912244b94e548312a0b95b24b061a6a3cdaaba37e64bb42ee0e68ef37c2a3f24583d12b2ad3a7d8af30a32e6dbddcce6fb145669823e68b42
+      fbc007ac8dd5787e3eca32c19136360436d6a79fa4b919ccdc9afb0ab6f379158f81ada8da015cf4a3d806cced2a936eb94e6dadd0be86fe89fc3564
+      eaa466caff8fcdce04ad52a198f581b8fc38763d4563c195897e00eb0992678a77f8a7888dfc57bc37bf808ce8c38f4ba6d9b7213244422fcda3ff1a
+      fa39b746557d249dcd73823a6c5d3eeed4242dabc1835017777773b0753f6636561b5f62c352566e233c016465666768696a6b6c6d6e6f6b597f6d98
+      f771d82c581e3074ba9f7159fdb0f5ccb89de88733381ec20cbb2f83e280ac57e76c8bb5055b0757de62c5a00ee059c8de4ca8adcec256ecbb5cd998
+      0b3e5811c1ff0c82
+      `.replace(/\s/g, ""),
+    );
+    const key = { opportunityId, pair, kemSeed };
+    const opened = await openResponse({ poster, keys: [key], parcel });
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+    expect(opened.value.response).toEqual({ name: "sample-works", note: "Sealed outside the app." });
+    expect(toHex(opened.value.pairKey)).toBe("e63559fd413df08a2f5daa40106177e9fd218e8be0605e7e081bf201a661a4aa");
+    expect(toHex(opened.value.oneTimePublicKey)).toBe("026f164ae27af5f3d2610d3e972fc62a8a3f6897f200bbc67fd014cddd86da5e5c");
+    // Another id, another poster, or the posting's application exchange with the same keys: it does not open.
+    expect((await openResponse({ poster, keys: [{ ...key, opportunityId: run(2, 31) }], parcel })).ok).toBe(false);
+    expect((await openResponse({ poster: `aleo1${"q".repeat(58)}`, keys: [key], parcel })).ok).toBe(false);
+    expect((await openApplication({ postingId: opportunityId, hiring: pair, kemSeed, parcel })).ok).toBe(false);
   });
 });
 
