@@ -1,0 +1,891 @@
+// Job offers, both sides, over the vault, chain's readers and bindings, and the reviews port (the
+// wallet's one write path and record reader). Every change to what the account keeps is one vault
+// transaction: read, decide, write. Waiting on Shield or the explorer happens between transactions,
+// and nothing random is drawn inside one (a transaction may run more than once).
+//
+// The business sends an offer from a connected conversation. Before anything is made it checks:
+// the account is a business (in the vault and on chain, `account_kind`), it holds its name now
+// (`name_of` is the key of the name the vault keeps), the program takes offers (its fee setting is
+// 0), and the conversation is connected and names the customer's account. Then it reads the height,
+// sets `accept_by` to a whole day 7, 14 or 30 days ahead (core's acceptByFor), makes a nonce (31
+// random bytes) and `about` (about.ts, from the conversation's pair key), and keeps all of it in
+// core's `jobs` collection, with an entry in this folder's own `job_offer_sends`, in one vault
+// transaction. Only then is Shield asked to send `offer`, always with a private fee (port.ts).
+// Try again sends the same nonce, so a second copy that lands is the same offer id; it first asks
+// the records and the explorer whether an earlier try landed, as app/src/post does.
+//
+// The customer asks Shield for its records of the reviews program. Each JobOffer is tied to the
+// conversation whose pair key its `about` checks against; one that checks against none is junk and
+// is ignored. A tied offer is checked before it may be accepted: the account it came from is the
+// conversation's (the address, and `name_of[account]` is the key of the conversation's name now),
+// it is a business account on chain (`account_kind`), and its deadline has not passed (with
+// ACCEPT_MARGIN_BLOCKS to spare). An offer whose id already has a ReviewTicket is accepted already.
+// Accepting keeps an entry in `job_offer_sends` first, then sends `accept` with a private fee and a
+// fresh salt, `valid_until` at most ACCEPT_WINDOW_BLOCKS ahead and never past the deadline. Once
+// the ticket is read the job is kept in core's `jobs` by its job id.
+
+import {
+  type ChainContext,
+  JOB_OFFER_RECORD,
+  type JobOfferRecord,
+  type ListedRecord,
+  NAMES_PROGRAM,
+  REVIEWS_PROGRAM,
+  acceptInputs,
+  decodeJobAcceptedRecord,
+  decodeJobOfferRecord,
+  decodeOfferCopyRecord,
+  decodeReviewTicketRecord,
+  nameKey,
+  offerInputs,
+  programTable,
+  readAccountKind,
+  readNameOf,
+  readReviewSettings,
+} from "@kalux/chain";
+import {
+  type AccountKind,
+  EMPTY_JOBS,
+  type Jobs,
+  type LocalId,
+  MAX_OFFERED_JOBS,
+  MAX_RECEIVED_JOBS,
+  type Name,
+  type OfferDays,
+  type OfferedJob,
+  type ReceivedJob,
+  acceptByFor,
+  isAcceptBy,
+  isOfferDays,
+  localIdFrom,
+  readCollection,
+} from "@kalux/core";
+import { fromBase64Url, toBase64Url } from "@kalux/crypto";
+import type { VaultSession, VaultTransaction } from "@kalux/vault";
+import { spendableRecords } from "@kalux/wallet";
+import type { HoldLock } from "../locks/hold";
+import { keepAppNote } from "../messages/app_note";
+import { readBook } from "../messages/book";
+import { pairKeyOf } from "../messages/keys";
+import type { OutboxProblem } from "../messages/outbox";
+import { aboutFor, aboutMatches } from "./about";
+import {
+  type AcceptSend,
+  EMPTY_SENDS,
+  MAX_ACCEPT_SENDS,
+  MAX_OFFER_SENDS,
+  MAX_TX_IDS,
+  type OfferSend,
+  SENDS_COLLECTION,
+  type Sends,
+  acceptSendOf,
+  offerSendOf,
+  parseSends,
+  withAcceptSend,
+  withOfferSend,
+  withTxId,
+  withoutAcceptSend,
+  withoutOfferSend,
+} from "./kept";
+import type { ReviewsPort, SendOutcome, SendStage } from "./port";
+
+export const JOBS_COLLECTION = "jobs";
+
+/**
+ * How long after Shield was asked, or answered without saying how a try ended, Try again waits
+ * before it may sign the same call again, unless the chain says how that try ended first. This
+ * app's choice: a second copy costs a second fee.
+ */
+export const RESEND_WAIT_MS = 15 * 60_000;
+/** How many blocks after the height read an acceptance may land: its `valid_until`, never past the offer's deadline. About an hour. This app's choice. */
+export const ACCEPT_WINDOW_BLOCKS = 1_200;
+/**
+ * How many blocks before an offer's deadline this app stops offering to accept it (and to send it
+ * again): about five minutes, room for Shield to prove and send. Past it, the acceptance could be
+ * refused on chain after its fee is paid. This app's choice.
+ */
+export const ACCEPT_MARGIN_BLOCKS = 100;
+/** How far past the last block a try may land in the chain must be before that try counts as never landed. This app's choice. */
+export const SETTLED_BLOCKS = 100;
+
+/** The lock an offer's sends hold (send again, give up), named for its local reference. */
+export const offerLock = (ref: string): string => `kalux-offer-${ref}`;
+/** The lock an acceptance holds, named for the offer id. */
+export const acceptLock = (offerId: string): string => `kalux-accept-${offerId}`;
+
+export type OffersMe = { readonly address: string; readonly name: Name | null; readonly kind: AccountKind };
+
+export type OffersDeps = {
+  readonly session: Pick<VaultSession, "transaction">;
+  readonly chain: ChainContext;
+  readonly port: ReviewsPort;
+  readonly me: OffersMe;
+  readonly now: () => number;
+  /** Random bytes from the platform's cryptographic source. */
+  readonly random: (length: number) => Uint8Array;
+  /** Keeps two tabs from sending the same offer or acceptance at once (`../locks/hold.ts`). */
+  readonly lock?: HoldLock;
+};
+
+/** Why nothing was sent. Each is decided before Shield is asked. */
+export type OfferRefusal =
+  | "not_live"
+  | "chain_unreadable"
+  | "records_unreadable"
+  | "damaged"
+  | "not_a_business"
+  | "no_name"
+  | "name_not_held"
+  | "person_account"
+  | "offers_closed"
+  | "no_conversation"
+  | "not_connected"
+  | "to_self"
+  | "bad_days"
+  | "bad_input"
+  | "full"
+  | "in_progress"
+  | "no_entry"
+  | "still_pending"
+  | "given_up"
+  | "may_still_land"
+  | "past_accept_by"
+  | "too_many_tries";
+
+/** Why an offer cannot be accepted, decided before Shield is asked. */
+export type AcceptRefusal =
+  | "not_live"
+  | "chain_unreadable"
+  | "records_unreadable"
+  | "damaged"
+  | "no_offer"
+  | "no_conversation"
+  | "bad_offer"
+  | "not_this_business"
+  | "person_account"
+  | "past_accept_by"
+  | "already_accepted"
+  | "bad_input"
+  | "full"
+  | "in_progress"
+  | "still_pending"
+  | "may_still_land"
+  | "no_entry"
+  | "too_many_tries";
+
+export type OfferDone = { readonly ok: true; readonly ref: LocalId; readonly outcome: SendOutcome } | { readonly ok: false; readonly reason: OfferRefusal };
+export type AcceptDone = { readonly ok: true; readonly offerId: string; readonly outcome: SendOutcome } | { readonly ok: false; readonly reason: AcceptRefusal };
+
+/** The lines this app keeps in a conversation once an offer is on chain. Plain words, no product name. */
+export const NOTE_OFFER_SENT = (days: number): string => `You sent a job offer. It can be accepted for ${days} days. Paying for the work happens in Hewn once it is accepted, not here.`;
+export const NOTE_OFFER_ACCEPTED = "You accepted the job offer. Paying for the work happens in Hewn, not here.";
+
+async function held<T, R extends string>(deps: Pick<OffersDeps, "lock">, name: string, run: () => Promise<T>): Promise<T | { ok: false; reason: R | "in_progress" }> {
+  if (!deps.lock) return run();
+  const h = await deps.lock(name, run);
+  return h.held ? h.value : { ok: false, reason: "in_progress" };
+}
+
+// ---- The working copy --------------------------------------------------------------------------
+
+export type Store = { readonly jobs: Jobs; readonly sends: Sends };
+
+async function readStore(tx: Pick<VaultTransaction, "read">): Promise<Store | null> {
+  const raw = await tx.read(JOBS_COLLECTION);
+  let jobs: Jobs = EMPTY_JOBS;
+  if (raw !== undefined) {
+    const r = readCollection(JOBS_COLLECTION, raw);
+    if (!r.ok || r.value.kind !== "jobs") return null;
+    jobs = r.value.value;
+  }
+  const sends = parseSends(await tx.read(SENDS_COLLECTION));
+  return sends === null ? null : { jobs, sends };
+}
+
+export type Work<T, R> = { readonly store: Store; readonly value: T; readonly note?: { readonly conversationId: LocalId; readonly text: string; readonly random16: Uint8Array } } | { readonly refused: R };
+
+/** Whether a working copy reads back as both collections: what is written must parse the next time it is read. */
+function storeReads(store: Store): boolean {
+  if (parseSends(store.sends) === null) return false;
+  const jobs = readCollection(JOBS_COLLECTION, store.jobs);
+  return jobs.ok && jobs.value.kind === "jobs";
+}
+
+/**
+ * One vault transaction over the working copy: read, decide, write. A result that would not read
+ * back (a value no input should be able to make, but one that would lock every later look out of
+ * job offers) is refused as "damaged" and nothing is written. Exported for its test only.
+ */
+export async function change<T, R extends string>(session: OffersDeps["session"], at: number, fn: (store: Store) => Work<T, R>): Promise<{ ok: true; value: T } | { ok: false; reason: R | "damaged" }> {
+  return session.transaction(async (tx) => {
+    const read = await readStore(tx);
+    if (!read) return { ok: false as const, reason: "damaged" as const };
+    const out = fn(read);
+    if ("refused" in out) return { ok: false as const, reason: out.refused };
+    if ((out.store.jobs !== read.jobs || out.store.sends !== read.sends) && !storeReads(out.store)) return { ok: false as const, reason: "damaged" as const };
+    if (out.store.jobs !== read.jobs) tx.write(JOBS_COLLECTION, out.store.jobs);
+    if (out.store.sends !== read.sends) tx.write(SENDS_COLLECTION, out.store.sends);
+    if (out.note) await keepAppNote(tx, out.note.conversationId, out.note.text, out.note.random16, at);
+    return { ok: true as const, value: out.value };
+  });
+}
+
+/** Everything kept about job offers, read once. Null when either collection is damaged. */
+export async function loadStore(session: OffersDeps["session"]): Promise<Store | null> {
+  return session.transaction((tx) => readStore(tx));
+}
+
+/** Whether the reviews and names programs are in this network's table: until they are, nothing here is offered. */
+export function offersOpen(chain: ChainContext): boolean {
+  const table = chain.table ?? programTable(chain.explorer.network);
+  return table[REVIEWS_PROGRAM].present && table[NAMES_PROGRAM].present;
+}
+
+const withOffered = (jobs: Jobs, o: OfferedJob): Jobs => ({ ...jobs, offered: [...jobs.offered.filter((x) => x.ref !== o.ref), o] });
+const withoutOffered = (jobs: Jobs, ref: LocalId): Jobs => ({ ...jobs, offered: jobs.offered.filter((x) => x.ref !== ref) });
+const withReceived = (jobs: Jobs, r: ReceivedJob): Jobs => ({ ...jobs, received: [...jobs.received.filter((x) => x.job !== r.job), r] });
+
+/** 31 random bytes, not all zero: a nonce or a salt. */
+function fieldBytes(random: OffersDeps["random"]): Uint8Array | null {
+  for (let i = 0; i < 4; i++) {
+    const b = random(31);
+    if (b.length === 31 && b.some((x) => x !== 0)) return b;
+  }
+  return null;
+}
+
+async function height(chain: ChainContext): Promise<number | null> {
+  const h = await chain.explorer.latestHeight({ fresh: true });
+  return h.ok ? h.value : null;
+}
+
+// ---- The business: standing ----------------------------------------------------------------------
+
+/** What only the chain can say, checked before every offer and every try: the account, its name, the fee setting. */
+async function businessStanding(deps: Pick<OffersDeps, "chain" | "me">): Promise<OfferRefusal | null> {
+  if (deps.me.kind !== "business") return "not_a_business";
+  if (deps.me.name === null) return "no_name";
+  if (!offersOpen(deps.chain)) return "not_live";
+  const key = nameKey(deps.me.name);
+  if (!key.ok) return "no_name";
+  const [settings, nameOf, kind] = await Promise.all([
+    readReviewSettings(deps.chain, { fresh: true }),
+    readNameOf(deps.chain, deps.me.address, { fresh: true }),
+    readAccountKind(deps.chain, deps.me.address, { fresh: true }),
+  ]);
+  for (const r of [settings, nameOf, kind]) if (!r.ok) return r.reason === "not_deployed" ? "not_live" : "chain_unreadable";
+  if (!settings.ok || !nameOf.ok || !kind.ok) return "chain_unreadable";
+  if (kind.value === "person") return "person_account";
+  if (nameOf.value !== key.value || kind.value !== "business") return "name_not_held";
+  if (!settings.value.offersAllowed) return "offers_closed";
+  return null;
+}
+
+/** The connected conversation an offer goes in, and the customer's account. The pair key is the caller's to wipe. */
+async function offerConversation(session: OffersDeps["session"], conversationId: string, me: string): Promise<{ ok: true; customer: string; pairKey: Uint8Array; id: LocalId } | { ok: false; reason: OfferRefusal }> {
+  return session.transaction(async (tx) => {
+    const read = await readBook(tx);
+    if (!read.ok) return { ok: false as const, reason: "damaged" as const };
+    const c = [...read.book.conversations.values()].find((x) => x.id === conversationId);
+    if (!c) return { ok: false as const, reason: "no_conversation" as const };
+    if (c.hello.status !== "connected" || c.them.address === null) return { ok: false as const, reason: "not_connected" as const };
+    if (c.them.address === me) return { ok: false as const, reason: "to_self" as const };
+    const pairKey = pairKeyOf(read.book.keys, c);
+    if (!pairKey) return { ok: false as const, reason: "not_connected" as const };
+    return { ok: true as const, customer: c.them.address, pairKey, id: c.id };
+  });
+}
+
+// ---- The business: sending -----------------------------------------------------------------------
+
+/**
+ * Sends a job offer in a connected conversation, `days` (7, 14 or 30) ahead. Refuses before anything
+ * is made: see OfferRefusal. The nonce, `about` and the deadline are in the vault, with an entry
+ * marked "asking", before Shield is asked.
+ */
+export async function sendOffer(deps: OffersDeps, conversationId: string, days: OfferDays, onStage?: (stage: SendStage) => void): Promise<OfferDone> {
+  if (!isOfferDays(days)) return { ok: false, reason: "bad_days" };
+  const standing = await businessStanding(deps);
+  if (standing) return { ok: false, reason: standing };
+  const conv = await offerConversation(deps.session, conversationId, deps.me.address);
+  if (!conv.ok) return conv;
+  const h = await height(deps.chain);
+  if (h === null) {
+    conv.pairKey.fill(0);
+    return { ok: false, reason: "chain_unreadable" };
+  }
+  const acceptBy = acceptByFor(h, days);
+  const nonce = fieldBytes(deps.random);
+  const r16 = deps.random(16);
+  const about = r16.length === 16 ? await aboutFor(conv.pairKey, r16) : null;
+  conv.pairKey.fill(0);
+  const ref = localIdFrom(deps.random(16));
+  if (acceptBy === null) return { ok: false, reason: "bad_days" };
+  if (!nonce || !about || !ref.ok) return { ok: false, reason: "bad_input" };
+  const call = offerInputs({ business: deps.me.address, to: conv.customer, nonce, acceptBy, about });
+  if (!call.ok) return { ok: false, reason: call.reason === "to_self" ? "to_self" : "bad_input" };
+
+  const at = deps.now();
+  const offered: OfferedJob = { ref: ref.value, conversationId: conv.id, customer: conv.customer, nonce: toBase64Url(nonce), about: toBase64Url(about), days, acceptBy, job: null, accepted: false, at };
+  const entry: OfferSend = { ref: ref.value, status: "asking", problem: null, mayHaveLanded: false, lastTry: { at, transactionId: null }, txIds: [] };
+  const kept = await change<null, OfferRefusal>(deps.session, at, (s) => {
+    if (s.jobs.offered.length >= MAX_OFFERED_JOBS || s.sends.offers.length >= MAX_OFFER_SENDS) return { refused: "full" };
+    return { store: { jobs: withOffered(s.jobs, offered), sends: withOfferSend(s.sends, entry) }, value: null };
+  });
+  if (!kept.ok) return kept;
+  return held(deps, offerLock(ref.value), () => handOffer(deps, offered, entry, call.value, onStage));
+}
+
+/** Hands the call to Shield and keeps how it ended. */
+async function handOffer(deps: OffersDeps, offered: OfferedJob, entry: OfferSend, call: Parameters<ReviewsPort["send"]>[0], onStage?: (stage: SendStage) => void): Promise<OfferDone> {
+  const outcome = await deps.port.send(call, onStage);
+  const at = deps.now();
+  const random16 = deps.random(16);
+  await change<null, never>(deps.session, at, (s) => {
+    const now = offerSendOf(s.sends, offered.ref);
+    if (!now) return { store: s, value: null };
+    if (outcome.kind === "on_chain") return finishOffer(s, offered, random16);
+    const next: OfferSend =
+      outcome.kind === "not_sent"
+        ? { ...now, status: "failed", problem: outcome.problem, lastTry: now.mayHaveLanded ? now.lastTry : null }
+        : { ...now, status: "failed", problem: "uncertain", mayHaveLanded: true, lastTry: { at: now.lastTry?.at ?? at, transactionId: outcome.transactionId }, txIds: withTxId(now.txIds, outcome.transactionId) };
+    return { store: { ...s, sends: withOfferSend(s.sends, next) }, value: null };
+  });
+  return { ok: true, ref: offered.ref, outcome };
+}
+
+/** An offer on chain: its entry gone, and a line in its conversation. */
+function finishOffer(s: Store, offered: OfferedJob, random16: Uint8Array): Work<null, never> {
+  return { store: { ...s, sends: withoutOfferSend(s.sends, offered.ref) }, value: null, note: { conversationId: offered.conversationId, text: NOTE_OFFER_SENT(offered.days), random16 } };
+}
+
+const offerCallOf = (deps: OffersDeps, o: OfferedJob) => {
+  const nonce = fromBase64Url(o.nonce);
+  const about = fromBase64Url(o.about);
+  if (!nonce || !about) return null;
+  const call = offerInputs({ business: deps.me.address, to: o.customer, nonce, acceptBy: o.acceptBy, about });
+  return call.ok ? call.value : null;
+};
+
+/** The OfferCopy records this business holds, decoded, owned by it. */
+async function readCopies(deps: Pick<OffersDeps, "port" | "me">): Promise<{ ok: true; copies: { to: string; offerId: bigint; acceptBy: number; about: string }[]; accepted: { offerId: bigint; job: bigint }[] } | { ok: false }> {
+  const read = await deps.port.records();
+  if (!read.ok) return { ok: false };
+  const copies: { to: string; offerId: bigint; acceptBy: number; about: string }[] = [];
+  const accepted: { offerId: bigint; job: bigint }[] = [];
+  for (const raw of read.records) {
+    const c = decodeOfferCopyRecord(raw);
+    if (c.ok && c.value.owner === deps.me.address) copies.push({ to: c.value.to, offerId: c.value.offerId, acceptBy: c.value.acceptBy, about: toBase64Url(c.value.about) });
+    const a = decodeJobAcceptedRecord(raw);
+    if (a.ok && a.value.owner === deps.me.address) accepted.push({ offerId: a.value.offerId, job: a.value.job });
+  }
+  return { ok: true, copies, accepted };
+}
+
+function copyOf<C extends { readonly to: string; readonly acceptBy: number; readonly about: string }>(copies: readonly C[], o: OfferedJob): C | null {
+  return copies.find((c) => c.to === o.customer && c.acceptBy === o.acceptBy && c.about === o.about) ?? null;
+}
+
+/** Whether any try Shield gave an id for reads as accepted on chain. Null when the explorer could not be read. */
+async function anyAccepted(chain: ChainContext, ids: readonly string[]): Promise<boolean | null> {
+  for (const id of ids) {
+    const tx = await chain.explorer.transactionStatus(id, { fresh: true });
+    if (!tx.ok) return null;
+    if (tx.value.present && tx.value.status === "accepted") return true;
+  }
+  return false;
+}
+
+type TryState = "accepted" | "rejected" | "on_its_way" | "over";
+
+/** Where an earlier try stands: by its transaction id when Shield gave one, else by the time since Shield was asked. */
+async function tryState(deps: Pick<OffersDeps, "chain" | "now">, lastTry: { at: number; transactionId: string | null }): Promise<TryState | null> {
+  if (lastTry.transactionId !== null) {
+    const read = await deps.chain.explorer.transactionStatus(lastTry.transactionId, { fresh: true });
+    if (!read.ok) return null;
+    if (read.value.present) return read.value.status === "accepted" ? "accepted" : "rejected";
+  }
+  return deps.now() - lastTry.at < RESEND_WAIT_MS ? "on_its_way" : "over";
+}
+
+/** Whether a try of an offer was ever handed to Shield (and so may be on its way). */
+const handed = (e: OfferSend): boolean => e.mayHaveLanded || e.status === "asking" || e.status === "given_up" || e.lastTry !== null;
+
+/**
+ * Sends a failed offer again, with the same nonce and `about`. When an earlier try may have
+ * landed, the business's records and the explorer are asked first: an offer found on chain is
+ * finished and nothing is sent; one that may still be on its way is left (`still_pending`) until
+ * RESEND_WAIT_MS after Shield was asked.
+ */
+export async function retryOffer(deps: OffersDeps, ref: LocalId, onStage?: (stage: SendStage) => void): Promise<OfferDone> {
+  return held(deps, offerLock(ref), async (): Promise<OfferDone> => {
+    const store = await loadStore(deps.session);
+    if (!store) return { ok: false, reason: "damaged" };
+    const entry = offerSendOf(store.sends, ref);
+    const offered = store.jobs.offered.find((o) => o.ref === ref);
+    if (!entry || !offered) return { ok: false, reason: "no_entry" };
+    if (entry.status === "given_up") return { ok: false, reason: "given_up" };
+    if (entry.txIds.length >= MAX_TX_IDS) return { ok: false, reason: "too_many_tries" };
+    const standing = await businessStanding(deps);
+    if (standing) return { ok: false, reason: standing };
+    if (handed(entry)) {
+      const copies = await readCopies(deps);
+      if (!copies.ok) return { ok: false, reason: "records_unreadable" };
+      const accepted = copyOf(copies.copies, offered) !== null ? true : await anyAccepted(deps.chain, entry.txIds);
+      if (accepted === null) return { ok: false, reason: "chain_unreadable" };
+      if (accepted) return finishedOffer(deps, offered);
+      if (entry.lastTry !== null) {
+        const t = await tryState(deps, entry.lastTry);
+        if (t === null) return { ok: false, reason: "chain_unreadable" };
+        if (t === "accepted") return finishedOffer(deps, offered);
+        if (t === "on_its_way") return { ok: false, reason: "still_pending" };
+      }
+    }
+    const h = await height(deps.chain);
+    if (h === null) return { ok: false, reason: "chain_unreadable" };
+    if (h + ACCEPT_MARGIN_BLOCKS > offered.acceptBy) return { ok: false, reason: "past_accept_by" };
+    const call = offerCallOf(deps, offered);
+    if (!call) return { ok: false, reason: "bad_input" };
+    const at = deps.now();
+    const asking = await change<OfferSend, OfferRefusal>(deps.session, at, (s) => {
+      const now = offerSendOf(s.sends, ref);
+      if (!now) return { refused: "no_entry" };
+      if (now.status !== entry.status || now.txIds.length !== entry.txIds.length || now.lastTry?.at !== entry.lastTry?.at) return { refused: "in_progress" };
+      const next: OfferSend = { ...now, status: "asking", problem: null, mayHaveLanded: now.mayHaveLanded, lastTry: { at, transactionId: null } };
+      return { store: { ...s, sends: withOfferSend(s.sends, next) }, value: next };
+    });
+    if (!asking.ok) return asking;
+    return handOffer(deps, offered, asking.value, call, onStage);
+  });
+}
+
+async function finishedOffer(deps: OffersDeps, offered: OfferedJob): Promise<OfferDone> {
+  const random16 = deps.random(16);
+  await change<null, never>(deps.session, deps.now(), (s) => (offerSendOf(s.sends, offered.ref) ? finishOffer(s, offered, random16) : { store: s, value: null }));
+  return { ok: true, ref: offered.ref, outcome: { kind: "on_chain" } };
+}
+
+export type GiveUp = { readonly ok: true; readonly result: "removed" | "landed" | "given_up" } | { readonly ok: false; readonly reason: OfferRefusal };
+
+/**
+ * Gives up an offer that did not go: one that was surely never sent is forgotten (its nonce too);
+ * one found on chain is finished; one whose deadline is SETTLED_BLOCKS behind the chain is
+ * forgotten (whatever lands of it cannot be accepted any more); any other is marked given up, never
+ * sent again, and kept until it lands or its deadline passes.
+ */
+export async function giveUpOffer(deps: OffersDeps, ref: LocalId): Promise<GiveUp> {
+  return held(deps, offerLock(ref), async (): Promise<GiveUp> => {
+    const store = await loadStore(deps.session);
+    if (!store) return { ok: false, reason: "damaged" };
+    const entry = offerSendOf(store.sends, ref);
+    const offered = store.jobs.offered.find((o) => o.ref === ref);
+    if (!entry || !offered) return { ok: false, reason: "no_entry" };
+    const forget = async (): Promise<GiveUp> => {
+      const r = await change<null, OfferRefusal>(deps.session, deps.now(), (s) => {
+        const now = offerSendOf(s.sends, ref);
+        if (!now || now.status === "asking") return { refused: now ? "in_progress" : "no_entry" };
+        return { store: { jobs: withoutOffered(s.jobs, ref), sends: withoutOfferSend(s.sends, ref) }, value: null };
+      });
+      return r.ok ? { ok: true, result: "removed" } : r;
+    };
+    if (entry.status === "asking" && entry.lastTry !== null && deps.now() - entry.lastTry.at < RESEND_WAIT_MS) return { ok: false, reason: "still_pending" };
+    if (!handed(entry) || (entry.status === "failed" && !entry.mayHaveLanded)) return forget();
+    const copies = await readCopies(deps);
+    if (!copies.ok) return { ok: false, reason: "records_unreadable" };
+    const accepted = copyOf(copies.copies, offered) !== null ? true : await anyAccepted(deps.chain, entry.txIds);
+    if (accepted === null) return { ok: false, reason: "chain_unreadable" };
+    if (accepted) {
+      await finishedOffer(deps, offered);
+      return { ok: true, result: "landed" };
+    }
+    const h = await height(deps.chain);
+    if (h === null) return { ok: false, reason: "chain_unreadable" };
+    if (h > offered.acceptBy + SETTLED_BLOCKS) {
+      const r = await change<null, OfferRefusal>(deps.session, deps.now(), (s) => ({ store: { jobs: withoutOffered(s.jobs, ref), sends: withoutOfferSend(s.sends, ref) }, value: null }));
+      return r.ok ? { ok: true, result: "removed" } : r;
+    }
+    const r = await change<null, OfferRefusal>(deps.session, deps.now(), (s) => {
+      const now = offerSendOf(s.sends, ref);
+      if (!now) return { refused: "no_entry" };
+      return { store: { ...s, sends: withOfferSend(s.sends, { ...now, status: "given_up", mayHaveLanded: true }) }, value: null };
+    });
+    return r.ok ? { ok: true, result: "given_up" } : r;
+  });
+}
+
+export type SentCheck = { readonly ok: true; readonly landed: number; readonly accepted: number } | { readonly ok: false; readonly reason: OfferRefusal };
+
+/**
+ * Reads the business's records (Shield asks the person first) and brings the kept offers up to date:
+ * an offer whose copy is on chain is finished; one whose JobAccepted is in is marked accepted, with
+ * its job id; a given-up offer whose deadline is behind the chain is forgotten.
+ */
+export async function checkOffersSent(deps: OffersDeps): Promise<SentCheck> {
+  if (!offersOpen(deps.chain)) return { ok: false, reason: "not_live" };
+  const read = await readCopies(deps);
+  if (!read.ok) return { ok: false, reason: "records_unreadable" };
+  const h = await height(deps.chain);
+  const random16 = deps.random(16);
+  const r = await change<{ landed: number; accepted: number }, never>(deps.session, deps.now(), (s) => {
+    let jobs = s.jobs;
+    let sends = s.sends;
+    let landed = 0;
+    let accepted = 0;
+    let note: { conversationId: LocalId; text: string; random16: Uint8Array } | undefined;
+    const usedJobs = new Set(jobs.offered.flatMap((o) => (o.job === null ? [] : [o.job])));
+    for (const o of s.jobs.offered) {
+      const copy = copyOf(read.copies, o);
+      const entry = offerSendOf(sends, o.ref);
+      if (copy && entry) {
+        sends = withoutOfferSend(sends, o.ref);
+        landed++;
+        if (!note) note = { conversationId: o.conversationId, text: NOTE_OFFER_SENT(o.days), random16 };
+      }
+      if (copy && !o.accepted) {
+        const a = read.accepted.find((x) => x.offerId === copy.offerId && !usedJobs.has(x.job.toString()));
+        if (a) {
+          usedJobs.add(a.job.toString());
+          jobs = withOffered(jobs, { ...o, job: a.job.toString(), accepted: true });
+          accepted++;
+        }
+      }
+      if (!copy && entry?.status === "given_up" && h !== null && h > o.acceptBy + SETTLED_BLOCKS) {
+        sends = withoutOfferSend(sends, o.ref);
+        jobs = withoutOffered(jobs, o.ref);
+      }
+    }
+    const store = jobs === s.jobs && sends === s.sends ? s : { jobs, sends };
+    return note ? { store, value: { landed, accepted }, note } : { store, value: { landed, accepted } };
+  });
+  return r.ok ? { ok: true, ...r.value } : { ok: false, reason: r.reason };
+}
+
+// ---- The customer --------------------------------------------------------------------------------
+
+/**
+ * Where an offer found in the records stands, for the customer:
+ *   open              every check passed: it may be accepted;
+ *   accepted          a ReviewTicket for its offer id is in the records (or kept);
+ *   accepting         an acceptance was handed to Shield and may have landed, or did, and its ticket is not read yet;
+ *   bad_offer         its deadline is not the end of a whole day, so this app did not make it (the program takes any height);
+ *   not_this_business the account it came from is not the conversation's, or does not hold the conversation's name now;
+ *   person_account    it came from a person's account, which is never reviewed;
+ *   past_accept_by    its deadline has passed, or is less than ACCEPT_MARGIN_BLOCKS away;
+ *   unchecked         the chain could not be read, so it cannot be accepted now.
+ */
+export type OfferState = "open" | "accepted" | "accepting" | "bad_offer" | "not_this_business" | "person_account" | "past_accept_by" | "unchecked";
+
+export type FoundOffer = {
+  /** The offer id, as the decimal text of its field. */
+  readonly offerId: string;
+  readonly conversationId: LocalId;
+  /** The account the offer came from (the record's `business`). */
+  readonly account: string;
+  readonly acceptBy: number;
+  readonly about: string;
+  readonly state: OfferState;
+  /** The record as listed, for `accept`; null once it is spent. */
+  readonly record: ListedRecord | null;
+};
+
+export type FoundOffers = {
+  readonly ok: true;
+  readonly offers: readonly FoundOffer[];
+  /** Offers whose `about` ties to no conversation of this account: junk, not shown. */
+  readonly ignored: number;
+  /** The height the checks were made at, or null when it could not be read. */
+  readonly height: number | null;
+};
+
+/** Whether a kept acceptance is with Shield, may have reached the chain, or did: until its ticket is read, nothing is signed for it again without asking the chain. */
+const mayStillLand = (a: AcceptSend): boolean => a.status !== "failed" || a.mayHaveLanded;
+
+const refusalOf = (state: OfferState): AcceptRefusal | null =>
+  state === "open"
+    ? null
+    : state === "accepted"
+      ? "already_accepted"
+      : state === "accepting"
+        ? "in_progress"
+        : state === "unchecked"
+          ? "chain_unreadable"
+          : state;
+
+type Tie = { readonly id: LocalId; readonly address: string | null; readonly name: Name | null; readonly pairKey: Uint8Array };
+
+/** The connected conversations of this account, with their pair keys (the caller wipes them). */
+async function ties(session: OffersDeps["session"]): Promise<Tie[] | null> {
+  return session.transaction(async (tx) => {
+    const read = await readBook(tx);
+    if (!read.ok) return null;
+    const out: Tie[] = [];
+    for (const c of read.book.conversations.values()) {
+      if (c.hello.status !== "connected") continue;
+      const pairKey = pairKeyOf(read.book.keys, c);
+      if (pairKey) out.push({ id: c.id, address: c.them.address, name: c.them.name, pairKey });
+    }
+    return out;
+  });
+}
+
+/** The business check of one offer against its conversation, from the chain. */
+async function checkBusiness(chain: ChainContext, offer: JobOfferRecord, tie: Tie): Promise<OfferState | null> {
+  if (tie.address !== offer.business || tie.name === null) return "not_this_business";
+  const key = nameKey(tie.name);
+  if (!key.ok) return "not_this_business";
+  const [nameOf, kind] = await Promise.all([readNameOf(chain, offer.business, { fresh: true }), readAccountKind(chain, offer.business, { fresh: true })]);
+  if (!nameOf.ok || !kind.ok) return "unchecked";
+  if (kind.value === "person") return "person_account";
+  if (kind.value !== "business" || nameOf.value !== key.value) return "not_this_business";
+  return null;
+}
+
+/**
+ * Finds the job offers sent to this account: asks Shield for the records (the person approves),
+ * ties each JobOffer to a conversation by its `about`, ignores the rest, and checks each tied one.
+ * Acceptances that landed while no page was open are kept here too (their tickets read).
+ */
+export async function findOffers(deps: OffersDeps): Promise<FoundOffers | { readonly ok: false; readonly reason: AcceptRefusal }> {
+  if (!offersOpen(deps.chain)) return { ok: false, reason: "not_live" };
+  const read = await deps.port.records();
+  if (!read.ok) return { ok: false, reason: "records_unreadable" };
+  const store = await loadStore(deps.session);
+  if (!store) return { ok: false, reason: "damaged" };
+  const conversations = await ties(deps.session);
+  if (!conversations) return { ok: false, reason: "damaged" };
+  try {
+    const tickets = new Map<string, { job: string; business: string; acceptBy: number }>();
+    for (const raw of read.records) {
+      const t = decodeReviewTicketRecord(raw);
+      if (t.ok && t.value.owner === deps.me.address && !tickets.has(t.value.offerId.toString())) tickets.set(t.value.offerId.toString(), { job: t.value.job.toString(), business: t.value.business, acceptBy: t.value.acceptBy });
+    }
+    await keepTickets(deps, tickets);
+
+    const h = await height(deps.chain);
+    const spendable = spendableRecords(read.records, JOB_OFFER_RECORD, deps.me.address, deps.chain.explorer.network);
+    const offers: FoundOffer[] = [];
+    const seen = new Set<string>();
+    let ignored = 0;
+    for (const record of spendable) {
+      const decoded = decodeJobOfferRecord(record);
+      if (!decoded.ok) continue;
+      const offer = decoded.value;
+      const offerId = offer.offerId.toString();
+      if (seen.has(offerId)) continue;
+      let tie: Tie | null = null;
+      for (const c of conversations) {
+        if (await aboutMatches(c.pairKey, offer.about)) {
+          tie = c;
+          break;
+        }
+      }
+      if (!tie) {
+        ignored++;
+        continue;
+      }
+      seen.add(offerId);
+      let state: OfferState;
+      const kept = acceptSendOf(store.sends, offerId);
+      if (tickets.has(offerId)) state = "accepted";
+      else if (!isAcceptBy(offer.acceptBy)) state = "bad_offer";
+      else if (kept && mayStillLand(kept)) state = "accepting";
+      else {
+        // No try of it may be on chain (none kept, or the last surely never reached it): the checks as for a new offer.
+        const business = await checkBusiness(deps.chain, offer, tie);
+        if (business !== null) state = business;
+        else if (h === null) state = "unchecked";
+        else if (h + ACCEPT_MARGIN_BLOCKS > offer.acceptBy) state = "past_accept_by";
+        else state = "open";
+      }
+      offers.push({ offerId, conversationId: tie.id, account: offer.business, acceptBy: offer.acceptBy, about: toBase64Url(offer.about), state, record: record as unknown as ListedRecord });
+    }
+    // Pending acceptances whose offer is no longer listed as unspent: shown as being accepted.
+    for (const a of (await loadStore(deps.session))?.sends.accepts ?? []) {
+      if (!seen.has(a.offerId) && !tickets.has(a.offerId)) offers.push({ offerId: a.offerId, conversationId: a.conversationId, account: a.from, acceptBy: a.acceptBy, about: a.about, state: "accepting", record: null });
+    }
+    return { ok: true, offers, ignored, height: h };
+  } finally {
+    for (const c of conversations) c.pairKey.fill(0);
+  }
+}
+
+/** Keeps the job of every acceptance whose ticket is in: its entry gone, the job in core's `jobs`, a line in the conversation. */
+async function keepTickets(deps: OffersDeps, tickets: ReadonlyMap<string, { job: string; business: string; acceptBy: number }>): Promise<void> {
+  const random16 = deps.random(16);
+  const at = deps.now();
+  await change<null, never>(deps.session, at, (s) => {
+    let jobs = s.jobs;
+    let sends = s.sends;
+    let note: { conversationId: LocalId; text: string; random16: Uint8Array } | undefined;
+    for (const a of s.sends.accepts) {
+      const t = tickets.get(a.offerId);
+      if (!t) continue;
+      sends = withoutAcceptSend(sends, a.offerId);
+      if (!jobs.received.some((r) => r.job === t.job) && jobs.received.length < MAX_RECEIVED_JOBS) {
+        jobs = withReceived(jobs, { job: t.job, conversationId: a.conversationId, business: a.from, about: a.about, acceptBy: a.acceptBy, stage: "accepted", at });
+        note ??= { conversationId: a.conversationId, text: NOTE_OFFER_ACCEPTED, random16 };
+      }
+    }
+    const store = jobs === s.jobs && sends === s.sends ? s : { jobs, sends };
+    return note ? { store, value: null, note } : { store, value: null };
+  });
+}
+
+/**
+ * Accepts an offer: every check is made again first (findOffers, fresh), and an earlier try that
+ * may have landed is looked for. The entry is kept before Shield is asked. A refused acceptance
+ * (`not_sent` with problem "rejected") means the offer can no longer be accepted: the page says
+ * not to start work.
+ */
+export async function acceptOffer(deps: OffersDeps, offerId: string, onStage?: (stage: SendStage) => void): Promise<AcceptDone> {
+  return held(deps, acceptLock(offerId), async (): Promise<AcceptDone> => {
+    const store = await loadStore(deps.session);
+    if (!store) return { ok: false, reason: "damaged" };
+    const prior = acceptSendOf(store.sends, offerId);
+    if (prior) {
+      // An acceptance on chain is never signed again, however long Shield's list takes to show its ticket.
+      if (prior.status === "landed") return landedAccept(deps, offerId);
+      if (prior.txIds.length >= MAX_TX_IDS) return { ok: false, reason: "too_many_tries" };
+      if (prior.status === "asking" && prior.lastTry !== null && deps.now() - prior.lastTry.at < RESEND_WAIT_MS) return { ok: false, reason: "still_pending" };
+      if (prior.mayHaveLanded) {
+        const accepted = await anyAccepted(deps.chain, prior.txIds);
+        if (accepted === null) return { ok: false, reason: "chain_unreadable" };
+        if (accepted) return landedAccept(deps, offerId);
+        if (prior.lastTry !== null) {
+          const t = await tryState(deps, prior.lastTry);
+          if (t === null) return { ok: false, reason: "chain_unreadable" };
+          if (t === "accepted") return landedAccept(deps, offerId);
+          if (t === "on_its_way") return { ok: false, reason: "still_pending" };
+        }
+      }
+    }
+    const found = await findOffers(deps);
+    if (!found.ok) return found;
+    const offer = found.offers.find((o) => o.offerId === offerId);
+    if (!offer) return { ok: false, reason: "no_offer" };
+    if (offer.state === "accepted") return { ok: true, offerId, outcome: { kind: "on_chain" } };
+    // A kept acceptance shows as "accepting"; past the checks above it may be tried again, after the same business checks.
+    let state: OfferState = offer.state;
+    if (state === "accepting") {
+      if (!offer.record) return { ok: false, reason: "may_still_land" };
+      state = await recheck(deps, offer, found.height);
+    }
+    const refused = refusalOf(state);
+    if (refused) return { ok: false, reason: refused };
+    if (!offer.record || found.height === null) return { ok: false, reason: "chain_unreadable" };
+    const salt = fieldBytes(deps.random);
+    if (!salt) return { ok: false, reason: "bad_input" };
+    const validUntil = Math.min(found.height + ACCEPT_WINDOW_BLOCKS, offer.acceptBy);
+    const call = acceptInputs(offer.record, salt, validUntil);
+    if (!call.ok) return { ok: false, reason: call.reason === "past_accept_by" ? "past_accept_by" : "bad_input" };
+    const at = deps.now();
+    const asking = await change<AcceptSend, AcceptRefusal>(deps.session, at, (s) => {
+      const now = acceptSendOf(s.sends, offerId);
+      if (now?.status === "landed") return { refused: "already_accepted" };
+      if (now && now.status === "asking" && now.lastTry !== null && at - now.lastTry.at < RESEND_WAIT_MS) return { refused: "in_progress" };
+      if (!now && s.sends.accepts.length >= MAX_ACCEPT_SENDS) return { refused: "full" };
+      const entry: AcceptSend = {
+        offerId,
+        conversationId: offer.conversationId,
+        from: offer.account,
+        about: offer.about,
+        acceptBy: offer.acceptBy,
+        status: "asking",
+        problem: null,
+        mayHaveLanded: now?.mayHaveLanded ?? false,
+        lastTry: { at, transactionId: null },
+        landBy: Math.max(now?.landBy ?? 0, validUntil),
+        txIds: now?.txIds ?? [],
+      };
+      return { store: { ...s, sends: withAcceptSend(s.sends, entry) }, value: entry };
+    });
+    if (!asking.ok) return asking;
+    const outcome = await deps.port.send(call.value, onStage);
+    const after = deps.now();
+    await change<null, never>(deps.session, after, (s) => {
+      const now = acceptSendOf(s.sends, offerId);
+      if (!now) return { store: s, value: null };
+      const next: AcceptSend =
+        outcome.kind === "on_chain"
+          ? { ...now, status: "landed", problem: null, mayHaveLanded: true }
+          : outcome.kind === "not_sent"
+            ? { ...now, status: "failed", problem: outcome.problem as OutboxProblem, lastTry: now.mayHaveLanded ? now.lastTry : null }
+            : { ...now, status: "failed", problem: "uncertain", mayHaveLanded: true, lastTry: { at: now.lastTry?.at ?? after, transactionId: outcome.transactionId }, txIds: withTxId(now.txIds, outcome.transactionId) };
+      return { store: { ...s, sends: withAcceptSend(s.sends, next) }, value: null };
+    });
+    if (outcome.kind === "on_chain") {
+      // The ticket is read now when Shield already lists it; otherwise the next look keeps the job.
+      await findOffers(deps);
+    }
+    return { ok: true, offerId, outcome };
+  });
+}
+
+/**
+ * An acceptance the chain has (Shield said so, or the explorer reads a try of it as accepted): its
+ * entry is marked landed and nothing is signed. The ticket is read now when Shield already lists
+ * it; otherwise the next look keeps the job.
+ */
+async function landedAccept(deps: OffersDeps, offerId: string): Promise<AcceptDone> {
+  const marked = await change<null, never>(deps.session, deps.now(), (s) => {
+    const now = acceptSendOf(s.sends, offerId);
+    if (!now || now.status === "landed") return { store: s, value: null };
+    return { store: { ...s, sends: withAcceptSend(s.sends, { ...now, status: "landed", problem: null, mayHaveLanded: true }) }, value: null };
+  });
+  if (!marked.ok) return marked;
+  await findOffers(deps);
+  return { ok: true, offerId, outcome: { kind: "on_chain" } };
+}
+
+/** The checks of an offer whose earlier acceptance did not land, made again. */
+async function recheck(deps: OffersDeps, offer: FoundOffer, h: number | null): Promise<OfferState> {
+  const conversations = await ties(deps.session);
+  if (!conversations) return "unchecked";
+  try {
+    const about = fromBase64Url(offer.about);
+    const tie = conversations.find((c) => c.id === offer.conversationId);
+    if (!tie || !about) return "not_this_business";
+    const record = decodeJobOfferRecord(offer.record);
+    if (!record.ok) return "unchecked";
+    if (!isAcceptBy(record.value.acceptBy) || record.value.acceptBy !== offer.acceptBy) return "bad_offer";
+    const business = await checkBusiness(deps.chain, record.value, tie);
+    if (business !== null) return business;
+    if (h === null) return "unchecked";
+    return h + ACCEPT_MARGIN_BLOCKS > offer.acceptBy ? "past_accept_by" : "open";
+  } finally {
+    for (const c of conversations) c.pairKey.fill(0);
+  }
+}
+
+export type AcceptGiveUp = { readonly ok: true; readonly result: "removed" | "landed" } | { readonly ok: false; readonly reason: AcceptRefusal };
+
+/**
+ * Gives up an acceptance that did not go. One that surely never reached the chain is forgotten.
+ * One that may have: its ticket is looked for, and it is forgotten only once the chain is
+ * SETTLED_BLOCKS past the last block any try could land in, with no try read as accepted.
+ */
+export async function giveUpAccept(deps: OffersDeps, offerId: string): Promise<AcceptGiveUp> {
+  return held(deps, acceptLock(offerId), async (): Promise<AcceptGiveUp> => {
+    const store = await loadStore(deps.session);
+    if (!store) return { ok: false, reason: "damaged" };
+    const entry = acceptSendOf(store.sends, offerId);
+    if (!entry) return { ok: false, reason: "no_entry" };
+    const forget = async (): Promise<AcceptGiveUp> => {
+      const r = await change<null, AcceptRefusal>(deps.session, deps.now(), (s) => ({ store: { ...s, sends: withoutAcceptSend(s.sends, offerId) }, value: null }));
+      return r.ok ? { ok: true, result: "removed" } : r;
+    };
+    if (entry.status === "asking" && entry.lastTry !== null && deps.now() - entry.lastTry.at < RESEND_WAIT_MS) return { ok: false, reason: "still_pending" };
+    if (!entry.mayHaveLanded && entry.status === "failed") return forget();
+    const found = await findOffers(deps);
+    if (!found.ok) return found;
+    const still = (await loadStore(deps.session))?.sends.accepts.find((a) => a.offerId === offerId);
+    if (!still) return { ok: true, result: "landed" };
+    // On chain: kept until its ticket is read, so the job is kept with it.
+    if (still.status === "landed") return { ok: false, reason: "already_accepted" };
+    const accepted = await anyAccepted(deps.chain, entry.txIds);
+    if (accepted === null || found.height === null) return { ok: false, reason: "chain_unreadable" };
+    if (accepted) return { ok: false, reason: "may_still_land" };
+    if (entry.landBy === null || found.height <= entry.landBy + SETTLED_BLOCKS) return { ok: false, reason: "may_still_land" };
+    return forget();
+  });
+}

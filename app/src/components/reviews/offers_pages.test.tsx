@@ -1,0 +1,231 @@
+// The job offer panel and page without a browser: every word in copy.ts against the voice rules,
+// each side of the panel (a business sending, a customer checking and accepting) with the reviews
+// program present and absent, the line for a refused acceptance, and the source: no route holds
+// the sample, the pages name no program or product, and the exported site holds none of the sample.
+
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import type { Conversation, LocalId } from "@kalux/core";
+import { EM_DASH, FISHING, readable, spoken, strings } from "../copy_rules";
+import type { FoundOffer } from "../../reviews/service";
+import { buildBook } from "../messages/sample";
+import { CANNOT_ACCEPT, OFFERS, OFFERS_PATHS, outcomeLine, stateLine } from "./copy";
+import { EMPTY_FOUND, type OffersModel, OffersModelProvider, acceptLine, offerLine } from "./model";
+import { JobOfferPanel, OffersPage, sentState } from "./OfferPanel";
+
+const book = buildBook();
+const connected = [...book.conversations.values()].find((c) => c.hello.status === "connected") as Conversation;
+const waiting = [...book.conversations.values()].find((c) => c.hello.status !== "connected" && c.hello.status !== "blocked") as Conversation;
+const OTHER = "aleo1lqmly7ez2k48ajf5hs92ulphaqr05qm4n8qwzj8v0yprmasgpqgsez59gg";
+
+const nope = async () => ({ ok: false, line: "x" });
+function model(over: Partial<OffersModel> = {}): OffersModel {
+  return {
+    sample: false,
+    live: true,
+    kind: "person",
+    connected: true,
+    otherWallet: false,
+    stage: "idle",
+    store: { jobs: { v: 1, offered: [], received: [] }, sends: { v: 1, offers: [], accepts: [] } },
+    problem: null,
+    height: 2_000_000,
+    found: EMPTY_FOUND,
+    checking: false,
+    parties: [{ name: connected.them.name, account: connected.them.address, id: connected.id }],
+    send: nope,
+    retry: nope,
+    giveUp: nope,
+    checkSent: nope,
+    find: async () => {},
+    accept: nope,
+    giveUpAccept: nope,
+    ...over,
+  };
+}
+
+const render = (node: ReactNode, m: OffersModel) => renderToStaticMarkup(<OffersModelProvider value={m}>{node}</OffersModelProvider>);
+const text = (html: string) => readable(html);
+const acceptBy = 28_800 * 70;
+const offer = (state: FoundOffer["state"], at: LocalId = connected.id): FoundOffer => ({ offerId: `7${state.length}`, conversationId: at, account: OTHER, acceptBy, about: "AA", state, record: null });
+
+function copyStrings(value: unknown): string[] {
+  if (typeof value === "function") {
+    const f = value as (...a: unknown[]) => unknown;
+    return [f(1), f(2), f(0)].filter((s): s is string => typeof s === "string");
+  }
+  if (value && typeof value === "object" && !Array.isArray(value)) return Object.values(value).flatMap(copyStrings);
+  return strings(value);
+}
+
+describe("the words", () => {
+  const all = copyStrings(OFFERS);
+  it("follow the voice rules: no em dash, nothing from fishing, no program or product written out", () => {
+    expect(all.length).toBeGreaterThan(60);
+    for (const s of all) {
+      expect(s.includes(EM_DASH), s).toBe(false);
+      for (const f of FISHING) expect(f.test(s.toLowerCase()), `${s} ${f}`).toBe(false);
+    }
+    const dir = fileURLToPath(new URL("./", import.meta.url));
+    for (const f of readdirSync(dir).filter((n) => /\.tsx?$/.test(n) && !n.includes(".test."))) {
+      const source = readFileSync(join(dir, f), "utf-8");
+      expect(/kalux_[a-z]+_v\d/.test(source), f).toBe(false);
+      expect(/\bKalux\b/.test(source), f).toBe(false);
+    }
+  });
+
+  it("carry the offer screen's warning, the money line and the refused acceptance's line exactly", () => {
+    expect(OFFERS.send.warning).toBe("Accepting this lets the account review you for a year, whether or not the job goes ahead.");
+    expect(OFFERS.money).toMatch(/never moves the money for a job\. Once the offer is accepted, paying for the work happens in Hewn, not here\.$/);
+    expect(CANNOT_ACCEPT).toBe("This offer can no longer be accepted; do not start work");
+    expect(OFFERS.find.none).toBe("No job offer yet. Ask for one before work starts; without it you cannot review this business.");
+    expect(OFFERS.accept.text).toBe("This business offers to take this job. Accept it before work starts: accepting is what lets you review the job later, and the business cannot take that back.");
+  });
+
+  it("a refused acceptance says not to start work; a refused offer does not", () => {
+    expect(outcomeLine("rejected", "accept")).toBe(CANNOT_ACCEPT);
+    expect(acceptLine({ ok: true, offerId: "1", outcome: { kind: "not_sent", problem: "rejected", detail: "rejected" } })).toEqual({ ok: false, line: CANNOT_ACCEPT });
+    expect(acceptLine({ ok: false, reason: "past_accept_by" })).toEqual({ ok: false, line: CANNOT_ACCEPT });
+    expect(stateLine("past_accept_by")).toBe(CANNOT_ACCEPT);
+    expect(offerLine({ ok: true, ref: connected.id, outcome: { kind: "not_sent", problem: "rejected", detail: "rejected" } }).line).not.toBe(CANNOT_ACCEPT);
+    expect(acceptLine({ ok: true, offerId: "1", outcome: { kind: "not_sent", problem: "declined", detail: "declined" } }).line).toBe(OFFERS.outcome.declined);
+  });
+});
+
+describe("the panel, a business", () => {
+  it("offers 7, 14 or 30 days with 14 picked, the warning, the money line and what is sent", () => {
+    const html = render(<JobOfferPanel conversation={connected} />, model({ kind: "business" }));
+    const t = text(html);
+    expect(t).toContain(OFFERS.send.warning);
+    expect(t).toContain(OFFERS.money);
+    for (const w of OFFERS.send.what) expect(t).toContain(w);
+    for (const d of [7, 14, 30]) expect(html).toContain(`value="${d}"`);
+    expect(html).toMatch(/checked="" value="14"/);
+    expect((html.match(/type="radio"/g) ?? []).length).toBe(3);
+    expect(t).toContain(OFFERS.send.button);
+    expect(html).not.toMatch(/<button[^>]*type="submit"[^>]*\sdisabled=""/);
+    expect(html).toMatch(new RegExp(`href="${OFFERS_PATHS.home.replace(/\/$/, "")}/?"`));
+  });
+
+  it("with the program absent: being built, nothing can be sent", () => {
+    const html = render(<JobOfferPanel conversation={connected} />, model({ kind: "business", live: false }));
+    expect(text(html)).toContain(OFFERS.beingBuilt);
+    expect(text(html)).toContain(OFFERS.notLive);
+    expect(text(html)).toContain(OFFERS.notLiveSend);
+    expect(html).toMatch(/<button[^>]*type="submit"[^>]*\sdisabled=""/);
+  });
+
+  it("in a conversation not connected yet: no form", () => {
+    const html = render(<JobOfferPanel conversation={waiting} />, model({ kind: "business" }));
+    expect(text(html)).toContain(OFFERS.panel.notConnected);
+    expect(html).not.toContain('type="radio"');
+  });
+
+  it("shows its offers here with their states, and Try again only where a try failed", () => {
+    const base = { conversationId: connected.id, customer: OTHER, nonce: "AQ", about: "AQ", days: 14 as const, acceptBy, job: null, accepted: false, at: 1 };
+    const offered = [
+      { ...base, ref: "0".repeat(31) + "1", job: "5", accepted: true },
+      { ...base, ref: "0".repeat(31) + "2" },
+      { ...base, ref: "0".repeat(31) + "3" },
+    ] as never[];
+    const sends = [{ ref: "0".repeat(31) + "3", status: "failed", problem: "declined", mayHaveLanded: false, lastTry: null, txIds: [] }] as never[];
+    const html = render(<JobOfferPanel conversation={connected} />, model({ kind: "business", store: { jobs: { v: 1, offered, received: [] }, sends: { v: 1, offers: sends, accepts: [] } } }));
+    const t = text(html);
+    for (const s of [OFFERS.sent.states.accepted, OFFERS.sent.states.sent, OFFERS.sent.states.failed, OFFERS.outcome.declined, OFFERS.sent.retry, OFFERS.sent.check]) expect(t).toContain(s);
+    expect(t.split(OFFERS.sent.retry).length - 1).toBe(1);
+    expect(sentState(offered[0]!, null)).toBe("accepted");
+    expect(sentState(offered[1]!, { status: "failed", mayHaveLanded: true } as never)).toBe("uncertain");
+  });
+});
+
+describe("the panel, a customer", () => {
+  it("with no offer: says to ask for one, and offers to check", () => {
+    const t = text(render(<JobOfferPanel conversation={connected} />, model()));
+    expect(t).toContain(OFFERS.find.none);
+    expect(t).toContain(OFFERS.find.button);
+  });
+
+  it("an open offer: the acceptance text, what is sent, Accept", () => {
+    const html = render(<JobOfferPanel conversation={connected} />, model({ found: { ...EMPTY_FOUND, offers: [offer("open")] } }));
+    const t = text(html);
+    expect(t).toContain(OFFERS.accept.text);
+    expect(t).toContain(OFFERS.accept.button);
+    for (const w of OFFERS.accept.what) expect(t).toContain(w);
+    expect(t).not.toContain(OFFERS.find.none);
+  });
+
+  it("an open offer whose last acceptance was declined in Shield: why, under the row, and Accept again; never 'on its way'", () => {
+    const o = offer("open");
+    const kept = { offerId: o.offerId, conversationId: connected.id, from: OTHER, about: "AA", acceptBy, status: "failed" as const, problem: "declined" as const, mayHaveLanded: false, lastTry: null, landBy: 2_001_200, txIds: [] };
+    const t = text(render(<JobOfferPanel conversation={connected} />, model({ found: { ...EMPTY_FOUND, offers: [o] }, store: { jobs: { v: 1, offered: [], received: [] }, sends: { v: 1, offers: [], accepts: [kept] } } })));
+    expect(t).toContain(OFFERS.outcome.declined);
+    expect(t).toContain(OFFERS.accept.button);
+    expect(t).not.toContain(OFFERS.accept.lines.accepting);
+  });
+
+  it.each(["past_accept_by", "not_this_business", "person_account", "bad_offer"] as const)("a %s offer: refused, with no Accept", (state) => {
+    const t = text(render(<JobOfferPanel conversation={connected} />, model({ found: { ...EMPTY_FOUND, offers: [offer(state)] } })));
+    expect(t).toContain(OFFERS.accept.lines[state]);
+    expect(t).not.toContain(OFFERS.accept.button);
+  });
+
+  it("offers of another conversation are not shown here; an accepted job is", () => {
+    const other = (Object.keys(Object.fromEntries(book.conversations)).find((k) => k !== connected.id) ?? "") as LocalId;
+    const received = [{ job: "9", conversationId: connected.id, business: OTHER, about: "AA", acceptBy, stage: "accepted" as const, at: 1 }];
+    const t = text(render(<JobOfferPanel conversation={connected} />, model({ found: { ...EMPTY_FOUND, offers: [offer("open", other)] }, store: { jobs: { v: 1, offered: [], received }, sends: { v: 1, offers: [], accepts: [] } } })));
+    expect(t).not.toContain(OFFERS.accept.button);
+    expect(t).toContain(OFFERS.accept.lines.accepted);
+  });
+});
+
+describe("the page", () => {
+  it("a customer: received offers with links to their conversations; a business: offers sent", () => {
+    const html = render(<OffersPage />, model({ found: { ...EMPTY_FOUND, offers: [offer("open")], ignored: 2 } }));
+    const t = text(html);
+    expect(t).toContain(OFFERS.page.receivedTitle);
+    expect(t).toContain(OFFERS.find.ignored(2));
+    expect(html).toMatch(new RegExp(`href="/messages/thread/?#id=${connected.id}"`));
+    expect(spoken(html).every((s) => !s.includes(EM_DASH))).toBe(true);
+    const biz = text(render(<OffersPage />, model({ kind: "business" })));
+    expect(biz).toContain(OFFERS.page.sentTitle);
+    expect(biz).toContain(OFFERS.page.noneSent);
+  });
+
+  it("is a route of the app, and nav is left to its own slice", () => {
+    const appRoot = fileURLToPath(new URL("../../", import.meta.url));
+    expect(existsSync(join(appRoot, "app/(app)/offers/page.tsx"))).toBe(true);
+  });
+});
+
+describe("the sample never reaches the real build", () => {
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  const appRoot = fileURLToPath(new URL("../../../", import.meta.url));
+  const walk = (dir: string): string[] =>
+    readdirSync(dir).flatMap((f) => {
+      const p = join(dir, f);
+      return statSync(p).isDirectory() ? walk(p) : [p];
+    });
+
+  it("no file of the app imports it but its own test", () => {
+    const importers = walk(root)
+      .filter((p) => /\.(ts|tsx)$/.test(p) && !p.endsWith(join("reviews", "sample.tsx")) && !/\.test\.tsx?$/.test(p))
+      .filter((p) => /["'][^"']*reviews\/sample["']/.test(readFileSync(p, "utf-8")) || (p.includes(join("components", "reviews")) && /["']\.\/sample["']/.test(readFileSync(p, "utf-8"))));
+    expect(importers).toEqual([]);
+  });
+
+  it("the exported site, when built, holds none of it", () => {
+    const out = join(appRoot, "out");
+    if (!existsSync(out)) return;
+    const exported = readdirSync(out, { recursive: true }).map(String).filter((n) => /\.(html|js|txt|css)$/.test(n)).map((n) => join(out, n));
+    expect(exported.length).toBeGreaterThan(10);
+    expect(exported.some((p) => p.includes(join("offers", "index.html")) || p.endsWith(join("offers.html")))).toBe(true);
+    for (const path of exported) {
+      const t = readFileSync(path, "utf8");
+      for (const mark of ["SAMPLE-FIXTURE-OFFERS", "Sample: nothing was sent."]) expect(t.includes(mark), `${path}: ${mark}`).toBe(false);
+    }
+  });
+});
