@@ -195,6 +195,31 @@ once, none missing or added, the app's words before any business name; what is n
 refused, not thrown on. Turning each name into what the program takes (its key, a hash, under
 decision 12) is `packages/chain`'s job (`nameKey`, `reserveManyInputs`), not this list's.
 
+### Writing the batches and checking them on chain
+
+Two commands in `../scripts/deploy/` turn the list into the calls and read them back
+(`../scripts/deploy/README.md` has every option). Neither takes a key or sends a transaction.
+Run them from the repository root after `pnpm install --frozen-lockfile`, with Node 22.15 or newer:
+
+```
+node scripts/deploy/reservation_batches.mjs                       # the counts and the SHA-256, nothing written
+node scripts/deploy/reservation_batches.mjs --out <folder>        # write the batch file and its manifest
+node scripts/deploy/reservation_batches.mjs --verify <file> --expect <sha256>
+node scripts/deploy/check_reserved.mjs --batches 1-200            # read chosen batches back from the chain
+node scripts/deploy/check_reserved.mjs --file <file> --expect <sha256> --report <file>
+```
+
+The batch file has one line per `reserve_many` call, line N for batch N, exactly the input the
+call takes. Its SHA-256 is written in the pull request that reviews the list and handed back with
+`--expect` whenever the file is used; it changes whenever the list changes.
+
+The checker answers `done` (exit 0) only when every chosen key reads as reserved or kept for one
+account. A key no reservation holds is `missing` (exit 1) and its batch is listed to send again; a
+key an account holds without the reservation is also `missing`, listed but not to send again. Any
+read that fails, or a batch file that is not the one this checkout writes (unless `--expect` names
+it), is `could not check` (exit 2), never done. Open registration only after a check of every
+batch answers `done`. Before the names program is deployed it can only answer `could not check`.
+
 ## How a real business gets its name
 
 A reserved name stays reserved until the admin acts. The plan:

@@ -562,6 +562,7 @@ names; `keyLiteral` serves a list published as keys.
 | `readReservedFor(ctx, name)` | `reserved_for` | The one account that may register the name, or null |
 | `readRegistrationOpen(ctx)` | `registration_open` (at `0u8`) | true once the admin has opened registration, or false when unset; a stored `false` is `bad_value` |
 | `readRelease(ctx, name)` | `released` | `{ by, height, holdEndsAt }` (`height + 10,512,000`), or null. The key stays after the name is taken again, so read `owner_of` too. `holdIsOver(release, height)` is the program's own comparison |
+| `readReservationState(explorer, key)` | `reserved`, then `reserved_for`, then `owner_of`, each only when the one before is unset | `"reserved"`, `"kept"`, `"held"` or `"free"`. Takes a key, not a name, and reads the program by its id whether or not this build's table lists it as deployed. For `scripts/deploy` only (the admin's checker), never for what the app shows. A key that is 0 or not below 2^248 is refused before any request; a stored value the program could not have written is `bad_value`; a failed read is that failure, never `"free"` |
 
 Example, decoded: `info[347245478966234107304975183624799480131000846743421429385827536751456574004field]`
 (the key of the name `abc`) answered as

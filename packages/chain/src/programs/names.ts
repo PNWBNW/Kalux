@@ -18,6 +18,11 @@ import { FUNCTIONS, RESERVE_BATCH } from "../function_table";
 import { type Call, type ChainContext, type MappingSpec, type ReaderResult, addressIn, exactStruct, fieldArray, lit, numberIn, readMapping, smallIn } from "./binding";
 import { nameInput, nameKey, nameMappingKey } from "./name_key";
 import { ZERO_ADDRESS } from "./letters";
+// For readReservationState, at the end of this file.
+import type { Explorer } from "../explorer";
+import { programId } from "../program_table";
+import { badInput, badValue } from "./binding";
+import { keyLiteral } from "./name_key";
 
 export const KIND_BUSINESS = 1;
 export const KIND_PERSON = 2;
@@ -310,3 +315,48 @@ export function decodeRelease(value: AleoValue): Result<Release, string> {
 
 /** True when the release hold is over at `height`: the program's own test, `height - release.height >= RELEASE_HOLD_BLOCKS`. */
 export const holdIsOver = (release: Release, height: number): boolean => height >= release.holdEndsAt;
+
+// The admin's list, read back by key (scripts/deploy)
+
+/**
+ * What the chain holds for one key of the admin's reserved list:
+ *   reserved  `reserved[key]` is true: nobody may register the name;
+ *   kept      `reserved_for[key]` names the one account that may;
+ *   held      `owner_of[key]` names the account that holds the name;
+ *   free      none of the three: once registration is open anyone may register the name (only its
+ *             last owner while a release hold runs).
+ */
+export type ReservationState = "reserved" | "kept" | "held" | "free";
+
+/**
+ * The state of one key of the admin's reserved list. For the admin's own checks only
+ * (scripts/deploy), and unlike the readers above in two ways. It takes the key, not the name: the
+ * list is sent and read back as keys. And it reads the program by its id whether or not this
+ * build's table lists it as deployed: the list goes in before any build records the deployment,
+ * so the table cannot be asked. Nothing the app shows may be read this way.
+ *
+ * It reads `reserved[key]` and, only when that is unset, `reserved_for[key]` and then
+ * `owner_of[key]`: one request for a reserved key, three for a free one. Refuses 0 and anything
+ * not below 2^248 before any request. A stored value the program could not have written is
+ * `bad_value`; a read that fails is that failure, never "free".
+ */
+export async function readReservationState(explorer: Explorer, key: bigint, options?: ReadOptions): Promise<ReaderResult<ReservationState, "bad_key">> {
+  const literal = keyLiteral(key);
+  if (!literal.ok) return badInput(literal.reason);
+  const id = programId(NAMES_PROGRAM);
+  const read = async (mapping: keyof typeof NAMES_MAPPINGS, accepts: (v: AleoValue) => boolean): Promise<ReaderResult<boolean, never>> => {
+    const r = await explorer.mapping(id, mapping, literal.value, options);
+    if (!r.ok) return r;
+    if (!r.value.present) return ok(false);
+    return accepts(r.value.value) ? ok(true) : badValue("wrong_type");
+  };
+  const reserved = await read("reserved", (v) => v.kind === "literal" && v.literal.type === "bool" && v.visibility === undefined && v.literal.value === true);
+  if (!reserved.ok) return reserved;
+  if (reserved.value) return ok("reserved");
+  const kept = await read("reserved_for", (v) => addressIn(v) !== null);
+  if (!kept.ok) return kept;
+  if (kept.value) return ok("kept");
+  const held = await read("owner_of", (v) => addressIn(v) !== null);
+  if (!held.ok) return held;
+  return ok(held.value ? "held" : "free");
+}

@@ -328,3 +328,5 @@ export {
   readCardByKey,
   setCardShownInputs,
 } from "./programs/cards";
+// The admin's reserved list, read back by key (scripts/deploy)
+export { type ReservationState, readReservationState } from "./programs/names";
