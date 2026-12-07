@@ -116,20 +116,17 @@ const randomBytes = (length: number) => crypto.getRandomValues(new Uint8Array(le
 const walletReason = (open: boolean, wallet: "connected" | "other" | "none"): string | null =>
   !open ? "not_live" : wallet === "other" ? "other_wallet" : wallet === "none" ? "no_wallet" : null;
 
-/** The live model: the open account's vault, chain's bindings and the wallet's one write path. */
-export function LiveCredentials({ children }: { children: ReactNode }) {
+/**
+ * The credentials service's deps for the open account: its vault, chain's bindings, and the
+ * wallet's one write path for the credentials and letters ports. Null before the account is open.
+ */
+export function useCredentialsDeps(): { deps: CredentialsDeps | null; write: ReturnType<typeof useWrite>; shield: ReturnType<typeof useShield> } {
   const account = useAccount();
   const shield = useShield();
   const write = useWrite();
-  const router = useRouter();
   const { session, state, chain } = account;
-  const [store, setStore] = useState<Store | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
   const refused = useRef(new Set<string>());
   const remembered = useRef<Remembered>(new Map());
-
-  const open = credentialsOpen(chain);
-  const wallet = walletFor(shield.state, state?.setup.wallet ?? null);
 
   const me: Me | null = useMemo(() => {
     const address = state?.setup.wallet ?? null;
@@ -154,6 +151,20 @@ export function LiveCredentials({ children }: { children: ReactNode }) {
     };
     return { session, chain, port: credentialsPort((r) => writeSend(r)), messages, now: () => Date.now(), random: randomBytes, lock: holdLock(session) };
   }, [session, me, chain, writeSend, readRecords]);
+  return { deps, write, shield };
+}
+
+/** The live model: the open account's vault, chain's bindings and the wallet's one write path. */
+export function LiveCredentials({ children }: { children: ReactNode }) {
+  const account = useAccount();
+  const router = useRouter();
+  const { session, state, chain } = account;
+  const { deps, write, shield } = useCredentialsDeps();
+  const [store, setStore] = useState<Store | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  const open = credentialsOpen(chain);
+  const wallet = walletFor(shield.state, state?.setup.wallet ?? null);
 
   const reload = useCallback(async () => {
     if (!session) return;

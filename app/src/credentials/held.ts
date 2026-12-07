@@ -26,6 +26,7 @@ import {
   presentCredential,
   presentationText,
 } from "@kalux/core";
+import { loadBook } from "../messages/service";
 import { type Arrival, type CredentialsDeps, arrivals, loadStore } from "./service";
 
 /** What the chain says of a kept credential now. */
@@ -159,4 +160,13 @@ export async function showHeld(deps: Pick<CredentialsDeps, "session">, ref: stri
     o.value.seed.fill(0);
     o.value.secret.fill(0);
   }
+}
+
+/** The names of the accounts this account has conversations with: the reader's check warns of an issuer name near one of them. */
+export async function knownNames(deps: Pick<CredentialsDeps, "messages">): Promise<string[]> {
+  const book = await loadBook(deps.messages.session);
+  if (!book.ok) return [];
+  const names = new Set<string>();
+  for (const c of book.book.conversations.values()) if (c.them.name) names.add(c.them.name);
+  return [...names];
 }

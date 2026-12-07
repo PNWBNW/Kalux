@@ -322,12 +322,14 @@ describe("what the review found", () => {
     expect(panel(true)).toContain(C.panel.person.keptLine);
   });
 
-  it("never says the business can no longer open what it sent: its own letter can keep a sealed copy", () => {
+  it("says what is true of the part that opens a credential: sealed to the person's own key, so the business cannot open it once its list lets go", () => {
     const all = copyStrings(copy).join("\n").toLowerCase();
     expect(all).not.toContain("deleted from this account");
     expect(all).not.toContain("the business deletes");
-    expect(C.panel.business.stage.kept).toContain("sealed copy");
-    expect(C.privacy.items.join(" ")).toContain("can still open that copy");
+    expect(all).not.toContain("sealed copy");
+    expect(C.panel.business.stage.kept).toContain("sealed to a key their account alone holds");
+    expect(C.panel.person.keepNote).toContain("sealed to a key your account alone holds");
+    expect(C.privacy.items.join(" ")).toContain("nothing the business's account keeps opens it");
   });
 });
 

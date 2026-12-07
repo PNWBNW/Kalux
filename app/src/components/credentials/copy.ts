@@ -93,7 +93,7 @@ export const CREDENTIALS = {
       ask: "Ask for a credential",
       asking: "Asking",
       askNote:
-        "The request goes as a message in this conversation: one approval in Shield. It carries a lock made from a secret this account keeps. The secret itself never leaves this account.",
+        "The request goes as a message in this conversation: one approval in Shield. It carries a lock made from a secret this account keeps, and a key from this account that the credential is sealed to. The secret itself never leaves this account.",
       asked: (kind: string) => `You asked for a credential: ${kind}`,
       askedLine: "Waiting for them to vouch.",
       forget: "Forget this ask",
@@ -102,7 +102,7 @@ export const CREDENTIALS = {
       keep: "Keep it",
       keeping: "Keeping",
       keepNote:
-        "Keeping it tells them you have it, as a message in this conversation: one approval in Shield. Their list then stops keeping the part that opens it. A sealed copy of what they sent you can stay in their own sent letter on the network.",
+        "Keeping it tells them you have it, as a message in this conversation: one approval in Shield. Their list then stops keeping the part that opens it. That part came to you sealed to a key your account alone holds, so once their list lets go of it, nothing their account keeps opens it.",
       keptLine: "Kept in this account. You choose later who sees these words.",
       tellKept: "Tell them you kept it",
       telling: "Sending",
@@ -158,7 +158,7 @@ export const CREDENTIALS = {
         saved: "Kept here, not on the network yet. Open Credentials you vouched to try again.",
         issued: "On the network. The words are not sent to them yet.",
         delivered: "Sent to them.",
-        kept: "They kept it. Your list no longer keeps the part that opens it. A sealed copy can stay in your own sent letter on the network.",
+        kept: "They kept it. Your list no longer keeps the part that opens it. What you sent them was sealed to a key their account alone holds, so your account cannot open that part again.",
       },
       deliver: "Send it to them",
       delivering: "Sending",
@@ -322,7 +322,7 @@ export const CREDENTIALS = {
       "The words of a credential go to the person it is for as a message in your conversation, sealed with the key the two of you hold. The network holds them only sealed.",
       "In public the network holds the credential's id, the account that vouched, its name's key, the blocks and the status. Nothing there names the person or says what the words are.",
       "The person keeps the words in their own account and chooses later who sees them. The business keeps its own copy of the words.",
-      "Once the person says they have it, the business's list stops keeping the part that opens the credential, the next time it opens the conversation with them. The letter that carried it can leave a sealed copy with the business on the network, and the business's account can still open that copy.",
+      "The part that opens the credential goes to the person sealed a second time, to a key their account alone holds. Once they say they have it, the business's list stops keeping that part, the next time it opens the conversation with them. After that, nothing the business's account keeps opens it: not its list, not the message it sent, not the conversation's key.",
     ],
   },
 };

@@ -15,6 +15,7 @@ import { ADDRESS_KEYS, type AddressKey, addressOf, fragmentHref, fragmentParams 
 import { appRoutes, filledInFolders, linkProblem, linkProblems } from "./test_support";
 import { type AddressWindow, movedOn, watchAddress } from "./useAddress";
 import { CREDENTIALS_PATHS, VOUCH_KEYS, vouchHref } from "../credentials/copy";
+import { HELD_PATHS, showHref } from "../credentials/held_copy";
 
 // Identifiers never reach the site's host: every link builder writes them after "#", and every
 // page reads them from there and from nowhere else, so a link with them in the query names nothing.
@@ -45,6 +46,7 @@ const BUILT: ReadonlyArray<{ builder: string; href: string; path: string; keys: 
     keys: VOUCH_KEYS,
     values: ["00000000000000000000000000000501", "00000000000000000000000000002015", "00000000000000000000000000000601"],
   },
+  { builder: "showHref", href: showHref("00000000000000000000000000000701"), path: HELD_PATHS.show, keys: ["id"], values: ["00000000000000000000000000000701"] },
 ];
 
 /** Refuses an href that carries any identifier before "#": in its path or in a query. */
