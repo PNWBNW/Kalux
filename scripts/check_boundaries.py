@@ -20,7 +20,7 @@ The layers, lowest first: crypto, then vault and core, then chain, then wallet, 
         "close"), which stay free for other uses;
       - none of these split across strings joined with + ("kalux_" + "jobs_v1") or hidden by
         escapes ("send\\x5fmany").
-    The typed call helper of chain's three bindings, `call("register", ...)`, may name a function:
+    The typed call helper of chain's bindings, `call("register", ...)`, may name a function:
     TypeScript checks its argument against the table. The app's tests are read too and take the
     names from chain's exports; chain's and the wallet's own tests are not (chain's test its
     tables and the wallet's test its checks, so they must name what they test).

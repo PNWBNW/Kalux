@@ -60,12 +60,11 @@ is written anywhere else in the package (a test holds that).
 
 ## The program table
 
-Six programs: `kalux_names_v1`, `kalux_letters_v1`, `kalux_jobs_v1`, and the planned
-`kalux_listings_v1`, `kalux_requests_v1`, `kalux_cards_v1`. On each network each is either absent,
-or present with its program id (`<name>.aleo`), its pinned edition and the SHA-256 of its text.
-
-Two more written programs follow them in the table: `kalux_reviews_v1` and
-`kalux_credentials_v1`. Both are absent on both networks, like the rest.
+Ten programs, all written and tested, none deployed: `kalux_names_v1`, `kalux_letters_v1`,
+`kalux_jobs_v1`, `kalux_listings_v1`, `kalux_requests_v1`, `kalux_cards_v1`, `kalux_reviews_v1`,
+`kalux_credentials_v1`, `kalux_marks_v1` and `kalux_opportunities_v1`. On each network each is
+either absent, or present with its program id (`<name>.aleo`), its pinned edition and the SHA-256
+of its text. Today all ten are absent on both networks.
 
 | Export | For |
 |---|---|
@@ -101,12 +100,12 @@ the table's programs. It is written out in `program_table.ts` only.
 `function_table.ts` lists every function of this app's programs that a write may call: each
 input's name and shape (a literal type, an array of a fixed length, or a struct's members in
 order), whether the inputs are public or private, whether only the program's admin may run it, and
-which other programs it reads or calls, so the wallet checks their editions too. A planned program
-has no functions, so nothing can be sent to it. The wallet checks every write against this table,
-and each binding's builders take their function names from it (`NAMES_FUNCTIONS`,
-`LETTERS_FUNCTIONS` and `JOBS_FUNCTIONS` are its entries for the three written programs).
-`REVIEWS_FUNCTIONS` and `CREDENTIALS_FUNCTIONS` are its entries for the reviews and
-credentials programs.
+which other programs it reads or calls, so the wallet checks their editions too. A program with
+no functions listed cannot be written to; all ten have theirs. The wallet checks every write
+against this table, and each binding's builders take their function names from it
+(`NAMES_FUNCTIONS`, `LETTERS_FUNCTIONS`, `JOBS_FUNCTIONS`, `LISTINGS_FUNCTIONS`,
+`REQUESTS_FUNCTIONS`, `CARDS_FUNCTIONS`, `REVIEWS_FUNCTIONS`, `CREDENTIALS_FUNCTIONS`,
+`MARKS_FUNCTIONS` and `OPPORTUNITIES_FUNCTIONS` are its entries for the ten programs).
 
 Four functions of the reviews program spend a record, and they are the only ones in the table
 that do: `accept` takes a `JobOffer`, `review` a `ReviewTicket`, `revise` and `withdraw` an
@@ -129,12 +128,13 @@ touched programs, and no other. A function name is written as text in shipped co
 `function_table.ts`, or as the name one of the bindings (`names.ts`, `letters.ts`,
 `jobs.ts`, `listings.ts`, `requests.ts`, `cards.ts`) hands its own call helper, which each declares once with the table's function type, so
 TypeScript checks the name against the table (a test holds both).
-`reviews.ts` and `credentials.ts` do the same, and the boundary test lists them beside the
-others.
+`reviews.ts`, `credentials.ts`, `marks.ts` and `opportunities.ts` do the same, and the boundary
+test lists them beside the others.
 
 These scans cover this package. The app is scanned from the wallet's boundary test, beside the one
 write path: no shipped app file writes out a program id, a `.aleo` id or a function name given to
-a call as its `function`. `scripts/check_boundaries.py` does not hold rule K-09 yet.
+a call as its `function`. `scripts/check_boundaries.py` holds rule K-09 too, over `app/` and every
+package, reading the names from chain's tables each run.
 
 ## The explorer client
 
@@ -469,11 +469,13 @@ and as u128 values
 
 ## The program bindings
 
-`src/programs/`: everything the app needs to build the inputs of every function of the three
-written programs and to read their public state and records, written from `programs/README.md`
-and checked against each program's Leo source (`contract.test.ts` reads `main.leo` and compares
-every function's inputs, every mapping's types, every struct's and record's members with their
-types in order, the constants, and the codes the comments on `Facts` list against core's lists).
+`src/programs/`: everything the app needs to build the inputs of every function of the ten
+programs and to read their public state and records, written from `programs/README.md`
+and checked against each program's Leo source (for names, letters and jobs `contract.test.ts`
+reads `main.leo` and compares every function's inputs, every mapping's types, every struct's and record's members with their
+types in order, the constants, and the codes the comments on `Facts` list against core's lists;
+each of the other seven bindings has a test of its own that compares its functions, mappings and
+structs with its program's source).
 The decoders and key builders take their types from the same tables the test compares
 (`POSTING_STRUCT`, `FACTS_STRUCT`, `BODY_STRUCT`, `POSTING_KEY_STRUCT`, `BUSINESS_SLOT_STRUCT`,
 `NAME_INFO_STRUCT`, `RELEASE_STRUCT`, `LETTER_RECORD`, `PAGE_RECORD`, and the mapping tables), so a

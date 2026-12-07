@@ -125,7 +125,7 @@ describe("function names", () => {
   const names = new Set(Object.values(FUNCTIONS).flatMap((table) => Object.keys(table)));
   /** A binding's call helper, whose function parameter TypeScript checks against the function table. */
   const typedCall = /\bcall\(\s*"[a-z_]+"/g;
-  /** The three bindings, each with the parameter type its call helper must declare. */
+  /** Every binding, each with the parameter type its call helper must declare. */
   const BINDINGS: Record<string, string> = { "programs/names.ts": "NamesFunction", "programs/letters.ts": "LettersFunction", "programs/jobs.ts": "JobsFunction", "programs/listings.ts": "ListingsFunction", "programs/requests.ts": "RequestsFunction", "programs/cards.ts": "CardsFunction" };
   BINDINGS["programs/reviews.ts"] = "ReviewsFunction";
   BINDINGS["programs/credentials.ts"] = "CredentialsFunction";

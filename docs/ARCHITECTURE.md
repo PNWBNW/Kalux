@@ -120,6 +120,21 @@ Written and tested, not deployed (`programs/README.md` has each one's contract):
 - `kalux_cards_v1`: one entry per name key (holder, issue height, shown), issued and switched only
   by the account holding the name, read from `name_of`; no name is ever an input and nothing is
   counted.
+- `kalux_reviews_v1`: a business makes a job offer to one account; accepting it gives that account
+  a one-use review ticket in the same transaction, which it spends on one public review of the
+  business. The reviewer's account is never stored. It cannot tell a real customer from a second
+  account the business controls. No payment of any kind (decision 17); who may review is
+  decision 18.
+- `kalux_credentials_v1`: a business holding a business name issues a credential under an opaque
+  id and can mark it replaced or withdrawn. Public: the issuing account, its name's key, a status
+  and two heights; the person, their account and the words are never inputs.
+- `kalux_marks_v1`: a marker account the admin adds checks a business's domain off chain and
+  signs a mark of up to 400 days of 28,800 blocks (about 295 days at the 2.2 seconds a block
+  measured 2026-12-07) on a name key; the holder accepts it on chain, naming the checks, domain
+  and evidence it read, before the app shows it ("Domain checked: <domain>", decision 19).
+- `kalux_opportunities_v1`: the business-to-business board. A business posts under its business
+  name with a hybrid response key; responses are signed hellos through `kalux_letters_v1`, so the
+  program holds and counts none.
 
 The program table in `packages/chain` has one entry per network; a program not deployed on a
 network is simply absent, and the app hides what depends on it.
@@ -159,7 +174,8 @@ reader listed it, and the write path sends its plaintext only after checking, be
 asked, that the record carries Shield's labels for that program and name and is not marked spent
 (labels the caller must pass on unchanged from Shield's reader), that its members are the
 record's, and that it names the connected account as owner. Such a call goes with a private
-fee only, never a public one. No function in chain's function table takes a record yet, and only
+fee only, never a public one. Four functions in chain's function table take a record, all of
+`kalux_reviews_v1` (`accept`, `review`, `revise`, `withdraw`); none is deployed, and only
 the fake wallet has been asked: `packages/wallet/RECORD_PROBE.md` is the testnet probe Joshua
 sends before one is deployed.
 

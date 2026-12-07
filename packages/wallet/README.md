@@ -126,7 +126,7 @@ Every outcome after step 4 carries `checked`: the programs whose editions were c
 | Reason | When |
 |---|---|
 | `unknown_program` | The program, or a touched program, is not one of this app's. |
-| `unknown_function` | The program has no function of that name. A planned program has none yet. |
+| `unknown_function` | The program has no function of that name. |
 | `admin_only` | Only the program's admin may run the function, and the caller did not pass `allowAdmin: true`. |
 | `not_in_table` | A program the call touches is not deployed on this network by chain's table (`programs` lists them). Today that is every program. |
 | `wrong_input_count` | Too many or too few inputs (`expected`, `found`). |
@@ -146,9 +146,11 @@ Every outcome after step 4 carries `checked`: the programs whose editions were c
 
 ## Spending a record
 
-No function in chain's function table takes a record yet, so nothing below has run against Shield: it is
-tested with a made-up program and the fake wallet (`record_input.test.ts`), and
-[`RECORD_PROBE.md`](RECORD_PROBE.md) is the testnet probe that has to pass first.
+Four functions in chain's function table take a record: the reviews program's `accept` (a
+`JobOffer`), `review` (a `ReviewTicket`), `revise` and `withdraw` (an `Authored`). That program is
+not deployed, so nothing below has run against Shield: it is tested with a made-up program and the
+fake wallet (`record_input.test.ts`), and [`RECORD_PROBE.md`](RECORD_PROBE.md) is the testnet probe
+that has to pass first.
 
 **In the function table.** An input's shape may be a record instead of a value
 (`RecordShape` in `@kalux/chain`):

@@ -1,5 +1,6 @@
-// Spending a record through the write path, proven with a made-up program: no function in
-// chain's table takes a record yet, and nothing here names one that will. chain's program names,
+// Spending a record through the write path, proven with a made-up program. Four functions of
+// chain's table take a record (the reviews program's accept, review, revise and withdraw); this
+// file names none of them, so the path is tested apart from any one program. chain's program names,
 // function table and deployments are extended with `kalux_tickets_v1` for this file only; the write path,
 // the input checks and the fake Shield are the real ones.
 import type { FunctionSpec, RecordShape } from "@kalux/chain";
