@@ -80,7 +80,7 @@ function noisy(n: number, seed: number): string {
   return s;
 }
 
-describe("the closed lists, as kalux_opportunities_v1's facts_ok checks them", () => {
+describe("the closed lists, as the opportunities program's facts_ok checks them", () => {
   it("keeps every code where the program has it", () => {
     expect(codes(OPPORTUNITY_KINDS)).toEqual([
       ["subcontracting", 1],
