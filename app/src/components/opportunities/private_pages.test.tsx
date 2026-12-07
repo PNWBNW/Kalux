@@ -5,7 +5,7 @@ import { scriptedExplorer } from "../../account/test_support";
 import { PRIVATE_OPPORTUNITY_HELLO_LINE, privateLive, privateOpportunityText } from "../../opportunities/private";
 import { EM_DASH, FISHING, readable, spoken, strings } from "../copy_rules";
 import * as copy from "./private_copy";
-import { CheckAndSend, PrivacyNote, PrivateBody, SentList, namesIn } from "./PrivatePages";
+import { CheckAndSend, PrivacyNote, PrivateBody, SentList, namesIn, pickedNames, sentBanner } from "./PrivatePages";
 import { type PrivateModel, PrivateModelProvider, directoryLive } from "./private_model";
 import { type PrivateSampleQuery, SAMPLE_PRIVATE_FORM, SAMPLE_PRIVATE_OPPORTUNITY, privateQueryOf, samplePrivateModel } from "./sample_private";
 
@@ -160,5 +160,29 @@ describe("the page", () => {
     expect(privateQueryOf(new URLSearchParams("programs=absent&step=check&wallet=none")).q).toMatchObject({ absent: true, connected: false });
     expect(copy.privateRefusalText("nope")).toBe(P.refusal.unexpected);
     expect(copy.copyProblemText("nope")).toBe(P.sent.otherProblem);
+  });
+
+  it("counts the names as sendPrivately does: each as it is registered, once", () => {
+    const ten = Array.from({ length: 10 }, (_, i) => `biz-${i}-name`);
+    // "Acme" and "acme" are one name, so ten names and one of them again in other letters are ten.
+    expect(pickedNames(["Acme", "acme", " ACME "].join("\n"))).toEqual(["acme"]);
+    expect(pickedNames([...ten, "BIZ-0-NAME"].join("\n"))).toHaveLength(10);
+    expect(pickedNames([...ten, "biz-10-name"].join("\n"))).toHaveLength(11);
+    // A line that is not a name is counted as typed; sendPrivately refuses it as bad_name.
+    expect(pickedNames("not a name!\npine-builders")).toEqual(["not a name!", "pine-builders"]);
+  });
+
+  it("says the opportunity is on its way only when a copy is", () => {
+    expect(sentBanner(["hello", "refused"])).toMatchObject({ kind: "success", title: P.send.sent.title });
+    expect(sentBanner(["sent"])).toMatchObject({ kind: "success", title: P.send.sent.title });
+    expect(sentBanner(["refused", "refused"])).toMatchObject({ kind: "warning", title: P.send.noneCan.title });
+    expect(sentBanner(["failed", "refused"])).toMatchObject({ kind: "info", title: P.send.notYet.title });
+    expect(P.refusal.unexpected).not.toContain("Nothing more was sent");
+    expect(copy.copyProblemText("name_moved")).toBe(P.sent.problem.name_moved);
+  });
+
+  it("says under the hello when a hello already waiting or sent goes in its place, and when none goes", () => {
+    expect(P.preview.helloNote).toContain("no hello goes and the words go at once");
+    expect(P.preview.helloNote).toContain("that one may go instead, with its own line");
   });
 });

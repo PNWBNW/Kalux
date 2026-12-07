@@ -2,9 +2,9 @@
 
 import { ArrowLeft, Info } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useId, useState } from "react";
-import { FIELDS_OF_WORK, type Opportunity, OPPORTUNITY_DIRECTIONS, OPPORTUNITY_KINDS, OPPORTUNITY_PLACES, VALUE_TYPES } from "@kalux/core";
-import { utf8 } from "@kalux/crypto";
+import { type ReactNode, useId, useRef, useState } from "react";
+import { FIELDS_OF_WORK, type Opportunity, OPPORTUNITY_DIRECTIONS, OPPORTUNITY_KINDS, OPPORTUNITY_PLACES, VALUE_TYPES, normalizeName } from "@kalux/core";
+import { toBase64Url, utf8 } from "@kalux/crypto";
 import { EMPTY_FORM, type FormField, type OpportunityForm, checkForm } from "../../opportunities/form";
 import { MAX_PRIVATE_TO, privateOpportunityText } from "../../opportunities/private";
 import type { PrivateOpportunity, PrivateState } from "../../opportunities/private_kept";
@@ -44,6 +44,23 @@ export const namesIn = (text: string): string[] =>
     .split(/\r?\n/)
     .map((s) => s.trim())
     .filter(Boolean);
+
+/** The names picked, counted as sendPrivately counts them: each as it is registered, once. */
+export const pickedNames = (text: string): string[] => [
+  ...new Set(
+    namesIn(text).map((typed) => {
+      const n = normalizeName(typed);
+      return n.ok ? n.value : typed;
+    }),
+  ),
+];
+
+/** What the page says once an opportunity is kept, by where its copies are: on their way only when one is. */
+export function sentBanner(states: readonly PrivateState[]): { kind: "success" | "warning" | "info"; title: string; text: string } {
+  if (states.some((s) => s === "hello" || s === "sent")) return { kind: "success", ...P.send.sent };
+  if (states.every((s) => s === "refused")) return { kind: "warning", ...P.send.noneCan };
+  return { kind: "info", ...P.send.notYet };
+}
 
 function SampleMark({ model }: { model: PrivateModel }) {
   return model.sample ? (
@@ -256,21 +273,25 @@ export function CheckAndSend({ model, opportunity, onEdit }: { model: PrivateMod
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
-  const [sent, setSent] = useState(false);
-  const picked = namesIn(names);
+  const [sent, setSent] = useState<readonly PrivateState[] | null>(null);
+  // This attempt's id: sending again with the same words and names goes on with what was kept.
+  const attempt = useRef<{ key: string; id: string } | null>(null);
+  const picked = pickedNames(names);
   const tooMany = picked.length > MAX_PRIVATE_TO;
   const canSend = model.live && model.connected && model.stage === "idle";
   const add = (name: string) => setNames((now) => (namesIn(now).includes(name) ? now : [...namesIn(now), name].join("\n")));
   const text = privateOpportunityText(opportunity);
 
-  if (sent)
+  if (sent) {
+    const said = sentBanner(sent);
     return (
       <div className="mt-8 max-w-text">
-        <Banner kind="success" title={P.send.sent.title}>
-          <p>{P.send.sent.text}</p>
+        <Banner kind={said.kind} title={said.title}>
+          <p>{said.text}</p>
         </Banner>
       </div>
     );
+  }
 
   return (
     <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
@@ -375,8 +396,10 @@ export function CheckAndSend({ model, opportunity, onEdit }: { model: PrivateMod
               setBusy(true);
               setRefused(null);
               try {
-                const r = await model.send(opportunity, picked);
-                if (r.ok) setSent(true);
+                const key = JSON.stringify([opportunity, picked]);
+                if (attempt.current?.key !== key) attempt.current = { key, id: toBase64Url(crypto.getRandomValues(new Uint8Array(16))) };
+                const r = await model.send(opportunity, picked, attempt.current.id);
+                if (r.ok) setSent(r.states);
                 else setRefused(privateRefusalText(r.reason));
               } finally {
                 setBusy(false);

@@ -45,10 +45,11 @@ import {
   normalizeName,
   opportunityFieldCode,
 } from "@kalux/core";
-import { toBase64Url } from "@kalux/crypto";
+import { fromBase64Url, toBase64Url } from "@kalux/crypto";
 import type { VaultSession } from "@kalux/vault";
-import { checkChainName, checkChainNames, trustOf } from "../account/chain_names";
+import { checkChainName, checkChainNames, exemptionKnown, trustOf } from "../account/chain_names";
 import type { Me } from "../messages/incoming";
+import type { OutboxEntry } from "../messages/outbox";
 import { type Deps as MessagesDeps, deliver, giveUp, loadBook, refresh, sayHello, sendMessage, startConversation } from "../messages/service";
 import { isOpportunity, MAX_PRIVATE, MAX_PRIVATE_TO, PRIVATE_COLLECTION, type PrivateKept, type PrivateOpportunity, type PrivateTo, parsePrivate, withPrivate } from "./private_kept";
 
@@ -68,10 +69,10 @@ export type PrivateDeps = {
 };
 
 /** Why nothing was kept or sent. Each is decided before anything is handed to Shield. */
-export type PrivateRefusal = "not_live" | "not_a_business" | "bad_opportunity" | "no_businesses" | "too_many" | "bad_name" | "own_name" | "full" | "damaged";
+export type PrivateRefusal = "not_live" | "not_a_business" | "bad_opportunity" | "no_businesses" | "too_many" | "bad_name" | "own_name" | "bad_id" | "changed" | "full" | "damaged";
 
 /** Why one business's copy cannot go. Kept on the copy; nothing was sent to that business. */
-export type CopyRefusal = "not_held" | "not_a_business" | "own_name" | "refused_name" | "reserved" | "blocked" | "no_conversation" | "bad_name";
+export type CopyRefusal = "not_held" | "not_a_business" | "own_name" | "refused_name" | "reserved" | "blocked" | "no_conversation" | "bad_name" | "name_moved";
 
 /** Whether the letters program and the names program it relies on are both in the table. */
 export function privateLive(chain: ChainContext): boolean {
@@ -140,21 +141,42 @@ const problemOf = (reason: string): string => (reason.length > 0 && reason.lengt
 
 // ---- Sending ---------------------------------------------------------------------------------
 
+/** Whether two kept opportunities are the same words and facts. */
+const sameOpportunity = (a: Opportunity, b: Opportunity): boolean =>
+  a.title === b.title &&
+  a.area === b.area &&
+  a.description === b.description &&
+  a.fieldOfWork === b.fieldOfWork &&
+  a.kind === b.kind &&
+  a.direction === b.direction &&
+  a.place === b.place &&
+  a.value.type === b.value.type &&
+  a.value.currency === b.value.currency &&
+  a.value.min === b.value.min &&
+  a.value.max === b.value.max;
+
 /**
  * Sends an opportunity privately to each business named. Refused before anything is kept when the
  * programs are absent, this account is not a business, the opportunity does not check, no name or
  * more than ten are given, a name is not a name, or a name is this business's own. Then the
  * opportunity and where each copy is are kept, and each business is taken in turn. Never touches
  * the board.
+ *
+ * `id`, when given, is this attempt's own id (base64url of 16 bytes), made once by the page. A
+ * second call with the same id, after the first stopped part way (a lookup threw, the vault
+ * locked), keeps nothing new: it moves on the copies already kept under that id, so the words never
+ * go twice. It is refused as "changed" when the words or the names differ from what was kept.
  */
 export async function sendPrivately(
   deps: PrivateDeps,
   messages: MessagesDeps,
   opportunity: Opportunity,
   typedNames: readonly string[],
+  id?: string,
 ): Promise<{ ok: true; sent: PrivateOpportunity } | { ok: false; reason: PrivateRefusal }> {
   if (!privateLive(deps.chain)) return { ok: false, reason: "not_live" };
   if (deps.me.kind !== "business") return { ok: false, reason: "not_a_business" };
+  if (id !== undefined && fromBase64Url(id)?.length !== 16) return { ok: false, reason: "bad_id" };
   if (!isOpportunity(opportunity)) return { ok: false, reason: "bad_opportunity" };
   const names: Name[] = [];
   for (const typed of typedNames) {
@@ -167,7 +189,7 @@ export async function sendPrivately(
   if (names.length === 0) return { ok: false, reason: "no_businesses" };
   if (names.length > MAX_PRIVATE_TO) return { ok: false, reason: "too_many" };
   const sent: PrivateOpportunity = {
-    id: toBase64Url(deps.random(16)),
+    id: id ?? toBase64Url(deps.random(16)),
     opportunity,
     to: names.map((name) => ({ name, conversationId: null, state: "start", words: null, problem: null })),
     at: deps.now(),
@@ -175,6 +197,12 @@ export async function sendPrivately(
   const refused = await deps.session.transaction(async (tx) => {
     const k = parsePrivate(await tx.read(PRIVATE_COLLECTION));
     if (k === null) return "damaged" as const;
+    const before = k.sent.find((x) => x.id === sent.id);
+    if (before) {
+      // The same attempt again: nothing new is kept, and the copies already kept move on.
+      const same = sameOpportunity(before.opportunity, opportunity) && before.to.length === names.length && before.to.every((t, i) => t.name === names[i]);
+      return same ? null : ("changed" as const);
+    }
     if (k.sent.length >= MAX_PRIVATE) return "full" as const;
     tx.write(PRIVATE_COLLECTION, withPrivate(k, sent));
     return null;
@@ -190,15 +218,22 @@ export async function sendPrivately(
  * name this app keeps back. "unreadable" when the names program could not be read (tried again
  * later); the account that holds it when it may.
  */
-async function checkCopy(deps: PrivateDeps, messages: MessagesDeps, name: Name): Promise<{ ok: true } | { ok: false; refused: CopyRefusal } | { ok: false; failed: "unreadable" }> {
+async function checkCopy(
+  deps: PrivateDeps,
+  messages: MessagesDeps,
+  name: Name,
+): Promise<{ ok: true; account: string } | { ok: false; refused: CopyRefusal } | { ok: false; failed: "unreadable" }> {
   if (name === deps.me.name) return { ok: false, refused: "own_name" };
   const owner = await messages.lookup(name);
   if (owner === "unreadable") return { ok: false, failed: "unreadable" };
   if (owner === null) return { ok: false, refused: "not_held" };
   if (owner.address === deps.me.address) return { ok: false, refused: "own_name" };
   if (owner.kind !== "business") return { ok: false, refused: "not_a_business" };
-  if ((await checkChainName(deps.chain, name, owner.address)) === "refused") return { ok: false, refused: "refused_name" };
-  return { ok: true };
+  if ((await checkChainName(deps.chain, name, owner.address)) === "refused") {
+    // Refused for good only when the names program was read; a read that failed is tried again.
+    return exemptionKnown(name, owner.address) ? { ok: false, refused: "refused_name" } : { ok: false, failed: "unreadable" };
+  }
+  return { ok: true, account: owner.address };
 }
 
 /** Moves one business's copy one step on: check and start the conversation, say hello, or send the words. */
@@ -211,18 +246,44 @@ async function advance(deps: PrivateDeps, messages: MessagesDeps, id: string, na
   const set = (state: PrivateTo["state"], problem: string | null, extra: Partial<PrivateTo> = {}) =>
     setCopy(deps.session, id, name, (now) => (now.state === "given_up" || now.state === "sent" ? now : { ...now, ...extra, state, problem }));
 
+  // The account that holds the name now, once checked in this call. Nothing new (a hello or the
+  // words) goes in a conversation unless its account is that one: a conversation kept under the
+  // name may have been made while another account held it.
+  let holder: string | null = null;
+  const heldBy = async (account: string | null): Promise<boolean> => {
+    if (holder === null) {
+      const checked = await checkCopy(deps, messages, name);
+      if (!checked.ok) {
+        await ("refused" in checked ? set("refused", checked.refused) : set("failed", checked.failed));
+        return false;
+      }
+      holder = checked.account;
+    }
+    if (account === holder) return true;
+    await set("refused", "name_moved");
+    return false;
+  };
+
   if (to.conversationId === null) {
     const checked = await checkCopy(deps, messages, name);
     if (!checked.ok) {
       await ("refused" in checked ? set("refused", checked.refused) : set("failed", checked.failed));
       return;
     }
+    holder = checked.account;
     const started = await startConversation(messages, name);
     if (!started.ok) {
       const temporary = started.reason === "unreadable" || started.reason === "full";
       await set(temporary ? "failed" : "refused", problemOf(started.reason === "not_found" ? "not_held" : started.reason));
       return;
     }
+    // startConversation hands back a conversation already kept under this name when there is one.
+    const held = await loadBook(messages.session);
+    if (!held.ok) {
+      await set("failed", "damaged");
+      return;
+    }
+    if (!(await heldBy(held.book.conversations.get(started.id)?.them.address ?? null))) return;
     const conversationId: LocalId = started.id;
     const next = await setCopy(deps.session, id, name, (now) => (now.conversationId === null ? { ...now, conversationId } : now));
     if (!next) return;
@@ -266,7 +327,7 @@ async function advance(deps: PrivateDeps, messages: MessagesDeps, id: string, na
     return;
   }
   if (c.hello.status === "connected") {
-    await sendWords(deps, messages, p, name, conversationId, set);
+    if (await heldBy(c.them.address)) await sendWords(deps, messages, p, name, conversationId, set);
     return;
   }
   if (c.hello.status === "requested" && c.hello.by === "me") {
@@ -275,6 +336,7 @@ async function advance(deps: PrivateDeps, messages: MessagesDeps, id: string, na
     return;
   }
   // Strangers, or they said hello first: this hello is the offer, or the answer to theirs.
+  if (!(await heldBy(c.them.address))) return;
   const hello = await sayHello(messages, conversationId, PRIVATE_OPPORTUNITY_HELLO_LINE);
   if (!hello.ok) {
     if (hello.reason !== "in_progress") await set("failed", problemOf(hello.reason));
@@ -340,25 +402,32 @@ export async function forwardPrivate(deps: PrivateDeps, messages: MessagesDeps):
 }
 
 /**
- * Stops one business's copy. Its hello or words still waiting in the outbox are given up as the
- * messages flow gives up an entry (words that may have landed are kept there as given up, so their
- * place in the conversation is never used again). The copy is kept as given up, marked "uncertain"
- * when its words may still reach the business. A copy already sent cannot be taken back.
+ * Stops one business's copy. Its words still waiting in the outbox are given up as the messages
+ * flow gives up an entry (words that may have landed are kept there as given up, so their place in
+ * the conversation is never used again). The hello waiting in that conversation is given up too,
+ * but only when this flow made it (it carries PRIVATE_OPPORTUNITY_HELLO_LINE) and no other private
+ * opportunity's copy in the same conversation still waits on it; a hello typed in Messages is left.
+ * The copy is kept as given up, marked "uncertain" when its words may still reach the business. A
+ * copy already sent cannot be taken back.
  */
 export async function giveUpPrivate(deps: PrivateDeps, messages: MessagesDeps, id: string, typedName: string): Promise<{ ok: true } | { ok: false; reason: "no_copy" | "already_sent" | "damaged" | string }> {
   const n = normalizeName(typedName);
   if (!n.ok) return { ok: false, reason: "no_copy" };
   const name = n.value;
-  const found = await copyOf(deps.session, id, name);
-  if (!found) return { ok: false, reason: "no_copy" };
-  const { to } = found;
+  const read = await loadPrivate(deps.session);
+  if (!read.ok) return read;
+  const to = read.kept.sent.find((x) => x.id === id)?.to.find((t) => t.name === name);
+  if (!to) return { ok: false, reason: "no_copy" };
   if (to.state === "sent") return { ok: false, reason: "already_sent" };
   if (to.state === "given_up" || to.state === "refused") return { ok: true };
   let maybe = false;
   if (to.conversationId !== null) {
     const book = await loadBook(messages.session);
     if (!book.ok) return { ok: false, reason: "damaged" };
-    const waiting = book.book.outbox.entries.filter((e) => e.conversationId === to.conversationId && (e.id === to.words || e.kind === "hello"));
+    // Another private opportunity whose copy in this conversation still waits for the same hello.
+    const shared = read.kept.sent.some((p) => p.id !== id && p.to.some((t) => t.conversationId === to.conversationId && (t.state === "start" || t.state === "hello" || t.state === "failed")));
+    const ours = (e: OutboxEntry) => e.kind === "hello" && (e.message.body as { line?: unknown }).line === PRIVATE_OPPORTUNITY_HELLO_LINE;
+    const waiting = book.book.outbox.entries.filter((e) => e.conversationId === to.conversationId && (e.id === to.words || (ours(e) && !shared)));
     for (const e of waiting) {
       if (e.kind === "message" && (e.problem === "uncertain" || e.status === "asking" || e.done > 0)) maybe = true;
       const r = await giveUp(messages, e.id);

@@ -7,14 +7,15 @@
 // opportunities program and the board are never used.
 
 import { describe, expect, it } from "vitest";
-import { LETTERS_PROGRAM, NAMES_PROGRAM, type ChainContext, type LettersCall, buildProgramTable } from "@kalux/chain";
+import { LETTERS_PROGRAM, NAMES_PROGRAM, NETWORKS, type ChainContext, type LettersCall, buildProgramTable, createExplorer } from "@kalux/chain";
 import { MAX_TEXT_BYTES, type Opportunity, cleanBlock, validateOpportunity } from "@kalux/core";
 import { unlockAccount } from "@kalux/vault";
+import { forgetNameChecks } from "../account/chain_names";
 import { ADDRESS_A, ADDRESS_B, PASSPHRASE, scriptedExplorer } from "../account/test_support";
 import { type Party, party } from "../apply/test_support";
 import { FakeDirectory } from "../components/directory/sample_directory";
 import type { LettersPort } from "../messages/letters";
-import { type Deps as MessagesDeps, loadBook, refresh, sayHello } from "../messages/service";
+import { type Deps as MessagesDeps, loadBook, refresh, sayHello, startConversation } from "../messages/service";
 import { ADDRESS_C, type FakeChain, fakeChain, isHelloCall, namesTable, randomBytes } from "../messages/test_support";
 import {
   MAX_PRIVATE_TO,
@@ -374,5 +375,129 @@ describe("businesses to pick from the directory", () => {
     expect(any.ok && [...any.names].sort()).toEqual(["dune-supply", "pine-builders"]);
     const absent = await businessesToPick({ explorer: dir.context().explorer, table: buildProgramTable("testnet", {}) }, me, "none");
     expect(absent).toEqual({ ok: false, reason: "not_live" });
+  });
+});
+
+describe("what the reviewer found", () => {
+  it("refuses a copy when the name is now held by another account than the conversation already kept under it, and sends it nothing", async () => {
+    const w = await world();
+    // Cedar and pine-builders (ADDRESS_C) are connected through Messages.
+    const started = await startConversation(w.messages, "pine-builders");
+    if (!started.ok) throw new Error(started.reason);
+    await sayHello(w.messages, started.id);
+    await answer(w, ADDRESS_C, "pine-builders");
+    await refresh(w.messages);
+    const connected = await loadBook(w.cedar.session);
+    expect(connected.ok && connected.book.conversations.get(started.id)?.hello.status).toBe("connected");
+    // Then pine-builders is held by ADDRESS_D, another business.
+    const moved = { ...w.messages, lookup: namesTable({ ...NAMES, "pine-builders": { address: ADDRESS_D, kind: "business" } }) };
+    const before = w.calls.length;
+    const out = await sendPrivately(w.deps, moved, opportunity(), ["pine-builders"]);
+    expect(out.ok && out.sent.to.map((t) => [t.name, t.state, t.problem])).toEqual([["pine-builders", "refused", "name_moved"]]);
+    expect(w.calls).toHaveLength(before);
+    // A refused copy stays refused: forwarding never sends it.
+    await forwardPrivate(w.deps, moved);
+    expect(w.calls).toHaveLength(before);
+  });
+
+  it("refuses a copy kept with a conversation when the name has since moved, before its hello is sent again", async () => {
+    const w = await world();
+    w.letters.failNext(ADDRESS_B, { kind: "not_sent", problem: "declined", detail: "" });
+    const out = await sendPrivately(w.deps, w.messages, opportunity(), ["pine-builders"]);
+    expect(out.ok && out.sent.to.map((t) => [t.state, t.problem, t.conversationId !== null])).toEqual([["failed", "declined", true]]);
+    const moved = { ...w.messages, lookup: namesTable({ ...NAMES, "pine-builders": { address: ADDRESS_D, kind: "business" } }) };
+    await forwardPrivate(w.deps, moved);
+    expect((await kept(w.cedar.session)).sent[0]!.to.map((t) => [t.state, t.problem])).toEqual([["refused", "name_moved"]]);
+    expect(w.calls).toHaveLength(1);
+  });
+
+  it("a second try with the same attempt id, after a throw once the opportunity was kept, keeps one entry and sends the words once", async () => {
+    const w = await world();
+    const attempt = "AAECAwQFBgcICQoLDA0ODw";
+    const base = namesTable(NAMES);
+    let throwOnce = true;
+    const flaky: MessagesDeps = {
+      ...w.messages,
+      lookup: async (n) => {
+        if (throwOnce) {
+          throwOnce = false;
+          throw new Error("network");
+        }
+        return base(n);
+      },
+    };
+    await expect(sendPrivately(w.deps, flaky, opportunity(), ["pine-builders"], attempt)).rejects.toThrow("network");
+    expect((await kept(w.cedar.session)).sent.map((p) => p.id)).toEqual([attempt]);
+    expect(w.calls).toEqual([]);
+    // The same attempt again: nothing new is kept, and the copy kept moves on.
+    const again = await sendPrivately(w.deps, flaky, opportunity(), ["pine-builders"], attempt);
+    expect(again.ok && [again.sent.id, again.sent.to.map((t) => t.state)]).toEqual([attempt, ["hello"]]);
+    expect((await kept(w.cedar.session)).sent).toHaveLength(1);
+    // Other words or other names under the same id are refused, and nothing more is kept or sent.
+    expect(await sendPrivately(w.deps, flaky, opportunity({ title: "Something else" }), ["pine-builders"], attempt)).toEqual({ ok: false, reason: "changed" });
+    expect(await sendPrivately(w.deps, flaky, opportunity(), ["pine-builders", "dune-supply"], attempt)).toEqual({ ok: false, reason: "changed" });
+    expect(await sendPrivately(w.deps, flaky, opportunity(), ["pine-builders"], "not-an-id")).toEqual({ ok: false, reason: "bad_id" });
+    expect((await kept(w.cedar.session)).sent).toHaveLength(1);
+    expect(w.calls).toHaveLength(1);
+    // Pine answers: the words go once.
+    const pine = await answer(w, ADDRESS_C, "pine-builders");
+    await forwardPrivate(w.deps, flaky);
+    expect(await sendPrivately(w.deps, flaky, opportunity(), ["pine-builders"], attempt)).toEqual(expect.objectContaining({ ok: true }));
+    await forwardPrivate(w.deps, flaky);
+    expect(await pine.texts()).toEqual([cleanBlock(privateOpportunityText(opportunity()))]);
+    expect(w.calls.filter((c) => c.inputs[0] === ADDRESS_C && !isHelloCall(c.inputs))).toHaveLength(1);
+  });
+
+  it("giving up one opportunity's copy leaves the hello another opportunity to the same business waits on, and a hello typed in Messages", async () => {
+    const w = await world();
+    w.letters.failNext(ADDRESS_B, { kind: "not_sent", problem: "declined", detail: "" }, { kind: "not_sent", problem: "declined", detail: "" });
+    const a = await sendPrivately(w.deps, w.messages, opportunity(), ["pine-builders"]);
+    const b = await sendPrivately(w.deps, w.messages, opportunity({ title: "Second one" }), ["pine-builders"]);
+    if (!a.ok || !b.ok) throw new Error("not kept");
+    const hellos = async () => {
+      const book = await loadBook(w.cedar.session);
+      if (!book.ok) throw new Error(book.reason);
+      return book.book.outbox.entries.filter((e) => e.kind === "hello").length;
+    };
+    expect(await hellos()).toBe(1);
+    expect(await giveUpPrivate(w.deps, w.messages, a.sent.id, "pine-builders")).toEqual({ ok: true });
+    expect(await hellos()).toBe(1);
+    // The last copy waiting on it gives it up.
+    expect(await giveUpPrivate(w.deps, w.messages, b.sent.id, "pine-builders")).toEqual({ ok: true });
+    expect(await hellos()).toBe(0);
+
+    // A hello typed in Messages stands in for the private one, and giving up the copy leaves it.
+    const v = await world();
+    const started = await startConversation(v.messages, "dune-supply");
+    if (!started.ok) throw new Error(started.reason);
+    v.letters.failNext(ADDRESS_B, { kind: "not_sent", problem: "declined", detail: "" }, { kind: "not_sent", problem: "declined", detail: "" });
+    await sayHello(v.messages, started.id, "Hi, are you hiring roofers?");
+    const c = await sendPrivately(v.deps, v.messages, opportunity(), ["dune-supply"]);
+    if (!c.ok) throw new Error(c.reason);
+    const book = await loadBook(v.cedar.session);
+    expect(book.ok && book.book.outbox.entries.map((e) => (e.message.body as { line?: string }).line)).toEqual(["Hi, are you hiring roofers?"]);
+    expect(await giveUpPrivate(v.deps, v.messages, c.sent.id, "dune-supply")).toEqual({ ok: true });
+    const after = await loadBook(v.cedar.session);
+    expect(after.ok && after.book.outbox.entries).toHaveLength(1);
+  });
+
+  it("a name this app keeps back whose check could not be read is tried again later, not refused for good", async () => {
+    forgetNameChecks();
+    let down = true;
+    const explorer = createExplorer({
+      network: NETWORKS.testnet,
+      fetch: async () => (down ? new Response("", { status: 403 }) : new Response("null", { status: 200, headers: { "content-type": "application/json" } })),
+      random: () => 0.5,
+      cacheMs: { mapping: 0, height: 0 },
+    });
+    const w = await world();
+    const deps: PrivateDeps = { ...w.deps, chain: { explorer, table: TABLE } };
+    const out = await sendPrivately(deps, w.messages, opportunity(), ["kalux-roofing"]);
+    expect(out.ok && out.sent.to.map((t) => [t.state, t.problem])).toEqual([["failed", "unreadable"]]);
+    down = false;
+    await forwardPrivate(deps, w.messages);
+    expect((await kept(w.cedar.session)).sent[0]!.to.map((t) => [t.state, t.problem])).toEqual([["refused", "refused_name"]]);
+    expect(w.calls).toEqual([]);
+    forgetNameChecks();
   });
 });

@@ -47,7 +47,8 @@ export const PRIVATE = {
     text: "Once a business answers your hello, this goes to it as one message, sealed in your conversation with it.",
     hello: "The hello that goes first",
     helloLine: PRIVATE_OPPORTUNITY_HELLO_LINE,
-    helloNote: "The hello carries this line and your business name, and nothing of the opportunity.",
+    helloNote:
+      "The hello carries this line and your business name, and nothing of the opportunity. If you are already connected with a business, no hello goes and the words go at once. If you already sent it a hello, no new one goes. If a hello of yours to it is waiting in Messages, that one may go instead, with its own line.",
     edit: "Change it",
   },
 
@@ -74,7 +75,8 @@ export const PRIVATE = {
     items: [
       "Your opportunity and the businesses you picked are kept in this account first, before Shield is asked for anything.",
       "Each name is looked up on the network. A name nobody holds, a person's account, your own account and a name this app keeps back get nothing.",
-      "Each business gets a hello, signed in Shield from your account, with a private fee. The business sees which account sent it. The hello says only that a private opportunity follows.",
+      "Each business you are not yet connected with gets a hello, signed in Shield from your account, with a private fee. The business sees which account sent it. The hello says only that a private opportunity follows. A business you already sent a hello gets no new one, and a hello of yours waiting in Messages may go instead, with its own line.",
+      "If the name is now held by another account than the one in your conversation with it, nothing goes to it.",
       "Once a business answers the hello, this app sends the opportunity's words in that conversation, sealed so only that business can read them.",
       "Each business is its own conversation, its own approvals in Shield and its own fees.",
     ],
@@ -103,6 +105,8 @@ export const PRIVATE = {
     notLive: "Sending opens when the letters and names programs are live.",
     noWallet: "Connect Shield to the account linked to this business to send.",
     sent: { title: "Kept and on its way", text: "Each business's copy is listed under Sent privately below. The words go to each business once it answers your hello." },
+    noneCan: { title: "Kept, but no business can get it", text: "Nothing was sent. See why for each name under Sent privately below." },
+    notYet: { title: "Kept, not sent yet", text: "See why for each name under Sent privately below. Check for answers and send tries again." },
   },
 
   refusal: {
@@ -115,11 +119,13 @@ export const PRIVATE = {
     own_name: "One of the names is your own business's. Nothing was kept or sent.",
     full: "This account holds as many private opportunities as it can keep. Nothing was kept or sent.",
     damaged: "The private opportunities kept in this account did not read. Nothing was kept or sent.",
+    changed: "This attempt was kept already with other words or names. It is listed under Sent privately below. Nothing more was kept or sent.",
+    bad_id: "Something went wrong. Nothing was kept or sent.",
     closed_page: "Sending needs the programs live and Shield connected to the account linked to this business. Nothing was kept or sent.",
     already_sent: "The words already reached this business, so this copy cannot be given up.",
     no_copy: "That copy is not in this account.",
     in_progress: "Another tab or window is sending this. Try again in a moment.",
-    unexpected: "Something went wrong. Nothing more was sent.",
+    unexpected: "Something went wrong. Anything already kept is listed under Sent privately below.",
   } as Record<string, string>,
 
   sent: {
@@ -153,6 +159,7 @@ export const PRIVATE = {
       blocked: "You blocked this business in messages.",
       unreadable: "The name could not be read just now.",
       no_conversation: "The conversation is not in this account.",
+      name_moved: "This name is now held by another account than your conversation with it.",
       bad_name: "This is not a name as names are registered.",
       declined: "You declined it in Shield.",
       not_allowed: "Shield was not given the letters program when you connected. Connect again to allow it.",

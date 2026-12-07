@@ -16,11 +16,13 @@ import { chainLookup } from "../../messages/names_lookup";
 import type { Deps as MessagesDeps } from "../../messages/service";
 import { lettersPort } from "../../messages/wallet_port";
 import { type PrivateDeps, businessesToPick, forwardPrivate, giveUpPrivate, loadPrivate, privateLive, sendPrivately } from "../../opportunities/private";
-import type { PrivateKept } from "../../opportunities/private_kept";
+import type { PrivateKept, PrivateState } from "../../opportunities/private_kept";
 import { useAccount } from "../app/session";
 import { walletFor } from "../messages/model";
 
 export type PrivateResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+/** A send that kept the opportunity, with where each business's copy is now. */
+export type SendResult = { readonly ok: true; readonly states: readonly PrivateState[] } | { readonly ok: false; readonly reason: string };
 export type ForwardResult = { readonly ok: true; readonly sent: number; readonly read: boolean } | { readonly ok: false; readonly reason: string };
 export type PickResult = { readonly ok: true; readonly names: readonly Name[]; readonly keptBack: number } | { readonly ok: false; readonly reason: string };
 
@@ -37,7 +39,8 @@ export type PrivateModel = {
   readonly connected: boolean;
   readonly otherWallet: boolean;
   readonly stage: UseWriteStage;
-  send(o: Opportunity, names: readonly string[]): Promise<PrivateResult>;
+  /** `attempt` is the page's id for this attempt: sending again with it goes on with what was kept, and keeps nothing new. */
+  send(o: Opportunity, names: readonly string[], attempt: string): Promise<SendResult>;
   /** Reads new letters, then moves every copy on. */
   forward(): Promise<ForwardResult>;
   giveUp(id: string, name: string): Promise<PrivateResult>;
@@ -118,7 +121,7 @@ export function LivePrivate({ children }: { children: ReactNode }) {
   }, [reload, write.stage]);
 
   const guarded = useCallback(
-    async <T extends PrivateResult | ForwardResult>(run: (d: PrivateDeps, m: MessagesDeps) => Promise<T>, sends = true): Promise<T | { ok: false; reason: string }> => {
+    async <T extends PrivateResult | SendResult | ForwardResult>(run: (d: PrivateDeps, m: MessagesDeps) => Promise<T>, sends = true): Promise<T | { ok: false; reason: string }> => {
       if (!deps || !messages) return { ok: false, reason: "not_ready" };
       // Nothing is kept or sent while a program is absent or Shield is not the linked account.
       if (sends && (!live || !connected)) return { ok: false, reason: "closed_page" };
@@ -143,10 +146,10 @@ export function LivePrivate({ children }: { children: ReactNode }) {
     connected,
     otherWallet: wallet === "other",
     stage: write.stage,
-    send: (o, names) =>
+    send: (o, names, attempt) =>
       guarded(async (d, m) => {
-        const r = await sendPrivately(d, m, o, names);
-        return r.ok ? { ok: true as const } : r;
+        const r = await sendPrivately(d, m, o, names, attempt);
+        return r.ok ? { ok: true as const, states: r.sent.to.map((t) => t.state) } : r;
       }),
     forward: () => guarded((d, m) => forwardPrivate(d, m)),
     // Giving up only changes what this account keeps: it sends nothing.
