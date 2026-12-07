@@ -57,6 +57,7 @@ import {
   readOpportunity,
   readOwnerOf,
   readRelease,
+  readReservedFor,
 } from "@kalux/chain";
 import {
   CONNECTED,
@@ -82,7 +83,7 @@ import {
 } from "@kalux/core";
 import { type HeldResponseKey, KEM_SEED_BYTES, concatBytes, fromBase64Url, importKeyPair, openResponse, opportunityLookupId, sideOf, toBase64Url, toHex, utf8 } from "@kalux/crypto";
 import type { VaultSession, VaultTransaction } from "@kalux/vault";
-import { checkChainName, refusalOf } from "../account/chain_names";
+import { refusalOf } from "../account/chain_names";
 import { type Book, hasRoom, putConversation, readBook, writeBook } from "../messages/book";
 import { type Me, gather } from "../messages/incoming";
 import type { LettersPort } from "../messages/letters";
@@ -296,8 +297,14 @@ export type SenderVerdict =
 export async function checkSender(chain: ChainContext, me: Pick<Me, "address" | "name">, name: Name, from: string, height: number): Promise<SenderVerdict> {
   if (!isAddress(from)) return { kind: "set_aside", reason: "bad_sender" };
   if (name === me.name || from === me.address) return { kind: "set_aside", reason: "own_name" };
-  // A name this app keeps back is refused unless the admin kept it for exactly this account.
-  if (refusalOf(name) !== null && (await checkChainName(chain, name, from, { fresh: true })) === "refused") return { kind: "set_aside", reason: "refused_name" };
+  // A name this app keeps back is refused unless the admin kept it for exactly this account. Read
+  // here rather than through `checkChainName`, which counts a failed read as refused: a read that
+  // fails waits for the next check instead of setting a real response aside for good.
+  if (refusalOf(name) !== null) {
+    const [keptFor, holder] = await Promise.all([readReservedFor(chain, name, { fresh: true }), readOwnerOf(chain, name, { fresh: true })]);
+    if (!keptFor.ok || !holder.ok) return { kind: "defer" };
+    if (keptFor.value !== from || holder.value !== from) return { kind: "set_aside", reason: "refused_name" };
+  }
   const owner = await readOwnerOf(chain, name, { fresh: true });
   if (!owner.ok) return { kind: "defer" };
   if (owner.value === from) {
@@ -659,6 +666,8 @@ export function responseRows(data: ReceivedData, opportunityId: OpportunityId | 
   for (const r of data.opportunities.received) {
     if (opportunityId !== null && r.opportunityId !== opportunityId) continue;
     const entry = data.received.entries.find((e) => e.conversationId === r.conversationId);
+    // No stored verdict, no row: the page would otherwise state a chain reading nothing backs.
+    if (!entry) continue;
     const c = data.book.conversations.get(r.conversationId);
     const first = c?.messages.find((m) => !m.mine && m.message.kind === "opportunity_response")?.message;
     const body = first && first.kind === "opportunity_response" ? first.body : null;
@@ -670,11 +679,11 @@ export function responseRows(data: ReceivedData, opportunityId: OpportunityId | 
       from: r.from,
       note: body ? body.note : null,
       listing: body ? body.listing : null,
-      standing: entry?.standing ?? "held",
+      standing: entry.standing,
       checkedAt: r.checkedAt,
-      repeat: entry ? entry.repeatOf !== null : false,
-      outside: entry ? outsideField(entry) : null,
-      at: entry?.at ?? 0,
+      repeat: entry.repeatOf !== null,
+      outside: outsideField(entry),
+      at: entry.at,
       unread: data.book.index.entries.find((e) => e.id === r.conversationId)?.unread ?? 0,
     });
   }

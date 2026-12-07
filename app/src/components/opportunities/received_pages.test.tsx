@@ -159,6 +159,19 @@ describe("responses received: the page", () => {
     for (const item of R.kept.items) expect(t).toContain(item);
   });
 
+  it("says that checking asks the public explorer, and never that nothing is sent", () => {
+    expect(R.kept.items.some((i) => i.toLowerCase().includes("sent anywhere"))).toBe(false);
+    for (const [page, h] of Object.entries(html)) expect(readable(h).toLowerCase().includes("sent anywhere"), page).toBe(false);
+    expect(R.kept.items.some((i) => i.includes("public Aleo explorer") && i.includes("operator"))).toBe(true);
+  });
+
+  it("states the limit of the last release: a real response can be counted as forged", () => {
+    const limit = R.kept.items.find((i) => i.includes("only the last time a name was given up"));
+    expect(limit).toBeDefined();
+    expect(limit).toContain("counted as forged");
+    expect(readable(html.all!)).toContain(limit!);
+  });
+
   it("the check line: checking, a report, a failed read", () => {
     expect(readable(html.busy!)).toContain(R.checking);
     expect(readable(html.report!)).toContain(`${R.report.added(2)} ${R.report.setAside(2)} ${R.report.deferred(1)}`);

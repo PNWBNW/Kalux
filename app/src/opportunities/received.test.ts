@@ -159,6 +159,8 @@ describe("a response becomes a connected conversation", () => {
     const rows = responseRows(d, s.id);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ name: "pine-builders", from: ADDRESS_C, note: NOTE.note, standing: "held", repeat: false, outside: false, title: "Cedar shake tear-offs to subcontract" });
+    // A core record with no stored verdict beside it makes no row: nothing would back its chain sentence.
+    expect(responseRows({ ...d, received: { ...d.received, entries: [] } }, s.id)).toEqual([]);
 
     // A second read keeps the stored verdict and adds nothing, in this page or after a reload.
     expect(await received(s)).toMatchObject({ added: 0, kept: 1 });
@@ -267,6 +269,25 @@ describe("set aside", () => {
     t.opp.keptFor.set("kalux-team", ADDRESS_E);
     await t.plant({ name: "kalux-team" }, ADDRESS_E);
     expect(await received(t)).toMatchObject({ added: 1 });
+  });
+
+  it("a kept-back name whose reserved_for or owner_of read fails waits for the next check, not set aside", async () => {
+    const key = nameMappingKey("kalux-team");
+    if (!key.ok) throw new Error("key");
+    for (const mapping of ["reserved_for", "owner_of"]) {
+      const s = await setup();
+      s.opp.names.set("kalux-team", { address: ADDRESS_E, kind: "business" });
+      s.opp.keptFor.set("kalux-team", ADDRESS_E);
+      await s.plant({ name: "kalux-team" }, ADDRESS_E);
+      const path = `program/${idOf(NAMES_PROGRAM)}/mapping/${mapping}/${key.value}`;
+      s.opp.failing.add(path);
+      const first = await received(s);
+      expect(first).toMatchObject({ added: 0, deferred: 1 });
+      expect(first.setAside.refused_name).toBe(0);
+      expect((await data(s.cedar.session)).received).toEqual(EMPTY_RECEIVED);
+      s.opp.failing.delete(path);
+      expect(await received(s)).toMatchObject({ added: 1 });
+    }
   });
 
   it("a sender that is not an address, checked with chain's isAddress", async () => {

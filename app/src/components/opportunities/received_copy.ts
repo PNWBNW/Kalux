@@ -99,7 +99,8 @@ export const RECEIVED = {
     items: [
       "Each response is checked once, when it is first read, and what was found is kept in this account, encrypted on this device. It is not checked again, so it reads the same after you lock and open the account, and on a device that opens a saved copy of it.",
       "Responses sealed to a key an edit replaced still open: every key this account made for an opportunity is kept.",
-      "Nothing on this page is sent anywhere. Reading responses sends no transaction.",
+      "Reading responses sends no transaction and signs nothing. Checking each sender asks the public Aleo explorer about the name on the response, and about the sending account when that name was given up, so the explorer's operator sees, from your browser's address, the names and accounts this page looks up.",
+      "The chain keeps only the last time a name was given up. If another account later took the name and gave it up too, a real response sent under it earlier is counted as forged on a device that had not read it before.",
     ],
   },
 } as const;
