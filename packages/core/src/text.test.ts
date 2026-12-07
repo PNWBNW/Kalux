@@ -7,39 +7,39 @@ const refused = (text: string, rule = line) => textProblems("f", "F", text, rule
 
 describe("variation selectors and the other default-ignorable code points", () => {
   it("refuses a variation selector inside a word, so 'Kal' and 'ux' cannot pass for one word", () => {
-    for (const vs of ["︀", "︎", "️", "\u{E0100}", "\u{E01EF}"]) {
+    for (const vs of ["\uFE00", "\uFE0E", "\uFE0F", "\u{E0100}", "\u{E01EF}"]) {
       expect(refused(`Kal${vs}ux`), vs.codePointAt(0)?.toString(16)).toBe(true);
       expect(refused(`Kal${vs}ux\nnext line`, block), vs.codePointAt(0)?.toString(16)).toBe(true);
     }
   });
 
   it("refuses one at the start, at the end of a word, after a space, or twice in a row", () => {
-    for (const text of ["️Kalux", "Kalux️", "Kalux ️", "❤️️", "❤︎️", "葛\u{E0100}\u{E0101}"]) expect(refused(text), text).toBe(true);
+    for (const text of ["\uFE0FKalux", "Kalux\uFE0F", "Kalux \uFE0F", "\u2764\uFE0F\uFE0F", "\u2764\uFE0E\uFE0F", "\u845B\u{E0100}\u{E0101}"]) expect(refused(text), text).toBe(true);
   });
 
   it("refuses one that would split a run of digits, and keeps a keycap", () => {
-    expect(refused("Call 555️1234")).toBe(true);
-    expect(refused("Call 555︎1234")).toBe(true);
-    expect(refused("Call 1️")).toBe(true);
+    expect(refused("Call 555\uFE0F1234")).toBe(true);
+    expect(refused("Call 555\uFE0E1234")).toBe(true);
+    expect(refused("Call 1\uFE0F")).toBe(true);
     // Keycap one, keycap hash, keycap star.
-    expect(textProblems("f", "F", "Step 1️⃣ then #️⃣ and *️⃣", line)).toEqual([]);
+    expect(textProblems("f", "F", "Step 1\uFE0F\u20E3 then #\uFE0F\u20E3 and *\uFE0F\u20E3", line)).toEqual([]);
   });
 
   it("keeps the selectors where they change the character before them", () => {
     const kept = [
-      "Thanks ❤️", // a heart in emoji style
-      "❤︎", // the same heart in text style
-      "\u{1F3F3}️‍\u{1F308}", // a rainbow flag: a selector inside a joined emoji
-      "ℹ️ info", // the information sign, which Unicode files as a letter
-      "©️ 2026",
-      "葛\u{E0100}城市", // a Han ideograph with an ideographic variation selector
-      "≨︀", // a mathematical symbol's standardized variant
+      "Thanks \u2764\uFE0F", // a heart in emoji style
+      "\u2764\uFE0E", // the same heart in text style
+      "\u{1F3F3}\uFE0F\u200D\u{1F308}", // a rainbow flag: a selector inside a joined emoji
+      "\u2139\uFE0F info", // the information sign, which Unicode files as a letter
+      "\u00A9\uFE0F 2026",
+      "\u845B\u{E0100}\u57CE\u5E02", // a Han ideograph with an ideographic variation selector
+      "\u2268\uFE00", // a mathematical symbol's standardized variant
     ];
     for (const text of kept) expect(textProblems("f", "F", text, line), text).toEqual([]);
   });
 
   it("refuses the ideographic selectors after anything but a Han ideograph, and U+FE00 after an ASCII symbol or a letter", () => {
-    for (const text of ["a\u{E0100}", "❤\u{E0100}", "<︀", "e︀", "а︀"]) expect(refused(text), text).toBe(true);
+    for (const text of ["a\u{E0100}", "\u2764\u{E0100}", "<\uFE00", "e\uFE00", "\u0430\uFE00"]) expect(refused(text), text).toBe(true);
   });
 
   it("refuses the default-ignorable code points that were let through before", () => {
