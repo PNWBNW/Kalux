@@ -142,14 +142,41 @@ posting statuses.
 | Job offers kept | 1,000 made, 1,000 received; reviews written 1,000, replies 2,000 | Each list is one collection, sealed again on every change |
 
 Byte limits are on UTF-8 after the text is in its kept form: NFC, no blank space at either end,
-`\r\n` made `\n` in multi-line fields. Refused in every field, checked by code point: control
-characters, direction overrides, the byte order mark, the line and paragraph separators, and
-characters that draw nothing (the soft hyphen, zero-width space, word joiner and invisible
-operators, the combining grapheme joiner, the Hangul and Khmer fillers, the Mongolian selectors,
-the interlinear annotation marks, and tag characters outside a flag emoji such as England's). The
-zero-width joiner and non-joiner are refused between two ASCII characters and kept elsewhere,
-where emoji and Persian or Indic text need them. So "Kal" and "ux" with an invisible character
-between cannot pass for one word.
+`\r\n` made `\n` in multi-line fields. Refused in every field, checked by code point (`text.ts`):
+
+| Refused | Code points |
+|---|---|
+| Control characters | U+0000 to U+001F (a line break, U+000A, kept in a field of several lines), U+007F to U+009F |
+| Direction controls | U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069 |
+| The byte order mark, the line and paragraph separators | U+FEFF, U+2028, U+2029 |
+| Characters that draw nothing (`isInvisible`) | U+00AD, U+034F, U+115F, U+1160, U+17B4, U+17B5, U+180B to U+180F, U+200B, U+2060 to U+206F, U+3164, U+FE00 to U+FE0F, U+FFA0, U+FFF0 to U+FFFB, U+1BCA0 to U+1BCA3, U+1D173 to U+1D17A, U+E0000 to U+E0FFF |
+| Half of a surrogate pair on its own | U+D800 to U+DFFF |
+
+`isInvisible` covers every code point Unicode 17 marks Default_Ignorable_Code_Point, except the
+direction controls (refused by their own row) and the zero-width joiner and non-joiner, plus the
+interlinear annotation marks (U+FFF9 to U+FFFB); a test walks the whole code space and fails if the
+engine marks one that is let through. Three kinds are kept where they change how text is drawn,
+and refused everywhere else:
+
+- The zero-width joiner and non-joiner (U+200D, U+200C): refused two in a row, and where the
+  characters on both sides are ASCII or the edge of the text; kept elsewhere, where emoji and
+  Persian or Indic text need them.
+- The variation selectors. U+FE0E and U+FE0F only after a character Unicode marks Emoji (a heart,
+  the information sign), and after an ASCII one (a digit, `#`, `*`) only as a keycap, with U+20E3
+  next. U+FE00 to U+FE0D only after a Han ideograph or a symbol outside ASCII (the standardized
+  variants of CJK ideographs and of mathematical symbols). U+E0100 to U+E01EF only after a Han
+  ideograph. Never first, never two in a row, and never after a letter but a Han ideograph or one
+  Unicode marks Emoji (the information sign).
+- The tag characters (U+E0020 to U+E007F): only as the flags of England, Scotland and Wales, the
+  black flag, then the tags "gbeng", "gbsct" or "gbwls", then the cancel tag. Any other run of
+  tags is refused, so tags, which draw nothing, cannot carry hidden words.
+
+So "Kal" and "ux" with an invisible character between, a zero-width space, two joiners or a
+variation selector, cannot pass for one word, and "555", a bare variation selector and "1234"
+cannot pass for two numbers. A number written as keycaps is a different matter: see what the
+personal-detail check does not find.
+Which characters count as Emoji or Han is the browser's own Unicode data, so a character added to
+Unicode after the browser was made reads as neither.
 
 ## The posting body
 
@@ -495,6 +522,9 @@ detail this version finds; packing them to send refuses them (`personal_detail`)
 - a phone number of fewer than 7 digits, of 7 to 9 digits in an unusual grouping, of two groups
   with a space beside their separator ("555 - 1234", which reads as a range), or split over
   lines;
+- a phone number written as keycaps (each digit followed by U+20E3, with or without U+FE0F
+  before it), or with U+2800, the blank Braille pattern, which draws as a space, between its
+  groups;
 - a street address without a house number before the street ("Main Street"), or one whose
   street is a plain English word in lower case ("12 old mill road");
 - an email address spelled out in a form not listed above, or with an uncommon ending after a

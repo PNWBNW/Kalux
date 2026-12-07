@@ -165,8 +165,9 @@ describe("a review's words on chain", () => {
 
   // Each of these passes the text rule, and before the finders read a folded copy each was taken by
   // the form, packed and read back: a no-break space, a narrow no-break space, spaced hyphens, en
-  // dashes, fullwidth and Arabic-Indic digits, a fullwidth @, a variation selector, a fullwidth
-  // house number, a capital house letter, and a local part that starts with a sign.
+  // dashes, fullwidth and Arabic-Indic digits, a fullwidth @, a fullwidth house number, a capital
+  // house letter, and a local part that starts with a sign. (A variation selector after a letter
+  // no longer passes the text rule: the test below.)
   it.each([
     "Great job. Call me on 555\u00a0123\u00a04567",
     "Super travail, appelez 06\u202f12\u202f34\u202f56\u202f78",
@@ -175,7 +176,6 @@ describe("a review's words on chain", () => {
     "Great job. Call \uff15\uff15\uff15-\uff11\uff12\uff13-\uff14\uff15\uff16\uff17",
     "Great job. Call \u0665\u0665\u0665\u0661\u0662\u0663\u0664\u0665\u0666\u0667",
     "Great job. Mail john\uff20example.com",
-    "Great job. Mail john\ufe0f@example.com",
     "Great job. I am at \uff11\uff12 Alder Street",
     "Great job. I live at 22B Baker Road",
     "Great job. Mail _john@example.com",
@@ -192,6 +192,18 @@ describe("a review's words on chain", () => {
     const inner = Uint8Array.of(1, ...utf8(text));
     expect(await readReviewWords(Uint8Array.of(0, ...inner))).toEqual({ ok: false, reason: "personal_detail" });
     expect(await readReplyWords(Uint8Array.of(1, ...u32be(inner.length), ...deflateRawSync(inner)))).toEqual({ ok: false, reason: "personal_detail" });
+  });
+
+  it("refuses a variation selector hidden in an email address as a character, in the form, when packed and when read", async () => {
+    const text = "Great job. Mail john\ufe0f@example.com";
+    const form = validateReview({ stars: 5, words: text });
+    expect(form.ok).toBe(false);
+    if (!form.ok) expect(form.problems.map((p) => [p.field, p.code])).toEqual([["words", "bad_characters"]]);
+    expect(validateReply({ words: text }).ok).toBe(false);
+    expect(await packReviewWords(text)).toEqual({ ok: false, reason: "bad_text" });
+    expect(await packReplyWords(text)).toEqual({ ok: false, reason: "bad_text" });
+    const inner = Uint8Array.of(1, ...utf8(text));
+    expect(await readReviewWords(Uint8Array.of(0, ...inner))).toEqual({ ok: false, reason: "bad_text" });
   });
 });
 

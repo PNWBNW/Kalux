@@ -20,6 +20,12 @@
 //     "facts": [ { "place": n, "salt": b64(32), "fact": b64(record),
 //                  "path": [b64(32) x 6] }, ... ] }
 //
+// As text it is read with its members in any order but each written one way
+// only, as `disclosureText` writes them: no escaped letters, repeated
+// members, other ways of writing a number, or space inside (blank space
+// around it is allowed). The order does not matter for safety: every fact is
+// checked against the root.
+//
 // What a reader learns from one: the facts shown, the root, and the places
 // of the facts shown, which were drawn at random and say nothing. Not how
 // many facts the resume holds: every resume has 64 places, and a place not
@@ -199,7 +205,7 @@ export function discloseResume(resume: Resume, commitment: ResumeCommitment, cho
 export const disclosureText = (d: ResumeDisclosure): string => JSON.stringify(d);
 
 export type DisclosureRefusal =
-  /** Not a disclosure of this format: not JSON, a missing or extra part, a wrong length, a version this app never wrote. */
+  /** Not a disclosure of this format: not JSON, a member written another way than `disclosureText` writes it (given twice, a number or a letter written another way, space inside; the members may come in any order), a missing or extra part, a wrong length, a version this app never wrote. */
   | "malformed"
   /** More text than any disclosure needs. */
   | "too_long"
@@ -243,6 +249,12 @@ function parse(input: unknown): Result<Parsed, "malformed" | "too_long" | "empty
     } catch {
       return fail("malformed");
     }
+    // One spelling only: the text must be its own re-writing, as `disclosureText` writes it.
+    // JSON.parse reads "kalux-resume-fact\u0073" as the format name, keeps the last of a member
+    // given twice, and reads 1.0, 64e0 and -0 as plain numbers, so without this one disclosure
+    // had many texts, and a shadowed member could carry what this check never sees. Blank space
+    // around the text is allowed; the order of members is not part of this.
+    if (JSON.stringify(raw) !== input.trim()) return fail("malformed");
   }
   if (!isRecord(raw) || !hasOnlyKeys(raw, ["format", "v", "root", "places", "facts"])) return fail("malformed");
   if (raw.format !== RESUME_DISCLOSURE_FORMAT || raw.v !== RESUME_DISCLOSURE_VERSION || raw.places !== RESUME_PLACES) return fail("malformed");
