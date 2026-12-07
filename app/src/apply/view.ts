@@ -1,6 +1,8 @@
 // What the application pages show, worked out from what the vault keeps: a worker's own
-// applications with where each stands, and the applications a business received on one posting.
-// Codes only; the words are in the components' copy file.
+// applications with where each stands, and the applications a business received on one posting,
+// with their resume facts checked here and their credentials handed on, with the sender, to the
+// reader's check (which reads the chain, so it runs on the page). Codes only; the words are in the
+// components' copy file.
 
 import {
   type ApplicantList,
@@ -13,7 +15,7 @@ import {
   type PostingId,
   checkResumeDisclosure,
 } from "@kalux/core";
-import { toHex } from "@kalux/crypto";
+import { type JsonObject, toHex } from "@kalux/crypto";
 import type { Book } from "../messages/book";
 import type { OutboxProblem } from "../messages/outbox";
 import type { Applying, ApplyingStatus } from "./applying";
@@ -91,6 +93,17 @@ export type Received = {
   readonly note: string;
   readonly attached: AttachedFacts;
   /**
+   * The credentials attached, as they came (each judged by the reader's check on the page, which
+   * reads the chain: `credentials.ts`'s `checkAttached`). Empty when none were attached.
+   */
+  readonly credentials: readonly JsonObject[];
+  /**
+   * The account that sent the application: the hello's sender, which receiving checked holds the
+   * name, and the conversation's other side. A credential must be bound to it. Null when the
+   * conversation is missing.
+   */
+  readonly sender: string | null;
+  /**
    * Whether another application on this posting under this same name carries facts that checked
    * out under the same full root: parts of one resume, sent twice under one name.
    */
@@ -126,6 +139,8 @@ export function receivedOn(book: Book, list: ApplicantList): Received[] {
       name: a.name,
       note: body?.note ?? "",
       attached,
+      credentials: body?.credentials ?? [],
+      sender: c?.them.address ?? null,
       root: attached?.ok ? toHex(attached.value.root) : null,
       state: c?.application?.state ?? null,
       second,

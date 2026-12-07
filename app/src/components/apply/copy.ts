@@ -79,7 +79,8 @@ export const APPLY = {
       name_not_held: "The business name on this posting is no longer held by the account that posted it, so nothing is sent.",
       name_unchecked: "The business name on this posting could not be checked. Try again in a moment.",
       hiring_key_not_supported: HIRING_KEY.refusal,
-      too_long: "This application is too long to send as one signed record. Shorten the note or untick some resume facts.",
+      too_long: "This application is too long to send as one signed record. Shorten the note, or leave off some resume facts or credentials.",
+      too_many_credentials: "An application carries at most 4 credentials. Leave one off.",
       bad_note: "The note has characters that cannot be sent. Remove them and try again.",
     } satisfies Record<DraftRefusal, string>,
     refusedOther: {
