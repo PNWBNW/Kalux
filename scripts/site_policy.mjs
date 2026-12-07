@@ -13,7 +13,7 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { join, posix, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -133,7 +133,7 @@ export function expectedHeaders(origins = explorerOrigins()) {
       "Cross-Origin-Opener-Policy": "same-origin",
       "Cross-Origin-Resource-Policy": "same-origin",
       "Strict-Transport-Security": "max-age=63072000; includeSubDomains",
-      "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), hid=()",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=()",
     },
     hashed: { source: "/_next/static/(.*)", value: "public, max-age=31536000, immutable" },
     rest: { source: "/((?!_next/static/).*)", value: "public, max-age=0, must-revalidate" },
@@ -356,27 +356,114 @@ export function pageFileFor(route) {
 // The pages Next.js writes for a wrong address in any build.
 const NOT_FOUND_PAGES = ["404.html", "404/index.html", "_not-found/index.html"];
 
-// Packages a landing route may never import: the chain and the wallet carry the program ids.
-const CHAIN_IMPORTS = /(?:from\s+|import\s*\(\s*|import\s+)["'](@kalux\/(?:chain|wallet)(?:\/[^"']*)?|@\/components\/app\/[^"']*)["']/g;
+// What no file the landing-only build compiles may import: the chain and the wallet, which carry
+// the program ids, and the signed-in app's root. The packages below the chain (crypto, vault, core)
+// never import either; scripts/check_boundaries.py holds them to that, so this check need not
+// follow them.
+const FORBIDDEN_PACKAGE = /^@kalux\/(?:chain|wallet)(?:\/|$)/;
+const FORBIDDEN_FILE = /^components\/app\//;
+
+// Every module a source file names: imports and re-exports (type-only ones too, so the rule has no
+// exception to reason about), imports for effect only, and dynamic imports. A match inside a
+// comment counts as well; that can only make the check stricter.
+const IMPORT = /(?:^|[\s;}])(?:import|export)\s+(?:[^"';]*?\s+from\s+)?["']([^"']+)["']|\bimport\s*\(\s*["']([^"']+)["']\s*\)/g;
+
+/** The modules a source file names, in order. */
+export function importsOf(text) {
+  return [...text.matchAll(IMPORT)].map((m) => m[1] ?? m[2]);
+}
+
+const SOURCE = /\.(?:[cm]?[jt]sx?)$/;
+const EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mjs"];
+
+/**
+ * Where an import leads, as a path relative to app/src: a relative path from the importing file, or
+ * "@/" for app/src itself, tried as written, with each extension, then as a folder's index. A
+ * package name is returned as `{ bare }`; a file that is not source code (a style sheet) as
+ * `{ asset }`; an import that leads nowhere as `{ missing }`.
+ */
+export function resolveImport(from, spec, read) {
+  let base;
+  if (spec.startsWith("./") || spec.startsWith("../")) base = posix.normalize(posix.join(posix.dirname(from), spec));
+  else if (spec.startsWith("@/")) base = spec.slice(2);
+  else return { bare: spec };
+  for (const file of [base, ...EXTENSIONS.map((e) => `${base}${e}`), ...EXTENSIONS.map((e) => `${base}/index${e}`)]) {
+    if (SOURCE.test(file) && read(file) !== null) return { file };
+  }
+  if (/\.[a-z0-9]+$/i.test(base) && !SOURCE.test(base)) return { asset: base };
+  return { missing: base };
+}
+
+/** The files every page of any build compiles: the route folder's own top level (its layout). */
+function rootRouteFiles(routes) {
+  return routes.filter((f) => /^app\/[^/]+$/.test(f));
+}
+
+/**
+ * Each way a landing route reaches the chain, the wallet or the app's root, following relative and
+ * "@/" imports from every file the landing-only build compiles: the landing routes and the route
+ * folder's top level (the root layout wraps every page). One problem per forbidden import, with
+ * the chain of files that leads to it.
+ */
+export function landingImports(routes, read) {
+  const problems = [];
+  const from = new Map();
+  const queue = [...new Set([...landingRouteFiles(routes), ...rootRouteFiles(routes)])];
+  for (const f of queue) from.set(f, null);
+  const trail = (f) => {
+    const out = [];
+    for (let at = f; at !== null; at = from.get(at)) out.unshift(at);
+    return out.join(" -> ");
+  };
+  while (queue.length > 0) {
+    const file = queue.shift();
+    const text = read(file);
+    if (text === null) {
+      problems.push(`${trail(file)}: cannot be read`);
+      continue;
+    }
+    for (const spec of importsOf(text)) {
+      const to = resolveImport(file, spec, read);
+      if (to.bare !== undefined) {
+        if (FORBIDDEN_PACKAGE.test(to.bare)) problems.push(`${trail(file)}: a landing route reaches ${to.bare}`);
+      } else if (to.missing !== undefined) {
+        problems.push(`${trail(file)}: imports ${spec}, which this check cannot find`);
+      } else if (to.file !== undefined) {
+        if (FORBIDDEN_FILE.test(to.file)) problems.push(`${trail(file)}: a landing route reaches ${to.file}, the signed-in app`);
+        if (!from.has(to.file)) {
+          from.set(to.file, file);
+          queue.push(to.file);
+        }
+      }
+    }
+  }
+  return problems;
+}
+
+/** A source file under app/src, or null when there is none. */
+function readSource(file) {
+  try {
+    return readFileSync(join(APP_DIR, "src", file), "utf8");
+  } catch {
+    return null;
+  }
+}
 
 /**
  * What is wrong with a landing-only export (decision D11 C): a program id anywhere in it, a page
  * that is not a landing page (one of the signed-in app's), a link to a page it does not hold, or a
- * landing route file that imports the chain, the wallet or the app's root. The output check is the
- * one that proves the ids are absent: the landing page reaches packages/chain's module through
- * app/src/components/directory/paths.ts (the directory link's path), and the bundler leaves the
- * rest of that module out.
+ * file the landing-only build compiles that reaches the chain, the wallet or the app's root through
+ * its imports, however many files away. The output check proves the ids are absent from what was
+ * built; the import check keeps the source from depending on the bundler to leave them out.
  */
-export function checkLanding(dir, files, { routes = routeFiles(), read = (f) => readFileSync(join(APP_DIR, "src", f), "utf8") } = {}) {
+export function checkLanding(dir, files, { routes = routeFiles(), read = readSource } = {}) {
   const problems = [...programIdsIn(dir, files)];
   const kept = landingRouteFiles(routes);
   const keptPages = new Set([...kept.filter((f) => /\/page\.[a-z]+$/.test(f)).map((f) => pageFileFor(routeOf(f))), ...NOT_FOUND_PAGES]);
   for (const page of files.filter((f) => f.endsWith(".html"))) {
     if (!keptPages.has(page)) problems.push(`${page}: not a landing page; the landing-only build holds only ${[...keptPages].join(", ")}`);
   }
-  for (const route of kept) {
-    for (const m of read(route).matchAll(CHAIN_IMPORTS)) problems.push(`${route}: a landing route imports ${m[1]}`);
-  }
+  problems.push(...landingImports(routes, read));
   return [...problems, ...deadLinks(dir, files)];
 }
 
@@ -401,51 +488,107 @@ export function headersFor(path, config) {
 }
 
 /** Paths every check of vercel.json tries: pages, a hashed file, near misses of the hashed folder. */
-export const SAMPLE_PATHS = ["/", "/jobs/", "/404.html", "/favicon.svg", "/_next/static/chunks/a.js", "/_next/static/media/a.woff2", "/_next/static-x/a.js", "/jobs/_next/static/a.js", "/jobs/__next._tree.txt"];
+export const SAMPLE_PATHS = ["/", "/jobs/", "/404.html", "/favicon.svg", "/_next/static/chunks/a.js", "/_next/static/media/a.woff2", "/_next/static-x/a.js", "/jobs/_next/static/a.js", "/jobs/__next._tree.txt", "/directory/", "/directory/listing/"];
 
-/** What is wrong with vercel.json; an empty list when nothing is. */
-export function checkVercel(config, origins = explorerOrigins()) {
-  const problems = [];
+/** The only keys vercel.json may hold. Anything else ("public", "github", "images", ...) fails. */
+export const VERCEL_KEYS = ["$schema", "framework", "installCommand", "buildCommand", "outputDirectory", "cleanUrls", "trailingSlash", "headers"];
+
+/** The header rules vercel.json holds, exactly these, in this order. */
+export const EVERY_SOURCE = "/(.*)";
+
+/**
+ * What is wrong with the headers vercel.json gives each of these paths: each header exactly once,
+ * every header of the design present, and Cache-Control for good under /_next/static/ only.
+ */
+export function checkServedHeaders(paths, config, origins = explorerOrigins()) {
   const want = expectedHeaders(origins);
-  if (config.framework !== null) problems.push('"framework" is not null: the host could build server code');
-  for (const key of ["rewrites", "routes", "functions", "redirects", "middleware", "crons", "builds", "env", "build"]) {
-    if (key in config) problems.push(`"${key}" is set: this site is files only`);
-  }
-  if (config.cleanUrls !== true) problems.push('"cleanUrls" is not true');
-  if (config.trailingSlash !== true) problems.push('"trailingSlash" is not true (the export writes folder/index.html)');
-  if (config.installCommand !== INSTALL_COMMAND) problems.push(`"installCommand" is not "${INSTALL_COMMAND}"`);
-  const build = Object.values(BUILDS).find((b) => b.buildCommand === config.buildCommand && b.outputDirectory === config.outputDirectory);
-  if (!build) problems.push(`"buildCommand" and "outputDirectory" are not one of the two builds: ${JSON.stringify(BUILDS)}`);
-  const every = (config.headers ?? []).find((r) => r.source === "/(.*)");
-  if (!every) problems.push('no header rule for "/(.*)"');
-  for (const [key, value] of Object.entries(want.every)) {
-    const got = every?.headers.find((h) => h.key === key)?.value;
-    if (got !== value) problems.push(`${key} on every path is ${got === undefined ? "missing" : `"${got}"`}, not "${value}"`);
-  }
-  const csp = every?.headers.find((h) => h.key === "Content-Security-Policy")?.value;
-  if (csp) problems.push(...checkPolicy(csp, origins, { header: true }).map((p) => `the header policy: ${p}`));
-  for (const { source, value } of [want.hashed, want.rest]) {
-    const rule = (config.headers ?? []).find((r) => r.source === source);
-    const got = rule?.headers.find((h) => h.key === "Cache-Control")?.value;
-    if (got !== value) problems.push(`Cache-Control on "${source}" is ${got === undefined ? "missing" : `"${got}"`}, not "${value}"`);
-  }
+  const problems = [];
   try {
     for (const rule of config.headers ?? []) sourcePattern(rule.source);
   } catch (e) {
-    return [...problems, e.message];
+    return [e.message];
   }
-  for (const path of SAMPLE_PATHS) {
+  for (const path of paths) {
     const headers = headersFor(path, config);
     const counts = new Map();
     for (const h of headers) counts.set(h.key.toLowerCase(), (counts.get(h.key.toLowerCase()) ?? 0) + 1);
     if ((counts.get("cache-control") ?? 0) !== 1) problems.push(`${path} gets ${counts.get("cache-control") ?? 0} Cache-Control headers, not one`);
     for (const [key, n] of counts) if (n > 1 && key !== "cache-control") problems.push(`${path} gets ${n} ${key} headers, not one`);
+    for (const key of Object.keys(want.every)) if (!counts.has(key.toLowerCase())) problems.push(`${path} gets no ${key}`);
+    const expected = path.startsWith("/_next/static/") ? want.hashed.value : want.rest.value;
+    for (const h of headers) {
+      if (h.key.toLowerCase() === "cache-control" && h.value !== expected) problems.push(`${path} is sent Cache-Control "${h.value}", not "${expected}"`);
+    }
   }
-  const hashed = headersFor("/_next/static/chunks/a.js", config).find((h) => h.key === "Cache-Control")?.value;
-  if (hashed !== want.hashed.value) problems.push("a hashed file under /_next/static/ is not cached for good");
-  const page = headersFor("/jobs/", config).find((h) => h.key === "Cache-Control")?.value;
-  if (page !== want.rest.value) problems.push("a page is cached");
   return problems;
+}
+
+/** What is wrong with vercel.json; an empty list when nothing is. */
+export function checkVercel(config, origins = explorerOrigins()) {
+  const problems = [];
+  const want = expectedHeaders(origins);
+  for (const key of Object.keys(config)) {
+    if (!VERCEL_KEYS.includes(key)) problems.push(`"${key}" is set: vercel.json may hold only ${VERCEL_KEYS.join(", ")} (this site is files only)`);
+  }
+  if (config.framework !== null) problems.push('"framework" is not null: the host could build server code');
+  if (config.cleanUrls !== true) problems.push('"cleanUrls" is not true');
+  if (config.trailingSlash !== true) problems.push('"trailingSlash" is not true (the export writes folder/index.html)');
+  if (config.installCommand !== INSTALL_COMMAND) problems.push(`"installCommand" is not "${INSTALL_COMMAND}"`);
+  const build = Object.values(BUILDS).find((b) => b.buildCommand === config.buildCommand && b.outputDirectory === config.outputDirectory);
+  if (!build) problems.push(`"buildCommand" and "outputDirectory" are not one of the two builds: ${JSON.stringify(BUILDS)}`);
+
+  // Exactly three rules, in order: every header of the design on every path, then Cache-Control
+  // split by the hashed folder. A rule holds a source and its headers only (no "has" or "missing").
+  const rules = Array.isArray(config.headers) ? config.headers : [];
+  const sources = [EVERY_SOURCE, want.hashed.source, want.rest.source];
+  if (rules.length !== sources.length || rules.some((r, i) => r?.source !== sources[i])) {
+    problems.push(`"headers" is not exactly ${sources.length} rules, in this order: ${sources.join(", ")} (it has ${rules.map((r) => r?.source).join(", ") || "none"})`);
+  }
+  for (const rule of rules) {
+    const extra = Object.keys(rule ?? {}).filter((k) => k !== "source" && k !== "headers");
+    if (extra.length > 0) problems.push(`the rule for "${rule.source}" holds ${extra.join(", ")}: a rule is a source and its headers only`);
+    for (const h of Array.isArray(rule?.headers) ? rule.headers : []) {
+      const odd = Object.keys(h).filter((k) => k !== "key" && k !== "value");
+      if (odd.length > 0) problems.push(`a header of "${rule.source}" holds ${odd.join(", ")}`);
+    }
+  }
+  const keysOf = (rule) => (Array.isArray(rule?.headers) ? rule.headers.map((h) => h.key) : []);
+  const everyKeys = [...keysOf(rules[0])].sort();
+  const wantKeys = Object.keys(want.every).sort();
+  if (rules[0]?.source === EVERY_SOURCE && everyKeys.join("\n") !== wantKeys.join("\n")) {
+    problems.push(`the rule for "${EVERY_SOURCE}" sends ${everyKeys.join(", ") || "nothing"}, not exactly ${wantKeys.join(", ")}`);
+  }
+  for (const rule of rules.slice(1, 3)) {
+    if (keysOf(rule).join("\n") !== "Cache-Control") problems.push(`the rule for "${rule?.source}" sends ${keysOf(rule).join(", ") || "nothing"}, not only Cache-Control`);
+  }
+
+  const every = rules.find((r) => r?.source === EVERY_SOURCE);
+  if (!every) problems.push(`no header rule for "${EVERY_SOURCE}"`);
+  for (const [key, value] of Object.entries(want.every)) {
+    const got = every?.headers?.find((h) => h.key === key)?.value;
+    if (got !== value) problems.push(`${key} on every path is ${got === undefined ? "missing" : `"${got}"`}, not "${value}"`);
+  }
+  const csp = every?.headers?.find((h) => h.key === "Content-Security-Policy")?.value;
+  if (csp) problems.push(...checkPolicy(csp, origins, { header: true }).map((p) => `the header policy: ${p}`));
+  for (const { source, value } of [want.hashed, want.rest]) {
+    const rule = rules.find((r) => r?.source === source);
+    const got = rule?.headers?.find((h) => h.key === "Cache-Control")?.value;
+    if (got !== value) problems.push(`Cache-Control on "${source}" is ${got === undefined ? "missing" : `"${got}"`}, not "${value}"`);
+  }
+  return [...problems, ...checkServedHeaders(SAMPLE_PATHS, config, origins)];
+}
+
+/**
+ * Every path an export answers, as the host is asked for it: each file at its own path, a folder's
+ * index.html at the folder ("/a/"), and, with cleanUrls, any other page without ".html" ("/404/").
+ */
+export function servedPaths(files) {
+  const out = new Set(servedPages(files));
+  for (const f of files) {
+    out.add(`/${f}`);
+    if (f.endsWith(".html") && !f.endsWith("index.html")) out.add(`/${f.slice(0, -".html".length)}/`);
+  }
+  return [...out].sort();
 }
 
 /** Each page an export serves, as the host is asked for it: "a/index.html" is "/a/". */

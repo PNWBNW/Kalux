@@ -17,12 +17,14 @@ import {
   checkOutput,
   checkPolicy,
   checkRoot,
+  checkServedHeaders,
   checkVercel,
   deadLinks,
   explorerOrigins,
   filesUnder,
   headerPolicy,
   headersFor,
+  importsOf,
   inlineScripts,
   landingRouteFiles,
   pagePolicy,
@@ -30,6 +32,7 @@ import {
   routeFiles,
   routeOf,
   scriptHash,
+  servedPaths,
   stampHtml,
   stampedPolicy,
 } from "./site_policy.mjs";
@@ -224,6 +227,52 @@ describe("vercel.json", () => {
     expect(checkVercel(loose).join("\n")).toMatch(/Content-Security-Policy on every path/);
   });
 
+  it("fails a fourth rule, however narrow, that loosens the policy, caches pages for good or allows framing", () => {
+    const loose = {
+      source: "/directory/(.*)",
+      headers: [
+        { key: "Content-Security-Policy", value: "default-src *; script-src * 'unsafe-inline' 'unsafe-eval'; frame-ancestors *" },
+        { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
+        { key: "X-Frame-Options", value: "ALLOWALL" },
+      ],
+    };
+    const text = checkVercel({ ...vercel, headers: [...vercel.headers, loose] }).join("\n");
+    expect(text).toMatch(/not exactly 3 rules/);
+    expect(text).toMatch(/\/directory\/ gets 2 content-security-policy headers/);
+    expect(text).toMatch(/\/directory\/ gets 2 Cache-Control headers/);
+    const cors = { source: "/directory/(.*)", headers: [{ key: "Access-Control-Allow-Origin", value: "*" }] };
+    expect(checkVercel({ ...vercel, headers: [...vercel.headers, cors] }).join("\n")).toMatch(/not exactly 3 rules/);
+  });
+
+  it("fails the three rules out of order, a header added to a rule, a rule with a condition", () => {
+    const [every, hashed, rest] = vercel.headers;
+    expect(checkVercel({ ...vercel, headers: [hashed, every, rest] }).join("\n")).toMatch(/not exactly 3 rules, in this order/);
+    const more = { ...every, headers: [...every.headers, { key: "Access-Control-Allow-Origin", value: "*" }] };
+    expect(checkVercel({ ...vercel, headers: [more, hashed, rest] }).join("\n")).toMatch(/sends .*Access-Control-Allow-Origin.*, not exactly/);
+    const pages = { ...rest, headers: [...rest.headers, { key: "X-Frame-Options", value: "SAMEORIGIN" }] };
+    expect(checkVercel({ ...vercel, headers: [every, hashed, pages] }).join("\n")).toMatch(/not only Cache-Control/);
+    const when = { ...hashed, has: [{ type: "header", key: "x" }] };
+    expect(checkVercel({ ...vercel, headers: [every, when, rest] }).join("\n")).toMatch(/holds has/);
+  });
+
+  it("fails any top-level key it does not name, such as \"public\", \"github\" or \"images\"", () => {
+    for (const [key, value] of [["public", true], ["github", { enabled: true }], ["images", { sizes: [1] }], ["regions", ["iad1"]]]) {
+      expect(checkVercel({ ...vercel, [key]: value }).join("\n"), key).toMatch(new RegExp(`"${key}" is set`));
+    }
+  });
+
+  it("gives every path an export serves each header once, and pages and files outside /_next/static/ no lasting cache", () => {
+    const files = ["index.html", "404.html", "jobs/index.html", "jobs/index.txt", "_next/static/chunks/a.js", "favicon.svg"];
+    const paths = servedPaths(files);
+    expect(paths).toEqual(expect.arrayContaining(["/", "/404/", "/404.html", "/jobs/", "/jobs/index.txt", "/_next/static/chunks/a.js", "/favicon.svg"]));
+    expect(checkServedHeaders(paths, vercel)).toEqual([]);
+    // A rule over a path no sample names is still caught once the export holds that path.
+    const odd = { ...vercel, headers: [...vercel.headers, { source: "/jobs/index.txt", headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }] }] };
+    const text = checkServedHeaders(paths, odd).join("\n");
+    expect(text).toMatch(/\/jobs\/index.txt gets 2 Cache-Control headers/);
+    expect(text).toMatch(/\/jobs\/index.txt is sent Cache-Control "public, max-age=31536000, immutable"/);
+  });
+
   it("refuses a source with a named parameter, which it cannot match", () => {
     const named = { ...vercel, headers: [...vercel.headers, { source: "/:path*", headers: [] }] };
     expect(checkVercel(named).join("\n")).toMatch(/named parameter/);
@@ -253,11 +302,42 @@ describe("the landing-only build (decision D11 C)", () => {
     const dir = folder({ "index.html": "<p>x</p>", "404.html": "" });
     expect(checkLanding(dir, filesUnder(dir), { routes })).toEqual([]);
     const read = (f) => (f === "app/page.tsx" ? 'import { NETWORKS } from "@kalux/chain";' : "");
-    expect(checkLanding(dir, filesUnder(dir), { routes, read }).join("\n")).toMatch(/app\/page.tsx: a landing route imports @kalux\/chain/);
+    expect(checkLanding(dir, filesUnder(dir), { routes, read }).join("\n")).toMatch(/app\/page.tsx: a landing route reaches @kalux\/chain/);
     const wallet = (f) => (f === "app/not-found.tsx" ? "import { x } from '@kalux/wallet/src/a';" : "");
-    expect(checkLanding(dir, filesUnder(dir), { routes, read: wallet }).join("\n")).toMatch(/imports @kalux\/wallet/);
+    expect(checkLanding(dir, filesUnder(dir), { routes, read: wallet }).join("\n")).toMatch(/reaches @kalux\/wallet/);
     const root = (f) => (f === "app/page.tsx" ? 'import { AppRoot } from "@/components/app/AppRoot";' : "");
-    expect(checkLanding(dir, filesUnder(dir), { routes, read: root }).join("\n")).toMatch(/imports @\/components\/app\/AppRoot/);
+    expect(checkLanding(dir, filesUnder(dir), { routes, read: root }).join("\n")).toMatch(/reaches components\/app\/AppRoot.ts, the signed-in app/);
+  });
+
+  it("follows imports from the landing routes and the root layout, any number of files away", () => {
+    const dir = folder({ "index.html": "<p>x</p>", "404.html": "" });
+    const files = {
+      "app/page.tsx": 'import { A } from "@/components/landing/A";\nimport "./globals.css";',
+      "components/landing/A.tsx": 'export { B } from "./B";',
+      "components/landing/B.ts": 'import type { ListingKey } from "@kalux/chain";',
+    };
+    const read = (f) => files[f] ?? (f.startsWith("app/") ? "" : null);
+    const text = checkLanding(dir, filesUnder(dir), { routes, read }).join("\n");
+    expect(text).toMatch(/app\/page.tsx -> components\/landing\/A.tsx -> components\/landing\/B.ts: a landing route reaches @kalux\/chain/);
+    const layout = { "app/layout.tsx": 'const W = await import("../components/app/Wallet");' };
+    const fromLayout = (f) => layout[f] ?? (f === "components/app/Wallet.tsx" ? "" : f.startsWith("app/") ? "" : null);
+    expect(checkLanding(dir, filesUnder(dir), { routes, read: fromLayout }).join("\n")).toMatch(/app\/layout.tsx: a landing route reaches components\/app\/Wallet.tsx/);
+    const lost = (f) => (f === "app/page.tsx" ? 'import { X } from "../nowhere";' : f.startsWith("app/") ? "" : null);
+    expect(checkLanding(dir, filesUnder(dir), { routes, read: lost }).join("\n")).toMatch(/imports ..\/nowhere, which this check cannot find/);
+  });
+
+  it("reads every form of import", () => {
+    const text = [
+      'import a from "a";',
+      "import { b,\n  c } from 'b';",
+      'import type { T } from "t";',
+      'import "side";',
+      'export * from "re";',
+      'export { d } from "d";',
+      'const e = await import("dyn");',
+      'const s = "import x from y";',
+    ].join("\n");
+    expect(importsOf(text)).toEqual(["a", "b", "t", "side", "re", "d", "dyn"]);
   });
 
   it("fails an output holding any program id", () => {

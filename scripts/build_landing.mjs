@@ -39,4 +39,4 @@ if (problems.length > 0) {
   console.error(`build_landing: ${problems.length} problems; the landing-only build is not fit to publish`);
   process.exit(1);
 }
-console.log("build_landing: no program id, no page of the app, no link to a page it does not hold");
+console.log("build_landing: no program id, no page of the app, no link to a page it does not hold, no import that reaches the chain or the wallet");

@@ -5,7 +5,7 @@ import { Section, titleId } from "../ui/Section";
 import { SampleTag } from "../ui/Tag";
 import { CUSTOMERS, LABELS, SAMPLES } from "./copy";
 import { SectionIntro } from "./SectionIntro";
-import { DIRECTORY_PATHS } from "../directory/paths";
+import { DIRECTORY_PATHS } from "../directory/path_names";
 import { LANDING_DIRECTORY } from "../nav/copy";
 import { LANDING_ONLY } from "./site_build";
 

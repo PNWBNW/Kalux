@@ -39,6 +39,6 @@ the address again once that render is done.
 - Each page's own test, in CI: the page rendered at a fragment address opens the item; rendered at
   the same identifiers in the query it says the link names nothing; and no link in any rendered
   page carries a query or goes to a path the app has no page for (`test_support.ts`).
-- `scripts/check_fragment.mjs`, not in CI yet: `useAddress` itself, in a headless browser against
-  the built site. The app's tests have no browser, so until that script runs in CI, that it
-  follows `hashchange`, `popstate` and the router is checked only when someone runs it.
+- `scripts/check_fragment.mjs`, run in CI's site job against the stamped export: `useAddress`
+  itself, in a headless browser, following `hashchange`, `popstate` and the router. The app's
+  tests have no browser, so this is the check that does.

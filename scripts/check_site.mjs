@@ -14,7 +14,11 @@
 //   - any request to a host other than the site and the explorer origin of chain's configuration;
 //     requests to the explorer are answered here ("null", what the explorer says of a missing
 //     value), so nothing leaves this machine and the check reads no real chain;
-//   - any script error, and any page answered with an error status other than the wrong address.
+//   - any script error, and any page answered with an error status other than the wrong address;
+//   - any file the page asks the site for (a script, a style sheet, a font, the router's payload,
+//     including the chunks loaded while the page runs) answered with an error status or not
+//     answered at all. A request the browser itself abandons (net::ERR_ABORTED, a prefetch cut off
+//     when the page closes) is not counted.
 // With --shots it saves a screenshot of each page at each width into that folder (never into the
 // repository). It needs the `playwright` package and its Chromium, found the way `require` finds
 // them; the repository has no browser dependency of its own.
@@ -136,6 +140,13 @@ try {
         if (/content security policy/i.test(m.text())) seen.push(`console: ${m.text().slice(0, 200)}`);
       });
       page.on("pageerror", (e) => problems.push(`${where}: a script error: ${String(e).slice(0, 200)}`));
+      page.on("response", (r) => {
+        if (r.url().startsWith(SITE) && r.request().resourceType() !== "document" && r.status() >= 400) problems.push(`${where}: ${r.status()} for ${r.url().slice(SITE.length)}`);
+      });
+      page.on("requestfailed", (r) => {
+        const error = r.failure()?.errorText ?? "";
+        if (r.url().startsWith(SITE) && !error.includes("ERR_ABORTED")) problems.push(`${where}: ${r.url().slice(SITE.length)} failed (${error})`);
+      });
       const response = await page.goto(`${SITE}${path}`, { waitUntil: "load" });
       await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(250);

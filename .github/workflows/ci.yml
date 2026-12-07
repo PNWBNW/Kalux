@@ -91,6 +91,20 @@ jobs:
         run: |
           node scripts/check_site.mjs app/out
           node scripts/check_site.mjs app/out-landing
+      - name: The browser check fails when a script the landing page loads is missing
+        env:
+          NODE_PATH: ${{ runner.temp }}/browser/node_modules
+        run: |
+          copy="$RUNNER_TEMP/landing-missing-chunk"
+          rm -rf "$copy" && cp -r app/out-landing "$copy"
+          chunk=$(grep -o 'src="/_next/static/chunks/[^"]*\.js"' "$copy/index.html" | head -n 1 | cut -d '"' -f 2)
+          if [ -z "$chunk" ]; then echo "the landing page names no script to delete"; exit 1; fi
+          rm "$copy$chunk"
+          set +e
+          node scripts/check_site.mjs "$copy"
+          status=$?
+          set -e
+          if [ "$status" -ne 1 ]; then echo "check_site.mjs exited $status with $chunk deleted, not 1"; exit 1; fi
       - name: Identifiers stay after "#" in the address (check_fragment.mjs, against the whole site)
         env:
           NODE_PATH: ${{ runner.temp }}/browser/node_modules
