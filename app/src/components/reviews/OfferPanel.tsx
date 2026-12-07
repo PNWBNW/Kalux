@@ -123,11 +123,11 @@ function SentRow({ o, model }: { o: OfferedJob; model: OffersModel }) {
       {state === "uncertain" ? <p className="mt-2 max-w-text text-step--1">{OFFERS.outcome.uncertain}</p> : null}
       {state === "failed" || state === "uncertain" ? (
         <div className="mt-3 flex flex-wrap gap-3">
-          <Button variant="secondary" disabled={busy || model.sample} onClick={async () => setResult(await model.retry(o.ref))}>
+          <Button variant="secondary" disabled={busy} onClick={async () => setResult(await model.retry(o.ref))}>
             <RefreshCw aria-hidden="true" size={18} strokeWidth={1.75} />
             {OFFERS.sent.retry}
           </Button>
-          <Button variant="quiet" disabled={busy || model.sample} onClick={async () => setResult(await model.giveUp(o.ref))}>
+          <Button variant="quiet" disabled={busy} onClick={async () => setResult(await model.giveUp(o.ref))}>
             {OFFERS.sent.giveUp}
           </Button>
         </div>
@@ -145,7 +145,7 @@ function BusinessSide({ conversation: c, model }: { conversation: Conversation; 
   const mine = (model.store?.jobs.offered ?? []).filter((o) => o.conversationId === c.id);
   const connected = c.hello.status === "connected";
   const busy = model.stage !== "idle";
-  const canSend = model.live && model.connected && connected && !busy && !model.sample;
+  const canSend = model.live && model.connected && connected && !busy;
 
   return (
     <div>
@@ -159,7 +159,7 @@ function BusinessSide({ conversation: c, model }: { conversation: Conversation; 
           </ul>
           {mine.some((o) => !o.accepted) ? (
             <div className="mt-3">
-              <Button variant="secondary" disabled={!model.live || !model.connected || model.checking || model.sample} onClick={async () => setChecked(await model.checkSent())}>
+              <Button variant="secondary" disabled={!model.live || !model.connected || model.checking} onClick={async () => setChecked(await model.checkSent())}>
                 {OFFERS.sent.check}
               </Button>
               <p className="mt-1 text-step--1 text-muted">{OFFERS.sent.checkLine}</p>
@@ -231,7 +231,7 @@ function OfferRow({ offer, model }: { offer: FoundOffer; model: OffersModel }) {
           <h3 className="mt-3 font-semibold">{OFFERS.accept.whatTitle}</h3>
           <CheckList items={OFFERS.accept.what} className="mt-2 text-step--1" />
           <div className="mt-3">
-            <Button disabled={busy || !model.live || !model.connected || model.sample} onClick={async () => setResult(await model.accept(offer.offerId))}>
+            <Button disabled={busy || !model.live || !model.connected} onClick={async () => setResult(await model.accept(offer.offerId))}>
               {busy ? OFFERS.accept.accepting : OFFERS.accept.button}
             </Button>
           </div>
@@ -241,7 +241,7 @@ function OfferRow({ offer, model }: { offer: FoundOffer; model: OffersModel }) {
       ) : null}
       {kept && kept.status === "failed" && !kept.mayHaveLanded ? (
         <div className="mt-3">
-          <Button variant="quiet" disabled={busy || model.sample} onClick={async () => setResult(await model.giveUpAccept(offer.offerId))}>
+          <Button variant="quiet" disabled={busy} onClick={async () => setResult(await model.giveUpAccept(offer.offerId))}>
             {OFFERS.accept.giveUp}
           </Button>
         </div>
@@ -267,7 +267,7 @@ function FoundList({ model, conversationId }: { model: OffersModel; conversation
 function FindButton({ model }: { model: OffersModel }) {
   return (
     <div className="mt-3">
-      <Button variant="secondary" disabled={!model.live || !model.connected || model.found.busy || model.sample} onClick={() => void model.find()}>
+      <Button variant="secondary" disabled={!model.live || !model.connected || model.found.busy} onClick={() => void model.find()}>
         <RefreshCw aria-hidden="true" size={18} strokeWidth={1.75} />
         {OFFERS.find.button}
       </Button>

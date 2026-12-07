@@ -5,7 +5,7 @@
 
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { type ReviewsCall, buildProgramTable, nameKey } from "@kalux/chain";
+import { REVIEWS_PROGRAM, type ReviewsCall, buildProgramTable, nameKey } from "@kalux/chain";
 import { type AccountKind, JOB_DAY_BLOCKS, type LocalId, OFFER_DAYS, acceptByFor } from "@kalux/core";
 import { fromBase64Url } from "@kalux/crypto";
 import { type VaultSession, createAccount } from "@kalux/vault";
@@ -33,7 +33,7 @@ import {
   retryOffer,
   sendOffer,
 } from "./service";
-import { type FakeReviews, fakeReviews, idOf, plaintext, reviewsText } from "./test_support";
+import { ACCEPT_FN, type FakeReviews, OFFER_FN, fakeReviews, idOf, plaintext, reviewsText } from "./test_support";
 
 const PIN = vi.hoisted(() => ({ edition: 0, sha256: "ca48b8924f18e4afe20ab5d1aff3edda7f3d111d7795683007ba66dfbfd65026" }));
 vi.mock("../../../packages/chain/src/deployments", async () => {
@@ -399,33 +399,33 @@ describe("through the wallet's real write path and fake Shield", () => {
   it("sends offer and accept with a private fee after the edition check, spending the customer's record", async () => {
     const t = await connected();
     const ex = t.fake.explorer;
-    const program = idOf("kalux_reviews_v1" as never);
+    const program = idOf(REVIEWS_PROGRAM);
     const CLOCK = { now: () => Date.now(), sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, Math.min(ms, 20))) };
     t.fake.txs.set(transactionId(91), "accepted");
     t.fake.txs.set(transactionId(92), "accepted");
 
     const benShield = createFakeShield({ address: ADDRESS_B, connect: ["approve"], execute: [{ value: { transactionId: transactionId(91) } }] });
     await benShield.connect("testnet" as never, "DECRYPT_UPON_REQUEST" as never, [program]);
-    const benPort = reviewsPort({ write: (r) => sendWrite({ port: benShield, explorer: ex, clock: CLOCK }, r), records: () => readRecords(benShield, ex.network, "kalux_reviews_v1" as never) });
+    const benPort = reviewsPort({ write: (r) => sendWrite({ port: benShield, explorer: ex, clock: CLOCK }, r), records: () => readRecords(benShield, ex.network, REVIEWS_PROGRAM) });
     const sent = await sendOffer({ ...t.ben.offers, port: benPort }, t.benId, 14);
     expect(sent).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
     expect(benShield.calls.execute).toHaveLength(1);
-    expect(benShield.calls.execute[0]).toMatchObject({ program, function: "offer", privateFee: true });
+    expect(benShield.calls.execute[0]).toMatchObject({ program, function: OFFER_FN, privateFee: true });
     expect(t.fake.asked).toContain(`program/${program}/latest_edition`);
 
     // What the offer makes, handed to each side's Shield.
-    expect(t.fake.run(ADDRESS_B, { function: "offer", inputs: benShield.calls.execute[0]!.inputs as string[] })).toBe("accepted");
+    expect(t.fake.run(ADDRESS_B, { function: OFFER_FN, inputs: benShield.calls.execute[0]!.inputs as string[] })).toBe("accepted");
     const anaShield = createFakeShield({ address: ADDRESS_A, connect: ["approve"], execute: [{ value: { transactionId: transactionId(92) } }] });
     await anaShield.connect("testnet" as never, "DECRYPT_UPON_REQUEST" as never, [program]);
     for (const h of t.fake.held.filter((r) => r.owner === ADDRESS_A)) anaShield.hold({ program, recordName: h.recordName, plaintext: h.plaintext, owner: h.owner });
-    const anaPort = reviewsPort({ write: (r) => sendWrite({ port: anaShield, explorer: ex, clock: CLOCK }, r), records: () => readRecords(anaShield, ex.network, "kalux_reviews_v1" as never) });
+    const anaPort = reviewsPort({ write: (r) => sendWrite({ port: anaShield, explorer: ex, clock: CLOCK }, r), records: () => readRecords(anaShield, ex.network, REVIEWS_PROGRAM) });
     const found = await findOffers({ ...t.ana.offers, port: anaPort });
     if (!found.ok) throw new Error(found.reason);
     expect(found.offers.map((o) => o.state)).toEqual(["open"]);
     const accepted = await acceptOffer({ ...t.ana.offers, port: anaPort }, found.offers[0]!.offerId);
     expect(accepted).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
     expect(anaShield.calls.execute).toHaveLength(1);
-    expect(anaShield.calls.execute[0]).toMatchObject({ program, function: "accept", privateFee: true });
+    expect(anaShield.calls.execute[0]).toMatchObject({ program, function: ACCEPT_FN, privateFee: true });
     expect(anaShield.held().filter((r) => r.recordName === "JobOffer").map((r) => r.spent)).toEqual([true]);
   });
 

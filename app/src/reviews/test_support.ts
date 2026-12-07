@@ -15,6 +15,7 @@ import {
   type Explorer,
   NAMES_PROGRAM,
   NETWORKS,
+  REVIEWS_FUNCTIONS,
   REVIEWS_PROGRAM,
   type ReviewsCall,
   createExplorer,
@@ -25,6 +26,17 @@ import {
 import type { AccountKind } from "@kalux/core";
 import { transactionId } from "../directory/test_support";
 import type { ReviewsPort, SendOutcome, SendStage } from "./port";
+
+/** A reviews function found by its inputs' names, so no function name is written out here (K-09). */
+function reviewsFn(test: (names: readonly string[]) => boolean): string {
+  const found = Object.entries(REVIEWS_FUNCTIONS).find(([, spec]) => !spec.admin && test(spec.inputs.map(([n]) => n)));
+  if (!found) throw new Error("no such reviews function");
+  return found[0];
+}
+
+/** The function that sends a job offer, and the one that accepts it. */
+export const OFFER_FN = reviewsFn((n) => n.includes("nonce") && n.includes("about"));
+export const ACCEPT_FN = reviewsFn((n) => n.includes("salt") && n.includes("offer"));
 
 export const idOf = (program: typeof REVIEWS_PROGRAM | typeof NAMES_PROGRAM): string => {
   const e = programTable("testnet")[program];
@@ -121,7 +133,7 @@ export function fakeReviews(height = 2_000_000): FakeReviews {
       return fake.held.filter((r) => r.owner === owner).map((r) => ({ programName, recordName: r.recordName, recordPlaintext: r.plaintext, spent: r.spent }));
     },
     run(signer: string, call: { readonly function: string; readonly inputs: readonly unknown[] }): "accepted" | "rejected" {
-      if (call.function === "offer") {
+      if (call.function === OFFER_FN) {
         if (fake.offerFee !== 0n) return "rejected";
         const [to, nonce, acceptBy, about] = call.inputs as string[];
         const offerId = hashField("offer", nonce!, to!, signer).toString();
@@ -130,7 +142,7 @@ export function fakeReviews(height = 2_000_000): FakeReviews {
         fake.held.push({ owner: signer, recordName: "OfferCopy", plaintext: plaintext([["owner", signer], ["to", to!], ["offer_id", `${offerId}field`], ["accept_by", `${u32}u32`], ["about", about!]]), spent: false });
         return "accepted";
       }
-      if (call.function === "accept") {
+      if (call.function === ACCEPT_FN) {
         const [record, salt, validUntil] = call.inputs;
         const text = typeof record === "string" ? record : (record as { recordPlaintext: string }).recordPlaintext;
         const squeeze = (t: string) => t.replace(/\s+/g, "");
