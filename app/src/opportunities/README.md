@@ -1,4 +1,4 @@
-# Posting an opportunity, the board and responding
+# Posting an opportunity, the board, responding and responses received
 
 A business posts, edits and closes an opportunity on the business-to-business board
 (`kalux_opportunities_v1`). It follows `app/src/post`, the job postings, step for step; what
@@ -9,7 +9,9 @@ differs is said below. The pages are in `components/opportunities`, their words 
 time). The nav carries one entry, "Opportunities". The home also carries the board of open
 opportunities, whose cards open one opportunity in place of the list, with Respond, and
 `opportunities/sent` is "Your responses" (see [The board](#the-board) and
-[Responding](#responding) below). Responses received are the next slice: there is no inbox yet.
+[Responding](#responding) below), and `opportunities/responses` is "Responses received", every
+one or one opportunity's (chosen on the page), linked from the home and from "Your opportunities"
+(see [Responses received](#responses-received)).
 
 | File | What |
 |---|---|
@@ -23,6 +25,8 @@ opportunities, whose cards open one opportunity in place of the list, with Respo
 | `hide_list.ts` | This app's published hide list (PLAN decision 4, the design's O-15): opportunities and business names it does not show. Empty |
 | `respond.ts` | `draftResponse`, `respond`, `deliverResponse` (Try again), `giveUpResponse`, `loadResponding`; every refusal before sealing |
 | `responding.ts` | The vault's `opportunity_responding` collection: responses on their way, and the words of those that landed |
+| `received.ts` | Responses received: `receiveResponses` (open, check each sender once, keep the verdict, make the conversation), `checkSender`, `startSentConversations` (the responder's side), `loadReceived`, `responseRows`, `setAsideCounts`; the vault's `opportunity_received` collection |
+| `received.test.ts` | Responses received over the fake programs and the fake letters chain: both sides of the conversation, every set-aside reason, the marks, a name given up after responding, lock and reopen, a second device, a replaced key |
 | `board.test.ts`, `respond.test.ts`, `respond_shield.test.ts` | The board over the fake program; responding over the fake program and the fake letters chain; one response through the wallet's real write path with a private fee |
 
 The program and function names come only from chain's builders (`postOpportunityInputs`,
@@ -110,7 +114,7 @@ send buttons also do nothing while a send runs in the tab. A transaction id from
 not read as one is not kept, so the kept sends always read back.
 
 Closing is public and permanent. The keys and the line stay in the vault, so responses that arrive
-before or after the close can still be opened once receiving responses is built.
+before or after the close can still be opened.
 
 ## The board
 
@@ -194,9 +198,9 @@ this app never sends a second. A lock (`kalux-respond-<conversation>`) keeps two
 or giving up the same response.
 
 On landing, core's `opportunities.responded` gets the record (poster, opportunity, conversation,
-when) and the words move to the collection's `landed` list. The conversation itself is not made
-yet: core's conversations take only hellos and applications as their first message, so it waits
-for responses received, the next slice, which can build it from the pair key and the words kept.
+when) and the words move to the collection's `landed` list. The responder's conversation is then
+made from the pair key and the words kept (`startSentConversations` in `received.ts`, run whenever
+the responding pages read the vault), with the response as its first message.
 
 ### What the chain does not stop
 
@@ -205,11 +209,44 @@ app or a second account can respond again; the letters program takes any letter.
 signed, so the poster holds a record proving which account sent it. Shield's proving service sees
 which account sends it and to which poster.
 
+## Responses received
+
+`received.ts` reads every letters record this account holds, takes the hellos under its own
+lookup id (`opportunityLookupId`, one per poster) and opens each with crypto's `openResponse`,
+trying every response key the account keeps for every opportunity, replaced ones too, so a
+response sealed to a key an edit replaced still opens. The key that opens it names the
+opportunity. Each parcel is then decided once, and the verdict kept; it is never checked again:
+
+| Verdict | When | Shown |
+|---|---|---|
+| Admitted | The sender (`from`, set by the letters program to the signer) is an address by chain's `isAddress` and holds the business name the response carries (`owner_of`, and `info` says business) | A connected conversation in Messages, with the response first; on the page with the block height the name was read at |
+| Admitted, name given up (the design's O-14) | The sender does not hold the name now, but is the account that released it last (`released.by`), and its account kind is business | Kept, with "Sent under a name this account has since given up." and the release height; never as forged |
+| Marked "Second response" | The same account or name responded to the same opportunity before | Kept beside the first |
+| Marked "Outside the field" | The opportunity names a field and the sender's business is registered in another (O-4: a filter, not a gate). A name given up is not compared | Kept |
+| Set aside: `junk` | No key opens it, or it opens to something that is not an opportunity response (a job application under the lookup id) | Counted only |
+| Set aside: `other_opportunity` | It names another opportunity than the one whose key opened it | Counted only |
+| Set aside: `duplicate` | It carries a response already admitted (the same one-time key) | Counted only |
+| Set aside: `bad_sender`, `own_name`, `refused_name`, `person_name`, `forged` | The sender is not an address; this account's own name or account; a name this app keeps back; a person's name; a name the sender does not hold and the chain does not show it giving up | Counted only |
+
+A read that fails, or more than 8 senders in one check, leaves the rest for the next check. The
+verdicts live in the vault (`opportunity_received`, beside core's `opportunities.received` and the
+conversations), so they survive a lock, and a second device with a saved copy of the account keeps
+them as they were. `released` keeps only the last release: if a later owner also released the
+name, a device deciding afresh reads such a response as forged. Reading sends nothing.
+
+The page (`components/opportunities/ReceivedPages.tsx`, its words in `received_copy.ts`) carries
+the line "A business name is free and unchecked. It shows the account registered as a business,
+not that a business stands behind it. One owner can hold many accounts." It checks once when it
+opens with the programs in the table and Shield connected to the linked account, and on "Check for
+responses". With the programs absent, as on the real build, it says the responses open when the
+programs are live and reads nothing.
+
 ## The sample
 
 `components/opportunities/sample.tsx` is a fixture for screenshots and page tests: a sample
 business with three opportunities, one failed post and one given up, every page labelled
 "Sample". `components/opportunities/sample_responses.ts` adds the data of a board of other
 businesses' opportunities and a business's responses, which `sample.tsx` (`SampleBoardRoute`)
-puts on the pages. No route imports either. `opportunities_pages.test.tsx`
+puts on the pages, and `sample_received.ts` the responses received to two of the sample
+business's opportunities and what was set aside (`SampleReceivedRoute`). No route imports any of them. `opportunities_pages.test.tsx`
 checks that, and that a built `app/out` holds none of their marks.

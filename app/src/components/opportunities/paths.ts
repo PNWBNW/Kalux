@@ -12,6 +12,7 @@ export const OPPORTUNITIES_PATHS = {
   close: "/opportunities/close/",
   yours: "/opportunities/yours/",
   sent: "/opportunities/sent/",
+  received: "/opportunities/responses/",
 } as const;
 
 export const editHref = (id: OpportunityId): string => fragmentHref(OPPORTUNITIES_PATHS.edit, { id });
