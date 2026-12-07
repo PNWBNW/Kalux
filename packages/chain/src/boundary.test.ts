@@ -129,6 +129,8 @@ describe("function names", () => {
   const BINDINGS: Record<string, string> = { "programs/names.ts": "NamesFunction", "programs/letters.ts": "LettersFunction", "programs/jobs.ts": "JobsFunction", "programs/listings.ts": "ListingsFunction", "programs/requests.ts": "RequestsFunction", "programs/cards.ts": "CardsFunction" };
   BINDINGS["programs/reviews.ts"] = "ReviewsFunction";
   BINDINGS["programs/credentials.ts"] = "CredentialsFunction";
+  BINDINGS["programs/marks.ts"] = "MarksFunction";
+  BINDINGS["programs/opportunities.ts"] = "OpportunitiesFunction";
   /** A declaration of the name `call` as a const, let, var or function. */
   const callDeclarations = (code: string) => code.match(/\b(?:const|let|var)\s+call\b|\bfunction\s+call\b/g) ?? [];
 

@@ -275,6 +275,82 @@ const CREDENTIALS = {
   revoke: { inputs: [["id", "field"], ["why", "u8"]], visibility: "public", admin: false, touches: [] },
 } as const satisfies Record<string, FunctionSpec>;
 
+/** A mark's domain: lowercase ASCII, packed into 9 fields (279 bytes of room for at most 253). */
+const MARK_DOMAIN = { array: "field", length: 9 } as const;
+
+const MARKS = {
+  add_marker: { inputs: [["marker", "address"]], visibility: "public", admin: true, touches: [] },
+  retire_marker: { inputs: [["marker", "address"], ["void_from", "u32"]], visibility: "public", admin: true, touches: [] },
+  mark: {
+    inputs: [["key", "field"], ["account", "address"], ["checks", "u8"], ["domain_len", "u16"], ["domain", MARK_DOMAIN], ["evidence", "field"], ["days", "u16"]],
+    visibility: "public",
+    admin: false,
+    touches: ["kalux_names_v1"],
+  },
+  unmark: { inputs: [["key", "field"]], visibility: "public", admin: false, touches: [] },
+  accept_mark: {
+    inputs: [["checks", "u8"], ["domain_len", "u16"], ["domain", MARK_DOMAIN], ["evidence", "field"]],
+    visibility: "public",
+    admin: false,
+    touches: ["kalux_names_v1"],
+  },
+  drop_mark: { inputs: [], visibility: "public", admin: false, touches: ["kalux_names_v1"] },
+} as const satisfies Record<string, FunctionSpec>;
+
+const OPPORTUNITY_FACTS = {
+  struct: "Facts",
+  members: [
+    ["kind", "u8"],
+    ["direction", "u8"],
+    ["place", "u8"],
+    ["value_type", "u8"],
+    ["currency", "u8"],
+    ["value_min", "u64"],
+    ["value_max", "u64"],
+  ],
+} as const satisfies InputShape;
+
+/** The ML-KEM half of an opportunity's response key: the layout of a posting's hiring key. */
+const RESPONSE_KEM = {
+  struct: "ResponseKem",
+  members: [
+    ["alg", "u8"],
+    ["length", "u16"],
+    ["words", { array: "field", length: 51 }],
+  ],
+} as const satisfies InputShape;
+
+const OPPORTUNITY_BODY = BODY;
+
+const OPPORTUNITIES = {
+  post: {
+    inputs: [
+      ["id", "field"],
+      ["business", "field"],
+      ["field_of_work", "u8"],
+      ["facts", OPPORTUNITY_FACTS],
+      ["response_key", field2],
+      ["response_kem", RESPONSE_KEM],
+      ["days", "u8"],
+      ["body", OPPORTUNITY_BODY],
+      ["valid_until", "u32"],
+    ],
+    visibility: "public",
+    admin: false,
+    touches: ["kalux_names_v1"],
+  },
+  update: {
+    inputs: [["id", "field"], ["facts", OPPORTUNITY_FACTS], ["response_key", field2], ["response_kem", RESPONSE_KEM], ["days", "u8"], ["body", OPPORTUNITY_BODY], ["valid_until", "u32"]],
+    visibility: "public",
+    admin: false,
+    touches: ["kalux_names_v1"],
+  },
+  close: { inputs: [["id", "field"], ["valid_until", "u32"]], visibility: "public", admin: false, touches: [] },
+  remove: { inputs: [["poster", "address"], ["id", "field"]], visibility: "public", admin: true, touches: [] },
+  set_open_cap: { inputs: [["cap", "u64"]], visibility: "public", admin: true, touches: [] },
+  set_opportunity_fee: { inputs: [["fee", "u64"]], visibility: "public", admin: true, touches: [] },
+} as const satisfies Record<string, FunctionSpec>;
+
 /** Every program's functions. A program with none listed cannot be written to. */
 export const FUNCTIONS = {
   kalux_names_v1: NAMES,
@@ -285,6 +361,8 @@ export const FUNCTIONS = {
   kalux_cards_v1: CARDS,
   kalux_reviews_v1: REVIEWS,
   kalux_credentials_v1: CREDENTIALS,
+  kalux_marks_v1: MARKS,
+  kalux_opportunities_v1: OPPORTUNITIES,
 } as const satisfies Record<ProgramName, Record<string, FunctionSpec>>;
 
 /** A function name of program P. */

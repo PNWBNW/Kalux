@@ -9,7 +9,7 @@ const SHA = "a".repeat(64);
 
 describe("the program table today", () => {
   it("lists every program, in order", () => {
-    expect([...PROGRAM_NAMES]).toEqual(["kalux_names_v1", "kalux_letters_v1", "kalux_jobs_v1", "kalux_listings_v1", "kalux_requests_v1", "kalux_cards_v1", "kalux_reviews_v1", "kalux_credentials_v1"]);
+    expect([...PROGRAM_NAMES]).toEqual(["kalux_names_v1", "kalux_letters_v1", "kalux_jobs_v1", "kalux_listings_v1", "kalux_requests_v1", "kalux_cards_v1", "kalux_reviews_v1", "kalux_credentials_v1", "kalux_marks_v1", "kalux_opportunities_v1"]);
   });
 
   it("says truthfully that nothing is deployed, on either network", () => {
