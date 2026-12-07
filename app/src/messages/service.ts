@@ -23,7 +23,6 @@ import {
   messageIdFrom,
   normalizeName,
   recordHelloSent,
-  recordSent,
   reservedMatch,
   startWithHello,
   theirHello,
@@ -39,6 +38,7 @@ import { connectKeys, helloContext, makeAnswer, myHelloKey, myOffer, newHelloKey
 import { answerOf, offerOf, withAnswer, withoutHalves } from "./seen";
 import type { LettersPort, SendOutcome, SendStage } from "./letters";
 import { MAX_OUTBOX, type OutboxEntry, type OutboxProblem, nextCounter, tidy, withEntry, withoutEntry } from "./outbox";
+import { recordOwnSent } from "./own_sent";
 
 export type Deps = {
   readonly session: Pick<VaultSession, "transaction">;
@@ -244,7 +244,7 @@ async function recordLanded(book: Book, c: Conversation, entry: OutboxEntry, now
     if (made.ok && made.conversation !== sent.value) next = putConversation({ ...next, keys: made.keys, seen: withoutHalves(next.seen, c.id) }, made.conversation, 0, now);
     return next;
   }
-  const sent = recordSent(c, entry.message, entry.counter as number, now);
+  const sent = recordOwnSent(c, entry.message, entry.counter as number, now);
   if (!sent.ok) return book;
   const next = putConversation(book, sent.value, 0, now);
   return { ...next, outbox: tidy(next.outbox, c.id, sent.value.nextOut) };
@@ -356,6 +356,65 @@ export async function sendText(deps: Deps, id: LocalId, typed: string, onStage?:
       const own = await ownMessageId(book.keys, id, counter, "text", draft.value.body);
       const message = own ? makeMessage(own, "text", draft.value.body) : draft;
       if (!message.ok) return { refused: message.reason };
+      const sealed = await seal(pairKey, { writer: c.keys.mySide, counter }, message.value as unknown as Record<string, unknown>);
+      const entry: OutboxEntry = {
+        id: message.value.id,
+        conversationId: id,
+        kind: "message",
+        counter,
+        message: message.value as Message,
+        to: c.them.address,
+        lookupId: toBase64Url(sealed.lookupId),
+        sealed: toBase64Url(sealed.envelope),
+        done: 0,
+        status: "waiting",
+        problem: null,
+        at: deps.now(),
+      };
+      return { book: { ...book, outbox: withEntry(book.outbox, entry) }, value: entry.id };
+    } finally {
+      pairKey.fill(0);
+    }
+  });
+  if (!queued.ok) return queued;
+  return deliver(deps, queued.value, onStage);
+}
+
+/**
+ * Something another folder writes in the same vault transaction as a message it sends: it reads
+ * what it needs and answers a refusal (and then writes nothing), or null once it has written. The
+ * message is the one that goes, with its final id.
+ */
+export type Alongside = (tx: VaultTransaction, message: Message) => Promise<string | null>;
+
+/**
+ * Seals a message of any kind core lets this side send in a connected conversation, as
+ * `sendText` does a text one: at the next free counter, under the id only this side can make for
+ * it, kept in the outbox, then handed to Shield. `alongside`, when given, runs in the same vault
+ * transaction once the message is made and before the outbox entry is written, so what it keeps
+ * and the message waiting to go are written together, or neither is. A `credential` is recorded
+ * as a note once it lands (`own_sent.ts`).
+ */
+export async function sendMessage(deps: Deps, id: LocalId, kind: Message["kind"], body: unknown, alongside?: Alongside, onStage?: (stage: SendStage) => void): Promise<Delivery> {
+  const queued = await change<string>(deps.session, async (book, tx) => {
+    const c = book.conversations.get(id);
+    if (!c || c.them.address === null) return { refused: "no_conversation" };
+    if (book.outbox.entries.length >= MAX_OUTBOX) return { refused: "full" };
+    const draft = makeMessage(newMessageId(deps), kind, body as never);
+    if (!draft.ok) return { refused: draft.reason };
+    const allowed = canSend(c, draft.value);
+    if (!allowed.ok) return { refused: allowed.reason };
+    const pairKey = pairKeyOf(book.keys, c);
+    if (!pairKey || !c.keys) return { refused: "no_keys" };
+    try {
+      const counter = nextCounter(c.nextOut, book.outbox, id);
+      const own = await ownMessageId(book.keys, id, counter, kind, draft.value.body);
+      const message = own ? makeMessage(own, kind, draft.value.body as never) : draft;
+      if (!message.ok) return { refused: message.reason };
+      if (alongside) {
+        const refused = await alongside(tx, message.value as Message);
+        if (refused !== null) return { refused };
+      }
       const sealed = await seal(pairKey, { writer: c.keys.mySide, counter }, message.value as unknown as Record<string, unknown>);
       const entry: OutboxEntry = {
         id: message.value.id,

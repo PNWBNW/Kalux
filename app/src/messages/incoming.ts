@@ -59,7 +59,6 @@ import {
   receive,
   receiveHello,
   recordHelloSent,
-  recordSent,
   slotsToRead,
   startWithHello,
   theirHello,
@@ -70,6 +69,7 @@ import { type Book, type PendingPage, hasRoom, pageOutOf, putConversation } from
 import { type HelloLetter, decodeHelloLetter, halfKindOf } from "./hello_letter";
 import { connectKeys, helloContext, myHelloKey, myOfferStands, myOfferTag, newHelloKey, ownMessage, pairKeyOf, remakeAnswer, takeAnswer, withoutKemSeed } from "./keys";
 import { withoutEntry } from "./outbox";
+import { recordOwnSent } from "./own_sent";
 import { handledKey, offerOf, withHandled, withOffer, withoutHalves } from "./seen";
 
 /** This account, as the messages know it. */
@@ -627,7 +627,7 @@ export async function applyRecords(start: Book, gathered: Gathered, deps: ScanDe
             }
           }
           if (!message) continue;
-          const sent = recordSent(book.conversations.get(id) as Conversation, message, counter, now);
+          const sent = recordOwnSent(book.conversations.get(id) as Conversation, message, counter, now);
           if (!sent.ok) break;
           book = putConversation(book, sent.value, 0, now);
           if (entry) book = { ...book, outbox: withoutEntry(book.outbox, entry.id) };
