@@ -51,10 +51,18 @@ as a label.
 
 ## Loading
 
-Core's domain rule reads its pinned public suffix list (about 150 KB of source). MarkPanel checks
-the table first and loads `MarkBody.tsx` (which brings `standing.ts`, chain's rule and core's list)
-with a dynamic import only when the build can read marks, so pages in a build without the program
-never load it.
+MarkPanel checks the table first and loads `MarkBody.tsx` and `standing.ts` with a dynamic import
+only when the build can read marks; in a build without the program they never load and nothing is
+read.
+
+Chain's mark rule and core's domain rule (with its pinned public suffix list, about 150 KB of
+source) do load with every page that shows a business, in every build. MarkBody imports them
+through `@kalux/chain` and `@kalux/core`, whose index modules the pages already load, and the
+bundler (Turbopack, Next.js 16.4.6) keeps what an index re-exports in the chunk that holds the
+index. Measured on the exported jobs, directory and messages pages: about 166 KB more script
+before compression, about 52 KB after gzip, than on `main`. Next's experimental
+`turbopackModuleFragments` flag moved the list back into a chunk no page loads up front (tried
+once; not turned on here, since it changes how the whole app is bundled).
 
 ## The sample
 

@@ -2,8 +2,9 @@
 
 // What a page draws for a business mark, once read: the label "Domain checked: <domain>" (core's
 // words) and its panel, "could not check", the profile's line for a name the admin kept, or
-// nothing. Loaded only by MarkPanel, and only when this build can read marks, so the mark rule
-// and core's pinned suffix list never load in a build without the marks program.
+// nothing. Loaded only by MarkPanel, and only when this build can read marks. (Chain's mark rule
+// and core's suffix list come through the shared package indexes, so the bundler puts them in the
+// page's own chunk all the same: see marks/README.md, Loading.)
 
 import { ChevronDown, CircleHelp, Globe } from "lucide-react";
 import { MARK_ADMIN_KEPT, MARK_COULD_NOT_CHECK, MARK_DOES_NOT_MEAN, MARK_LINE_GONE, MARK_RUN_SECOND, markCheckCommands, markToken } from "@kalux/core";
