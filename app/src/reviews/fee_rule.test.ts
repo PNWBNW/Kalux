@@ -28,6 +28,10 @@ describe("no public fee anywhere in the job offer sources", () => {
     const files = sources();
     expect(files.some((f) => f.file.endsWith("reviews/service.ts"))).toBe(true);
     expect(files.some((f) => f.file.includes("components/reviews/"))).toBe(true);
+    // The review sources (writing, replies, the profile's reads and the pages) are read too.
+    for (const name of ["reviews/writing.ts", "reviews/profile.ts", "reviews/review_sends.ts", "components/reviews/review_model.tsx", "components/reviews/ReviewsPage.tsx", "components/reviews/ProfileReviews.tsx", "components/reviews/review_copy.ts"]) {
+      expect(files.some((f) => f.file.endsWith(name)), name).toBe(true);
+    }
     for (const { file, text } of files) {
       expect(text, file).not.toMatch(/fee\s*:\s*["'`]public["'`]/i);
       expect(text, file).not.toMatch(/FeeChoice\s*=\s*["'`]public["'`]/);
