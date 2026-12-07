@@ -7,16 +7,23 @@
 //   ?side=business   the business's side (offers sent); otherwise a customer's (offers received)
 //   ?programs=absent the programs as they are on the real build today
 
-import type { AccountKind, Jobs, LocalId, OfferedJob, ReceivedJob } from "@kalux/core";
+import type { AccountKind, Jobs, LocalId, OfferedJob, ReceivedJob, WrittenReview } from "@kalux/core";
 import { acceptByFor } from "@kalux/core";
 import { type ReactNode, Suspense, useEffect, useState } from "react";
 import type { OfferSend, Sends } from "../../reviews/kept";
+import type { ReviewsPageRead, ShownReview } from "../../reviews/profile";
+import type { AuthorSend, ReplySend } from "../../reviews/review_sends";
 import type { FoundOffer } from "../../reviews/service";
+import type { ReviewStore } from "../../reviews/writing";
 import { AppShell } from "../app/AppShell";
+import { DIRECTORY } from "../directory/copy";
 import { ThreadView } from "../messages/MessagesPages";
 import { SampleMessages, buildBook } from "../messages/sample";
 import { type OffersModel, OffersModelProvider, type Party } from "./model";
 import { OffersPage } from "./OfferPanel";
+import { ProfileReviewsView } from "./ProfileReviews";
+import { type ReviewsModel, ReviewsModelProvider } from "./review_model";
+import { ReviewsPage } from "./ReviewsPage";
 
 const HEIGHT = 2_000_000;
 const ACCEPT_BY = acceptByFor(HEIGHT - 2 * 28_800, 14) ?? 28_800 * 70;
@@ -117,6 +124,161 @@ export function SampleOffersRoute({ view }: { view: "page" | "thread" }) {
           )}
         </AppShell>
       </SampleOffers>
+    </SampleMessages>
+  );
+}
+
+// ---- SAMPLE-FIXTURE-REVIEWS -----------------------------------------------------------------------
+// Sample reviews for screenshots only, on the same terms as the offers above: every state the
+// "Reviews" page and a profile's reviews draw, kept in memory. A screenshot run adds its own pages
+// that use SampleReviewsRoute, then removes them.
+//
+//   ?side=business   the business's side (reviews of it, replies); otherwise a customer's
+//   ?programs=absent the programs as they are on the real build today
+//   ?moved=1         (the profile) the name was held by another account before
+
+const R_HEIGHT = 12_000_000;
+const R_OPEN = acceptByFor(R_HEIGHT - 40 * 28_800, 14) ?? 28_800 * 400;
+const R_CLOSED = acceptByFor(R_HEIGHT - 380 * 28_800, 7) ?? 28_800 * 30;
+const RB64 = (n: number) => btoa(String.fromCharCode(...new Array(32).fill(n))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const R_ACCOUNT = "aleo1lqmly7ez2k48ajf5hs92ulphaqr05qm4n8qwzj8v0yprmasgpqgsez59gg";
+const R_AT = 1_800_000_000_000;
+const R_NO = "Sample: nothing was sent.";
+
+function reviewParties(): Party[] {
+  const book = buildBook();
+  return [...book.conversations.values()].map((c) => ({ name: c.them.name, account: c.them.address, id: c.id }));
+}
+
+function customerStore(ids: readonly LocalId[]): ReviewStore {
+  const at = (i: number) => ids[i % ids.length] as LocalId;
+  const job = (n: number, conversation: number, acceptBy = R_OPEN): ReceivedJob => {
+    return { job: String(70_000 + n), conversationId: at(conversation), business: R_ACCOUNT, about: RB64(n), acceptBy, stage: "accepted", at: R_AT };
+  };
+  const written = (n: number, extra: Partial<WrittenReview>): WrittenReview => {
+    return { job: String(70_000 + n), business: R_ACCOUNT, acceptBy: R_OPEN, stars: 5, tags: 0b110001, words: "", revision: 0, withdrawn: false, onChain: true, at: R_AT, ...extra };
+  };
+  const posted = written(2, { stars: 5, tags: 0b110001, words: "They came the day they said, fixed the leak over the porch, and showed me what had failed." });
+  const before = written(3, { stars: 2, tags: 0b100, words: "Slow to start." });
+  const revising = written(3, { stars: 4, tags: 0b1100, words: "Slow to start, but the second visit sorted it out and the price was what they quoted.", revision: 1, onChain: false });
+  const withdrawn = written(4, { stars: 0, tags: 0, words: "", withdrawn: true });
+  const unsure: AuthorSend = { job: String(70_003), change: "revise", status: "failed", problem: "uncertain", mayHaveLanded: true, lastTry: { at: R_AT, transactionId: null }, landBy: null, txIds: [], prior: before };
+  return {
+    jobs: { v: 1, offered: [], received: [job(1, 0), job(2, 0), job(3, 1), job(4, 1), job(5, 0, R_CLOSED)] },
+    reviews: { v: 1, written: [posted, revising, withdrawn], replies: [] },
+    sends: { v: 1, authored: [unsure], replies: [] },
+  };
+}
+
+const shown = (n: number, extra: Partial<ShownReview>): ShownReview => ({
+  job: String(80_000 + n),
+  stars: 5,
+  tags: [],
+  words: "",
+  reviewedAt: R_HEIGHT - n * 9_000,
+  updatedAt: R_HEIGHT - n * 9_000,
+  revised: false,
+  revision: 0,
+  reply: null,
+  replyUnread: false,
+  ...extra,
+});
+
+/** One page of reviews of a business: shown ones, a gap, two left out. */
+export function samplePage(moved: boolean, next: number | null = null): ReviewsPageRead {
+  return {
+    account: R_ACCOUNT,
+    moved,
+    total: 7,
+    leftOut: 2,
+    next,
+    entries: [
+      { kind: "review", index: 6, review: shown(1, { stars: 5, tags: ["on-time", "good-work", "would-hire-again"], words: "Clear quote, on time, and they left the yard tidier than they found it." }) },
+      {
+        kind: "review",
+        index: 5,
+        review: shown(2, {
+          stars: 4,
+          tags: ["fair-price"],
+          words: "Good work on the gutters. It took two visits.",
+          reply: { words: "Thank you. The second visit was for a part we had to order; we should have said so sooner.", repliedAt: R_HEIGHT - 12_000, revision: 0 },
+        }),
+      },
+      { kind: "gap", index: 4 },
+      { kind: "review", index: 3, review: shown(4, { stars: 3, tags: ["clear-communication"], words: "", revised: true, revision: 1, updatedAt: R_HEIGHT - 30_000 }) },
+      { kind: "review", index: 2, review: shown(5, { stars: 4, words: "Did what was asked.", replyUnread: true }) },
+    ],
+  };
+}
+
+function businessStore(): ReviewStore {
+  const reply: ReplySend = { job: String(80_004), revision: 1, status: "failed", problem: "declined", mayHaveLanded: false, lastTry: null, txIds: [] };
+  return {
+    jobs: { v: 1, offered: [], received: [] },
+    reviews: { v: 1, written: [], replies: [{ job: String(80_004), revision: 1, words: "Thanks for coming back to us.", onChain: false, at: R_AT }] },
+    sends: { v: 1, authored: [], replies: [reply] },
+  };
+}
+
+function useReviewQuery(): { forFirm: boolean; absent: boolean; moved: boolean } {
+  const [q, setQ] = useState({ forFirm: false, absent: false, moved: false });
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    setQ({ forFirm: query.get("side") === "business", absent: query.get("programs") === "absent", moved: query.get("moved") === "1" });
+  }, []);
+  return q;
+}
+
+/** The reviews model on fixed data. Every action answers that this is a sample, and nothing is sent. */
+export function SampleReviews({ children }: { children: ReactNode }) {
+  const q = useReviewQuery();
+  const all = reviewParties();
+  const kind: AccountKind = q.forFirm ? "business" : "person";
+  const no = async () => ({ ok: false, line: R_NO });
+  const model: ReviewsModel = {
+    sample: true,
+    live: !q.absent,
+    kind,
+    connected: !q.absent,
+    otherWallet: false,
+    stage: "idle",
+    store: q.forFirm ? businessStore() : customerStore(all.map((p) => p.id)),
+    problem: null,
+    height: R_HEIGHT,
+    parties: all,
+    own: q.absent ? { phase: "not_live", pages: [] } : { phase: "read", pages: [samplePage(false, 1)] },
+    moreOwn: async () => {},
+    write: no,
+    revise: no,
+    withdraw: no,
+    retry: no,
+    giveUp: no,
+    reply: no,
+    retryReply: no,
+    giveUpReply: no,
+    check: no,
+  };
+  return <ReviewsModelProvider value={model}>{children}</ReviewsModelProvider>;
+}
+
+function SampleProfile() {
+  const q = useReviewQuery();
+  return (
+    <div className="page py-8 lg:py-12">
+      <h1 className="text-step-4 font-extrabold">{DIRECTORY.profile.heading("cedar-roofing")}</h1>
+      <p className="mt-3 max-w-lead text-step-1 text-muted">{DIRECTORY.profile.lead}</p>
+      <ProfileReviewsView sample phase={q.absent ? "not_live" : "read"} pages={q.absent ? [] : [samplePage(q.moved, 1)]} height={R_HEIGHT} busy={false} onMore={() => {}} onRetry={() => {}} />
+    </div>
+  );
+}
+
+/** The two views on the sample, as a screenshot run's own pages use them. */
+export function SampleReviewsRoute({ view }: { view: "page" | "profile" }) {
+  return (
+    <SampleMessages>
+      <SampleReviews>
+        <AppShell place="inside">{view === "page" ? <ReviewsPage /> : <SampleProfile />}</AppShell>
+      </SampleReviews>
     </SampleMessages>
   );
 }
