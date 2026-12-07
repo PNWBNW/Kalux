@@ -20,11 +20,14 @@ import {
   NETWORKS,
   type ProgramTable,
   acceptMarkInputs,
+  addMarkerInputs,
   buildProgramTable,
   createExplorer,
   dropMarkInputs,
   nameMappingKey,
   packMarkDomain,
+  reserveForInputs,
+  retireMarkerInputs,
 } from "@kalux/chain";
 import type { VaultSession, VaultTransaction } from "@kalux/vault";
 import { type FakeShield, createFakeShield } from "@kalux/wallet";
@@ -52,6 +55,14 @@ export const ACCEPT_FN = ((): string => {
   return c.value.function;
 })();
 export const DROP_FN = dropMarkInputs().function;
+const fnOf = (c: { ok: true; value: { function: string } } | { ok: false }): string => {
+  if (!c.ok) throw new Error("chain refused a sample call");
+  return c.value.function;
+};
+const SAMPLE_ACCOUNT = "aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px";
+export const ADD_MARKER_FN = fnOf(addMarkerInputs(SAMPLE_ACCOUNT));
+export const RETIRE_MARKER_FN = fnOf(retireMarkerInputs(SAMPLE_ACCOUNT, 1));
+export const RESERVE_FOR_FN = fnOf(reserveForInputs("paypal", SAMPLE_ACCOUNT));
 
 export const DAY = 28_800;
 
@@ -215,7 +226,7 @@ export function fakeMarks(): FakeMarks {
     const fn = call.function as string;
     const i = call.inputs;
     if (call.program === NAMES_PROGRAM) {
-      if (fn !== "reserve_for") return "function";
+      if (fn !== RESERVE_FOR_FN) return "function";
       if (caller !== ADMIN_ACCOUNT) return "not_admin";
       const n = nameOfKey(i[0]);
       if (n === undefined) return "unknown_key";
@@ -226,13 +237,13 @@ export function fakeMarks(): FakeMarks {
       keptFor.set(n, i[1] as string);
       return null;
     }
-    if (fn === "add_marker") {
+    if (fn === ADD_MARKER_FN) {
       if (caller !== ADMIN_ACCOUNT) return "not_admin";
       if (markers.has(i[0] as string)) return "added";
       markers.set(i[0] as string, MAX);
       return null;
     }
-    if (fn === "retire_marker") {
+    if (fn === RETIRE_MARKER_FN) {
       if (caller !== ADMIN_ACCOUNT) return "not_admin";
       const now = markers.get(i[0] as string);
       const v = Number(num(i[1]));

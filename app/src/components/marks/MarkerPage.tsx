@@ -87,7 +87,7 @@ export function MarkerPage() {
   const model = useMarker();
   return (
     <div className="page py-8 lg:py-12">
-      <section aria-labelledby="marker-title" className="max-w-3xl">
+      <section aria-labelledby="marker-title" className="max-w-3xl [overflow-wrap:anywhere]">
         <div className="flex flex-wrap items-center gap-3">
           <StepHeading id="marker-title">{MARKER.heading}</StepHeading>
           <Sample model={model} />

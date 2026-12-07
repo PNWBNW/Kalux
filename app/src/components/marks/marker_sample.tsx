@@ -2,17 +2,18 @@
 
 // SAMPLE-FIXTURE-MARKER. A fixture for screenshots only: "Check a business" over made-up data, kept
 // in memory. Imported by no route of the app (marker_pages.test.tsx checks it); a screenshot run
-// adds its own page that uses SampleMarkerRoute, then removes it. The role, the plan and the
-// records' states are read by the app's own logic from a made-up explorer below; nothing is kept in
-// a vault, signed or sent.
+// adds its own pages that use SampleMarkerRoute, one per state, then removes them. The role, the
+// plan and the records' states are read by the app's own logic from a made-up explorer below;
+// nothing is kept in a vault, signed or sent. The state comes from the page's props, never from
+// the address:
 //
-//   ?as=marker     a marker (the default)
-//   ?as=admin      the admin, not a marker
-//   ?as=both       the admin, and a marker as well
-//   ?as=not        an account the admin never named
-//   ?as=retired    a retired marker
-//   ?programs=absent  the programs as they are on the real build today
-//   ?wallet=off    Shield not connected
+//   as="marker"    a marker (the default)
+//   as="admin"     the admin, not a marker
+//   as="both"      the admin, and a marker as well
+//   as="not"       an account the admin never named
+//   as="retired"   a retired marker
+//   absent         the programs as they are on the real build today
+//   walletOff      Shield not connected
 
 import { type ChainMark, type FetchLike, KIND_BUSINESS, MARKER_TRUSTED, MARKS_PROGRAM, NAMES_PROGRAM, NETWORKS, ZERO_ADDRESS, buildProgramTable, createExplorer, nameMappingKey, packMarkDomain } from "@kalux/chain";
 import { type MarkEvidence, type Name, markToken } from "@kalux/core";
@@ -133,20 +134,17 @@ function chainFor(as: string) {
 
 const walletOf = (as: string) => (as === "admin" || as === "both" ? ADMIN_ACCOUNT : as === "not" ? NOBODY : as === "retired" ? RETIRED : MARKER);
 
-export function SampleMarker({ children }: { children: ReactNode }) {
-  const [query, setQuery] = useState<URLSearchParams | null>(null);
+export type SampleMarkerState = { readonly as?: "marker" | "admin" | "both" | "not" | "retired"; readonly absent?: boolean; readonly walletOff?: boolean };
+
+export function SampleMarker({ children, as = "marker", absent = false, walletOff = false }: SampleMarkerState & { children: ReactNode }) {
   const [role, setRole] = useState<MarkerRole | undefined>(undefined);
   const [kept, setKept] = useState<readonly KeptView[] | undefined>(undefined);
-  useEffect(() => setQuery(new URLSearchParams(window.location.search)), []);
-  const as = query?.get("as") ?? "marker";
-  const absent = query?.get("programs") === "absent";
   const chain = useMemo(() => (absent ? null : chainFor(as)), [absent, as]);
   const wallet = walletOf(as);
   useEffect(() => {
-    if (query === null) return;
     void readMarkerRole(chain, wallet).then(setRole);
     void readKept(chain, KEPT, wallet).then(setKept);
-  }, [query, chain, wallet]);
+  }, [chain, wallet]);
   const me = role?.kind === "read" ? role.account : null;
   const sent = async (): Promise<ActResult> => ({ ok: false, line: NOT_SENT });
   const model: MarkerModel = {
@@ -154,7 +152,7 @@ export function SampleMarker({ children }: { children: ReactNode }) {
     network: "testnet",
     marksLive: !absent,
     wallet,
-    connected: query?.get("wallet") !== "off",
+    connected: !walletOff,
     busy: false,
     role,
     kept,
@@ -201,9 +199,9 @@ function sampleAccount(role: Role): AccountContext {
   } as unknown as AccountContext;
 }
 
-export function SampleMarkerRoute() {
+export function SampleMarkerRoute(state: SampleMarkerState) {
   return (
-    <SampleMarker>
+    <SampleMarker {...state}>
       <AppShell place="inside">
         <MarkerPage />
       </AppShell>

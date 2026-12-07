@@ -42,7 +42,7 @@ describe("only the admin", () => {
   });
 });
 
-describe("add_marker", () => {
+describe("naming a marker", () => {
   it("adds an account once, sent as the admin, and read back trusted", async () => {
     const f = fakeMarks();
     const port = f.writer(ADMIN_ACCOUNT);
@@ -74,7 +74,7 @@ describe("add_marker", () => {
   });
 });
 
-describe("retire_marker", () => {
+describe("retiring a marker", () => {
   it("retires from a block at or below the latest, only moving earlier, and reads it back", async () => {
     const f = fakeMarks();
     f.addMarker(MARKER);
@@ -101,7 +101,7 @@ describe("retire_marker", () => {
   });
 });
 
-describe("reserve_for", () => {
+describe("keeping a name for a business", () => {
   it("keeps an organisation's own name on the list for the token's account, key from the token's name, and reads it back", async () => {
     const f = fakeMarks();
     f.reserve("paypal");
