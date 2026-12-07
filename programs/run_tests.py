@@ -88,6 +88,29 @@ until `open_registration` runs. The runner fails unless it finds GATE_LINE exact
      directly must pass their circuit with the signer as `issuer`, and SIGNER_MIDDLE's `issue`
      and `revoke` must be refused by the caller check. The runner fails unless it finds
      SIGNER_LINE exactly SIGNER_LINES times.
+  10. An opportunity posted directly, for kalux_opportunities_v1: `post` and `update` refuse any
+     caller but the signer (POSTER_LINE, once in each), so as deployed every post from a test
+     program is refused (tests/ checks that, through kalux_party_opportunities too). In a pass of
+     its own the copy lets the test programs of direct_tests/ and kalux_party_opportunities call
+     as well (POSTER_STAND_IN): they stand in for two signing accounts, and only direct_tests/
+     runs; a file there with OTHER_SIGNER_PRIVATE_KEY gets a throwaway key, as in pass 1. The
+     admin pass (2) gets the same stand-in for the test programs of admin_tests/, since its tests
+     post before the admin acts, and there kalux_names_v1's admin check reads the signer too, so
+     a test can reserve a name. Then `leo run` on the committed program, no line changed: `post`
+     and `update` called directly must run and name the development account, which signs, as the
+     poster; and the same calls through kalux_party_opportunities must be refused by the caller
+     check. The runner fails unless it finds POSTER_LINE exactly POSTER_FUNCTIONS times.
+     One file of its admin_tests/ has OTHER_SIGNER_PRIVATE_KEY and gets a throwaway key in the
+     admin pass, where the admin check reads the signer: a signer who is not the owner must be
+     refused there, beside the same calls signed by the owner, which work.
+  11. Time passed, for kalux_opportunities_v1: every call of a test lands at one block height, so
+     no test can wait for an opportunity to expire or for a released name's hold to end. Each file
+     of time_tests/ (exactly the files TIME_TESTS names) runs alone against a copy with the
+     stand-in of pass 10 and the one line TIME_TESTS gives for it changed: for the expiry file,
+     kalux_opportunities_v1's day has no blocks, so an opportunity expires at the height it was
+     posted at; for the moved-name file, kalux_names_v1's release hold is 0 blocks, so the second
+     account can register a name the first just released. The runner fails unless it finds each
+     of those lines exactly once.
 
 For each pass it runs `leo test` and reads the summary line ("N tests run: P passed, F failed").
 A pass fails unless F is 0, P is N, and N is the number of @test functions in the files it ran,
@@ -116,6 +139,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 PROGRAMS = ["kalux_names_v1", "kalux_letters_v1", "kalux_jobs_v1"]
 PROGRAMS += ["kalux_listings_v1", "kalux_requests_v1", "kalux_cards_v1"]
+PROGRAMS += ["kalux_opportunities_v1"]
 PROGRAMS += ["kalux_marks_v1"]
 PROGRAMS += ["kalux_reviews_v1"]
 PROGRAMS += ["kalux_credentials_v1"]
@@ -137,6 +161,7 @@ ADMIN_CHECK = "assert_eq(admin_caller, std::ctx::program_owner());"
 # How many admin functions each program has; each holds ADMIN_LINE and ADMIN_CHECK once.
 ADMIN_FUNCTIONS = {"kalux_names_v1": 6, "kalux_letters_v1": 0, "kalux_jobs_v1": 3}
 ADMIN_FUNCTIONS |= {"kalux_listings_v1": 3, "kalux_requests_v1": 2, "kalux_cards_v1": 0}
+ADMIN_FUNCTIONS |= {"kalux_opportunities_v1": 3}
 ADMIN_FUNCTIONS |= {"kalux_marks_v1": 2}
 ADMIN_FUNCTIONS |= {"kalux_reviews_v1": 3}
 ADMIN_FUNCTIONS |= {"kalux_credentials_v1": 0}
@@ -164,6 +189,22 @@ TEST_PROGRAM = re.compile(r"^program (test_[a-z0-9_]+)\.aleo \{", re.M)
 HELLO_RUN_TO = "aleo1ncruukxn5w0rk5hk657y8pheajyhzz2e757p08sc9cn2ygts0yzqjzs37e"
 # The instruction the caller check compiles to; pass 4 requires the refusal to name it.
 HELLO_REFUSED = "assert.eq self.caller self.signer"
+# kalux_opportunities_v1's `post` and `update` take only a direct call from the signer; in pass 10
+# and in its admin pass the copy also lets the pass's test programs and POSTER_PARTY call.
+POSTER_PROGRAM = "kalux_opportunities_v1"
+POSTER_LINE = "assert_eq(std::ctx::caller(), std::ctx::signer());"
+POSTER_FUNCTIONS = 2
+POSTER_STAND_IN = "assert(std::ctx::caller() == std::ctx::signer(){programs});"
+POSTER_PARTY = "kalux_party_opportunities"
+# Pass 11: each file of kalux_opportunities_v1's time_tests/, the program whose one line changes
+# in its copy, that line as committed, and what it becomes.
+TIME_TESTS = {
+    "test_opportunities_expiry.leo": (
+        POSTER_PROGRAM, "const BLOCKS_PER_DAY: u32 = 28_800u32;", "const BLOCKS_PER_DAY: u32 = 0u32;"),
+    "test_opportunities_moved.leo": (
+        GATE_PROGRAM, "const RELEASE_HOLD_BLOCKS: u32 = 365u32 * BLOCKS_PER_DAY;",
+        "const RELEASE_HOLD_BLOCKS: u32 = 0u32;"),
+}
 # Programs whose functions a person signs take only a direct call from the signer: each such
 # function holds DIRECT_LINE once, DIRECT_FUNCTIONS[program] in all. In the direct-call passes the
 # copy lets the test programs of the folder being run, and the second accounts DIRECT_ACCOUNTS
@@ -324,6 +365,12 @@ def run_admin(leo: str, name: str) -> bool:
         if not check_admin_lines(name, text):
             return False
         main.write_text(text.replace(ADMIN_LINE, ADMIN_LINE_TEST))
+        if name == POSTER_PROGRAM:
+            # Its admin tests post before the admin acts, and two of them need a name reserved.
+            if not poster_stand_in(name, main, program / "admin_tests"):
+                return False
+            names = program.parent / GATE_PROGRAM / "src" / "main.leo"
+            names.write_text(names.read_text().replace(ADMIN_LINE, ADMIN_LINE_TEST))
         if name in MARKER_FUNCTIONS and not names_admin_by_signer(program.parent):
             return False
         tests = program / "tests"
@@ -331,6 +378,10 @@ def run_admin(leo: str, name: str) -> bool:
             old.unlink()
         for src in sorted((program / "admin_tests").glob("*.leo")):
             shutil.copy(src, tests / src.name)
+        if name == POSTER_PROGRAM:
+            # One of its files runs as a throwaway signer, whom the admin check must refuse: the
+            # files are written again, with that key where a file has the placeholder.
+            fill_signer(leo, program / "admin_tests", tests, Path(tmp))
         return leo_test(leo, f"{name} (admin functions)", program)
 
 def hello_line_once(name: str, text: str) -> bool:
@@ -645,6 +696,108 @@ def run_marks_direct(leo: str, name: str) -> bool:
         return ok
 
 
+def poster_lines(name: str, text: str) -> bool:
+    """True when kalux_opportunities_v1 holds POSTER_LINE once in `post` and once in `update` (and no stand-in)."""
+    found = text.count(POSTER_LINE)
+    if found != POSTER_FUNCTIONS or "assert(std::ctx::caller() == std::ctx::signer()" in text:
+        print(f"{name}: FAIL - expected the poster's caller check {POSTER_FUNCTIONS} times, found it {found} times")
+        return False
+    return True
+
+
+def poster_stand_in(name: str, main: Path, folder: Path) -> bool:
+    """Lets the test programs of `folder`, and POSTER_PARTY, call `post` and `update` in the copy `main`."""
+    text = main.read_text()
+    if not poster_lines(name, text):
+        return False
+    names = sorted({m for p in folder.glob("*.leo") for m in TEST_PROGRAM.findall(p.read_text())})
+    if not names:
+        print(f"{name}: FAIL - {folder.name}/ names no test program")
+        return False
+    allowed = "".join(f" || std::ctx::caller() == {n}.aleo" for n in [*names, POSTER_PARTY])
+    main.write_text(text.replace(POSTER_LINE, POSTER_STAND_IN.format(programs=allowed)))
+    return True
+
+
+def run_poster(leo: str, name: str) -> bool:
+    """Pass 10, first half: direct_tests/, with its test programs standing in for the signing account."""
+    with tempfile.TemporaryDirectory(prefix="kalux-leo-") as tmp:
+        tmp_path = Path(tmp)
+        program = copy_programs(tmp_path) / name
+        if not check_admin_lines(name, (program / "src" / "main.leo").read_text()):
+            return False
+        direct_tests = program / "direct_tests"
+        if not poster_stand_in(name, program / "src" / "main.leo", direct_tests):
+            return False
+        tests = program / "tests"
+        for old in tests.glob("*.leo"):
+            old.unlink()
+        fill_signer(leo, direct_tests, tests, tmp_path)
+        return leo_test(leo, f"{name} (posted directly)", program)
+
+
+def run_poster_committed(leo: str, name: str) -> bool:
+    """Pass 10, second half: the committed `post` and `update`, unchanged, run directly and through a program."""
+    with tempfile.TemporaryDirectory(prefix="kalux-leo-") as tmp:
+        copy = copy_programs(Path(tmp))
+        if not poster_lines(name, (copy / name / "src" / "main.leo").read_text()):
+            return False
+        print(f"===== {name}: leo run =====")
+        facts = "{ kind: 1u8, direction: 1u8, place: 1u8, value_type: 0u8, currency: 0u8, value_min: 0u64, value_max: 0u64 }"
+        kem = "{ alg: 1u8, length: 1184u16, words: [" + ", ".join(["5field"] * 51) + "] }"
+        body = "{ length: 9u16, words: [" + ", ".join(["1field"] * 48) + "] }"
+        update = ["1field", facts, "[2field, 0field]", kem, "5u8", body, "4294967295u32"]
+        post = ["1field", "146820244811142296272462689field", "7u8", *update[1:]]
+        ok = True
+        for function, args in (("post", post), ("update", update)):
+            code, out = leo_run(leo, copy / name, [function, *args])
+            direct = (code == 0 and f"function_name: {function}," in out
+                      and f"poster: {DEV_ADDRESS}," in out and HELLO_REFUSED not in out)
+            print(f"{function} called directly by the signer: {'runs, the signer is the poster' if direct else 'FAIL'}"
+                  f" (exit code {code})")
+            code, out = leo_run(leo, copy / "testing" / POSTER_PARTY, [function, *args])
+            refused = code != 0 and HELLO_REFUSED in out and "function_name:" not in out
+            print(f"{function} called by a program in the middle: {'refused by the caller check' if refused else 'FAIL'}"
+                  f" (exit code {code})")
+            if not direct or not refused:
+                print("\n".join(out.splitlines()[-6:]))
+            ok = ok and direct and refused
+        print(f"{name} (run directly): {'PASS' if ok else 'FAIL'}")
+        return ok
+
+
+def run_time(leo: str, name: str) -> bool:
+    """Pass 11: each file of time_tests/ alone, against a copy with the one line TIME_TESTS gives for it changed."""
+    found = sorted(p.name for p in (ROOT / name / "time_tests").glob("*.leo"))
+    if found != sorted(TIME_TESTS):
+        print(f"{name}: FAIL - time_tests/ holds {found}; expected exactly {sorted(TIME_TESTS)}")
+        return False
+    ok = True
+    for file, (changed, line, becomes) in TIME_TESTS.items():
+        with tempfile.TemporaryDirectory(prefix="kalux-leo-") as tmp:
+            tmp_path = Path(tmp)
+            copy = copy_programs(tmp_path)
+            program = copy / name
+            time_tests = program / "time_tests"
+            for other in time_tests.glob("*.leo"):
+                if other.name != file:
+                    other.unlink()
+            if not poster_stand_in(name, program / "src" / "main.leo", time_tests):
+                return False
+            main = copy / changed / "src" / "main.leo"
+            text = main.read_text()
+            if text.count(line) != 1 or becomes in text:
+                print(f"{name}: FAIL - expected `{line}` once in {changed}, found it {text.count(line)} times")
+                return False
+            main.write_text(text.replace(line, becomes))
+            tests = program / "tests"
+            for old in tests.glob("*.leo"):
+                old.unlink()
+            fill_signer(leo, time_tests, tests, tmp_path)
+            ok = leo_test(leo, f"{name} (time passed: {file})", program) and ok
+    return ok
+
+
 def run_one(leo: str, name: str) -> bool:
     if name in DIRECT_FUNCTIONS:
         return run_direct_program(leo, name)
@@ -656,6 +809,10 @@ def run_one(leo: str, name: str) -> bool:
         ok = False
     if name == HELLO_PROGRAM:
         ok = run_direct(leo, name) and ok
+    if name == POSTER_PROGRAM:
+        ok = run_poster(leo, name) and ok
+        ok = run_poster_committed(leo, name) and ok
+        ok = run_time(leo, name) and ok
     if name == SIGNER_PROGRAM:
         ok = run_signer(leo, name) and ok
         ok = run_signer_direct(leo, name) and ok

@@ -1,6 +1,6 @@
 # programs: Kalux's Leo programs
 
-Seven programs, written for Leo 4.4.6, none deployed. Deploying is the owner's alone (CLAUDE.md,
+Ten programs, written for Leo 4.4.6, none deployed. Deploying is the owner's alone (CLAUDE.md,
 K-12): it takes his admin key, which is never in a chat, a file or a log.
 
 | Program | Does | Public state |
@@ -11,6 +11,7 @@ K-12): it takes his admin key, which is never in a chat, a file or a log.
 | `kalux_listings_v1` | The directory of business listings | Listings, the directory's indexes, two settings |
 | `kalux_requests_v1` | Customers' requests, one field of work each, and businesses' sealed answers | Requests (no customer account), their answer keys, sealed answers and who gave them, the indexes, one setting |
 | `kalux_cards_v1` | The card each account gets | One entry per name key: holder, issue height, shown |
+| `kalux_opportunities_v1` | The public board of business-to-business opportunities | Opportunities, the board's indexes (all, by field, by business), two settings |
 | `kalux_marks_v1` | Business marks: what a marker the admin adds checked about a business name's account, accepted by its holder | Every mark (holder, marker, check bits, domain, evidence commitment, heights, who ended it) and every marker, by key and account |
 | `kalux_credentials_v1` | A business's word about work a person did for it | One entry per credential: the issuing account and an opaque id, the key of the issuer's business name, a status and two heights. Nothing about the person or the words |
 | `kalux_reviews_v1` | Reviews from an account that accepted a job offer from the business | Each review (business account, heights, revision, status, stars, tags, words), the business's reply, a per-business index, one setting. No customer account |
@@ -23,6 +24,7 @@ programs/
   kalux_listings_v1/   as kalux_names_v1
   kalux_requests_v1/   as kalux_names_v1
   kalux_cards_v1/      src/main.leo, program.json, tests/, README.md
+  kalux_opportunities_v1/  src/main.leo, program.json, tests/, direct_tests/, admin_tests/, time_tests/, README.md
   kalux_marks_v1/      src/main.leo, program.json, tests/, signer_tests/, admin_tests/, marker_tests/, README.md
   kalux_credentials_v1/ src/main.leo, program.json, tests/, direct_tests/, README.md
   kalux_reviews_v1/    src/main.leo, program.json, tests/, signer_tests/, direct_tests/, admin_tests/, README.md
@@ -654,6 +656,161 @@ mapping cards: field => Card   // name key => the card
 - No admin function, no fee, no money. The constructor is `@admin`, so the admin can upgrade it
   during the beta.
 
+## kalux_opportunities_v1
+
+The public board of business-to-business opportunities: work to subcontract, capacity to offer,
+supplies wanted or offered, a partnership, a referral. An opportunity is public on purpose, posted
+under a business name its poster owns, as a job posting is. Nothing about a business that responds
+ever touches this program: a response is one signed `hello` (`kalux_letters_v1`) to the
+opportunity's poster, its words sealed to the hybrid response key the opportunity carries. So
+there is no `respond` function, no response is stored and none is counted. No money moves here
+(`PLAN.md`, decision 17): the program imports no token program.
+
+### Interface
+
+Constants: `KIND_BUSINESS = 1u8` (kalux_names_v1's), statuses `OPEN = 1u8`, `CLOSED = 2u8`,
+`REMOVED = 3u8`, `BLOCKS_PER_DAY = 28_800u32`, `MAX_DAYS = 30u8`, `BODY_BYTES = 1488u16`
+(48 fields), `KEM_ML_KEM_768 = 1u8` with `KEM_768_BYTES = 1184u16`, `KEM_ML_KEM_1024 = 2u8` with
+`KEM_1024_BYTES = 1568u16`, `CURRENCY_NONE = 0u8`, `CURRENCY_USD = 1u8`, `NAME_KEY_TAG`
+(kalux_names_v1's, as bytes), settings keys `OPEN_CAP = 0u8` and `OPPORTUNITY_FEE = 1u8`,
+`DEFAULT_OPEN_CAP = 10u64`, `MAX_OPEN_CAP = 1000u64`.
+
+```
+struct Facts {               // what `update` may change; the field of work is not in it
+    kind: u8,        // 1 subcontracting, 2 supply, 3 partnership, 4 referral, 5 other
+    direction: u8,   // 1 offering, 2 seeking
+    place: u8,       // 1 on site, 2 remote, 3 either
+    value_type: u8,  // 0 not shown, 1 for the whole job, 2 an hour, 3 a month, 4 a year, 5 a unit
+    currency: u8,    // 0 when no value is shown; 1 US dollars, in cents; 2 to 255 held
+    value_min: u64,  // in the currency's smallest unit; 0 when no value is shown
+    value_max: u64,  // at least value_min and at least 1 when a value is shown; 0 when not
+}
+
+struct Opportunity {
+    business: field,          // the poster's business name (encoded as above), published by the opportunity
+    business_key: field,      // its key in kalux_names_v1, computed from `business` by `post`
+    poster: address,          // the account that posted it
+    kind: u8, direction: u8, place: u8, value_type: u8, currency: u8, value_min: u64, value_max: u64,
+    field_of_work: u8,        // 0 any field, or 1 to 255; set by `post` and never changed
+    response_key: [field; 2], // the P-256 half of the response key, packed (33 bytes)
+    posted_at: u32,
+    updated_at: u32,
+    expires_at: u32,          // expired from this height on
+    status: u8,               // 1 open, 2 closed, 3 removed
+}
+
+struct ResponseKem { alg: u8, length: u16, words: [field; 51] }   // the ML-KEM half; kalux_jobs_v1's HiringKem layout
+struct Body { length: u16, words: [field; 48] }                   // title, area and description, packed by the app
+struct OpportunityKey { poster: address, id: field }              // its poster's account and the id the app chose
+struct BusinessSlot { poster: address, index: u32 }
+struct FieldSlot { field_of_work: u8, index: u32 }
+
+mapping opportunities:  OpportunityKey => Opportunity     // (poster, id) => the opportunity
+mapping bodies:         OpportunityKey => Body            // (poster, id) => its body
+mapping response_kems:  OpportunityKey => ResponseKem     // (poster, id) => the ML-KEM half of its response key
+mapping board_count:    u8             => u32             // 0u8 => how many opportunities were ever posted
+mapping board_at:       u32            => OpportunityKey  // i => key of the i-th, from 0
+mapping field_count:    u8             => u32             // field of work (0 = any) => how many were ever posted for it
+mapping field_at:       FieldSlot      => OpportunityKey  // (field, i) => key of the i-th posted for that field
+mapping business_count: address        => u32             // business account => how many it ever posted
+mapping business_at:    BusinessSlot   => field           // (account, i) => id of its i-th; its key is (account, id)
+mapping open_count:     address        => u32             // business account => its opportunities with status open
+mapping settings:       u8             => u64             // OPEN_CAP (unset: 10), OPPORTUNITY_FEE (unset: 0)
+```
+
+| Function | Inputs (all public) | Output | Who | Fails when |
+|---|---|---|---|---|
+| `post` | `id: field`, `business: field`, `field_of_work: u8`, `facts: Facts`, `response_key: [field; 2]`, `response_kem: ResponseKem`, `days: u8`, `body: Body`, `valid_until: u32` | `Final` | The account that owns the business name in kalux_names_v1, signing for itself | The caller is not the signer (a program in the middle); `id` is 0; a fact out of range (below); a bad P-256 key shape; `response_kem` is not algorithm 1 with length 1,184 or algorithm 2 with length 1,568; `days` not 1 to 30; `body.length` not 1 to 1,488; `business` has a bit set above its 31 bytes; the block height is past `valid_until`; the opportunity fee setting is not 0; the caller does not own the name with `business`'s key, or it is not a business name (0, a person's name, a released or reserved name, or any field that is not a registered name finds nothing); the caller already used the id; the caller already holds the cap of open opportunities |
+| `update` | `id: field`, `facts: Facts`, `response_key: [field; 2]`, `response_kem: ResponseKem`, `days: u8`, `body: Body`, `valid_until: u32` | `Final` | The account that posted it, signing for itself, while it still owns the name | The caller is not the signer; a fact out of range; a bad key shape or ML-KEM half; `days` not 1 to 30; `body.length` not 1 to 1,488; the caller has no opportunity with that id (another account's is not found, and neither is id 0); the block height is past `valid_until`; it is not open, or has expired; the caller no longer owns the business name, or it is no longer a business name. It does not check the fee setting or the cap |
+| `close` | `id: field`, `valid_until: u32` | `Final` | The account that posted it (it need not still own the name) | The caller has no opportunity with that id; the block height is past `valid_until`; it is not open (an expired open one can be closed) |
+| `remove` | `poster: address`, `id: field` | `Final` | The admin, directly | Not a direct call from the admin; `poster` has no opportunity with that id; it is already removed |
+| `set_open_cap` | `cap: u64` | `Final` | The admin, directly | Not a direct call from the admin; `cap` not 1 to 1,000 |
+| `set_opportunity_fee` | `fee: u64` | `Final` | The admin, directly | Not a direct call from the admin |
+
+- **The facts** (`facts_ok`): `kind` 1 to 5; `direction` 1 or 2; `place` 1 to 3. A value is either
+  not shown (`value_type` 0, `currency` 0, both amounts 0) or shown (`value_type` 1 to 5,
+  `currency` 1, `value_max` at least `value_min` and at least 1).
+- **The currency** is the one code table `kalux_jobs_v1` shares (`PLAN.md`, decision 21): 0 none,
+  required when no value is shown; 1 US dollars, in cents; 2 USDCx, in its smallest unit, held;
+  3 to 255 held. Only 0 and 1 are accepted today. The member is in `Facts` now because an upgrade
+  can widen the check and can never change an input.
+- **The field of work** is an input of `post` alone, outside `Facts`, and any `u8`: 0 means open
+  to businesses of any field and is indexed under field 0; 1 to 255 are the app's list. `update`
+  has no field input, so an opportunity never moves to another field's index; a business that
+  wants another field closes and posts again. The field is a filter for readers, not a gate: the
+  poster's own field does not limit which field it posts for, and nothing here limits who
+  responds.
+- **Only an account posts.** `post` and `update` hold
+  `assert_eq(std::ctx::caller(), std::ctx::signer());`, as `kalux_letters_v1`'s `hello` does, so a
+  program in the middle is refused even when it owns a business name. Responses go to the poster's
+  address as private records, and a program's address has no view key, so nobody could read the
+  responses to a program's opportunity. `close` takes any caller; no program can have anything to
+  close. `kalux_jobs_v1` has no such check.
+- **The response key** is hybrid, as a posting's hiring key: `response_key` is its P-256 half
+  (first field's lowest byte 0x02 or 0x03 and nothing above its 31 bytes; at most 2 bytes in the
+  second field; not checked to be on the curve), and `response_kems` holds its ML-KEM half under
+  the same key. `update` may replace both halves; the chain keeps only the new key, so the
+  poster's app must keep every key an opportunity ever had to open responses sealed to an old one.
+- **The last block a call may land in** (`valid_until`): `post`, `update` and `close` each take
+  it and are refused in a block above it. Here, unlike `kalux_jobs_v1` (whose `update` and
+  `close` take no bound), all three need it. A signed call that did not land stays valid for as
+  long as its checks would pass, and anyone who kept it (a node, the proving service) can send it
+  again. Without a bound, an old `update` could land after a newer one and put back older words
+  and an older response key, the one case `update` exists to end (a key that leaked); an old
+  `close` could close for good an opportunity its poster decided to keep. With the bound, once
+  the chain is past `valid_until` that call never lands. Until then it still can, in any order
+  with a newer one: the app sets `valid_until` about an hour of blocks ahead, sends no second
+  change to an opportunity while an earlier one may still land, and reads the chain's key after
+  `valid_until` before it tells anyone which key is current. Found in review on a local devnode
+  (2026-12-06) with the text before the bound: a kept `update` landed 21 blocks after a newer one
+  and replaced its key. The bound itself is tested only at its far sides (0, 3 and the highest
+  `u32`), since a test cannot pick its height; on that devnode a `post` bounded at 241 landing in
+  242 was rejected and one bounded at 243 landing in 243 accepted, and `update` and `close` hold
+  the same line.
+- **The business name, the id and expiry** work exactly as in `kalux_jobs_v1` (above): the name
+  in the clear and its key computed in the circuit; ids per account;
+  `expires_at = height + days x 28,800`, set again by `update`; an expired opportunity keeps
+  status open and counts against the cap until its poster closes it.
+- **The cap**: 10 open opportunities per account by default (a business holds fewer open
+  opportunities than job postings), settable by the admin from 1 to 1,000. It limits one account,
+  not one owner (Known limits).
+- **No fee in v1.** `settings[1u8]` (the opportunity fee) is 0 until the admin sets it, and `post`
+  refuses to run unless it is 0, so an upgrade can add a paid path to posting without changing
+  `post`'s inputs. Responding is never charged here: it does not touch this program.
+- **Reading the board without a server**: `board_count[0u8]` and `board_at[i]` for every
+  opportunity; `field_count[f]` and `field_at[{f, i}]` for one field, where a reader showing field
+  n merges it with field 0; `business_count[account]` and `business_at[{account, i}]` for one
+  business; then `opportunities[key]`, `bodies[key]` and `response_kems[key]`. The app shows an
+  opportunity only while `owner_of[opportunity.business_key]` (kalux_names_v1) is
+  `opportunity.poster`.
+
+### Sizes, measured
+
+`leo build` and `leo synthesize` (Leo 4.4.6, 2026-12-06). The compiled program is 46.14 KB
+(47,243 bytes of Aleo instructions).
+
+| Function | Constraints | Variables |
+|---|---|---|
+| `post` | 238,294 | 278,999 |
+| `update` | 82,746 | 103,046 |
+| `close` | 13,313 | 18,374 |
+| `remove` | 13,299 | 18,377 |
+| `set_open_cap` | 11,447 | 16,918 |
+| `set_opportunity_fee` | 11,318 | 16,884 |
+| All | 370,417 | 452,598 |
+
+The committed text has not been deployed, even on a local devnode, so it has no measured fee.
+The text before `update` and `close` took `valid_until` (45.91 KB, 369,387 constraints) was
+deployed on a local devnode in review on 2026-12-06: deployment 31.803869 credits; `post`
+0.040229, `remove` 0.004141, `set_open_cap` 0.001793 and `set_opportunity_fee` 0.001807 credits a
+call, four functions whose text has not changed since; `update` 0.034327 and `close` 0.003982,
+each before its one more input. In that run the owner's direct `remove`, `set_open_cap` and
+`set_opportunity_fee` were accepted and a second account's rejected; an `update` landing at
+`expires_at` was rejected and a `close` after it accepted.
+
+`post` hashes the business name with SHA3-256 in its circuit and takes the 51-field ML-KEM half
+and the 48-field body as public inputs.
+
 ## kalux_marks_v1
 
 Business marks (`PLAN.md`, Later, "a verified business mark"; decided 2026-12-04). A mark is a
@@ -1038,6 +1195,7 @@ From the same local devnode deployments:
 | `kalux_listings_v1` | 27.84 KB | 293,144 | Not measured |
 | `kalux_requests_v1` | 26.94 KB | 498,050 | Not measured |
 | `kalux_cards_v1` | 1.30 KB | 22,500 | Not measured |
+| `kalux_opportunities_v1` | 46.14 KB | 370,417 | Not measured for this text (31.80 for the text before `update` and `close` took `valid_until`; Sizes, measured, above) |
 | `kalux_marks_v1` | 8.47 KB | 88,320 | Not measured |
 | `kalux_credentials_v1` | 1.64 KB | 25,081 | 3.474085 |
 | `kalux_reviews_v1` | 10.37 KB | 509,740 | Not measured |
@@ -1215,6 +1373,19 @@ There is no mapping, so nothing on chain counts anyone's letters.
 |---|---|---|---|
 | A card | `cards` | That the account holding a name's key issued a card, at what height, and whether it shows it | Everyone. The name itself is never an input; the key can be matched to a name by guessing (Known limits) |
 
+### kalux_opportunities_v1
+
+| What | Where | What it reveals | To whom |
+|---|---|---|---|
+| An opportunity: business name, its key, poster account, kind, direction, place, value range and currency if shown, the field it is for, the P-256 half of its response key, body, heights, status | `opportunities`, `bodies`, `post` and `update` inputs, the caller in the on-chain call | Everything in the opportunity | Everyone. Opportunities are public on purpose |
+| An opportunity's ML-KEM encapsulation key | `response_kems`, `post` and `update` inputs | The ML-KEM half of its response key; public, like the P-256 half | Everyone. Public on purpose: responders seal to it |
+| The board's order, and each field's | `board_count`, `board_at`, `field_count`, `field_at` | How many opportunities were ever posted, for each field, in what order | Everyone |
+| A business's opportunities | `business_count`, `business_at`, `open_count` | How many opportunities a business posted and has open | Everyone. Only an account holding a business name can post, so no person's activity is counted (K-03) |
+| Moderation | `remove`'s inputs, the status | That the admin removed an opportunity, and when | Everyone |
+| Settings | `settings` | The cap of open opportunities and the fee setting | Everyone |
+| Who posted | The poster account in the opportunity; the fee payer of `post`, `update` and `close` | The business's account | Everyone. An opportunity names its poster anyway |
+| Who responded, to which opportunity, how many did, what they wrote | Nowhere in this program | Nothing: a response is a `hello` (kalux_letters_v1, above), which shows only that some hello was sent | Nobody through this program. The poster and the responder hold the records |
+
 ### kalux_marks_v1
 
 | What | Where | What it reveals | To whom |
@@ -1279,6 +1450,7 @@ Inside the programs the admin can do exactly this, and nothing else:
 | `kalux_listings_v1` | Remove a listing; set the cap of listed listings; set the listing fee | Edit a listing; publish under a business's name; withdraw a listing on its owner's behalf |
 | `kalux_requests_v1` | Remove a request; set the request fee | Edit or close a request; learn who posted it from the program; read an answer; answer for a business |
 | `kalux_cards_v1` | Nothing (it has no admin function) | Issue, switch or remove a card |
+| `kalux_opportunities_v1` | Remove an opportunity; set the cap of open opportunities; set the opportunity fee (any value but 0 stops new posts) | Edit an opportunity; post under a business's name; close an opportunity on its poster's behalf; see or touch a response |
 | `kalux_marks_v1` | Add a marker account (once ever, itself included); retire one from a height on, and move that height earlier; once it has added itself as a marker, end or replace any mark | Make a mark or end one without adding itself as a marker; add back a retired marker; accept or drop a mark for a business; mark a person's name, or a key held by another account or kept for nobody; set a fee (there is no fee setting) |
 | `kalux_credentials_v1` | Nothing (it has no admin function) | Issue, replace or withdraw a credential; learn whom one is about or what it says |
 | `kalux_reviews_v1` | Remove a review (its reply goes with it); remove a reply; set the offer fee (any value but 0 stops new offers) | Write, revise or withdraw a review; reply for a business; cancel an offer or a ticket; learn who wrote a review from the program |
@@ -1388,6 +1560,7 @@ only").
    | `kalux_listings_v1/src/main.leo` | 292 | `@admin(address = ...)` |
    | `kalux_requests_v1/src/main.leo` | 286 | `@admin(address = ...)` |
    | `kalux_cards_v1/src/main.leo` | 68 | `@admin(address = ...)` |
+   | `kalux_opportunities_v1/src/main.leo` | 465 | `@admin(address = ...)` |
    | `kalux_marks_v1/src/main.leo` | 307 | `@admin(address = ...)` |
    | `kalux_credentials_v1/src/main.leo` | 100 | `@admin(address = ...)` |
    | `kalux_reviews_v1/src/main.leo` | 413 | `@admin(address = ...)` |
@@ -1410,6 +1583,14 @@ only").
    they go after it, in any order. None of the three has been deployed on a local devnode yet:
    do that first, as was done for the first three, and run each admin function by direct call
    from the owner and once from another account.
+   `kalux_opportunities_v1` imports `kalux_names_v1` too and goes after it, in any order with the
+   others. Its committed text has not been deployed on a local devnode (an earlier text was, in
+   review: kalux_opportunities_v1, "Sizes, measured"): do that first, run each admin function by
+   direct call from the owner and once from another account, and send one `update` and one
+   `close` whose `valid_until` is the block before the one they land in, which must be rejected,
+   and one each whose `valid_until` is the block they land in, which must be accepted. Also
+   there: an `update` landing at `expires_at` must be rejected, and one by an account whose
+   business name now belongs to another business.
    `kalux_credentials_v1` imports `kalux_names_v1` too and goes after it, beside them; it has no
    admin function. It was deployed on a local devnode by the review of 2026-12-06: `issue` and
    `revoke` were executed there by direct call and accepted, and refused through a program
@@ -1484,6 +1665,10 @@ is tested").
 | `kalux_requests_v1` | As deployed | 41 | 11 | 30 |
 | `kalux_requests_v1` | Admin functions | 9 | 4 | 5 |
 | `kalux_cards_v1` | As deployed | 16 | 6 | 10 |
+| `kalux_opportunities_v1` | As deployed | 13 | 1 | 12 |
+| `kalux_opportunities_v1` | Posted directly | 137 | 26 | 111 |
+| `kalux_opportunities_v1` | Admin functions | 30 | 14 | 16 |
+| `kalux_opportunities_v1` | Time passed | 8 | 5 | 3 |
 | `kalux_marks_v1` | As deployed | 17 | 2 | 15 |
 | `kalux_marks_v1` | Admin functions | 12 | 4 | 8 |
 | `kalux_marks_v1` | Markers and holders | 97 | 34 | 63 |
@@ -1515,6 +1700,35 @@ that line exactly once. **Run directly**: `leo run` on the committed program, no
 out (tried 2026-12-04), the calls in five must-fail tests go through, so those tests fail and so
 does the run.
 
+`kalux_opportunities_v1` (added 2026-12-06; its three rows are not in the "All" row) has the
+caller check of `hello` on `post` and `update`, `assert_eq(std::ctx::caller(), std::ctx::signer());`,
+so it is tested as `kalux_letters_v1` is. **As deployed** (`tests/`): the committed program
+refuses every `post` and `update` a test makes, from the test program and through
+`kalux_party_opportunities`, and each admin function from a program. **Posted directly**
+(`direct_tests/`): against a copy in which that line, once in each of the two functions, also lets
+the folder's test programs and `kalux_party_opportunities` call (`run_tests.py`,
+`POSTER_STAND_IN`), so they stand in for two signing accounts; one file runs as a throwaway
+signer. **Admin functions** (`admin_tests/`): the same stand-in, the admin check reading the
+signer, and kalux_names_v1's admin check reading the signer too, so two tests can reserve a name;
+one file runs as a throwaway signer, so each admin function is shown refused for a signer who is
+not the owner beside the same call signed by the owner, which works. **Time passed**
+(`time_tests/`): each file alone, against a copy with the same stand-in and one more line
+changed, which the runner must find exactly once: a day of 0 blocks in this program, so an
+opportunity expires at the height it was posted at (`update` at `expires_at` must fail, `close`
+works); or a release hold of 0 blocks in kalux_names_v1, so the second account registers a name
+the first released (the old poster's `update` and `post` under it must fail, its `close` works,
+the new owner posts). The runner fails unless it finds the caller check exactly twice. **Run directly**: `leo run` on
+the committed program, nothing changed: `post` and `update` called by the signer run and name it
+as the poster, and the same calls through `kalux_party_opportunities` are refused by the caller
+check (`assert.eq self.caller self.signer`). With every check of the program taken out of a copy
+but the caller check and the admin check (tried 2026-12-06, before the bound on `update` and
+`close`, the time tests and the admin signer file were added), the calls of 104 of the 122
+must-fail tests of `direct_tests/` and `admin_tests/` go through, so those tests fail and so does
+the run. The other 18 are refused without a check of their own: seven find no opportunity under
+the caller's key or the poster named (another account's, an unknown id, id 0), two lower an
+open count that is already 0 (`close` twice, `close` after `remove`), and nine are the admin
+check, which was left in.
+
 `kalux_credentials_v1` has three passes, for the same reason as the hello: `issue` and `revoke`
 refuse any caller but the signer, and every call in `leo test` comes from a program. **As
 deployed** (`tests/`): 10 tests (2 must work, 8 must fail): every `issue` and `revoke` is refused,
@@ -1544,6 +1758,23 @@ and `kalux_jobs_v1` as deployed has 104 (22 and 82: `tests/test_kalux_jobs_v1_cu
 tests, 7 more in `tests/test_kalux_jobs_v1_kem.leo` for ML-KEM-1024, and the 5 of
 `tests/test_kalux_jobs_v1_bound.leo` for the last block a post may land in). The six programs
 together have 402 tests (116 must work, 286 must fail).
+
+**All ten, counted 2026-12-07** on the merged tree of the five round-nine slices (`run_tests.py`,
+Leo 4.4.6, every pass green). These replace the partial totals above and below:
+
+| Program | Tests | Must work | Must fail |
+|---|---|---|---|
+| `kalux_names_v1` | 111 | 35 | 76 |
+| `kalux_letters_v1` | 45 | 12 | 33 |
+| `kalux_jobs_v1` | 124 | 31 | 93 |
+| `kalux_listings_v1` | 56 | 17 | 39 |
+| `kalux_requests_v1` | 50 | 15 | 35 |
+| `kalux_cards_v1` | 16 | 6 | 10 |
+| `kalux_opportunities_v1` | 188 | 46 | 142 |
+| `kalux_marks_v1` | 131 | 44 | 87 |
+| `kalux_reviews_v1` | 107 | 34 | 73 |
+| `kalux_credentials_v1` | 41 | 10 | 31 |
+| All ten | 869 | 250 | 619 |
 
 `kalux_marks_v1` (2026-12-05; counts of 2026-12-06, after review) adds the rows above, counted in
 neither the "All" row nor the 402, and three more passes: **markers and holders** (`marker_tests/`), **a mark at its
@@ -1672,6 +1903,29 @@ What the test framework can and cannot do, found by trying it:
   the node's REST interface a struct key is passed as a URL-encoded struct literal, for example
   `{poster: aleo1...,id: 1field}` (checked against the local devnode on 2026-12-04; not yet
   against a public explorer).
+- **Responses to an opportunity are not checked by any program.** `kalux_letters_v1` takes a
+  hello from anyone, so any account, a person's included, can send one under an opportunity's
+  lookup id. "Business accounts only" for responses is the poster's app's check of the record's
+  `from` against kalux_names_v1's `owner_of` and `info`, not a circuit's. A business name is free
+  and unchecked: it shows that the account registered as a business, not that a business stands
+  behind it.
+- **The opportunities board can be flooded** as the job board can: posting is free in v1 and the
+  cap (10) is per account. The admin's `remove` is the only check on chain.
+- **An opportunity's field is a filter, not a gate**: any business posts for any field, and
+  nothing on chain limits who responds.
+- **Expired opportunities count against the cap** until their poster closes them. An
+  opportunity expiring is tested only in a copy whose day has no blocks (Tests, "Time passed"):
+  `leo test` has one height per test.
+- **A change to an opportunity that did not land can still land until its `valid_until`**, in
+  any order with a newer one, so for that long the poster's app cannot be sure which words and
+  which response key the chain will hold; it reads them again once that block has passed. The
+  bound is tested far from its edge only (0, 3 and the highest `u32`).
+- **The committed `kalux_opportunities_v1` has not run on a devnode.** The text before `update`
+  and `close` took `valid_until` did, in review (kalux_opportunities_v1, "Sizes, measured"). For
+  the committed text, the admin functions accepting the owner's direct call and refusing another
+  account's are tested through `leo test`'s admin pass (the same calls signed by the owner and by
+  a throwaway account) and the as-deployed refusals; `post` and `update` taking a direct call are
+  shown by `leo run`, which makes no proof and runs no on-chain code.
 - **A mark is only as good as its marker** (`kalux_marks_v1`). A stolen marker key can mark
   businesses until the admin retires it; the program checks a domain's length only, not that it is
   a domain or passes the app's marking policy, and leaves which marks show to the app.
