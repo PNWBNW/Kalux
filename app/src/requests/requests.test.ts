@@ -277,6 +277,23 @@ describe("answering", () => {
     expect(mine.ok && mine.rows[0]!.answers).toHaveLength(1);
   });
 
+  it("keeps and retries an answer only under the one id text the list reads give", async () => {
+    const id = await post();
+    fake.failNext(BEN, FAILED_IN_WALLET);
+    await answerRequest(ben.deps, id, "Thursday works.");
+    const k = await kept(ben);
+    const entry = k.answered[0]!;
+    const withId = (request: string) => ({ ...k, answered: [{ ...entry, request }] });
+    // The vault takes the same shape canonicalRequestId takes: no leading zero, at most 80 digits.
+    expect(parseKept(withId("9".repeat(80)))).not.toBeNull();
+    for (const bad of ["9".repeat(81), "007", "00", "+7", " 7", "7 "]) expect(parseKept(withId(bad)), bad).toBeNull();
+    // An id kept in the vault that is not a request id is not sent again: 80 nines is above 2^248.
+    await ben.session.transaction(async (tx) => tx.write(REQUESTS_COLLECTION, withId("9".repeat(80))));
+    const writes = fake.writes.length;
+    expect(await retryAnswer(ben.deps, "9".repeat(80))).toEqual({ ok: false, reason: "damaged" });
+    expect(fake.writes.length).toBe(writes);
+  });
+
   it("the longest answer still fits the program's reply", async () => {
     const offer = hybridOffer((await generateKeyPair("session")).publicKey, newKemSeed());
     for (const ch of ['"', "\\", "é", "\u{1F600}", "x"]) {

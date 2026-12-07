@@ -145,8 +145,10 @@ export async function nextPage(context: ChainContext, which: ListKind, list: Lis
   if (signal?.aborted) return { kind: "aborted" };
   if (!page.ok) return failureOf(page);
   // Every refused business name on the page: whether the account it was kept for holds it.
+  // A first page (and reading the list again) asks afresh, so an exemption the admin has since
+  // ended with `unreserve` does not outlive it in this tab.
   const pairs = page.value.entries.flatMap((e) => (e.kind === "item" ? [{ name: e.item.business, account: e.item.key.poster }] : []));
-  await checkChainNames(context, pairs, signal ? { signal } : {});
+  await checkChainNames(context, pairs, { ...(signal ? { signal } : {}), fresh: list === null });
   if (signal?.aborted) return { kind: "aborted" };
   return { kind: "ok", value: await addPage(list, page.value, height) };
 }

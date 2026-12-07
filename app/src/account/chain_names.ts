@@ -78,28 +78,38 @@ export function shownName(name: string, account: string | null): ShownName {
 export const exemptionKnown = (name: string, account: string): boolean => EXEMPT.has(pairKey(name, account));
 
 /**
- * Reads whether a refused name is held by the account the admin kept it for, and remembers it.
- * A name the app does not refuse is never read. A read that fails is not remembered, so it is asked
- * again next time; until then the name counts as refused.
+ * What a check may be told: `signal` stops it; `fresh` reads again what this tab already decided
+ * (the admin may since have run `unreserve`, or the name may have moved), as reading a list again does.
  */
-export async function checkChainName(chain: ChainContext, name: string, account: string | null, options: { signal?: AbortSignal } = {}): Promise<NameTrust> {
+export type CheckOptions = { readonly signal?: AbortSignal; readonly fresh?: boolean };
+
+/**
+ * Reads whether a refused name is held by the account the admin kept it for, and remembers it.
+ * A name the app does not refuse is never read. A read that fails is not remembered (and a fresh
+ * read that fails forgets what was known), so it is asked again next time; until then the name
+ * counts as refused.
+ */
+export async function checkChainName(chain: ChainContext, name: string, account: string | null, options: CheckOptions = {}): Promise<NameTrust> {
   if (refusalOf(name) === null) return "trusted";
   if (account === null || !isAddress(account)) return "refused";
   const key = pairKey(name, account);
   const known = EXEMPT.get(key);
-  if (known !== undefined) return known ? "kept" : "refused";
-  const read = options.signal ? { signal: options.signal } : {};
+  if (known !== undefined && options.fresh !== true) return known ? "kept" : "refused";
+  const read = { ...(options.signal ? { signal: options.signal } : {}), ...(options.fresh === true ? { fresh: true } : {}) };
   const [keptFor, owner] = await Promise.all([readReservedFor(chain, name, read), readOwnerOf(chain, name, read)]);
-  if (!keptFor.ok || !owner.ok) return "refused";
+  if (!keptFor.ok || !owner.ok) {
+    EXEMPT.delete(key);
+    return "refused";
+  }
   const exempt = keptFor.value === account && owner.value === account;
   EXEMPT.set(key, exempt);
   return exempt ? "kept" : "refused";
 }
 
 /** `checkChainName` for every pair, each refused pair read once, a few at a time. */
-export async function checkChainNames(chain: ChainContext, pairs: readonly { readonly name: string; readonly account: string | null }[], options: { signal?: AbortSignal } = {}): Promise<void> {
+export async function checkChainNames(chain: ChainContext, pairs: readonly { readonly name: string; readonly account: string | null }[], options: CheckOptions = {}): Promise<void> {
   const todo = new Map<string, { name: string; account: string }>();
-  for (const p of pairs) if (p.account !== null && refusalOf(p.name) !== null && !EXEMPT.has(pairKey(p.name, p.account))) todo.set(pairKey(p.name, p.account), { name: p.name, account: p.account });
+  for (const p of pairs) if (p.account !== null && refusalOf(p.name) !== null && (options.fresh === true || !EXEMPT.has(pairKey(p.name, p.account)))) todo.set(pairKey(p.name, p.account), { name: p.name, account: p.account });
   const queue = [...todo.values()];
   const worker = async () => {
     for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
@@ -110,7 +120,7 @@ export async function checkChainNames(chain: ChainContext, pairs: readonly { rea
   await Promise.all([worker(), worker(), worker()]);
 }
 
-/** Forgets every exemption read (a test's fresh start; also when the person asks to read again). */
+/** Forgets every exemption read: a test's fresh start. Reading a list again uses `fresh` instead. */
 export function forgetNameChecks(): void {
   EXEMPT.clear();
 }

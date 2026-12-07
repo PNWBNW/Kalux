@@ -366,6 +366,16 @@ describe("after a page, and coming back", () => {
     expect(noneOpen(list, boardView(list, filters, false), filters)).toBe(false);
     const open = await whole(await chainOf([posting(1)]));
     expect(noneOpen(open, boardView(open, NO_FILTERS, false), NO_FILTERS)).toBe(false);
+    // An open posting hidden because its poster no longer holds the name is not "none open".
+    const moved = await whole(await chainOf([posting(1, { poster: BEN, business: "sample-gone" })], { owners: { "sample-gone": ANA } }));
+    const hidden = boardView(moved, NO_FILTERS, false);
+    expect([hidden.rows.length, hidden.hiddenByName]).toEqual([0, 1]);
+    expect(noneOpen(moved, hidden, NO_FILTERS)).toBe(false);
+    // Nor is one left out for a name the app keeps back.
+    const keptBack = await whole(await chainOf([posting(1, { business: "support" })]));
+    const left = boardView(keptBack, NO_FILTERS, false);
+    expect([left.rows.length, left.keptBack]).toEqual([0, 1]);
+    expect(noneOpen(keptBack, left, NO_FILTERS)).toBe(false);
   });
 
   it("keeps the pages read in memory for half an hour, and the scroll place once", async () => {

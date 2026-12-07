@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -20,6 +20,7 @@ import { ProfileBody } from "../directory/ProfilePage";
 import { ListingCard } from "../directory/parts";
 import { BoardBody } from "../jobs/BoardPage";
 import { NO_FILTERS, boardView, nextPage as nextPostings, readOne as readPosting } from "../jobs/board";
+import { JOBS } from "../jobs/copy";
 import { PostingCard } from "../jobs/PostingCard";
 import { PostingDetail } from "../jobs/PostingPage";
 import { SAMPLE_ACCOUNTS, SAMPLE_POSTINGS, SAMPLE_TABLE, type SamplePosting, sampleId, scriptedChain } from "../jobs/sample_board";
@@ -179,6 +180,37 @@ describe("the job board and a posting", () => {
     expect(text).toContain(KEPT_FOR_NAME);
   });
 
+  it("reads an exemption again when the board is read again, so one the admin ended stops showing", async () => {
+    const answers = await boardAnswersWithNames(NAME_POSTINGS);
+    const kept = (await nextPostings(scriptedChain(answers), { kind: "board" }, null)) as { kind: "ok"; value: Parameters<typeof boardView>[0] };
+    expect(boardView(kept.value, NO_FILTERS, false).rows.some((r) => r.kind === "posting" && r.posting.business === KEPT_FOR_NAME)).toBe(true);
+    // The admin runs `unreserve`: reserved_for no longer names the holder.
+    const path = [...answers.keys()].find((k) => k.includes("/reserved_for/"))!;
+    const after = new Map(answers);
+    after.delete(path);
+    const again = await nextPostings(scriptedChain(after), { kind: "board" }, null);
+    if (again.kind !== "ok") throw new Error(again.kind);
+    const view = boardView(again.value, NO_FILTERS, false);
+    expect(view.rows.some((r) => r.kind === "posting" && r.posting.business === KEPT_FOR_NAME)).toBe(false);
+    expect(trustOf(KEPT_FOR_NAME, KEPT_FOR_ACCOUNT)).toBe("refused");
+    // A fresh read that fails forgets what was known: refused until it reads.
+    await checkChainName(scriptedChain(answers), KEPT_FOR_NAME, KEPT_FOR_ACCOUNT, { fresh: true });
+    expect(trustOf(KEPT_FOR_NAME, KEPT_FOR_ACCOUNT)).toBe("kept");
+    await checkChainName(scriptedChain(new Map(), { statuses: { [path]: 503 } }), KEPT_FOR_NAME, KEPT_FOR_ACCOUNT, { fresh: true });
+    expect(exemptionKnown(KEPT_FOR_NAME, KEPT_FOR_ACCOUNT)).toBe(false);
+    expect(trustOf(KEPT_FOR_NAME, KEPT_FOR_ACCOUNT)).toBe("refused");
+  });
+
+  it("does not say nothing is open when every open posting read was left out for its name", async () => {
+    const chain = scriptedChain(await boardAnswersWithNames([posting(2, MILL as string, "support")]));
+    const page = await nextPostings(chain, { kind: "board" }, null);
+    if (page.kind !== "ok") throw new Error(page.kind);
+    const text = readable(render(<BoardBody state={{ list: page.value, phase: "idle", failure: null }} filters={NO_FILTERS} onFilters={noop} showByName={false} onShowByName={noop} onMore={noop} onRetry={noop} />));
+    expect(text).toContain(CHAIN_NAME.hidden.postings(1));
+    expect(text.includes(JOBS.board.noneOpen(false)), text).toBe(false);
+    expect(text.includes(JOBS.board.noneOpen(true)), text).toBe(false);
+  });
+
   it("marks a posting opened by its address: the account in the name's place, with the line, and no name", async () => {
     const chain = await sampleBoardWithNames();
     const read = await readPosting(chain, KEPT_BACK_ACCOUNT, sampleId(201));
@@ -297,6 +329,12 @@ describe("a request read by its id", () => {
 });
 
 // ---- The walk: every view that shows a chain name goes through the helper ------------------------
+//
+// The walk refuses by default. Every file under components/ and app/ is read, except tests and the
+// files named in NEVER_SHIPPED (each proven below to be reached by no walked file). In each, every
+// use of a chain name (`.business`, `them.name`, `face.name`, `answer.from`, `.otherNames`, and
+// destructuring any of them) fails unless it is an argument of the helper, a read that only tests
+// or keys on it, or a spot named in NOT_CHAIN_NAMES with the reason it is safe.
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const appRoot = fileURLToPath(new URL("../../..", import.meta.url));
@@ -312,6 +350,26 @@ const code = (p: string) =>
     .split("\n")
     .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
     .join("\n");
+
+/**
+ * The only files the walk skips besides tests: the sample sources the browser tests swap in, the
+ * made-up data they read, the apply, post and requests samples the tests build on, and this slice's
+ * fixture. Each is reached only by tests or by another file here (checked below), so no route
+ * holds one.
+ */
+const NEVER_SHIPPED: readonly string[] = [
+  "components/jobs/sample_source.ts",
+  "components/jobs/sample_board.ts",
+  "components/directory/sample_source.ts",
+  "components/directory/sample_directory.ts",
+  "components/apply/sample.tsx",
+  "components/post/sample.tsx",
+  "components/requests/sample.tsx",
+  "components/names/test_support.ts",
+];
+
+/** Whether the walk reads the file at `file` (relative to app/src). */
+const walked = (file: string): boolean => /^(components|app)\//.test(file) && /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file) && !NEVER_SHIPPED.includes(file);
 
 /**
  * Every component that shows a name read from the chain, and which names. Each must use the helper
@@ -330,50 +388,160 @@ const VIEWS: Readonly<Record<string, string>> = {
 };
 
 /**
- * Names that are shown without the helper, and why each is safe. Anything else that looks like a
- * chain name fails the walk.
+ * Names that are shown or handed on without the helper, and why each is safe. Anything else that
+ * uses a chain name fails the walk.
  */
 const NOT_CHAIN_NAMES: readonly { file: string; pattern: RegExp; why: string }[] = [
-  { file: "components/apply/ApplyParts.tsx", pattern: /<bdi>\{(r|row)\.name\}<\/bdi>/g, why: "a name an applicant claims, inside the sealed application; apply/service.ts drops it when reserved" },
+  {
+    file: "components/apply/ApplyParts.tsx",
+    pattern: /<bdi>\{(r|row)\.name\}<\/bdi>|\brow\.otherNames\b/g,
+    why: "names applicants claim, inside sealed applications; apply/service.ts takes one only when its owner_of is the sender and core's nameRefusal (the app's words, then the business names and their impostor forms) refuses nothing in it",
+  },
+  { file: "components/apply/ApplyParts.tsx", pattern: /<MineAt business=\{r\.business\}|function MineAt\(\{ business, poster \}/g, why: "handed to MineAt, which shows it through useShownName" },
   { file: "components/requests/RequestsPages.tsx", pattern: /\{t\.name\}/g, why: "a name the customer typed or picked from businessesInField's list, which the helper filters" },
+  { file: "components/requests/RequestsPages.tsx", pattern: /model\.continueWith\(a\.answer\.from\)/g, why: "handed to the action that opens a conversation, not shown" },
+  { file: "components/directory/ListingPage.tsx", pattern: /state\.value\.item\.listing\.business : null|function LiveContact\(\{ business \}/g, why: "handed to the card read (directory/card.ts checks it) and to the contact action (contactBusiness), not shown" },
+  { file: "components/jobs/ListParts.tsx", pattern: /name=\{row\.name\}/g, why: "whether the name is still held: not a name" },
+  { file: "components/directory/parts.tsx", pattern: /name=\{row\.name\}|DirectoryTabs\(\{ business \}: \{ business: boolean \}\)/g, why: "whether the name is still held, and whether the account is a business: neither is a name" },
   { file: "components/cards/JobCard.tsx", pattern: /\{job\.business\}/g, why: "the landing page's own sample card (only landing/ draws it), never a chain name" },
   { file: "components/app/AccountPage.tsx", pattern: /state\.profile\.name/g, why: "the account's own name, from its vault, checked as it was typed" },
 ];
 
-/** Raw renders of a chain name: `{x.business}`, `fn(x.business)` for words, `x.answer.from` in words, a party's or row's name, a card face's name. */
-const RAW = [
-  /(?<!=)\{\s*(?![A-Z])[\w.?]+\.business\s*\}/g,
-  /(?<!Href|useShownName|ChainName)\(\s*(?![A-Z])[\w.?]+\.business\s*\)/g,
-  /answerFrom\(\s*[\w.?]*answer\.from\s*\)/g,
-  /(?<!useShownName\(\s*[\w.?]*)them\.name\s*\?\?/g,
-  /\{\s*row\.name\s*\?\?/g,
-  /name:\s*face\.name/g,
-  /(?<!=)\{\s*(?:r|row|t)\.name\s*\}/g,
+/** A use of a chain name: a member read, or a destructuring that takes one out. */
+const TOKEN = /(?:\?\.|!?\.)(?:business|otherNames)\b|\[\s*["'`](?:business|otherNames)["'`]\s*\]|\b(?:them|face)(?:\?\.|!?\.)name\b|\banswer(?:\?\.|!?\.)from\b|(?<![\w.])(?:r|row|t)\.name\b/g;
+const DESTRUCTURED = [
+  /\b(?:const|let|var)\s*\{[^{}]*(?<!["'`])\b(?:business|otherNames)\b(?!["'`])[^{}]*\}\s*=/g,
+  /\(\s*\{[^{}]*(?<!["'`])\b(?:business|otherNames)\b(?!["'`])[^{}]*\}\s*[:)]/g,
+  /\{[^{}]*\bname\b[^{}]*\}\s*=\s*[\w.?!]*\b(?:them|face)\b(?!\.)/g,
+  /\{[^{}]*\bfrom\b[^{}]*\}\s*=\s*[\w.?!]*\banswer\b(?!\.)/g,
+  /\b(?:them|face)\s*:\s*\{[^{}]*\bname\b/g,
+  /\banswer\s*:\s*\{[^{}]*\bfrom\b/g,
 ];
 
-/** Where `source` shows a chain name raw, after the allowed patterns are taken out. */
+/** Where a member expression ending at `end` starts. */
+function exprStart(text: string, end: number): number {
+  let i = end;
+  while (i > 0 && /[\w$.?!]/.test(text[i - 1] as string)) i--;
+  while (i < end && /[.?!]/.test(text[i] as string)) i++; // a spread's dots are not the expression
+  return i;
+}
+
+/** Whether the use at [start, end) is one the helper allows: its argument, a test, a key or a copy object. */
+function allowedUse(text: string, start: number, end: number): boolean {
+  const expr = text.slice(start, end);
+  const before = text.slice(Math.max(0, start - 200), start);
+  const after = text.slice(end, end + 200);
+  if (/^[A-Z][A-Z0-9_]*(?:\.|\?\.)/.test(expr)) return true; // a copy object's key, such as JOBS.posting.business
+  if (/^\s*[!=]==\s*null\b/.test(after)) return true; // only whether there is one
+  if (/\buseShownName\(\s*$/.test(before) && /^\s*(?:\?\?\s*""\s*)?,/.test(after)) return true;
+  if (/\buseShownName\([^()]*,\s*$/.test(before) && /^\s*\)/.test(after)) return true; // the account beside the name
+  if (/<ChainName\s+name=\{\s*$/.test(before) && /^\s*\}/.test(after)) return true;
+  if (/\b(?:checkChainNames?|trustOf|shownName)\(\s*(?:[\w.]+\s*,\s*)?$/.test(before) && /^\s*,/.test(after)) return true;
+  if (/\{\s*name:\s*$/.test(before) && /^\s*,\s*account:/.test(after)) return true; // a pair for checkChainNames
+  if (/\bprofileHref\(\s*$/.test(before) && /^\s*\)/.test(after)) return true;
+  if (/\bkey=\{(?:[^{}]|\$\{[^{}]*\})*$/.test(before) && /^[^{}]*\}/.test(after)) return true;
+  return false;
+}
+
+/** Where `source` uses a chain name without the helper, after the allowed spots are taken out. */
 function rawChainNames(source: string, allowed: readonly RegExp[] = []): string[] {
   let text = source;
   for (const a of allowed) text = text.replace(a, "");
-  return RAW.flatMap((r) => [...text.matchAll(r)].map((m) => m[0]));
+  const found: string[] = [];
+  for (const m of text.matchAll(TOKEN)) {
+    const at = m.index ?? 0;
+    const end = at + m[0].length;
+    const start = exprStart(text, at);
+    if (!allowedUse(text, start, end)) found.push(text.slice(start, end));
+  }
+  for (const d of DESTRUCTURED) for (const m of text.matchAll(d)) found.push(m[0]);
+  return found;
+}
+
+/** The files a file imports by a relative path, relative to app/src, without the extension. */
+function importsOf(path: string): string[] {
+  return [...code(path).matchAll(/(?:from\s*|import\s*\(\s*)["']((?:\.{1,2}|@)\/[^"']+)["']/g)].map((m) => {
+    const spec = m[1] as string;
+    const target = spec.startsWith("@/") ? join(root, spec.slice(2)) : join(dirname(path), spec);
+    return relative(root, target).replace(/\.tsx?$/, "");
+  });
 }
 
 describe("every view that shows a chain name goes through the helper", () => {
-  const shipped = files(join(root, "components")).filter((p) => !/\.test\.tsx?$/.test(p) && !p.endsWith("test_support.ts") && !/\/(landing|names)\//.test(p) && !/sample/.test(p));
+  const shipped = [...files(join(root, "components")), ...files(join(root, "app"))].filter((p) => walked(relative(root, p)));
 
-  it("finds a raw chain name in a planted view", () => {
-    expect(rawChainNames(`<p><bdi>{posting.business}</bdi></p>`)).toHaveLength(1);
-    expect(rawChainNames(`<p>{APPLY.panel.to(posting.business)}</p>`)).toHaveLength(1);
-    expect(rawChainNames(`<p>{R.mine.answerFrom(a.answer.from)}</p>`)).toHaveLength(1);
-    expect(rawChainNames(`const name = c.them.name ?? MESSAGES.list.unnamed;`)).toHaveLength(1);
-    expect(rawChainNames(`card={{ name: face.name }}`)).toHaveLength(1);
-    expect(rawChainNames(`<Link href={profileHref(l.business)}>`)).toHaveLength(0);
-    expect(rawChainNames(`<MineAt business={r.business} poster={r.poster} />`)).toHaveLength(0);
-    expect(rawChainNames(`const shown = useShownName(posting.business, posting.key.poster);`)).toHaveLength(0);
+  it("walks components and the routes, skipping only tests and the files named as never shipped", () => {
+    expect(walked("app/(app)/teaser/page.tsx")).toBe(true);
+    expect(walked("components/jobs/sample_teaser.tsx")).toBe(true);
+    expect(walked("components/landing/Landing.tsx")).toBe(true);
+    expect(walked("components/names/ChainName.tsx")).toBe(true);
+    expect(walked("components/names/names.test.tsx")).toBe(false);
+    expect(walked("components/jobs/sample_board.ts")).toBe(false);
+    expect(shipped.some((p) => relative(root, p).startsWith("app/"))).toBe(true);
+    for (const file of NEVER_SHIPPED) expect(existsSync(join(root, file)), file).toBe(true);
+  });
+
+  it("no walked file reaches a file it skips", () => {
+    const skipped = new Set(NEVER_SHIPPED.map((f) => f.replace(/\.tsx?$/, "")));
+    for (const path of shipped) for (const target of importsOf(path)) expect(skipped.has(target), `${relative(root, path)} imports ${target}`).toBe(false);
+  });
+
+  it("finds a raw chain name in a planted view, whatever its form", () => {
+    const planted = [
+      `<p><bdi>{posting.business}</bdi></p>`,
+      `<p>{APPLY.panel.to(posting.business)}</p>`,
+      `<p>{R.mine.answerFrom(a.answer.from)}</p>`,
+      `const name = c.them.name ?? MESSAGES.list.unnamed;`,
+      `card={{ name: face.name }}`,
+      `const { business } = posting; <p>{business}</p>`,
+      `const { business: b } = posting;`,
+      `function Teaser({ business }: { business: string }) { return <p>{business}</p>; }`,
+      `<p title={posting.business}>`,
+      `<p aria-label={posting.business}>`,
+      "<p>{`${posting.business}`}</p>",
+      `{posting.business.trim()}`,
+      `{posting?.business}`,
+      `{posting["business"]}`,
+      `<h2>{face.name}</h2>`,
+      `<h2>{c.them.name}</h2>`,
+      `const { name } = c.them;`,
+      `const { them: { name } } = c;`,
+      `const { from } = a.answer;`,
+      `<p>{row.otherNames.join(", ")}</p>`,
+      `<p>{r.name}</p>`,
+      `const b = posting.business;`,
+    ];
+    for (const p of planted) expect(rawChainNames(p).length, p).toBeGreaterThan(0);
+    expect(rawChainNames(`<p title={posting.business} aria-label={posting.business}>`)).toHaveLength(2);
+    // The import check follows relative paths and the @/ alias.
+    expect(importsOf(join(root, "app/page.tsx"))).toContain("components/landing/LandingPage");
+  });
+
+  it("lets through only the helper's own uses", () => {
+    const fine = [
+      `<Link href={profileHref(l.business)}>`,
+      `const shown = useShownName(posting.business, posting.key.poster);`,
+      `const them = useShownName(c.them.name ?? "", c.them.address);`,
+      `<ChainName name={posting.business} account={posting.key.poster} />`,
+      `await checkChainName(context, read.value.business, read.value.key.poster, options);`,
+      `if (trustOf(p.business, p.key.poster) === "refused") {`,
+      `[{ name: e.item.business, account: e.item.key.poster }]`,
+      `const name = c.them.name === null ? MESSAGES.list.unnamed : shownText(them);`,
+      `<li key={a.kind === "gap" ? "gap" : a.business}>`,
+      "<li key={a.kind === \"gap\" ? `gap-${a.index}` : a.business}>",
+      `const shown = useShownName(a.answer.from, a.business);`,
+      `export function JobsTabs({ kind = "business" }: { kind?: "business" | "person" }) {`,
+      `{ ...DOOR_WORDS.business, to: "business" },`,
+      `<Fact term={JOBS.posting.business}>`,
+    ];
+    for (const f of fine) expect(rawChainNames(f), f).toEqual([]);
   });
 
   it("draws the sample job card only on the landing page", () => {
-    for (const path of shipped) if (/from ["'][^"']*cards\/JobCard["']/.test(code(path))) throw new Error(`${relative(root, path)} draws JobCard`);
+    for (const path of shipped) {
+      if (relative(root, path).startsWith("components/landing/")) continue;
+      if (/from ["'][^"']*cards\/JobCard["']/.test(code(path))) throw new Error(`${relative(root, path)} draws JobCard`);
+    }
   });
 
   it("each listed view uses the helper", () => {
@@ -384,13 +552,14 @@ describe("every view that shows a chain name goes through the helper", () => {
     }
   });
 
-  it("no component shows a chain name without the helper", () => {
-    for (const path of shipped) {
+  it("no walked file uses a chain name without the helper, and every allowed spot is still there", () => {
+    const raw = shipped.flatMap((path) => {
       const file = relative(root, path);
       const allowed = NOT_CHAIN_NAMES.filter((a) => a.file === file).map((a) => a.pattern);
-      const raw = rawChainNames(code(path), allowed);
-      expect(raw, file).toEqual([]);
-    }
+      return rawChainNames(code(path), allowed).map((r) => `${file}: ${r}`);
+    });
+    expect(raw).toEqual([]);
+    for (const a of NOT_CHAIN_NAMES) expect(a.pattern.test(code(join(root, a.file))), `${a.file}: ${a.pattern}`).toBe(true);
   });
 
   it("the lists and pages that read a name from the chain check it first", () => {

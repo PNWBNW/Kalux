@@ -770,7 +770,6 @@ function SameRoot({ row }: { row: Received }) {
   return null;
 }
 
-/** "Your applications": every application of this account, with where each stands. */
 /** Where an application went: the business name, or the account in its place with the plain line. */
 function MineAt({ business, poster }: { business: string; poster: string | null }) {
   const shown = useShownName(business, poster);
@@ -782,6 +781,7 @@ function MineAt({ business, poster }: { business: string; poster: string | null 
   );
 }
 
+/** "Your applications": every application of this account, with where each stands. */
 export function MyApplications({ model }: { model: ApplyModel | null }) {
   if (model?.me && model.me.kind !== "person") return <EmptyState title={APPLY.mine.notPerson.title} line={APPLY.mine.notPerson.line} />;
   if (model?.problem) {

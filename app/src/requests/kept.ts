@@ -94,7 +94,8 @@ export const EMPTY_KEPT: Kept = { v: 1, mine: [], answered: [], private: [] };
 const STATES: readonly WriteState[] = ["waiting", "asking", "failed", "on_chain"];
 const PROBLEMS: readonly OutboxProblem[] = ["declined", "not_allowed", "refused", "rejected", "wallet_failed", "uncertain"];
 const TO_STATES: readonly PrivateTo["state"][] = ["start", "hello", "sent", "failed", "refused"];
-const DECIMAL = /^(0|[1-9][0-9]{0,80})$/;
+/** A request id as kept: the same text canonicalRequestId (service.ts) takes, at most 80 digits. */
+const DECIMAL = /^(0|[1-9][0-9]{0,79})$/;
 const isRecordOf = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const keysAre = (r: Record<string, unknown>, keys: string) => Object.keys(r).sort().join(",") === keys;
 const isB64 = (v: unknown, length?: number): v is string => {

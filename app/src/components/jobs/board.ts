@@ -129,8 +129,10 @@ export async function nextPage(context: ChainContext, which: ListKind, list: Pos
   if (signal?.aborted) return { kind: "aborted" };
   if (!page.ok) return failureOf(page);
   // Every refused business name on the page: whether the account it was kept for holds it.
+  // A first page (and reading the list again) asks afresh, so an exemption the admin has since
+  // ended with `unreserve` does not outlive it in this tab.
   const pairs = page.value.entries.flatMap((e) => (e.kind === "item" ? [{ name: e.item.business, account: e.item.key.poster }] : []));
-  await checkChainNames(context, pairs, signal ? { signal } : {});
+  await checkChainNames(context, pairs, { ...(signal ? { signal } : {}), fresh: list === null });
   if (signal?.aborted) return { kind: "aborted" };
   return { kind: "ok", value: addPage(list, page.value, height) };
 }
@@ -224,8 +226,13 @@ export function boardView(list: PostingList, filters: Filters, showNameNotHeld: 
   return { rows, shown, hiddenByName: showNameNotHeld ? 0 : hiddenByName, shownByName, keptBack, ended, filteredOut, gaps };
 }
 
-/** Whether nothing on the board is shown for a reason other than the filters: every posting read so far has ended, was removed or is hidden. */
-export const noneOpen = (list: PostingList, view: BoardView, filters: Filters): boolean => list.total > 0 && view.rows.length === 0 && !isFiltered(filters);
+/**
+ * Whether nothing on the board is shown because every posting read so far has ended or was removed.
+ * Not when an open posting was left out for its name (each of those has its own line), and not
+ * when the filters are on.
+ */
+export const noneOpen = (list: PostingList, view: BoardView, filters: Filters): boolean =>
+  list.total > 0 && view.rows.length === 0 && view.keptBack === 0 && view.hiddenByName === 0 && !isFiltered(filters);
 
 /** The first row read after `before`, the index the last page stopped at: where the person goes after "Load more". Null when none of them is shown. */
 export function firstNewRow(rows: readonly Row[], before: number): Row | null {

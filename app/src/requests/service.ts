@@ -682,8 +682,9 @@ async function retryAnswerHeld(deps: RequestsDeps, id: string, onStage?: (stage:
   if (!before.ok) return before;
   const was = before.kept.answered.find((x) => x.request === id);
   if (!was || was.state === "on_chain" || was.sealed === null) return { ok: false, reason: "no_entry" };
-  if (!/^[0-9]{1,80}$/.test(id)) return { ok: false, reason: "damaged" };
-  const given = await readAnswer(deps.chain, BigInt(id), deps.me.address, { fresh: true });
+  const n = canonicalRequestId(id);
+  if (n === null) return { ok: false, reason: "damaged" };
+  const given = await readAnswer(deps.chain, n, deps.me.address, { fresh: true });
   if (!given.ok) return { ok: false, reason: given.reason === "not_deployed" ? "not_live" : "unreadable" };
   if (given.value !== null) {
     await settleAnswer(deps, id, { state: "on_chain", problem: null, mayHaveLanded: true });
