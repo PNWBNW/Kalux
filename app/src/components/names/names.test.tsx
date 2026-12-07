@@ -387,7 +387,19 @@ const VIEWS: Readonly<Record<string, string>> = {
   "components/requests/RequestsPages.tsx": "the business name an answer gives",
   "components/messages/MessagesPages.tsx": "the name a conversation is with",
   "components/credentials/CredentialsPages.tsx": "the name a conversation is with, in the credentials panel, the vouching page and Credentials you vouched",
+  "components/credentials/HeldPages.tsx": "the name a credential was vouched under, on Your credentials, an ask and the Show page",
+  "components/reviews/OfferPanel.tsx": "the name of the other side of each job offer, on Job offers",
+  "components/reviews/ReviewsPage.tsx": "the name of the business of each accepted job, on Reviews",
+  "components/opportunities/BoardPages.tsx": "an opportunity's business name, opened from the board, and the one a response went to",
+  "components/opportunities/OpportunityCard.tsx": "an opportunity's business name, on the board and Your opportunities",
+  "components/marks/MarkBody.tsx": "the name a mark's token names, in its panel (chain_names' shownName: the token is written only when the page shows the name)",
 };
+
+/**
+ * The listed views that show a name through chain_names directly rather than the ChainName view:
+ * each must import it and call shownName or checkChainName.
+ */
+const THROUGH_CHAIN_NAMES: readonly string[] = ["components/marks/MarkBody.tsx"];
 
 /**
  * Names that are shown or handed on without the helper, and why each is safe. Anything else that
@@ -551,9 +563,23 @@ describe("every view that shows a chain name goes through the helper", () => {
   it("each listed view uses the helper", () => {
     for (const file of Object.keys(VIEWS)) {
       const text = code(join(root, file));
+      if (THROUGH_CHAIN_NAMES.includes(file)) {
+        expect(/from ["']\.\.\/\.\.\/account\/chain_names["']/.test(text), file).toBe(true);
+        expect(/\bshownName\(|\bcheckChainName\(/.test(text), file).toBe(true);
+        continue;
+      }
       expect(/from ["']\.\.\/names\/ChainName["']/.test(text), file).toBe(true);
       expect(/useShownName\(|<ChainName\b/.test(text), file).toBe(true);
     }
+  });
+
+  it("lists every view that draws a name through the ChainName view", () => {
+    const drawing = shipped
+      .map((p) => relative(root, p))
+      .filter((file) => file !== "components/names/ChainName.tsx")
+      .filter((file) => /from ["'][^"']*names\/ChainName["']/.test(code(join(root, file))) && /useShownName\(|<ChainName\b/.test(code(join(root, file))));
+    expect(drawing.filter((file) => !(file in VIEWS)).sort()).toEqual([]);
+    for (const file of THROUGH_CHAIN_NAMES) expect(file in VIEWS, file).toBe(true);
   });
 
   it("no walked file uses a chain name without the helper, and every allowed spot is still there", () => {
@@ -597,9 +623,9 @@ describe("the fixture never ships", () => {
     }
   });
 
-  it("the exported site, when built, holds none of it", () => {
-    const out = join(appRoot, "out");
-    if (!existsSync(out)) return;
+  // Skipped, and said so, when the site is not built; CI runs it again after the build.
+  const out = join(appRoot, "out");
+  it.skipIf(!existsSync(out))("the exported site, when built, holds none of it", () => {
     for (const name of readdirSync(out, { recursive: true }).map(String)) {
       if (!/\.(html|js|txt)$/.test(name)) continue;
       const text = readFileSync(join(out, name), "utf8");
