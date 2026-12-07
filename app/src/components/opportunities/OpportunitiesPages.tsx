@@ -18,6 +18,7 @@ import { LiveResponding } from "./respond_model";
 import { Actions, CloseConfirm, Done, OpportunityFormView, PendingList, PostButton, SampleMark, SendBanners, StandingLine, daysLeft } from "./OpportunitiesParts";
 import { OpportunityCard, viewOf } from "./OpportunityCard";
 import { OPPORTUNITIES_PATHS, opportunityIdIn } from "./paths";
+import { RECEIVED } from "./received_copy";
 
 // The opportunity pages: the home, "Post an opportunity", "Edit the opportunity", "Close the
 // opportunity" and "Your opportunities". Each needs an open account, and the last four a
@@ -97,6 +98,9 @@ export function OpportunitiesHome() {
             </Link>
             <Link href={OPPORTUNITIES_PATHS.sent} className={buttonClass("secondary", "medium")}>
               {O.home.sent}
+            </Link>
+            <Link href={OPPORTUNITIES_PATHS.received} className={buttonClass("secondary", "medium")}>
+              {RECEIVED.homeLink}
             </Link>
           </div>
           <div className="mt-4">
@@ -287,6 +291,9 @@ export function YoursBody() {
       <p className="mt-3 max-w-lead text-step-1 text-muted">{O.yours.lead}</p>
       <div className="mt-6 flex flex-wrap items-center gap-4">
         <PostButton />
+        <Link href={OPPORTUNITIES_PATHS.received} className={buttonClass("secondary", "medium")}>
+          {RECEIVED.homeLink}
+        </Link>
         <StandingLine model={model} />
       </div>
       <Banners model={model} />

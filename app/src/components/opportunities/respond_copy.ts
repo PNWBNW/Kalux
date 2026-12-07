@@ -1,7 +1,8 @@
 // Every word of the board, an opened opportunity with Respond, and "Your responses". Plain and
 // direct, no dashes for pauses, nothing from fishing. What is not live says so (rule K-04): the
 // opportunities and letters programs are written and tested and not deployed, so the board reads
-// nothing and no response is sent until they are. Responses received are the next part.
+// nothing and no response is sent until they are. Responses received have their words in
+// ./received_copy.ts.
 
 import { MAX_NOTE_BYTES, PRODUCT_NAME } from "@kalux/core";
 import type { OutboxProblem } from "../../messages/outbox";
@@ -89,7 +90,7 @@ export const RESPOND = {
     responded: "You responded to this opportunity.",
     onItsWay: "Your response to this opportunity is kept in this account and not on chain yet.",
     yours: "Your responses",
-    done: { title: "Your response is on chain", text: "The chain has it, in a record only the business's account receives, with a copy to yours. The business reads it once receiving responses is built in this app." },
+    done: { title: "Your response is on chain", text: "The chain has it, in a record only the business's account receives, with a copy to yours. The business reads it when it next checks for responses, and it starts a conversation in Messages." },
     kept: "Your response is kept under Your responses, and not sent. Try again or give it up there.",
   },
 
@@ -132,7 +133,7 @@ export const RESPOND = {
     to: (business: string) => `To ${business}`,
     note: "Your note",
     noNote: "No note",
-    answers: "Answers come in a conversation with the business once receiving responses is built.",
+    answers: "Each one is a conversation with the business in Messages, where its answers come.",
     readAt: (when: string) => `Sent ${when}`,
   },
 

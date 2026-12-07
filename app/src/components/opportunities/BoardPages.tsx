@@ -28,7 +28,7 @@ import { LiveResponding, type RespondModel, type RespondResult, useRespondModel 
 // model (respond_model.tsx). With the programs absent, as on the real build today, the board says so
 // and reads nothing, and the Respond panel shows what would be sent and sends nothing. An
 // opportunity has no address of its own yet: a link to one needs a new address builder, which
-// components/address checks. Responses received are the next part.
+// components/address checks. Responses received are on their own page (ReceivedPages.tsx).
 
 const O = OPPORTUNITIES;
 const R = RESPOND;
