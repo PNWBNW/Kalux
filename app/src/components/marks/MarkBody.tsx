@@ -132,9 +132,12 @@ export function MarkBody({ state, name, account, variant, sample }: { state: Mar
   return (
     <details data-mark="shown" className="group mt-2">
       <summary className="inline-flex min-h-11 max-w-full cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid [&::-webkit-details-marker]:hidden">
-        <Label line={label.line} sample={sample} />
+        {/* The label and its chevron stay on one line; the second line may wrap below them. */}
+        <span className="inline-flex min-w-0 max-w-full items-center gap-2">
+          <Label line={label.line} sample={sample} />
+          <ChevronDown aria-hidden="true" size={16} strokeWidth={1.75} className="shrink-0 text-muted transition-transform group-open:rotate-180 motion-reduce:transition-none" />
+        </span>
         {label.second ? <span className="text-step--1 text-muted">{label.second}</span> : null}
-        <ChevronDown aria-hidden="true" size={16} strokeWidth={1.75} className="shrink-0 text-muted transition-transform group-open:rotate-180 motion-reduce:transition-none" />
         <span className="sr-only">{MARKS.open}</span>
       </summary>
       <Panel view={view} name={name} account={account} />
