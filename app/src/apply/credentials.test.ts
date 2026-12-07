@@ -288,6 +288,30 @@ describe("the room, in bytes", () => {
     expect(draft.ok && draft.draft.largest).toBe(room.largest);
   });
 
+  it("holds the page's numbers: about 1,000 bytes for one short field, about 4,200 at the longest, four short ones fit, two long ones do not", async () => {
+    const { ana, posting } = await setup();
+    const SKILL = { kind: "skill", expires: "", fields: { skill: "Tiling", level: "competent", summary: "" } };
+    const LONGEST = { kind: "employment", expires: "2030-01", fields: { role: "r".repeat(120), from: "2020-01", to: "2021-01", place: "p".repeat(120), hours: "full-time", summary: "s".repeat(1_000) } };
+    const short = await presentationsFor(ana.deps, [{ ref: (await keepCredential(ana, SKILL)).ref, chosen: [1] }]);
+    const longest = await presentationsFor(ana.deps, [{ ref: (await keepCredential(ana, LONGEST)).ref, chosen: [1, 2, 3, 4, 5, 6] }]);
+    if (!short.ok || !longest.ok) throw new Error("present");
+    const one = presentationBytes(short.credentials[0]!);
+    const most = presentationBytes(longest.credentials[0]!);
+    expect(one).toBeGreaterThan(900);
+    expect(one).toBeLessThan(1_100);
+    expect(most).toBeGreaterThan(4_000);
+    expect(most).toBeLessThan(4_400);
+    // Four two-field skills fit beside a name of 31 characters, the longest a name takes; two of the longest do not, one does.
+    const name = "a".repeat(31) as Name;
+    const four = [];
+    for (let i = 0; i < 4; i++) four.push({ ref: (await keepCredential(ana, { ...SKILL, fields: { ...SKILL.fields, skill: `Tiling ${i}` } })).ref, chosen: [1, 2] });
+    const made = await presentationsFor(ana.deps, four);
+    if (!made.ok) throw new Error(made.reason);
+    expect(measureRoom(posting.postingId, name, "", null, [], made.credentials.map(presentationBytes))!.left).toBeGreaterThanOrEqual(0);
+    expect(measureRoom(posting.postingId, name, "", null, [], [most, most])!.left).toBeLessThan(0);
+    expect(measureRoom(posting.postingId, name, "", null, [], [most])!.left).toBeGreaterThanOrEqual(0);
+  });
+
   it("says what to drop: one item alone when one is enough, the smallest loss first; otherwise the fewest together", () => {
     const costs = { wrapper: 100, each: [400, 600, 2_000] };
     const bare = 1_500;

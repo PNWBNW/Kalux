@@ -132,7 +132,7 @@ export const HELD = {
       "Two readers given the same credential can tell it is the same one, whichever words each was shown.",
     ],
     sendTag: "Being built",
-    sendNote: "Attaching a credential to an application, or sending it in a conversation, is being built. Until then, copy it or save it as a file.",
+    sendNote: "To attach a credential to a job application, pick it on the job's Apply panel: it goes bound to your account. Sending one in a conversation is being built; until then, copy it or save it as a file.",
     refusals: {
       nothing_chosen: "Choose at least one field.",
       bad_choice: "That choice is not one of its fields. Choose again.",

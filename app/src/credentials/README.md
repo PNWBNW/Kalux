@@ -139,8 +139,9 @@ place with the plain line, and the name is quoted only in the look-alike warning
   the worker, so the business cannot open it); one given up while it may have landed keeps it until
   the outbox is tidied. The worker's received
   `credential` message stays in the worker's own conversation with its seed (their own vault).
-- Attaching a credential to an application or sending it in a conversation is not built: the Show
-  page says so, and gives a copy or a file.
+- Sending a credential in a conversation is not built: the Show page says so, and gives a copy or
+  a file. Attaching one to a job application is built (`../apply/credentials.ts`, slice C6): up to
+  four, always bound, checked by the business with this reader against the hello's sender.
 - A `vouch_request` goes as a page, which gives the signer no record, so the worker's other devices
   do not see the request message itself.
 - Delivery needs the request message still in the conversation, to read its offer.

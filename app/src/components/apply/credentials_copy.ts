@@ -16,7 +16,7 @@ export const APPLY_CREDENTIALS = {
   hint: (most: number) =>
     `Up to ${n(most)} credentials you keep, each with the fields you pick. Its kind and its expiry always go. Only what you pick goes, inside the sealed application.`,
   bound:
-    "Every credential in an application is bound: it names this account, so the business can tell it was issued to the account that sends the application. The business sets apart one that names another account, or none.",
+    "Every credential in an application is bound: it names this account, so the business can tell it was issued to the account that sends the application. The business sets apart one that names another account, or none. The business can keep what you send and show it to others, and it names your account wherever it goes.",
   none: "No credential is kept in this account yet. When a business vouches for you, keep it on Your credentials to attach it here.",
   toCredentials: "Go to your credentials",
   from: "From",
@@ -32,7 +32,7 @@ export const APPLY_CREDENTIALS = {
   count: (count: number, most: number) => `${credentials(count)} attached of at most ${n(most)}.`,
   roomLine: (bytes: number) => `The credentials attached take ${n(bytes)} bytes of the record.`,
   ceiling: (most: number) =>
-    `${n(most)} is only the most one application carries. What really limits them is the one signed record: four short credentials fit, two with long summaries may not.`,
+    `${n(most)} is only the most one application carries. What really limits them is the one signed record: each credential takes about 1,000 bytes with one short field, and up to about 4,200 with every field at its longest, so four short ones fit and two with long summaries do not.`,
 
   drop: {
     over: (bytes: number) => `Too long for one signed record by ${n(bytes)} bytes, so nothing can be sent.`,
