@@ -28,18 +28,18 @@ one line lower in console/network/src/lib.rs.
 
   - Constraints: console/network/src/lib.rs:202
       `const MAX_DEPLOYMENT_CONSTRAINTS_V2: u64 = 1 << 22; // 4,194,304 constraints`
-    enforced from V19 in synthesizer/process/src/stack/deploy.rs:257-274 on
+    enforced from V19 in synthesizer/process/src/stack/deploy.rs:257-275 on
     `deployment.num_combined_constraints()`, the sum over every function's verifying key and
     every record's translation key (ledger/block/src/transaction/deployment/mod.rs:258).
   - Variables: console/network/src/lib.rs:199
       `const MAX_DEPLOYMENT_VARIABLES_V2: u64 = 1 << 22; // 4,194,304 variables`
     enforced in the same place on `deployment.num_combined_variables()` (deployment/mod.rs:219),
     the sum of each key's `num_variables`. That is the number written at the end of each
-    verifying key's bytes (synthesizer/snark/src/verifying_key/bytes.rs), the same number
+    verifying key's bytes (synthesizer/snark/src/verifying_key/bytes.rs:59), the same number
     `leo synthesize` reports as "Variables" (checked on kalux_cards_v1's two keys, 2026-12-07).
   - Program size: console/network/src/lib.rs:271-275
       `const MAX_PROGRAM_SIZE ... (ConsensusVersion::V16, 2_048_000), // 2048 kB`
-    checked by synthesizer/program/src/lib.rs:1257-1270 (`check_program_size`) on the length of
+    checked by synthesizer/program/src/lib.rs:1257-1271 (`check_program_size`) on the length of
     the program's text, called from synthesizer/src/vm/verify.rs:458.
   - Deployment transaction size: console/network/src/lib.rs:321-325
       `const MAX_TRANSACTION_SIZE ... (ConsensusVersion::V16, 2_304_000), // 2304 kB`
@@ -179,8 +179,8 @@ def markdown(results: list[dict], meta: dict) -> str:
     lines = [
         f"Measured {meta['date']} with `programs/measure.py` ({meta['leo']}; `leo build` and"
         f" `leo synthesize`, the programs as committed). Limits from snarkVM v5.0.0, the release"
-        f" the network runs (unchanged in v5.1.0-rc.1); where each is written is under \"The limits\""
-        f" below. Run time: {meta['seconds']:,.0f} seconds for {len(results)} programs.",
+        f" the network runs (unchanged in v5.1.0-rc.1); where each is written is in \"The limits\""
+        f" above, in programs/README.md. Run time: {meta['seconds']:,.0f} seconds for {len(results)} programs.",
         "",
         "| Program | Program size (bytes) | Deployment, estimated (bytes) | Functions, records | Constraints | Of 4,194,304 | Variables | Of 4,194,304 |",
         "|---|---|---|---|---|---|---|---|",

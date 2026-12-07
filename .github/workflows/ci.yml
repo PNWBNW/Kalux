@@ -113,7 +113,9 @@ jobs:
   leo:
     name: Leo programs, tests
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # The tests took 43 minutes on 2026-12-07; measure.py adds about 13 more (751 s on 4 cores),
+    # and synthesizing kalux_letters_v1 peaks at about 11.4 GB of memory.
+    timeout-minutes: 100
     env:
       LEO_URL: https://github.com/aleo-labs-protocol/leo/releases/download/leo-lang-v4.4.6/leo-lang-v4.4.6-x86_64-unknown-linux-gnu.zip
       LEO_SHA256: 7888ee2f03554590d9ac9d61ba02a8d0833e37b5b24666f79a735317a0ad8902
