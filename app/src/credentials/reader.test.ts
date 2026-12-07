@@ -173,6 +173,65 @@ describe("the reader's check, reported", () => {
   });
 });
 
+describe("the reader's check, standing and the issuer's name", () => {
+  it("never reads a replaced, withdrawn or expired credential as a plain pass: the standing is the first warning", async () => {
+    const active = world();
+    const a = await checkPresentation(active.creds.chain, active.m.text, PASTED);
+    expect(a.state === "checked" && [a.words.standing, a.words.expired, a.words.warnings]).toEqual(["active", false, []]);
+
+    const replaced = world();
+    replaced.creds.put(BUSINESS, replaced.m.id, NAME, { status: 2, issuedAt: 6_000_000, changedAt: 6_000_500 });
+    const r = await checkPresentation(replaced.creds.chain, replaced.m.text, PASTED);
+    expect(r.state === "checked" && r.words.standing).toBe("replaced");
+    expect(r.state === "checked" && r.words.warnings[0]).toBe("Replaced by its issuer at block 6000500: ask for the newer one.");
+
+    // Withdrawn and past its expiry: both warnings, before anything else.
+    const withdrawn = world({ raw: { ...LICENCE, expires: "2025-01" }, chosen: [1, 2] });
+    withdrawn.creds.put(BUSINESS, withdrawn.m.id, NAME, { status: 3, issuedAt: 6_000_000, changedAt: 6_000_100 });
+    const wd = await checkPresentation(withdrawn.creds.chain, withdrawn.m.text, PASTED);
+    expect(wd.state === "checked" && [wd.words.standing, wd.words.expired, wd.words.setApart]).toEqual(["withdrawn", true, false]);
+    expect(wd.state === "checked" && wd.words.warnings.slice(0, 2)).toEqual(["Withdrawn by its issuer at block 6000100.", "Past the expiry its issuer wrote, 2025-01."]);
+
+    const expired = world({ raw: LICENCE, chosen: [1, 2] });
+    const ex = await checkPresentation(expired.creds.chain, expired.m.text, PASTED);
+    expect(ex.state === "checked" && [ex.words.standing, ex.words.expired, ex.words.warnings[0]]).toEqual(["active", true, "Past the expiry its issuer wrote, 2026-06."]);
+    const notYet = await checkPresentation(expired.creds.chain, expired.m.text, { ...PASTED, today: null });
+    expect(notYet.state === "checked" && notYet.words.expired).toBe(false);
+  });
+
+  it("names the issuing account in every report", async () => {
+    const { creds, m } = world();
+    const o = await checkPresentation(creds.chain, m.text, PASTED);
+    expect(words(o)).toContain(`Issued by account ${BUSINESS}.`);
+    expect(o.state === "checked" && [o.words.issuer, o.words.named]).toEqual([BUSINESS, "name"]);
+  });
+
+  it("never heads a report with a name this app keeps back: the account stands in its place, and the name is only quoted in the look-alike warning", async () => {
+    const { creds, m } = world({ name: "supp0rt" });
+    const o = await checkPresentation(creds.chain, m.text, PASTED);
+    if (o.state !== "checked") throw new Error(o.state);
+    expect(o.words.named).toBe("account");
+    expect(o.words.heading).toBe(`${BUSINESS} says:`);
+    expect(o.words.warnings).toContain('"supp0rt" looks like "support".');
+    const rest = [o.words.heading, ...o.words.notes, ...o.words.facts.map((f) => f.value)].join(" ");
+    expect(rest).not.toContain("supp0rt");
+    expect(o.words.notes).toContain(`Issued by account ${BUSINESS}.`);
+    expect(o.words.notes).toContain("The name it gives is still held by the account that issued this.");
+    expect(o.words.notes).toContain("This is its issuer's word, no more.");
+    expect(rest).not.toContain("\u0000");
+  });
+
+  it("shows a kept-back name that the admin kept for this issuer, while the issuer holds it", async () => {
+    const { creds, m } = world({ name: "supp0rt" });
+    creds.reserveFor("supp0rt", BUSINESS);
+    const o = await checkPresentation(creds.chain, m.text, PASTED);
+    expect(o.state === "checked" && [o.words.named, o.words.heading]).toEqual(["name", "supp0rt says:"]);
+    creds.release("supp0rt");
+    const released = await checkPresentation(creds.chain, m.text, PASTED);
+    expect(released.state === "checked" && released.words.named).toBe("account");
+  });
+});
+
 describe("the reader's check, refused", () => {
   it("refuses one the chain does not show, or shows under another name's key", async () => {
     const { creds, m } = world();

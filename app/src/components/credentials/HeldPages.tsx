@@ -15,12 +15,14 @@ import type { ReaderOutcome } from "../../credentials/reader";
 import { EmptyState } from "../app/EmptyState";
 import { Banner, CheckField, FieldError } from "../app/Field";
 import { threadHref } from "../messages/copy";
-import { ChainName } from "../names/ChainName";
+import type { ShownName } from "../../account/chain_names";
+import { ChainName, NameText, RefusedLine } from "../names/ChainName";
 import { TEXTAREA } from "../resume/parts";
 import { Button, buttonClass } from "../ui/Button";
 import { SampleTag, StateTag, StatusTag, VisibilityTag } from "../ui/Tag";
 import { FactsList, valueText } from "./CredentialsPages";
-import { CREDENTIALS_PATHS, kindLabel } from "./copy";
+import { CHAIN_NAME } from "../names/copy";
+import { CREDENTIALS, CREDENTIALS_PATHS, kindLabel } from "./copy";
 import { HELD, HELD_PATHS, dayOf, showHref } from "./held_copy";
 import type { HeldModel } from "./held_model";
 
@@ -96,12 +98,22 @@ export function ReaderReport({ outcome, headingLevel = 2, headingId }: { outcome
     );
   }
   const w = outcome.words;
+  // A name this app keeps back is never the heading: the issuing account stands in its place (chain_names.ts).
+  const kept: ShownName = { kind: "account", account: w.issuer, refusal: { reason: "app", word: "", exact: false } };
   return (
     <div className="grid gap-6">
       <div tabIndex={-1} id={headingId} className="outline-none">
         {w.setApart ? (
           <Banner kind="warning" title={H.check.setApartTitle}>
             <p>{H.check.setApartText}</p>
+          </Banner>
+        ) : w.standing !== "active" ? (
+          <Banner kind="warning" title={H.check.revokedTitle[w.standing]}>
+            <p>{H.check.revokedText[w.standing]}</p>
+          </Banner>
+        ) : w.expired ? (
+          <Banner kind="warning" title={H.check.expiredTitle}>
+            <p>{H.check.expiredText}</p>
           </Banner>
         ) : (
           <Banner kind="success" title={H.check.okTitle}>
@@ -119,7 +131,16 @@ export function ReaderReport({ outcome, headingLevel = 2, headingId }: { outcome
         </Banner>
       ) : null}
       <section className="rounded-md border border-line bg-surface p-4 sm:p-5">
-        <Hd className="text-step-2 font-bold [overflow-wrap:anywhere]">{w.heading}</Hd>
+        {w.named === "name" ? (
+          <Hd className="text-step-2 font-bold [overflow-wrap:anywhere]">{w.heading}</Hd>
+        ) : (
+          <>
+            <Hd className="text-step-2 font-bold [overflow-wrap:anywhere]">
+              <NameText shown={kept} /> {H.check.says}
+            </Hd>
+            <RefusedLine shown={kept} />
+          </>
+        )}
         <dl className="mt-3 grid gap-2">
           {w.facts.map((f) => (
             <div key={`${f.label}:${f.value}`} className="grid gap-x-4 sm:grid-cols-[12rem_minmax(0,1fr)]">
@@ -234,11 +255,18 @@ export function MineView({ model, held, failure }: { model: HeldModel; held: Hel
                       <p className="font-semibold">{a.facts ? kindLabel(a.facts.kind) : H.mine.setAside}</p>
                       <VisibilityTag kind="shown" label={H.mine.arrivedState[a.state] ?? H.mine.setAside} />
                     </div>
-                    {a.issuerName ? (
+                    {(a.state === "ready" || a.state === "waiting") && a.issuerName ? (
                       <p className="mt-1 text-step--1 text-muted">
-                        {H.mine.from} <ChainName name={a.issuerName} account={null} />
+                        {H.mine.from} <ChainName name={a.issuerName} account={a.them} />
                       </p>
-                    ) : null}
+                    ) : (
+                      <>
+                        <p className="mt-1 text-step--1 text-muted [overflow-wrap:anywhere]">
+                          {H.mine.fromAccount} <span className="font-mono">{a.them ?? CHAIN_NAME.noAccount}</span>
+                        </p>
+                        <p className="mt-1 max-w-text text-step--1 text-muted">{CREDENTIALS.panel.person.states[a.state]}</p>
+                      </>
+                    )}
                     <Link href={threadHref(a.conversationId)} className="mt-2 inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
                       {H.mine.openConversation}
                     </Link>

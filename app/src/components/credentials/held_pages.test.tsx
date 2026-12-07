@@ -1,11 +1,13 @@
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { scriptedExplorer } from "../../account/test_support";
-import type { Held } from "../../credentials/held";
-import type { ReaderOutcome } from "../../credentials/reader";
+import type { Name } from "@kalux/core";
+import type { ArrivedRow, Held } from "../../credentials/held";
+import { type ReaderOutcome, readerWords } from "../../credentials/reader";
+import { CREDENTIALS } from "./copy";
 import { credentialsOpen } from "../../credentials/service";
 import { EM_DASH, FISHING, readable, spoken, strings } from "../copy_rules";
 import { linkProblems } from "../address/test_support";
@@ -202,6 +204,81 @@ describe("Check a credential", () => {
   });
 });
 
+describe("the reader's report: standing and the issuer's name", () => {
+  const BUSINESS = "aleo1lqmly7ez2k48ajf5hs92ulphaqr05qm4n8qwzj8v0yprmasgpqgsez59gg";
+  const report = () => {
+    if (checked.state !== "checked") throw new Error("sample");
+    return checked.report;
+  };
+  const render = (r: ReturnType<typeof report>) => readable(renderToStaticMarkup(<ReaderReport outcome={{ state: "checked", report: r, words: readerWords(r) }} />));
+
+  it("says Checked only for an active credential within its expiry", () => {
+    expect(render(report())).toContain(H.check.okTitle);
+  });
+
+  it("never says Checked for a replaced or withdrawn credential, and warns before the facts", () => {
+    for (const state of ["replaced", "withdrawn"] as const) {
+      const t = render({ ...report(), status: { state, at: 6_412_990 } });
+      expect(t, state).not.toContain(H.check.okTitle);
+      expect(t, state).not.toContain(H.check.okText);
+      expect(t, state).toContain(H.check.revokedTitle[state]);
+      const warning = state === "replaced" ? "Replaced by its issuer at block 6412990: ask for the newer one." : "Withdrawn by its issuer at block 6412990.";
+      expect(t.indexOf(warning), state).toBeGreaterThan(-1);
+      expect(t.indexOf(warning), state).toBeLessThan(t.indexOf("says:"));
+      expect(t.indexOf(H.check.revokedTitle[state]), state).toBeLessThan(t.indexOf(warning));
+    }
+  });
+
+  it("never says Checked past the expiry its issuer wrote, even withdrawn as well", () => {
+    const expired = render({ ...report(), expiry: { month: "2025-01", passed: true } });
+    expect(expired).not.toContain(H.check.okTitle);
+    expect(expired).toContain(H.check.expiredTitle);
+    expect(expired.indexOf("Past the expiry its issuer wrote, 2025-01.")).toBeLessThan(expired.indexOf("says:"));
+    const both = render({ ...report(), status: { state: "withdrawn", at: 6_000_100 }, expiry: { month: "2025-01", passed: true } });
+    expect(both).not.toContain(H.check.okTitle);
+    expect(both).toContain(H.check.revokedTitle.withdrawn);
+    expect(both).toContain("Past the expiry its issuer wrote, 2025-01.");
+  });
+
+  it("shows the issuing account in every report", () => {
+    expect(render(report())).toContain(`Issued by account ${BUSINESS}.`);
+  });
+
+  it("never heads a report with a name this app keeps back: the account and the plain line stand in its place", () => {
+    const r = report();
+    const html = renderToStaticMarkup(<ReaderReport outcome={{ state: "checked", report: { ...r, checked: { ...r.checked, issuerName: "supp0rt" as Name }, looksLike: "support" }, words: readerWords({ ...r, checked: { ...r.checked, issuerName: "supp0rt" as Name }, looksLike: "support" }) }} />);
+    const t = readable(html);
+    expect(t).not.toContain("supp0rt says:");
+    expect(t).toContain(`${BUSINESS} says:`);
+    expect(html).toContain('data-chain-name="refused"');
+    expect(t).toContain('"supp0rt" looks like "support".');
+    // Quoted in the look-alike warning, and nowhere else.
+    expect(t.split("supp0rt").length - 1).toBe(1);
+  });
+});
+
+describe("Arrived in your conversations", () => {
+  const THEM = "aleo1lqmly7ez2k48ajf5hs92ulphaqr05qm4n8qwzj8v0yprmasgpqgsez59gg";
+  const arrival = (state: ArrivedRow["state"]): ArrivedRow => ({ ...held.arrived[0]!, state, issuerName: "claimed-name", them: THEM, messageId: `${state}`.padStart(32, "0") as ArrivedRow["messageId"] });
+  const mine = (rows: ArrivedRow[]) => renderToStaticMarkup(<MineView model={sampleHeldModel()} held={{ ...held, arrived: rows }} failure={null} />);
+
+  it("names the sender by the name it gives only for one that checks, beside its account", () => {
+    for (const state of ["ready", "waiting"] as const) {
+      const html = mine([arrival(state)]);
+      expect(readable(html), state).toContain("claimed-name");
+    }
+  });
+
+  it("shows every other arrival by its account alone, with the reason it was set aside", () => {
+    for (const state of ["other_name", "replaced", "withdrawn", "kept_other", "malformed", "other_issuer", "unreadable"] as const) {
+      const t = readable(mine([arrival(state)]));
+      expect(t, state).not.toContain("claimed-name");
+      expect(t, state).toContain(`${H.mine.fromAccount} ${THEM}`);
+      expect(t, state).toContain(CREDENTIALS.panel.person.states[state]!);
+    }
+  });
+});
+
 describe("the routes, and the sample never ships", () => {
   const src = fileURLToPath(new URL("../../", import.meta.url));
   const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => (statSync(join(dir, f)).isDirectory() ? walk(join(dir, f)) : [join(dir, f)]));
@@ -226,14 +303,10 @@ describe("the routes, and the sample never ships", () => {
     expect(importers).toEqual([]);
   });
 
-  it("no page of the real build holds the sample's marks, when it has been built", () => {
-    const out = fileURLToPath(new URL("../../../out/", import.meta.url));
-    let files: string[] = [];
-    try {
-      files = walk(out).filter((p) => /\.(html|js|txt)$/.test(p));
-    } catch {
-      return; // not built in this run
-    }
+  const out = fileURLToPath(new URL("../../../out/", import.meta.url));
+  // Skipped, and reported as skipped, when the app has not been built in this run.
+  it.skipIf(!existsSync(out))("no page of the real build holds the sample's marks", () => {
+    const files = walk(out).filter((p) => /\.(html|js|txt)$/.test(p));
     expect(files.some((p) => p.endsWith(join("credentials", "check", "index.html")))).toBe(true);
     for (const path of files) {
       const text = readFileSync(path, "utf-8");

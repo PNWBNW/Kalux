@@ -17,7 +17,6 @@ import {
   type MessageId,
   type OpenedCredential,
   credentialOpening,
-  credentialWords,
   holderLock,
   judgeCredential,
   parseCredentialOpening,
@@ -29,7 +28,7 @@ import {
 } from "@kalux/core";
 import { nameKey } from "@kalux/chain";
 import type { Held, HeldRow } from "../../credentials/held";
-import { checkPresentationText } from "../../credentials/reader";
+import { checkPresentationText, readerWords } from "../../credentials/reader";
 import { AppShell } from "../app/AppShell";
 import { type AccountContext, AccountContextProvider } from "../app/session";
 import { CheckPageView, MinePage, ShowPageView } from "./HeldPages";
@@ -100,6 +99,7 @@ const HELD_SAMPLE: Held = {
       id: 1n,
       told: false,
       conversationId: lid(1),
+      them: BUSINESS,
     },
   ],
 };
@@ -153,7 +153,7 @@ export function sampleHeldModel(kind: "person" | "business" = "person", absent =
       const view = chainView(text);
       if (!view) return { state: "unknown", reason: "unreadable" };
       const judged = judgeCredential(first.value, view, { where: "pasted", sender: null, today: "2026-12", known: [] });
-      return judged.ok ? { state: "checked", report: judged.value, words: credentialWords(judged.value) } : { state: "refused", reason: judged.reason };
+      return judged.ok ? { state: "checked", report: judged.value, words: readerWords(judged.value) } : { state: "refused", reason: judged.reason };
     },
   };
 }

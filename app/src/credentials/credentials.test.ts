@@ -409,6 +409,10 @@ describe("delivering, keeping and settling", () => {
     const messageId = got.ok ? got.arrivals[0]!.messageId : "";
     expect((await keepCredential(w.a, w.anaId, messageId)).ok).toBe(true);
     expect((await refresh(w.ben.deps)).ok).toBe(true);
+    // Until settle runs in this vault its list still holds the seed: a saved-account file made now
+    // (the vault as stored) would carry it, which is why the pages name that exception.
+    const before = await Promise.all((await w.ben.session.list()).map(async (name) => JSON.stringify(await w.ben.session.read(name).catch(() => null))));
+    expect(before.some((text) => text.includes(seedText))).toBe(true);
     expect((await settle(w.b)).ok).toBe(true);
     expect((await entryOf(w.b, v.ref))?.seed).toBeNull();
 

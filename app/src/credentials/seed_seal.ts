@@ -32,11 +32,13 @@
 // context is two names, and a name is never empty), "credential-seed", a zero byte, the ask's lock.
 //
 // What it gives: once the business's list has deleted its seed, nothing the business holds opens
-// the seed: not its vault, not the message it sent (its outbox, or the letter read back with its
+// the seed: not that vault, not the message it sent (its outbox, or the letter read back with its
 // account's view key), not the conversation's key. Opening it takes breaking both P-256 and
 // ML-KEM-768, as for a conversation. What it does not give: before `credential_kept` arrives the
-// business still holds the seed in its list, by design; and a business that changes its own app
-// can keep the seed anyway (work-history.md, section 5).
+// business still holds the seed in its list, by design; the list is deleted only in the vault
+// `settle` runs in, so a saved-account file made before then, or another device of the business's
+// that has not opened the conversation since, still holds it; and a business that changes its own
+// app can keep the seed anyway (work-history.md, section 5).
 
 import type { Keys, LocalId } from "@kalux/core";
 import {

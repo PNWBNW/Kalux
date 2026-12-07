@@ -1,7 +1,8 @@
 // Every word of the worker's credentials pages (slice C5): "Your credentials", "Show a credential"
 // and "Check a credential". Plain and direct, no dashes for pauses, nothing from fishing. The words
 // of a checked credential itself (the heading "<name> says:", the warnings and the notes) are
-// core's (`credentialWords`), so every reader in the app reads the same sentences. What is not live
+// core's (`credentialWords`), with the standing, the issuer's account and a kept-back name added by
+// the reader (`readerWords`), so every reader in the app reads the same sentences. What is not live
 // says so (rule K-04): the credentials program is not deployed, so no credential can be kept, and
 // the check cannot read the network, until it is.
 
@@ -74,8 +75,10 @@ export const HELD = {
     arrivedState: {
       ready: "Ready to keep",
       waiting: "Waiting for the business's transaction",
+      unreadable: "Not read just now",
     } as Readonly<Record<string, string>>,
     setAside: "Set aside",
+    fromAccount: "From account",
     openConversation: "Open the conversation",
     privacyHeading: "What is private",
     privacy: [
@@ -167,6 +170,17 @@ export const HELD = {
     } as Readonly<Record<ReaderTrouble, string>>,
     okTitle: "Checked",
     okText: "Every word shown is one the business committed to, and the network holds this credential under that business's account and name.",
+    revokedTitle: {
+      replaced: "Replaced by the business",
+      withdrawn: "Withdrawn by the business",
+    } as Readonly<Record<"replaced" | "withdrawn", string>>,
+    revokedText: {
+      replaced: "Every word shown is still one the business committed to, and the network holds it under that business's account and name. The business has since marked it replaced: ask for the newer one.",
+      withdrawn: "Every word shown is still one the business committed to, and the network holds it under that business's account and name. The business has since withdrawn it.",
+    } as Readonly<Record<"replaced" | "withdrawn", string>>,
+    expiredTitle: "Past its expiry",
+    expiredText: "Every word shown is one the business committed to, and the network holds it under that business's account and name. The expiry the business wrote has passed.",
+    says: "says:",
     setApartTitle: "Set apart",
     setApartText: "Read it with care: it is not tied to the account that gave it to you.",
     warningsHeading: "Before you read it",

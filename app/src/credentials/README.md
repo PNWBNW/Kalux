@@ -78,7 +78,9 @@ from that pair's private scalar and the ask's secret; the business answers it wi
 pair and seals the seed under the pair key that gives. The message, now longer than one letter,
 goes as one page. After `credential_kept`, nothing the business holds opens the seed: not its list,
 not the message it sent (its outbox, the conversation's own-slot reading), not the conversation's
-key; `credentials.test.ts` shows it. Before then the list holds the seed by design, and a business
+key; `credentials.test.ts` shows it. That holds for the vault `settle` runs in: a saved-account
+file made before then, or another device of the business's that has not opened the conversation
+since, still holds the list's copy. Before then the list holds the seed by design, and a business
 that changes its own app can keep it anyway (work-history.md, section 5).
 
 Stages, in order: `saved` (kept, not on chain), `issued`, `delivered` (written before the opening
@@ -122,6 +124,13 @@ the name's key, and whether the bound subject is a business account), and core's
 the programs' admin as issuer, "still employed when issued" at its block, and the heading
 "<name> says:". A read that fails says nothing about the credential (`unreadable`, or `not_live`
 before the program is in the table); nothing is refused for it.
+
+`readerWords` adds three things to core's words. A replaced or withdrawn credential, or one past
+the expiry its issuer wrote, is named first among the warnings, and the page's banner then says so
+in place of "Checked". Every report names the issuing account. The issuer's name is decided as
+every chain name is (`../account/chain_names.ts`): a name the app keeps back, unless the admin
+kept it for the issuer and the issuer holds it, never heads the report; the account stands in its
+place with the plain line, and the name is quoted only in the look-alike warning.
 
 ## What is left open
 

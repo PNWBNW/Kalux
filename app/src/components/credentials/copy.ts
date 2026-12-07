@@ -102,7 +102,7 @@ export const CREDENTIALS = {
       keep: "Keep it",
       keeping: "Keeping",
       keepNote:
-        "Keeping it tells them you have it, as a message in this conversation: one approval in Shield. Their list then stops keeping the part that opens it. That part came to you sealed to a key your account alone holds, so once their list lets go of it, nothing their account keeps opens it.",
+        "Keeping it tells them you have it, as a message in this conversation: one approval in Shield. Their list then stops keeping the part that opens it. That part came to you sealed to a key your account alone holds, so once their list lets go of it, nothing their account keeps opens it, except a saved-account file or another device of theirs from before then.",
       keptLine: "Kept in this account. You choose later who sees these words.",
       tellKept: "Tell them you kept it",
       telling: "Sending",
@@ -158,7 +158,7 @@ export const CREDENTIALS = {
         saved: "Kept here, not on the network yet. Open Credentials you vouched to try again.",
         issued: "On the network. The words are not sent to them yet.",
         delivered: "Sent to them.",
-        kept: "They kept it. Your list no longer keeps the part that opens it. What you sent them was sealed to a key their account alone holds, so your account cannot open that part again.",
+        kept: "They kept it. Your list no longer keeps the part that opens it. What you sent them was sealed to a key their account alone holds, so your account cannot open that part again, except from a saved-account file made before they kept it, or a device of yours that has not opened this conversation since.",
       },
       deliver: "Send it to them",
       delivering: "Sending",
@@ -322,7 +322,7 @@ export const CREDENTIALS = {
       "The words of a credential go to the person it is for as a message in your conversation, sealed with the key the two of you hold. The network holds them only sealed.",
       "In public the network holds the credential's id, the account that vouched, its name's key, the blocks and the status. Nothing there names the person or says what the words are.",
       "The person keeps the words in their own account and chooses later who sees them. The business keeps its own copy of the words.",
-      "The part that opens the credential goes to the person sealed a second time, to a key their account alone holds. Once they say they have it, the business's list stops keeping that part, the next time it opens the conversation with them. After that, nothing the business's account keeps opens it: not its list, not the message it sent, not the conversation's key.",
+      "The part that opens the credential goes to the person sealed a second time, to a key their account alone holds. Once they say they have it, the business's list stops keeping that part, the next time it opens the conversation with them. After that, nothing the business's account keeps opens it: not its list, not the message it sent, not the conversation's key. The exceptions: a saved-account file the business made before then, and a device of the business's that has not opened that conversation since.",
     ],
   },
 };

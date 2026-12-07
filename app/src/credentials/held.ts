@@ -61,7 +61,15 @@ export type HeldRow = {
 
 export type AskRow = { readonly ref: LocalId; readonly conversationId: LocalId; readonly kind: CredentialKind; readonly askedAt: number };
 
-export type ArrivedRow = Arrival & { readonly conversationId: LocalId };
+export type ArrivedRow = Arrival & {
+  readonly conversationId: LocalId;
+  /**
+   * The account the conversation is with, when it is an Aleo address: the account that sent it.
+   * A page names the sender by the name it gives only for an arrival that checks ("ready" or
+   * "waiting"), beside this account; every other arrival is shown by this account alone.
+   */
+  readonly them: string | null;
+};
 
 export type Held = {
   readonly ok: true;
@@ -110,11 +118,14 @@ export async function readHeld(deps: CredentialsDeps): Promise<Held | { ok: fals
     });
   }
   const arrived: ArrivedRow[] = [];
+  const book = await loadBook(deps.messages.session);
   for (const conversationId of new Set(store.held.entries.map((e) => e.conversationId))) {
     const r = await arrivals(deps, conversationId);
     // A conversation since deleted from this account holds nothing more to keep.
     if (!r.ok) continue;
-    for (const a of r.arrivals) if (a.state !== "kept") arrived.push({ ...a, conversationId });
+    const address = book.ok ? (book.book.conversations.get(conversationId)?.them.address ?? null) : null;
+    const them = address !== null && isAddress(address) ? address : null;
+    for (const a of r.arrivals) if (a.state !== "kept") arrived.push({ ...a, conversationId, them });
   }
   // Newest first.
   kept.sort((a, b) => b.keptAt - a.keptAt);

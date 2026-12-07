@@ -12,6 +12,13 @@
 // read that fails refuses nothing and reports nothing: the page says the network could not be
 // read, and the reader may try again. No part of a report is made from a guess.
 //
+// The words a page shows are core's (`credentialWords`), with three things added here
+// (`readerWords`): the standing (a replaced or withdrawn credential, or one past the expiry its
+// issuer wrote, goes in the warnings before the facts, so a page never shows it as a plain pass);
+// the issuer's account, always; and the issuer's name decided as every other name read from the
+// chain is (../account/chain_names.ts): a name the app keeps back, unless the admin kept it for
+// this issuer and the issuer holds it, is not shown as a name: the account stands in its place.
+//
 // Nothing is written, sent or kept: the check runs in the browser and its result lives on the page.
 
 import {
@@ -34,12 +41,14 @@ import {
   type CredentialReport,
   type CredentialWords,
   type JudgeRefusal,
+  type Name,
   type PresentationRefusal,
   type ReaderContext,
   checkCredentialPresentation,
   credentialWords,
   judgeCredential,
 } from "@kalux/core";
+import { refusalOf } from "../account/chain_names";
 import { ADMIN_ACCOUNT } from "./admin";
 
 export type ReaderRefusal =
@@ -55,8 +64,20 @@ export type ReaderTrouble =
   /** A read failed: the explorer could not be reached, or answered with something the program cannot hold. */
   | "unreadable";
 
+/** Core's words, with what a reader's page needs beside them. */
+export type ReaderWords = CredentialWords & {
+  /** What the chain says of it now. A page says "Checked" only while it is active. */
+  readonly standing: CredentialReport["status"]["state"];
+  /** Whether the expiry its issuer wrote has passed (false when it has none, or this page cannot tell). */
+  readonly expired: boolean;
+  /** The issuing account, shown in every report. */
+  readonly issuer: string;
+  /** "name": the heading names the issuer by its name; "account": the name is one this app keeps back, so the account stands in its place. */
+  readonly named: "name" | "account";
+};
+
 export type ReaderOutcome =
-  | { readonly state: "checked"; readonly report: CredentialReport; readonly words: CredentialWords }
+  | { readonly state: "checked"; readonly report: CredentialReport; readonly words: ReaderWords }
   | { readonly state: "refused"; readonly reason: ReaderRefusal }
   | { readonly state: "unknown"; readonly reason: ReaderTrouble };
 
@@ -124,5 +145,57 @@ export async function checkPresentation(chain: ChainContext, text: string, conte
     context,
   );
   if (!judged.ok) return { state: "refused", reason: judged.reason };
-  return { state: "checked", report: judged.value, words: credentialWords(judged.value) };
+  return { state: "checked", report: judged.value, words: readerWords(judged.value) };
+}
+
+/** Stands for the issuer's name in core's sentences while they are rewritten: no name holds it. */
+const NAME_MARK = "\u0000name\u0000";
+
+/** A sentence of core's with the issuer's name taken out, for a name this app does not show as a name. */
+function withoutName(text: string): string {
+  return text
+    .replaceAll(`as ${NAME_MARK} wrote it`, "as its issuer wrote it")
+    .replaceAll(`${NAME_MARK}'s word`, "its issuer's word")
+    .replace(new RegExp(`^${NAME_MARK}`), "The name it gives")
+    .replaceAll(NAME_MARK, "the name it gives");
+}
+
+/**
+ * The sentences a reader's page shows for a report: core's `credentialWords`, then the standing and
+ * a passed expiry first among the warnings, the issuer's account among the notes, and the issuer's
+ * name taken out when this app keeps it back (shown as the account in its place). A look-alike
+ * warning still quotes the name, so the reader sees what it looks like.
+ */
+export function readerWords(report: CredentialReport): ReaderWords {
+  const name = report.checked.issuerName;
+  const issuer = report.checked.issuer;
+  // As chain_names.ts decides a name: exempt only when the admin kept it for this account and this account holds it now.
+  const kept = report.keptForIssuer && report.nameNow === "held_by_issuer";
+  const named = refusalOf(name) === null || kept ? "name" : "account";
+  let w: CredentialWords;
+  if (named === "name") w = credentialWords(report);
+  else {
+    const marked = credentialWords({ ...report, checked: { ...report.checked, issuerName: NAME_MARK as Name } });
+    w = {
+      ...marked,
+      warnings: marked.warnings.map((t) => t.replaceAll(NAME_MARK, name)),
+      heading: `${issuer} says:`,
+      notes: marked.notes.map(withoutName),
+    };
+  }
+  const first: string[] = [];
+  const s = report.status;
+  if (s.state === "replaced") first.push(`Replaced by its issuer at block ${s.at}: ask for the newer one.`);
+  if (s.state === "withdrawn") first.push(`Withdrawn by its issuer at block ${s.at}.`);
+  const expired = report.expiry?.passed === true;
+  if (expired && report.expiry) first.push(`Past the expiry its issuer wrote, ${report.expiry.month}.`);
+  return {
+    ...w,
+    warnings: [...first, ...w.warnings],
+    notes: [`Issued by account ${issuer}.`, ...w.notes],
+    standing: s.state,
+    expired,
+    issuer,
+    named,
+  };
 }
