@@ -27,6 +27,7 @@ import {
   setKeys,
   startWithHello,
 } from "@kalux/core";
+import { HYBRID_OFFER_BYTES, toBase64Url } from "@kalux/crypto";
 import type { UseWriteStage } from "@kalux/wallet";
 import { type ReactNode, useEffect, useState } from "react";
 import type { Arrival, Room, Store, VouchedRow } from "../../credentials/service";
@@ -44,6 +45,8 @@ const ADDRESS_THEM = "aleo1lqmly7ez2k48ajf5hs92ulphaqr05qm4n8qwzj8v0yprmasgpqgse
 const KEY = "A2vGy0xMYDkTBdwmZQ0P-Z2GZW27GR6pJFybHcd1ufx_";
 /** 32 bytes, base64url: the lock a sample request carries. Made up; nothing opens with it. */
 const LOCK = "c2FtcGxlLWxvY2stbm90LWEtcmVhbC1vbmUtLS0tLS0";
+/** A sample ask's offer: zero bytes of the right length, never sealed to. */
+const OFFER = toBase64Url(new Uint8Array(HYBRID_OFFER_BYTES));
 const T0 = Date.UTC(2026, 11, 1, 15, 0, 0);
 
 function must<T>(r: { ok: true; value: T } | { ok: false; reason: unknown }): T {
@@ -69,7 +72,7 @@ function connected(id: number, me: string, meKind: "person" | "business", them: 
   return must(setKeys(c, { mySide: "low", pairKeyRef: lid(id) }));
 }
 
-const request = (n: number, kind: "employment" | "contract" | "licence" | "skill", note: string) => must(makeMessage(mid(n), "vouch_request", { kind, lock: LOCK, note }));
+const request = (n: number, kind: "employment" | "contract" | "licence" | "skill", note: string) => must(makeMessage(mid(n), "vouch_request", { kind, lock: LOCK, note, offer: OFFER }));
 
 const ROOFER: CredentialFacts = {
   kind: "employment",
@@ -147,7 +150,7 @@ export function sampleModel(q: SampleQuery): CredentialsModel {
     sends: EMPTY_SENDS,
   } as unknown as Store;
   const arrival: Arrival = { messageId: mid(13), request: mid(11), state: "ready", issuerName: "cedar-roofing", facts: ROOFER, id: 1001n, told: false };
-  const room: Room = { ok: true, request: { id: mid(21), kind: "employment", note: "Weekend crew lead, spring and summer 2025.", lock: new Uint8Array(32) }, them: { name: "maya-r", address: ADDRESS_THEM }, prefill: null };
+  const room: Room = { ok: true, request: { id: mid(21), kind: "employment", note: "Weekend crew lead, spring and summer 2025.", lock: new Uint8Array(32), offer: new Uint8Array(HYBRID_OFFER_BYTES) }, them: { name: "maya-r", address: ADDRESS_THEM }, prefill: null };
   return {
     sample: true,
     open: !q.absent,

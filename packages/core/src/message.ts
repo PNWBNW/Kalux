@@ -14,7 +14,7 @@
 // place a message before one already read.
 // ---------------------------------------------------------------------------
 
-import { type JsonObject, MAX_MESSAGE_BYTES, MAX_RECORD_BYTES, PUBLIC_KEY_BYTES, fromBase64Url, isPublicKey } from "@kalux/crypto";
+import { ENVELOPE_OVERHEAD, HYBRID_ANSWER_BYTES, HYBRID_OFFER_BYTES, type JsonObject, MAX_MESSAGE_BYTES, MAX_RECORD_BYTES, PUBLIC_KEY_BYTES, fromBase64Url, isPublicKey } from "@kalux/crypto";
 import { CREDENTIAL_PLACES, type CredentialKind, isCredentialIdText, isCredentialKind } from "./credential";
 import { type MessageId, type PostingId, isMessageId, isPostingId } from "./ids";
 import { type Name, isName } from "./names";
@@ -81,18 +81,22 @@ export type MessageBody = {
   note: { readonly text: string };
   /**
    * A worker asks the business for a credential (credential_id.ts): the kind, the lock of the
-   * worker's secret (32 bytes, base64url) and never the secret itself, and a note. It names no
-   * account: the business's app makes the holder commitment from the lock and the account this
-   * conversation is with.
+   * worker's secret (32 bytes, base64url) and never the secret itself, a note, and `offer`: a
+   * hybrid offer (crypto's `hybridOffer`, P-256 and ML-KEM-768, HYBRID_OFFER_BYTES, base64url)
+   * whose private halves only the worker's account holds, to which the business seals the seed.
+   * It names no account: the business's app makes the holder commitment from the lock and the
+   * account this conversation is with.
    */
-  vouch_request: { readonly kind: CredentialKind; readonly lock: string; readonly note: string };
+  vouch_request: { readonly kind: CredentialKind; readonly lock: string; readonly note: string; readonly offer: string };
   /**
    * The business sends the opening's parts the worker does not have: the business name it issued
-   * under, the seed and the 8 records (base64url), answering the `vouch_request` with id `request`.
-   * Only the outer shape is checked here; the worker's app runs `openDelivery` on it. The sender
-   * records it with `recordCredentialSent`, which keeps a note in its place, never the seed.
+   * under, the seed sealed to the request's offer (`sealedSeed`: the hybrid answer, then an
+   * envelope holding the seed, base64url) and the 8 records (base64url), answering the
+   * `vouch_request` with id `request`. Only the outer shape is checked here; the worker's app
+   * opens the seed and runs `openDelivery` on it. The sender records it with
+   * `recordCredentialSent`, which keeps a note in its place.
    */
-  credential: { readonly request: MessageId; readonly issuerName: Name; readonly seed: string; readonly facts: readonly string[] };
+  credential: { readonly request: MessageId; readonly issuerName: Name; readonly sealedSeed: string; readonly facts: readonly string[] };
   /** The worker kept the credential with this id (decimal text): the business's app may delete its seed. */
   credential_kept: { readonly id: string };
   /**
@@ -136,6 +140,15 @@ const isListingIdText = (v: unknown): v is string => typeof v === "string" && /^
 
 /** Base64url text of exactly `length` bytes. */
 const isB64 = (v: unknown, length: number): v is string => fromBase64Url(v)?.length === length;
+
+/** The fewest bytes of a `credential`'s sealed seed: a hybrid answer and the smallest envelope. */
+export const MIN_SEALED_SEED_BYTES = HYBRID_ANSWER_BYTES + ENVELOPE_OVERHEAD + 1;
+/** The most: a hybrid answer and an envelope with room for the seed as this app writes it, and more. */
+export const MAX_SEALED_SEED_BYTES = HYBRID_ANSWER_BYTES + ENVELOPE_OVERHEAD + 256;
+const isSealedSeed = (v: unknown): v is string => {
+  const n = fromBase64Url(v)?.length;
+  return n !== undefined && n >= MIN_SEALED_SEED_BYTES && n <= MAX_SEALED_SEED_BYTES;
+};
 /** Base64url text of one record's bytes, at most a record's limit. */
 const isRecordText = (v: unknown): v is string => {
   const bytes = fromBase64Url(v);
@@ -173,12 +186,13 @@ const BODY: { readonly [K in MessageKind]: (b: Record<string, unknown>) => boole
     isPublicKeyText(b.publicKey) &&
     isText(b.line, line(MAX_HELLO_LINE_BYTES, false)),
   note: (b) => hasOnlyKeys(b, ["text"]) && isText(b.text, line(MAX_SYSTEM_NOTE_BYTES, true)),
-  vouch_request: (b) => hasOnlyKeys(b, ["kind", "lock", "note"]) && isCredentialKind(b.kind) && isB64(b.lock, 32) && isText(b.note, NOTE),
+  vouch_request: (b) =>
+    hasOnlyKeys(b, ["kind", "lock", "note", "offer"]) && isCredentialKind(b.kind) && isB64(b.lock, 32) && isText(b.note, NOTE) && isB64(b.offer, HYBRID_OFFER_BYTES),
   credential: (b) =>
-    hasOnlyKeys(b, ["request", "issuerName", "seed", "facts"]) &&
+    hasOnlyKeys(b, ["request", "issuerName", "sealedSeed", "facts"]) &&
     isMessageId(b.request) &&
     isName(b.issuerName) &&
-    isB64(b.seed, 32) &&
+    isSealedSeed(b.sealedSeed) &&
     Array.isArray(b.facts) &&
     b.facts.length === CREDENTIAL_PLACES &&
     Array.from({ length: CREDENTIAL_PLACES }, (_, i) => i).every((i) => Object.hasOwn(b.facts as unknown[], i) && isRecordText((b.facts as unknown[])[i])),

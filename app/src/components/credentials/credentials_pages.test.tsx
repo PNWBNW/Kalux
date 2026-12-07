@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { type Conversation, type MessageId, makeMessage } from "@kalux/core";
+import { HYBRID_OFFER_BYTES, toBase64Url } from "@kalux/crypto";
 import { scriptedExplorer } from "../../account/test_support";
 import { type Arrival, type Room, WAIT_MS, credentialsOpen } from "../../credentials/service";
 import { EM_DASH, FISHING, readable, spoken, strings } from "../copy_rules";
@@ -125,7 +126,7 @@ describe("the credentials pages' words", () => {
   });
 
   it("shows a credential message in its conversation by what it is", () => {
-    const req = makeMessage(("0".repeat(31) + "1") as MessageId, "vouch_request", { kind: "skill", lock: "c2FtcGxlLWxvY2stbm90LWEtcmVhbC1vbmUtLS0tLS0", note: "Slate work" });
+    const req = makeMessage(("0".repeat(31) + "1") as MessageId, "vouch_request", { kind: "skill", lock: "c2FtcGxlLWxvY2stbm90LWEtcmVhbC1vbmUtLS0tLS0", note: "Slate work", offer: toBase64Url(new Uint8Array(HYBRID_OFFER_BYTES)) });
     if (!req.ok) throw new Error(req.reason);
     expect(copy.credentialMessageText(req.value)).toBe(`${C.messages.vouch_request("Skill")}\nSlate work`);
     expect(copy.credentialMessageText({ kind: "credential", body: {} } as never)).toBe(C.messages.credential);

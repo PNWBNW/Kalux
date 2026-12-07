@@ -49,6 +49,7 @@ import {
 import { MAX_SENDS, SENDS_COLLECTION } from "./sends";
 import { type FakeCredentials, ISSUE_FN, REVOKE_FN, fakeCredentials } from "./test_support";
 import type { CredentialsPort } from "./port";
+import { openSeed } from "./seed_seal";
 
 let clockNow = 1_800_000_000_000;
 const now = () => (clockNow += 1000);
@@ -310,17 +311,20 @@ describe("delivering, keeping and settling", () => {
       stageWhenSent ??= (await entryOf(w.b, v.ref))?.stage;
       return letters.send(...args);
     } } };
+    const before = w.chain.log.length;
     const d = await deliverCredential({ ...w.b, messages }, v.ref);
     expect(d.ok && d.delivery.ok && d.delivery.outcome).toEqual({ kind: "on_chain" });
+    // The seed sealed to Ana's offer makes the message longer than one letter: it goes by pages,
+    // which leave the signer no record of its own.
+    const sent = w.chain.log.slice(before);
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.every((r) => r.page && r.owner === ADDRESS_A)).toBe(true);
     expect(stageWhenSent).toBe("delivered");
     const benBook = await bookOf(w.ben);
     const mine = benBook.conversations.get(w.benId)!.messages.filter((m) => m.mine);
     expect(mine.some((m) => m.message.kind === "credential")).toBe(false);
     expect(mine.some((m) => m.message.kind === "note")).toBe(true);
     expect(JSON.stringify(benBook.conversations.get(w.benId))).not.toContain(seed);
-    // A short letter leaves the signer a copy on chain, sealed under the pair key this account
-    // keeps: the pages say so, and never that the business can no longer open what it sent.
-    expect(w.chain.log.filter((r) => r.owner === ADDRESS_B && r.from === ADDRESS_B && !r.page).length).toBeGreaterThan(0);
     expect(await deliverCredential(w.b, v.ref)).toEqual({ ok: false, reason: "delivered" });
 
     // Ana reads it: it fits her ask and the chain.
@@ -389,6 +393,57 @@ describe("delivering, keeping and settling", () => {
     expect(none.ok && none.arrivals[0]!.state).toBe("no_ask");
     expect(await keepCredential(w.a, w.anaId, messageId)).toEqual({ ok: false, reason: "no_ask" });
     expect(w.anaPort.shield.calls.execute).toEqual([]);
+  });
+
+  it("after credential_kept nothing the business holds opens the seed: not its vault, not the message it sent, not the conversation's key", { timeout: T }, async () => {
+    const w = await connected();
+    const request = await asked(w);
+    const v = await vouched(w, request);
+    const seedText = (await entryOf(w.b, v.ref))!.seed!;
+    const seed = fromBase64Url(seedText)!;
+    expect((await deliverCredential(w.b, v.ref)).ok).toBe(true);
+    expect((await refresh(w.ana.deps)).ok).toBe(true);
+    const got = await arrivals(w.a, w.anaId);
+    const messageId = got.ok ? got.arrivals[0]!.messageId : "";
+    expect((await keepCredential(w.a, w.anaId, messageId)).ok).toBe(true);
+    expect((await refresh(w.ben.deps)).ok).toBe(true);
+    expect((await settle(w.b)).ok).toBe(true);
+    expect((await entryOf(w.b, v.ref))?.seed).toBeNull();
+
+    // The message as it went: the business can read its own transaction's inputs back with its
+    // view key, and open the conversation's layer with the pair key it keeps. Ana's copy of the
+    // opened message stands for that.
+    const anaConv = (await bookOf(w.ana)).conversations.get(w.anaId)!;
+    const message = anaConv.messages.find((m) => m.message.kind === "credential")!.message as Message<"credential">;
+    expect(JSON.stringify(message.body)).not.toContain(seedText);
+    expect(Object.keys(message.body).sort()).toEqual(["facts", "issuerName", "request", "sealedSeed"]);
+
+    // Every collection in the business's vault, opened with its own session: no seed.
+    const names = await w.ben.session.list();
+    expect(names.length).toBeGreaterThan(0);
+    const hex = Buffer.from(seed).toString("hex");
+    for (const name of names) {
+      const value = await w.ben.session.read(name).catch(async () => w.ben.session.readBytes(name));
+      const text = value instanceof Uint8Array ? Buffer.from(value).toString("hex") : JSON.stringify(value);
+      expect(text, name).not.toContain(seedText);
+      expect(text, name).not.toContain(hex);
+    }
+
+    // The business's own keys never open the sealed seed, even given the ask's secret (which a
+    // bound presentation shows) and its lock; Ana's do.
+    const kept = (await loadStore(w.a))!.held.entries[0]!;
+    if (kept.state !== "kept") throw new Error("not kept");
+    const secret = fromBase64Url(kept.opening.secret)!;
+    const lock = holderLock(secret);
+    if (!lock.ok) throw new Error("lock");
+    const benKeys = (await bookOf(w.ben)).keys;
+    expect(await openSeed(benKeys, w.benId, secret, lock.value, message.body.sealedSeed)).toBeNull();
+    expect(await openSeed(benKeys, w.anaId, secret, lock.value, message.body.sealedSeed)).toBeNull();
+    const anaKeys = (await bookOf(w.ana)).keys;
+    const opened = await openSeed(anaKeys, w.anaId, secret, lock.value, message.body.sealedSeed);
+    expect(opened && toBase64Url(opened)).toBe(seedText);
+    // Without the ask's secret, Ana's key alone does not open it.
+    expect(await openSeed(anaKeys, w.anaId, new Uint8Array(32), lock.value, message.body.sealedSeed)).toBeNull();
   });
 });
 
