@@ -1759,6 +1759,23 @@ tests, 7 more in `tests/test_kalux_jobs_v1_kem.leo` for ML-KEM-1024, and the 5 o
 `tests/test_kalux_jobs_v1_bound.leo` for the last block a post may land in). The six programs
 together have 402 tests (116 must work, 286 must fail).
 
+**All ten, counted 2026-12-07** on the merged tree of the five round-nine slices (`run_tests.py`,
+Leo 4.4.6, every pass green). These replace the partial totals above and below:
+
+| Program | Tests | Must work | Must fail |
+|---|---|---|---|
+| `kalux_names_v1` | 111 | 35 | 76 |
+| `kalux_letters_v1` | 45 | 12 | 33 |
+| `kalux_jobs_v1` | 124 | 31 | 93 |
+| `kalux_listings_v1` | 56 | 17 | 39 |
+| `kalux_requests_v1` | 50 | 15 | 35 |
+| `kalux_cards_v1` | 16 | 6 | 10 |
+| `kalux_opportunities_v1` | 188 | 46 | 142 |
+| `kalux_marks_v1` | 131 | 44 | 87 |
+| `kalux_reviews_v1` | 107 | 34 | 73 |
+| `kalux_credentials_v1` | 41 | 10 | 31 |
+| All ten | 869 | 250 | 619 |
+
 `kalux_marks_v1` (2026-12-05; counts of 2026-12-06, after review) adds the rows above, counted in
 neither the "All" row nor the 402, and three more passes: **markers and holders** (`marker_tests/`), **a mark at its
 expiry** (`expiry_tests/`) and **run directly** (`leo run`); see kalux_marks_v1, "How it is
