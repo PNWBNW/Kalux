@@ -13,6 +13,7 @@ import { JOBS } from "../jobs/copy";
 import { JOBS_PATHS, safeBack } from "../jobs/paths";
 import { MESSAGES, MESSAGES_PATHS } from "../messages/copy";
 import { REQUESTS, REQUESTS_PATHS } from "../requests/copy";
+import { OPPORTUNITIES, OPPORTUNITIES_PATHS } from "../opportunities/copy";
 import { DIRECTORY_PATHS } from "../directory/paths";
 import { PLACES } from "../nav/copy";
 import { type Place as NavPlace, PlacesNav } from "../nav/PlacesNav";
@@ -76,6 +77,7 @@ export function AppShell({ place, children }: { place: Place; children: ReactNod
     { href: JOBS_PATHS.board, label: JOBS.nav },
     { href: DIRECTORY_PATHS.all, label: PLACES.directory, also: [DIRECTORY_PATHS.card, DIRECTORY_PATHS.profile] },
     { href: REQUESTS_PATHS.home, label: REQUESTS.nav },
+    { href: OPPORTUNITIES_PATHS.home, label: OPPORTUNITIES.nav },
     { href: MESSAGES_PATHS.list, label: MESSAGES.link },
     { href: PATHS.account, label: APP.links.account },
   ];
