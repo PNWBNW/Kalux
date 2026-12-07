@@ -16,13 +16,14 @@ Layer: above `@kalux/chain`, below the app. Dependencies: `@kalux/chain`, the pi
 | `port.ts` | `ShieldPort`: the part of the adapter this package uses, so the fake can stand in for it |
 | `send.ts` | The one write path: checks, the edition check, asking Shield, following |
 | `send_follow.ts` | Following a transaction to a final status: bounded, with growing waits, cancellable |
-| `inputs.ts` | Checks each input is a well-formed Aleo value of the shape @kalux/chain's function table gives |
+| `inputs.ts` | Checks each input is a well-formed Aleo value of the shape @kalux/chain's function table gives, and a record input against the record the table gives |
+| `record_words.ts` | The plain reason for each refusal only a write that takes a record can get |
 | `fee.ts` | The fee choice: public or private |
 | `sign.ts` | `signMessage` behind a typed result |
-| `records.ts` | Reads the connected account's records of one program |
+| `records.ts` | Reads the connected account's records of one program; picks the ones that can go in as a record input |
 | `wallet_errors.ts` | Sorts what Shield throws into declined, program not allowed, or failed |
 | `provider.tsx` | `ShieldProvider`, `useShield`, `useWrite` |
-| `fake_wallet.ts` | A fake Shield with scripted answers, for tests here and in the app |
+| `fake_wallet.ts` | A fake Shield with scripted answers and records it holds and spends, for tests here and in the app |
 
 ## The states
 
@@ -75,9 +76,9 @@ function name used for something else, such as a step called "register" on a pag
    of inputs matches. Each input parses as an Aleo value, carries no visibility suffix, is
    written in the one-line form `@kalux/chain`'s `formatValue` writes, and has the shape the
    function takes (literal type, array length, struct members in order). The fee is `public` or
-   `private`.
+   `private`. A function that takes a record has more to pass: see "Spending a record" below.
 2. **The wallet.** Shield has no earlier write still unanswered, and is connected, on this app's
-   network.
+   network. A record input names the connected account as its owner.
 3. **The pinned-edition check.** `@kalux/chain`'s `checkEditions` reads every touched program from
    the explorer, fresh, and compares its edition and the SHA-256 of its text with chain's table.
    Any difference, or any read that fails, refuses the write. The check runs before Shield's
@@ -129,8 +130,11 @@ Every outcome after step 4 carries `checked`: the programs whose editions were c
 | `admin_only` | Only the program's admin may run the function, and the caller did not pass `allowAdmin: true`. |
 | `not_in_table` | A program the call touches is not deployed on this network by chain's table (`programs` lists them). Today that is every program. |
 | `wrong_input_count` | Too many or too few inputs (`expected`, `found`). |
-| `bad_input` | An input is not text, not an Aleo value, out of range, carries a visibility suffix, is not in the one-line form, or has the wrong shape (`index`, `name`, `problem`). |
+| `bad_input` | An input is not text, not an Aleo value, out of range, carries a visibility suffix, is not in the one-line form, or has the wrong shape (`index`, `name`, `problem`). For a record input the problem is `not_a_record` or `wrong_record`. |
 | `bad_fee_choice` | The fee is neither `public` nor `private`. |
+| `bad_record_spec` | The function table gives the function more than one record input (`more_than_one_record`) or a record of another program (`another_program`). A fault in the table, not in the request (`function`, `problem`). |
+| `private_fee_only` | The function takes a record and the fee choice was `public` (`function`). |
+| `record_not_owned` | The record's plaintext names another account than the connected one as owner (`index`, `name`). |
 | `not_connected` | Shield is not connected, or disconnected during the check. |
 | `wrong_network` | Shield is on another network (`expected`, `found`). |
 | `edition_mismatch` | A program on chain is absent, at another edition, or has other text than chain's table pins (`problems`). |
@@ -139,6 +143,59 @@ Every outcome after step 4 carries `checked`: the programs whose editions were c
 | `cancelled` | The page stopped before Shield was asked. |
 | `busy` | Shield has not answered an earlier write to the same wallet, or (in `useWrite`) this component's write is still in flight. |
 | `unexpected` | Something threw that should not have. |
+
+## Spending a record
+
+No function of this app takes a record yet, so nothing below has run against Shield: it is
+tested with a made-up program and the fake wallet (`record_input.test.ts`), and
+[`RECORD_PROBE.md`](RECORD_PROBE.md) is the testnet probe that has to pass first.
+
+**In the function table.** An input's shape may be a record instead of a value
+(`RecordShape` in `@kalux/chain`):
+
+```ts
+["ticket", { record: "Ticket", program: "<the function's own program>", members: [["job", "field"], ["seats", { array: "u8", length: 2 }]] }]
+```
+
+`record` is the record's name in the program, `program` the program that defines it, and
+`members` the record's members after `owner`, in the program's order, every one private (Leo's
+default; a public member cannot be listed). A function takes one record at most, and only a
+record of its own program: that is the record the call spends. chain's `function_table.test.ts`
+holds each listed record against the program's own text.
+
+**In the request.** The input at that place is the record's plaintext, the text Shield hands out
+for it (`readRecords`, then `spendableRecords`):
+
+```
+{ owner: aleo1....private, job: 42field.private, seats: [ 3u8.private, 4u8.private ], _nonce: 7group.public, _version: 1u8.public }
+```
+
+It goes to Shield as it was given, line breaks and all; the write path does not rewrite it.
+
+**What is checked before Shield is asked**, each a refusal with nothing sent:
+
+| Check | Refused as |
+|---|---|
+| The text is one Aleo value and a record: a private `owner` address first, a public `_nonce` last (then, when there, a public `_version`) | `bad_input`, `not_a_record` |
+| Its members between those are exactly the ones the table gives the record: names, order, types, lengths, all private | `bad_input`, `wrong_record` |
+| The fee choice is `private` | `private_fee_only` |
+| The owner in the plaintext is the connected account (and still is after the edition check, else `account_changed`) | `record_not_owned` |
+| The table gives the function one record, of its own program | `bad_record_spec` |
+
+`recordRefusalWords(refusal)` gives a plain sentence for each (`RECORD_REFUSAL_WORDS`); a page
+may show it or its own.
+
+**What these checks cannot tell.** A plaintext does not say which program made it or what the
+record is called. A record of another program that happens to have the same members passes
+here; so does a record already spent, and a text that names this account for a record it does
+not own. Shield and the chain refuse those. `spendableRecords` narrows it earlier: it keeps only
+what Shield lists for the program under the record's name and does not mark spent.
+
+**A private fee only.** A public fee names the account that paid it, in the same transaction as
+the spend. So a call that takes a record is refused unless the fee choice is `private`, and
+nothing in this package sends a write a second time or changes its fee: if Shield cannot build
+the private fee the write fails, and no write with a public fee follows. Shield may still pay
+the fee itself (see Limits); that names Shield's payer, not the person.
 
 ## What Shield shows the person
 
@@ -189,6 +246,11 @@ account.
   `not_in_table`, `bad_status`, `not_connected`, `wrong_network`, `bad_answer`, `declined`,
   `program_not_allowed`, `failed`. The plaintexts are returned to the caller and never stored or
   logged here.
+- `spendableRecords(records, shape, address)` takes what `readRecords` gave and a record's shape
+  from the function table, and gives the plaintexts that can go in as that record input: Shield
+  calls the record by that name, does not mark it spent, and the plaintext passes
+  `checkRecordText` with `address` as owner. The member names it reads (`recordName`,
+  `recordPlaintext`, `spent`, `status`) are Shield's own and not documented.
 
 ## The fake wallet
 
@@ -196,7 +258,20 @@ account.
 state, the address, the network, how each connect ends, what each `executeTransaction`,
 `transactionStatus`, `signMessage` and `requestRecords` answers (a value, an error, or never),
 and `calls` records every request. `setReadyState`, `moveNetwork`, `dropConnection` and
-`changeAccount` play what Shield does on its own. Like the pinned adapter, a connect reports the
+`changeAccount` play what Shield does on its own.
+
+It can hold records: `held` in the script, or `hold(record)` later, each with its program id,
+record name, plaintext, owner (the connected account unless said) and whether it is spent.
+`requestRecords` lists a program's held records to the account that owns them, by status, unless
+the script answers for that program. An `executeTransaction` whose input is a record's plaintext
+(told by its `_nonce`) spends it when the scripted answer is a handle, and is refused with an
+error, using up no scripted answer and spending nothing, when the record is not held ("The
+wallet does not hold this record"), is held under another program than the one called ("The
+record belongs to another program"), is owned by another account ("The record belongs to another
+account") or is spent ("The record is already spent"). A call the person turns down, or one that
+fails, spends nothing. `held()` shows every record and whether it is spent. These are the fake's
+own rules and words; what Shield answers in each case has not been seen, and through the write
+path each ends as `wallet_error`. Like the pinned adapter, a connect reports the
 network the page asked for; only `moveNetwork` makes it differ. Pass it to `ShieldProvider` as
 `port`.
 
@@ -211,6 +286,13 @@ the write path never disagree about the network. It takes no program table: ever
 
 - No Kalux program is deployed, so today every write is refused as `not_in_table`, and the
   connection asks Shield for `credits.aleo` only.
+- Spending a record has run only against the fake wallet. Whether Shield takes a record's
+  plaintext as an input from this path, what it answers for a spent record, and whether its
+  private fee works beside a record input are what `RECORD_PROBE.md` is for.
+- The pinned adapter's types also describe asking Shield to pick a record itself (an input that
+  is a request, with a handle Shield gives each record). This package does not use it: every
+  input it sends is text, and whether the released Shield answers such a request has not been
+  seen.
 - `package.json` declares `react` as a dependency rather than a peer dependency.
 - Shield's errors are sorted by class name and wording, which Shield does not document. An error
   that does not match is `wallet_error` or `failed`, never a false `declined`.
