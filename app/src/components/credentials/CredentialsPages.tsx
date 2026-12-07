@@ -29,6 +29,7 @@ import { threadHref } from "../messages/copy";
 import { shownText, useShownName } from "../names/ChainName";
 import { Button, buttonClass } from "../ui/Button";
 import { Chip, SampleTag, StateTag, StatusTag, VisibilityTag } from "../ui/Tag";
+import { HELD, HELD_PATHS } from "./held_copy";
 import { CREDENTIALS, CREDENTIALS_PATHS, LEVEL_LABELS, kindLabel, vouchHref } from "./copy";
 import { type CredentialsModel, useCredentials, useCredentialsIfAny } from "./model";
 
@@ -94,7 +95,8 @@ const canWrite = (model: Pick<CredentialsModel, "open" | "connected">) => model.
 
 // ---- The words of a credential -------------------------------------------------------------------
 
-function valueText(field: CredentialField, value: string): string {
+/** One field's value in words: a choice by its label, an empty field said so. */
+export function valueText(field: CredentialField, value: string): string {
   if (value === "") return field.name === "to" ? C.facts.stillThere : C.facts.empty;
   if (field.name === "hours") return JOB_KINDS.byKey(value)?.label ?? value;
   if (field.name === "level") return LEVEL_LABELS[value as (typeof SKILL_LEVELS)[number]] ?? value;
@@ -246,6 +248,11 @@ function PersonPanel({ conversation, model, data, name, reload }: { conversation
               <p className="font-semibold">{C.panel.person.arrived(a.facts ? kindLabel(a.facts.kind) : "")}</p>
               {a.facts ? <FactsList facts={a.facts} /> : null}
               <p className="mt-3 max-w-text text-step--1 text-muted">{a.state === "kept" ? C.panel.person.keptLine : said(C.panel.person.states, a.state)}</p>
+              {a.state === "kept" ? (
+                <Link href={HELD_PATHS.mine} className="mt-1 inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
+                  {HELD.mine.heading}
+                </Link>
+              ) : null}
               {a.state === "ready" ? (
                 <div className="mt-3">
                   <p className="max-w-text text-step--1 text-muted">{C.panel.person.keepNote}</p>
@@ -726,6 +733,9 @@ export function VouchedView({ rows, failure, model, reload, confirming }: { rows
           {model.sample ? <SampleTag label={C.sample} /> : null}
         </div>
         <p className="mt-4 max-w-lead text-step-1 text-muted">{C.vouched.lead}</p>
+        <Link href={HELD_PATHS.check} className="mt-2 inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
+          {HELD.mine.checkLink}
+        </Link>
         <div className="mt-6">
           <Notices model={model} />
         </div>

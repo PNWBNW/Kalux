@@ -21,7 +21,7 @@ import {
 } from "@kalux/core";
 import { NETWORKS, createExplorer, programTable } from "@kalux/chain";
 import { fromBase64Url, toBase64Url } from "@kalux/crypto";
-import { type VaultContext, type VaultSession, createAccount } from "@kalux/vault";
+import { type VaultContext, type VaultSession, createAccount, unlockAccount } from "@kalux/vault";
 import { ADDRESS_A, ADDRESS_B, PASSPHRASE, memoryVault } from "../account/test_support";
 import { type Deps, giveUp as giveUpMessage, loadBook, refresh, sayHello, startConversation } from "../messages/service";
 import { type FakeChain, fakeChain, me, namesTable, randomBytes } from "../messages/test_support";
@@ -49,6 +49,9 @@ import {
 import { MAX_SENDS, SENDS_COLLECTION } from "./sends";
 import { type FakeCredentials, ISSUE_FN, REVOKE_FN, fakeCredentials } from "./test_support";
 import type { CredentialsPort } from "./port";
+import { openSeed } from "./seed_seal";
+import { readHeld, showHeld } from "./held";
+import { checkPresentation } from "./reader";
 
 let clockNow = 1_800_000_000_000;
 const now = () => (clockNow += 1000);
@@ -310,17 +313,20 @@ describe("delivering, keeping and settling", () => {
       stageWhenSent ??= (await entryOf(w.b, v.ref))?.stage;
       return letters.send(...args);
     } } };
+    const before = w.chain.log.length;
     const d = await deliverCredential({ ...w.b, messages }, v.ref);
     expect(d.ok && d.delivery.ok && d.delivery.outcome).toEqual({ kind: "on_chain" });
+    // The seed sealed to Ana's offer makes the message longer than one letter: it goes by pages,
+    // which leave the signer no record of its own.
+    const sent = w.chain.log.slice(before);
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.every((r) => r.page && r.owner === ADDRESS_A)).toBe(true);
     expect(stageWhenSent).toBe("delivered");
     const benBook = await bookOf(w.ben);
     const mine = benBook.conversations.get(w.benId)!.messages.filter((m) => m.mine);
     expect(mine.some((m) => m.message.kind === "credential")).toBe(false);
     expect(mine.some((m) => m.message.kind === "note")).toBe(true);
     expect(JSON.stringify(benBook.conversations.get(w.benId))).not.toContain(seed);
-    // A short letter leaves the signer a copy on chain, sealed under the pair key this account
-    // keeps: the pages say so, and never that the business can no longer open what it sent.
-    expect(w.chain.log.filter((r) => r.owner === ADDRESS_B && r.from === ADDRESS_B && !r.page).length).toBeGreaterThan(0);
     expect(await deliverCredential(w.b, v.ref)).toEqual({ ok: false, reason: "delivered" });
 
     // Ana reads it: it fits her ask and the chain.
@@ -389,6 +395,61 @@ describe("delivering, keeping and settling", () => {
     expect(none.ok && none.arrivals[0]!.state).toBe("no_ask");
     expect(await keepCredential(w.a, w.anaId, messageId)).toEqual({ ok: false, reason: "no_ask" });
     expect(w.anaPort.shield.calls.execute).toEqual([]);
+  });
+
+  it("after credential_kept nothing the business holds opens the seed: not its vault, not the message it sent, not the conversation's key", { timeout: T }, async () => {
+    const w = await connected();
+    const request = await asked(w);
+    const v = await vouched(w, request);
+    const seedText = (await entryOf(w.b, v.ref))!.seed!;
+    const seed = fromBase64Url(seedText)!;
+    expect((await deliverCredential(w.b, v.ref)).ok).toBe(true);
+    expect((await refresh(w.ana.deps)).ok).toBe(true);
+    const got = await arrivals(w.a, w.anaId);
+    const messageId = got.ok ? got.arrivals[0]!.messageId : "";
+    expect((await keepCredential(w.a, w.anaId, messageId)).ok).toBe(true);
+    expect((await refresh(w.ben.deps)).ok).toBe(true);
+    // Until settle runs in this vault its list still holds the seed: a saved-account file made now
+    // (the vault as stored) would carry it, which is why the pages name that exception.
+    const before = await Promise.all((await w.ben.session.list()).map(async (name) => JSON.stringify(await w.ben.session.read(name).catch(() => null))));
+    expect(before.some((text) => text.includes(seedText))).toBe(true);
+    expect((await settle(w.b)).ok).toBe(true);
+    expect((await entryOf(w.b, v.ref))?.seed).toBeNull();
+
+    // The message as it went: the business can read its own transaction's inputs back with its
+    // view key, and open the conversation's layer with the pair key it keeps. Ana's copy of the
+    // opened message stands for that.
+    const anaConv = (await bookOf(w.ana)).conversations.get(w.anaId)!;
+    const message = anaConv.messages.find((m) => m.message.kind === "credential")!.message as Message<"credential">;
+    expect(JSON.stringify(message.body)).not.toContain(seedText);
+    expect(Object.keys(message.body).sort()).toEqual(["facts", "issuerName", "request", "sealedSeed"]);
+
+    // Every collection in the business's vault, opened with its own session: no seed.
+    const names = await w.ben.session.list();
+    expect(names.length).toBeGreaterThan(0);
+    const hex = Buffer.from(seed).toString("hex");
+    for (const name of names) {
+      const value = await w.ben.session.read(name).catch(async () => w.ben.session.readBytes(name));
+      const text = value instanceof Uint8Array ? Buffer.from(value).toString("hex") : JSON.stringify(value);
+      expect(text, name).not.toContain(seedText);
+      expect(text, name).not.toContain(hex);
+    }
+
+    // The business's own keys never open the sealed seed, even given the ask's secret (which a
+    // bound presentation shows) and its lock; Ana's do.
+    const kept = (await loadStore(w.a))!.held.entries[0]!;
+    if (kept.state !== "kept") throw new Error("not kept");
+    const secret = fromBase64Url(kept.opening.secret)!;
+    const lock = holderLock(secret);
+    if (!lock.ok) throw new Error("lock");
+    const benKeys = (await bookOf(w.ben)).keys;
+    expect(await openSeed(benKeys, w.benId, secret, lock.value, message.body.sealedSeed)).toBeNull();
+    expect(await openSeed(benKeys, w.anaId, secret, lock.value, message.body.sealedSeed)).toBeNull();
+    const anaKeys = (await bookOf(w.ana)).keys;
+    const opened = await openSeed(anaKeys, w.anaId, secret, lock.value, message.body.sealedSeed);
+    expect(opened && toBase64Url(opened)).toBe(seedText);
+    // Without the ask's secret, Ana's key alone does not open it.
+    expect(await openSeed(anaKeys, w.anaId, new Uint8Array(32), lock.value, message.body.sealedSeed)).toBeNull();
   });
 });
 
@@ -724,5 +785,89 @@ describe("before the programs are live", () => {
     expect(w.anaPort.shield.calls.execute).toEqual([]);
     expect(w.benPort.shield.calls.execute).toEqual([]);
     expect((await bookOf(w.ana)).outbox.entries).toEqual([]);
+  });
+});
+
+describe("holding and showing", () => {
+  it("lists what arrived, kept and asked; shows chosen fields bound or not; the reader's check reads the very text; all of it survives lock and reopen", { timeout: T }, async () => {
+    const w = await connected();
+    const request = await asked(w);
+    const v = await vouched(w, request);
+    expect((await deliverCredential(w.b, v.ref)).ok).toBe(true);
+    expect((await refresh(w.ana.deps)).ok).toBe(true);
+
+    // Before keeping: one ask, one arrival ready to keep, nothing kept. Reading writes nothing and asks Shield nothing.
+    const before = await readHeld(w.a);
+    if (!before.ok) throw new Error(before.reason);
+    expect(before.kept).toEqual([]);
+    expect(before.asks.map((a) => a.kind)).toEqual(["employment"]);
+    expect(before.arrived.map((a) => [a.state, a.issuerName, a.conversationId])).toEqual([["ready", "ben-works", w.anaId]]);
+    expect(await readHeld(w.a)).toEqual(before);
+    expect(w.anaPort.shield.calls.execute).toEqual([]);
+
+    const k = await keepCredential(w.a, w.anaId, before.arrived[0]!.messageId);
+    expect(k.ok).toBe(true);
+    const held = await readHeld(w.a);
+    if (!held.ok) throw new Error(held.reason);
+    expect(held.asks).toEqual([]);
+    expect(held.arrived).toEqual([]);
+    expect(held.kept.map((r) => [r.kind, r.issuerName, r.issuer, r.id, r.status.state])).toEqual([["employment", "ben-works", ADDRESS_B, credentialIdText(v.id), "active"]]);
+    expect(held.kept[0]!.status).toMatchObject({ state: "active", name: "held" });
+    const ref = held.kept[0]!.ref;
+
+    // Show: place 0 always goes; unbound names nobody, bound names this account.
+    expect(await showHeld(w.a, ref, [], false)).toEqual({ ok: false, reason: "nothing_chosen" });
+    expect(await showHeld(w.a, ref, [9], false)).toEqual({ ok: false, reason: "bad_choice" });
+    expect(await showHeld(w.a, "0".repeat(32), [1], false)).toEqual({ ok: false, reason: "no_credential" });
+    const loose = await showHeld(w.a, ref, [1, 3], false);
+    const bound = await showHeld(w.a, ref, [1, 3], true);
+    if (!loose.ok || !bound.ok) throw new Error("show");
+    expect(loose.presentation.bound).toBeUndefined();
+    expect(loose.presentation.facts.map((f) => f.place)).toEqual([0, 1, 3]);
+    expect(bound.presentation.bound?.subject).toBe(ADDRESS_A);
+    expect(loose.text).not.toContain(ADDRESS_A);
+
+    const context = { where: "pasted" as const, sender: null, today: "2026-12", known: [] };
+    const read = await checkPresentation(w.creds.chain, bound.text, context);
+    if (read.state !== "checked") throw new Error(read.state);
+    expect(read.words.heading).toBe("ben-works says:");
+    expect(read.words.notes).toContain(`Issued to account ${ADDRESS_A}; this page cannot tell who gave it to you, or whether that account asked for it.`);
+    expect((await checkPresentation(w.creds.chain, loose.text, context)).state).toBe("checked");
+
+    // Lock, then open the account again with its passphrase: the same list, the same text.
+    w.ana.session.lock();
+    expect(w.ana.session.locked).toBe(true);
+    await expect(readHeld(w.a)).rejects.toThrow();
+    const again = await unlockAccount(w.ana.ctx, { username: "ana-k", role: "worker", passphrase: PASSPHRASE });
+    if (!again.ok) throw new Error(again.reason);
+    const reopened = credDeps({ ...w.ana, session: again.session, deps: { ...w.ana.deps, session: again.session } }, w.creds, w.anaPort);
+    expect(await readHeld(reopened)).toEqual(held);
+    expect(await showHeld(reopened, ref, [1, 3], true)).toEqual(bound);
+    expect(await showHeld(reopened, ref, [1, 3], false)).toEqual(loose);
+
+    // The business withdraws it: the list says so, and so does the reader's check.
+    expect((await revokeCredential(w.b, v.ref, "withdrawn")).kind).toBe("on_chain");
+    const after = await readHeld(reopened);
+    expect(after.ok && after.kept[0]!.status).toMatchObject({ state: "withdrawn" });
+    const late = await checkPresentation(w.creds.chain, bound.text, context);
+    expect(late.state === "checked" && late.words.notes.some((n) => n.startsWith("Withdrawn by the issuer at block"))).toBe(true);
+    expect(w.anaPort.shield.calls.execute.length).toBe(0);
+  });
+
+  it("says what is not live, and what cannot be read, without guessing", { timeout: T }, async () => {
+    const w = await connected();
+    const request = await asked(w);
+    const v = await vouched(w, request);
+    expect((await deliverCredential(w.b, v.ref)).ok).toBe(true);
+    expect((await refresh(w.ana.deps)).ok).toBe(true);
+    const got = await arrivals(w.a, w.anaId);
+    expect((await keepCredential(w.a, w.anaId, got.ok ? got.arrivals[0]!.messageId : "")).ok).toBe(true);
+    w.creds.broken = true;
+    const broken = await readHeld(w.a);
+    expect(broken.ok && broken.kept[0]!.status).toEqual({ state: "unreadable" });
+    w.creds.broken = false;
+    const table = programTable("testnet");
+    const off = await readHeld({ ...w.a, chain: { ...w.creds.chain, table } });
+    expect(off.ok && off.kept[0]!.status).toEqual({ state: "not_live" });
   });
 });

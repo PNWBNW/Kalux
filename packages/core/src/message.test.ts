@@ -1,11 +1,13 @@
-import { MAX_MESSAGE_BYTES, encodeRecord, open, seal, toBase64Url } from "@kalux/crypto";
+import { HYBRID_OFFER_BYTES, MAX_MESSAGE_BYTES, encodeRecord, open, seal, toBase64Url } from "@kalux/crypto";
 import { CREDENTIAL_SUMMARY_BYTES, credentialRecords } from "./credential";
 import { describe, expect, it } from "vitest";
 import {
   MAX_NOTE_BYTES,
+  MAX_SEALED_SEED_BYTES,
   MAX_TERMS_BYTES,
   MAX_TEXT_BYTES,
   MESSAGE_KINDS,
+  MIN_SEALED_SEED_BYTES,
   type Message,
   type MessageKind,
   makeMessage,
@@ -41,8 +43,13 @@ const recordsText = (summary: string) =>
   );
 const FACTS = recordsText("");
 const LONGEST_FACTS = recordsText("\u00e9".repeat(CREDENTIAL_SUMMARY_BYTES / 2));
-/** 32 bytes as text: a lock in a `vouch_request`, a seed in a `credential`. */
+/** 32 bytes as text: a lock in a `vouch_request`. */
 const BYTES_32 = toBase64Url(new Uint8Array(32).fill(4));
+/** A hybrid offer's length of bytes, as a `vouch_request` carries it (only its length is checked here). */
+const OFFER = toBase64Url(new Uint8Array(HYBRID_OFFER_BYTES).fill(5));
+/** A sealed seed of the shortest and the longest lengths a `credential` takes. */
+const SEALED = toBase64Url(new Uint8Array(MIN_SEALED_SEED_BYTES + 60).fill(6));
+const SEALED_LONGEST = toBase64Url(new Uint8Array(MAX_SEALED_SEED_BYTES).fill(6));
 
 /** One valid body for each kind. */
 export const BODIES: { readonly [K in MessageKind]: unknown } = {
@@ -56,8 +63,8 @@ export const BODIES: { readonly [K in MessageKind]: unknown } = {
   withdraw: { postingId: pid, note: "" },
   hello: { name: "ridge-homes", accountKind: "business", publicKey: toBase64Url(BASE_POINT), line: "We saw your request." },
   note: { text: "The posting was closed." },
-  vouch_request: { kind: "employment", lock: BYTES_32, note: "Could you vouch for my two years on site?" },
-  credential: { request: messageId(5), issuerName: "ridge-homes", seed: BYTES_32, facts: FACTS },
+  vouch_request: { kind: "employment", lock: BYTES_32, note: "Could you vouch for my two years on site?", offer: OFFER },
+  credential: { request: messageId(5), issuerName: "ridge-homes", sealedSeed: SEALED, facts: FACTS },
   credential_kept: { id: "123456789" },
   opportunity_response: { poster: POSTER, opportunityId: pid, name: "ridge-homes", note: "We can frame the second floor in March.", listing: "12345" },
 };
@@ -185,8 +192,8 @@ describe("sizes fit the envelope", () => {
       withdraw: { postingId: pid, note: q(MAX_NOTE_BYTES) },
       hello: { name: "a".repeat(31), accountKind: "business", publicKey: toBase64Url(BASE_POINT), line: q(300) },
       note: { text: q(500) },
-      vouch_request: { kind: "employment", lock: BYTES_32, note: q(MAX_NOTE_BYTES) },
-      credential: { request: messageId(5), issuerName: "a".repeat(31), seed: BYTES_32, facts: LONGEST_FACTS },
+      vouch_request: { kind: "employment", lock: BYTES_32, note: q(MAX_NOTE_BYTES), offer: OFFER },
+      credential: { request: messageId(5), issuerName: "a".repeat(31), sealedSeed: SEALED_LONGEST, facts: LONGEST_FACTS },
       credential_kept: { id: ((1n << 248n) - 1n).toString() },
       opportunity_response: { poster: POSTER, opportunityId: pid, name: "a".repeat(31), note: q(MAX_NOTE_BYTES), listing: ((1n << 248n) - 1n).toString() },
     };
@@ -215,12 +222,17 @@ describe("the credential kinds", () => {
     ["a vouch_request carrying a secret too", wire("vouch_request", { ...(BODIES.vouch_request as object), secret: BYTES_32 })],
     ["a vouch_request carrying a holder commitment of the asker's choosing", wire("vouch_request", { ...(BODIES.vouch_request as object), holder: BYTES_32 })],
     ["a vouch_request naming an account", wire("vouch_request", { ...(BODIES.vouch_request as object), subject: "aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px" })],
-    ["a vouch_request with a holder commitment in the lock's place", wire("vouch_request", { kind: "employment", holder: BYTES_32, note: "" })],
+    ["a vouch_request with a holder commitment in the lock's place", wire("vouch_request", { kind: "employment", holder: BYTES_32, note: "", offer: OFFER })],
+    ["a vouch_request with no offer", wire("vouch_request", { kind: "employment", lock: BYTES_32, note: "" })],
+    ["a vouch_request whose offer is a byte short", wire("vouch_request", { ...(BODIES.vouch_request as object), offer: toBase64Url(new Uint8Array(HYBRID_OFFER_BYTES - 1)) })],
+    ["a credential carrying the seed in the clear", wire("credential", { request: messageId(5), issuerName: "ridge-homes", seed: BYTES_32, facts: FACTS })],
+    ["a credential carrying the seed in the clear beside the sealed one", wire("credential", { ...(BODIES.credential as object), seed: BYTES_32 })],
+    ["a credential whose sealed seed is a byte short", wire("credential", { ...(BODIES.credential as object), sealedSeed: toBase64Url(new Uint8Array(MIN_SEALED_SEED_BYTES - 1)) })],
+    ["a credential whose sealed seed is a byte long", wire("credential", { ...(BODIES.credential as object), sealedSeed: toBase64Url(new Uint8Array(MAX_SEALED_SEED_BYTES + 1)) })],
     ["a credential with 7 records", wire("credential", { ...(BODIES.credential as object), facts: FACTS.slice(0, 7) })],
     ["a credential with 9 records", wire("credential", { ...(BODIES.credential as object), facts: [...FACTS, FACTS[0]] })],
     ["a credential with a hole among its records", wire("credential", { ...(BODIES.credential as object), facts: Object.assign(new Array(8), FACTS.slice(0, 7)) })],
     ["a credential whose record is not base64url", wire("credential", { ...(BODIES.credential as object), facts: [...FACTS.slice(0, 7), "!!"] })],
-    ["a credential with a short seed", wire("credential", { ...(BODIES.credential as object), seed: toBase64Url(new Uint8Array(16)) })],
     ["a credential under a name that is not valid", wire("credential", { ...(BODIES.credential as object), issuerName: "Ridge Homes" })],
     ["a credential naming no request", wire("credential", { ...(BODIES.credential as object), request: "x" })],
     ["a credential_kept with id 0", wire("credential_kept", { id: "0" })],

@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { type Conversation, type MessageId, makeMessage } from "@kalux/core";
+import { HYBRID_OFFER_BYTES, toBase64Url } from "@kalux/crypto";
 import { scriptedExplorer } from "../../account/test_support";
 import { type Arrival, type Room, WAIT_MS, credentialsOpen } from "../../credentials/service";
 import { EM_DASH, FISHING, readable, spoken, strings } from "../copy_rules";
@@ -125,7 +126,7 @@ describe("the credentials pages' words", () => {
   });
 
   it("shows a credential message in its conversation by what it is", () => {
-    const req = makeMessage(("0".repeat(31) + "1") as MessageId, "vouch_request", { kind: "skill", lock: "c2FtcGxlLWxvY2stbm90LWEtcmVhbC1vbmUtLS0tLS0", note: "Slate work" });
+    const req = makeMessage(("0".repeat(31) + "1") as MessageId, "vouch_request", { kind: "skill", lock: "c2FtcGxlLWxvY2stbm90LWEtcmVhbC1vbmUtLS0tLS0", note: "Slate work", offer: toBase64Url(new Uint8Array(HYBRID_OFFER_BYTES)) });
     if (!req.ok) throw new Error(req.reason);
     expect(copy.credentialMessageText(req.value)).toBe(`${C.messages.vouch_request("Skill")}\nSlate work`);
     expect(copy.credentialMessageText({ kind: "credential", body: {} } as never)).toBe(C.messages.credential);
@@ -321,12 +322,14 @@ describe("what the review found", () => {
     expect(panel(true)).toContain(C.panel.person.keptLine);
   });
 
-  it("never says the business can no longer open what it sent: its own letter can keep a sealed copy", () => {
+  it("says what is true of the part that opens a credential: sealed to the person's own key, so the business cannot open it once its list lets go", () => {
     const all = copyStrings(copy).join("\n").toLowerCase();
     expect(all).not.toContain("deleted from this account");
     expect(all).not.toContain("the business deletes");
-    expect(C.panel.business.stage.kept).toContain("sealed copy");
-    expect(C.privacy.items.join(" ")).toContain("can still open that copy");
+    expect(all).not.toContain("sealed copy");
+    expect(C.panel.business.stage.kept).toContain("sealed to a key their account alone holds");
+    expect(C.panel.person.keepNote).toContain("sealed to a key your account alone holds");
+    expect(C.privacy.items.join(" ")).toContain("nothing the business's account keeps opens it");
   });
 });
 

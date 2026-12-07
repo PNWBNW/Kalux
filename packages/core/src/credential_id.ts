@@ -51,12 +51,14 @@
 //     "seed": b64(32), "facts": [ b64(record) x 8 ] }
 //
 // Every byte string in unpadded base64url. Whoever holds the seed can show
-// any of the facts. The business's copies are two: the one in its `vouched`
-// entry, which `vouchedAfterKept` removes once the worker says it kept the
-// opening (`credential_kept`), and the one in the `credential` message it
-// sent, which `recordCredentialSent` never stores in the conversation (a
-// note takes its place). The sealed envelope waiting to be sent is the app's
-// to clear once the send is confirmed.
+// any of the facts. The business holds it in its `vouched` entry, which
+// `vouchedAfterKept` removes once the worker says it kept the opening
+// (`credential_kept`). The `credential` message carries it only sealed to a
+// hybrid offer whose private halves the worker alone holds (the request's
+// `offer`; app/src/credentials/seed_seal.ts), so neither that message, nor
+// what the business's account can read back of its own transaction, opens
+// it once the entry's copy is gone; `recordCredentialSent` still keeps a
+// note in the conversation in the message's place.
 // ---------------------------------------------------------------------------
 
 import { FACT_SEED_BYTES, type FactRecord, HASH_BYTES, MAX_RECORD_BYTES, TAGS, commitFacts, decodeRecord, encodeRecord, equalBytes, fromBase64Url, taggedHash, toBase64Url, utf8 } from "@kalux/crypto";

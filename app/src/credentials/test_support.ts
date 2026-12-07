@@ -1,5 +1,6 @@
 // For the tests only: a fake credentials program and names program behind a scripted explorer, so
-// chain's own readers (`readCredential`, `readOwnerOf`, `readNameInfo`) read what the fake holds,
+// chain's own readers (`readCredential`, `readOwnerOf`, `readNameInfo`, and for the reader's check
+// `readRelease`, `readReserved`, `readReservedFor` and `readAccountKind`) read what the fake holds,
 // and a credentials port that asks wallet's fake Shield before the fake applies the call the way
 // kalux_credentials_v1 does (programs/README.md): `issue(id)` refuses an id of 0, a signer holding
 // no business name, and an id the signer already used; `revoke(id, why)` refuses a reason other
@@ -65,8 +66,14 @@ export type FakeCredentials = {
   readonly calls: { readonly by: string; readonly call: CredentialsCall; readonly fee: boolean }[];
   /** Registers a name as the names program holds it. */
   register(name: string, address: string, kind: AccountKind): void;
-  /** Takes a name from whoever holds it. */
+  /** Takes a name from whoever holds it, and records the release as the program's `released` does. */
   release(name: string): void;
+  /** Sets `reserved[key]` for a name, as the admin's `reserve` does. */
+  reserve(name: string): void;
+  /** Sets `reserved_for[key]` for a name, as the admin's `reserve_for` does. */
+  reserveFor(name: string, address: string): void;
+  /** Writes an entry as if `issuer` had issued `id` under the key of `name` (for the reader's tests). */
+  put(issuer: string, id: bigint, name: string, entry?: Partial<Omit<Entry, "issuerKey">>): void;
   /** The port for the account at `address`: wallet's fake Shield is asked first, then the call is applied. */
   port(address: string, before?: () => Promise<void>): CredentialsPort & { readonly shield: FakeShield };
   /** The next sends by `address` end this way. A "maybe" can still land: pass `{ outcome, lands: true }`. */
@@ -80,6 +87,10 @@ const u8Of = (input: string): number => Number(input.replace(/u8$/, ""));
 
 export function fakeCredentials(): FakeCredentials {
   const names = new Map<string, { address: string; kind: AccountKind; key: bigint }>();
+  const kinds = new Map<string, AccountKind>(); // account_kind: fixed at the first registration, kept after a release
+  const released = new Map<string, { by: string; height: number }>();
+  const reserved = new Set<string>();
+  const reservedFor = new Map<string, string>();
   const entries = new Map<string, Entry>(); // `${issuer}/${id}`
   const failures = new Map<string, { outcome: SendOutcome; lands: boolean }[]>();
   const calls: FakeCredentials["calls"][number][] = [];
@@ -101,6 +112,24 @@ export function fakeCredentials(): FakeCredentials {
     if (path.startsWith(namesPath)) {
       const [mapping, ...rest] = path.slice(namesPath.length).split("/");
       const key = rest.join("/");
+      if (mapping === "account_kind") {
+        const kind = kinds.get(key);
+        return kind === undefined ? null : `${kind === "business" ? KIND_BUSINESS : KIND_PERSON}u8`;
+      }
+      const named = (list: Iterable<string>) => [...list].find((n) => {
+        const k = nameMappingKey(n);
+        return k.ok && k.value === key;
+      });
+      if (mapping === "released") {
+        const n = named(released.keys());
+        const r = n === undefined ? undefined : released.get(n);
+        return r ? `{\n  by: ${r.by},\n  height: ${r.height}u32\n}` : null;
+      }
+      if (mapping === "reserved") return named(reserved) === undefined ? null : "true";
+      if (mapping === "reserved_for") {
+        const n = named(reservedFor.keys());
+        return n === undefined ? null : reservedFor.get(n);
+      }
       for (const [n, held] of names) {
         const k = nameMappingKey(n);
         if (k.ok && k.value === key) {
@@ -161,9 +190,24 @@ export function fakeCredentials(): FakeCredentials {
       const key = nameKey(name);
       if (!key.ok) throw new Error(name);
       names.set(name, { address, kind, key: key.value });
+      if (!kinds.has(address)) kinds.set(address, kind);
     },
     release(name) {
+      const held = names.get(name);
+      if (held) released.set(name, { by: held.address, height: fake.height });
       names.delete(name);
+    },
+    reserve(name) {
+      reserved.add(name);
+    },
+    reserveFor(name, address) {
+      reservedFor.set(name, address);
+    },
+    put(issuer, id, name, entry = {}) {
+      const key = nameKey(name);
+      if (!key.ok) throw new Error(name);
+      const issuedAt = entry.issuedAt ?? fake.height;
+      entries.set(`${issuer}/${id}`, { issuerKey: key.value, status: entry.status ?? 1, issuedAt, changedAt: entry.changedAt ?? issuedAt });
     },
     port(address, before) {
       const shield = createFakeShield({ address, connect: ["approve"], execute: [{ value: { transactionId: "at1fake" } }] });

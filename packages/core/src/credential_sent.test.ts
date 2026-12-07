@@ -8,7 +8,7 @@ import { parseVouched, vouchedAfterKept } from "./collections";
 import { type Conversation, PAGE_MESSAGES, pageOut, parseConversation, parseStoredMessage, receiveHello, recordHelloSent, recordSent, setKeys, startWithHello } from "./conversation";
 import { credentialIdText, validateCredentialFacts } from "./credential";
 import { CREDENTIAL_SENT_NOTE, holderLock, prepareCredential, recordCredentialSent } from "./credential_id";
-import { type Message, type MessageKind, makeMessage } from "./message";
+import { MIN_SEALED_SEED_BYTES, type Message, type MessageKind, makeMessage } from "./message";
 import type { Name } from "./names";
 import { BASE_POINT, localId, messageId } from "./test_support";
 
@@ -44,7 +44,9 @@ function vouch(conversation: Conversation) {
   const made = unwrap(prepareCredential({ issuer: ISSUER, issuerName: "ridge-homes", subject: SUBJECT, lock, facts: facts.value, seed: run(100, 32) }));
   const seed = toBase64Url(made.seed);
   const records = made.records.map((r) => toBase64Url(r));
-  const delivery = msg("credential", { request, issuerName: "ridge-homes", seed, facts: records });
+  // The seed travels sealed to the worker's offer (app/src/credentials/seed_seal.ts); here only its length matters.
+  const sealedSeed = toBase64Url(new Uint8Array(MIN_SEALED_SEED_BYTES + 60).fill(7));
+  const delivery = msg("credential", { request, issuerName: "ridge-homes", sealedSeed, facts: records });
   const vouched = unwrap(
     parseVouched({
       v: 1,
@@ -131,7 +133,7 @@ describe("the seed after the opening is sent and kept", () => {
     const c = connected();
     const { delivery } = vouch(c);
     expect(recordCredentialSent(c, msg("text", { text: "Hello." }), c.nextOut, 3)).toEqual({ ok: false, reason: "not_a_credential" });
-    expect(recordCredentialSent(c, { ...delivery, body: { ...delivery.body, seed: "short" } }, c.nextOut, 3)).toEqual({ ok: false, reason: "bad_body" });
+    expect(recordCredentialSent(c, { ...delivery, body: { ...delivery.body, sealedSeed: "short" } }, c.nextOut, 3)).toEqual({ ok: false, reason: "bad_body" });
     expect(recordCredentialSent(c, delivery, c.nextOut - 1, 3)).toEqual({ ok: false, reason: "bad_counter" });
     // Before the two accounts are connected there are no keys to send under.
     const fresh = unwrap(startWithHello(localId(), { name: "sam-rivera" as Name, address: null }));

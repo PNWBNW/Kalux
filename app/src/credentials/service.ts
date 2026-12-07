@@ -49,6 +49,7 @@ import {
   type HeldCredential,
   type HeldCredentials,
   type KeptCredential,
+  type Keys,
   type LocalId,
   type Message,
   type MessageId,
@@ -76,12 +77,13 @@ import {
   validateCredentialFacts,
   vouchedAfterKept,
 } from "@kalux/core";
-import { fromBase64Url, toBase64Url } from "@kalux/crypto";
+import { equalBytes, fromBase64Url, toBase64Url } from "@kalux/crypto";
 import type { VaultSession, VaultTransaction } from "@kalux/vault";
 import type { HoldLock } from "../locks/hold";
 import { type Book, readBook } from "../messages/book";
 import { type Delivery as MessageDelivery, type Deps as MessagesDeps, loadBook, sendMessage } from "../messages/service";
 import type { CredentialsPort, SendOutcome, SendStage } from "./port";
+import { askOffer, openSeed, sealSeed } from "./seed_seal";
 import { type CredentialSend, MAX_DELIVERIES, MAX_SENDS, type Sends, SENDS_COLLECTION, deliveryOf, parseSends, sendOf, withDelivery, withSend, withoutDelivery, withoutSend } from "./sends";
 
 export const CREDENTIALS_COLLECTION = "credentials";
@@ -252,8 +254,13 @@ export async function askForCredential(deps: CredentialsDeps, conversationId: Lo
     if (!lock.ok) return { ok: false, reason: "damaged" };
     const ref = newRef(deps);
     const note = cleanBlock(typedNote);
+    // The offer the business seals the seed to (seed_seal.ts): from this account's own key pair for
+    // the conversation and the ask's secret, so only this account opens what is sealed to it.
+    const book = await loadBook(deps.messages.session);
+    const offer = book.ok ? await askOffer(book.book.keys, conversationId, secret) : null;
+    if (offer === null) return { ok: false, reason: book.ok ? "no_keys" : "damaged" };
     let issuer: string | null = null;
-    const delivery = await sendMessage(deps.messages, conversationId, "vouch_request", { kind, lock: toBase64Url(lock.value), note }, async (tx, message) => {
+    const delivery = await sendMessage(deps.messages, conversationId, "vouch_request", { kind, lock: toBase64Url(lock.value), note, offer: toBase64Url(offer) }, async (tx, message) => {
       const book = await readBook(tx);
       const c = book.ok ? book.book.conversations.get(conversationId) : undefined;
       if (!c || c.them.address === null || !isAddress(c.them.address)) return "bad_address";
@@ -301,7 +308,14 @@ export type VouchRefusal =
   | "too_many_waiting"
   | "damaged";
 
-export type Request = { readonly id: MessageId; readonly kind: CredentialKind; readonly note: string; readonly lock: Uint8Array };
+export type Request = {
+  readonly id: MessageId;
+  readonly kind: CredentialKind;
+  readonly note: string;
+  readonly lock: Uint8Array;
+  /** The worker's hybrid offer the seed is sealed to (seed_seal.ts). */
+  readonly offer: Uint8Array;
+};
 
 export type Room =
   | {
@@ -319,7 +333,8 @@ export function requestIn(c: Conversation, requestId: string): Request | null {
   if (!m) return null;
   const msg = m.message as Message<"vouch_request">;
   const lock = fromBase64Url(msg.body.lock);
-  return lock && lock.length === 32 ? { id: msg.id, kind: msg.body.kind, note: msg.body.note, lock } : null;
+  const offer = fromBase64Url(msg.body.offer);
+  return lock && lock.length === 32 && offer ? { id: msg.id, kind: msg.body.kind, note: msg.body.note, lock, offer } : null;
 }
 
 /** An entry this business already made in answer to a request, other than the one being replaced. */
@@ -566,7 +581,19 @@ async function giveUpHeld(deps: CredentialsDeps, ref: LocalId): Promise<{ ok: tr
 
 // ---- Delivering the opening ------------------------------------------------------------------------
 
-export type DeliverRefusal = "not_live" | "no_entry" | "not_on_chain" | "unreadable" | "no_seed" | "on_its_way" | "delivered" | "no_conversation" | "damaged" | "in_progress";
+export type DeliverRefusal =
+  | "not_live"
+  | "no_entry"
+  | "not_on_chain"
+  | "unreadable"
+  | "no_seed"
+  | "on_its_way"
+  | "delivered"
+  | "no_conversation"
+  | "no_request"
+  | "bad_offer"
+  | "damaged"
+  | "in_progress";
 
 export type Delivered = { readonly ok: true; readonly delivery: MessageDelivery } | { readonly ok: false; readonly reason: DeliverRefusal | string };
 
@@ -614,7 +641,15 @@ async function deliverHeld(deps: CredentialsDeps, ref: LocalId, onStage?: (stage
   }
   const c = book.book.conversations.get(entry.conversationId);
   if (!c || c.them.address !== entry.subject) return { ok: false, reason: "no_conversation" };
-  const body = { request: entry.request, issuerName: entry.issuerName, seed: entry.seed, facts: [...entry.facts] };
+  // The seed goes sealed to the request's offer, which only the worker's account opens (seed_seal.ts).
+  const request = requestIn(c, entry.request);
+  const lock = fromBase64Url(entry.lock);
+  const seed = fromBase64Url(entry.seed);
+  if (!request || !lock || !equalBytes(lock, request.lock)) return { ok: false, reason: "no_request" };
+  const sealedSeed = seed ? await sealSeed(request.offer, lock, seed) : null;
+  seed?.fill(0);
+  if (sealedSeed === null) return { ok: false, reason: "bad_offer" };
+  const body = { request: entry.request, issuerName: entry.issuerName, sealedSeed, facts: [...entry.facts] };
   const delivery = await sendMessage(deps.messages, entry.conversationId, "credential", body, async (tx, message) => {
     const done = await changeIn(tx, (s) => {
       const now = s.vouched.entries.find((e) => e.ref === ref);
@@ -832,28 +867,29 @@ export type Arrival = {
 };
 
 /** The ask, or the kept credential, a `credential` message answers, as `openDelivery` takes it. */
-function askFor(held: HeldCredentials, request: string): { ask: AskForCheck; ref: LocalId; keptId: string | null } | null {
+function askFor(held: HeldCredentials, request: string): { ask: AskForCheck; ref: LocalId; keptId: string | null; conversationId: LocalId } | null {
   const e = held.entries.find((x) => x.request === request);
   if (!e) return null;
-  if (e.state === "asked") return { ask: { kind: e.kind, subject: e.subject, secret: e.secret, issuer: e.issuer }, ref: e.ref, keptId: null };
+  if (e.state === "asked") return { ask: { kind: e.kind, subject: e.subject, secret: e.secret, issuer: e.issuer }, ref: e.ref, keptId: null, conversationId: e.conversationId };
   // A credential answering a request already kept is its replacement: the same secret opens it.
   const o = parseCredentialOpening(e.opening);
   if (!o.ok) return null;
-  return { ask: { kind: o.value.facts.kind, subject: o.value.subject, secret: e.opening.secret, issuer: o.value.issuer }, ref: e.ref, keptId: e.id };
+  return { ask: { kind: o.value.facts.kind, subject: o.value.subject, secret: e.opening.secret, issuer: o.value.issuer }, ref: e.ref, keptId: e.id, conversationId: e.conversationId };
 }
 
 type Checked = { arrival: Arrival; opened: OpenedCredential | null; ref: LocalId | null; keptId: string | null };
 
-async function check(deps: CredentialsDeps, held: HeldCredentials, c: Conversation, m: Message<"credential">): Promise<Checked> {
+async function check(deps: CredentialsDeps, keys: Keys, held: HeldCredentials, c: Conversation, m: Message<"credential">): Promise<Checked> {
   const base = { messageId: m.id, request: m.body.request, issuerName: null, facts: null, id: null, told: false };
   const found = askFor(held, m.body.request);
-  if (!found) return { arrival: { ...base, state: "no_ask" }, opened: null, ref: null, keptId: null };
-  const checked = await checkFound(deps, c, m, base, found);
+  if (!found || found.conversationId !== c.id) return { arrival: { ...base, state: "no_ask" }, opened: null, ref: null, keptId: null };
+  const checked = await checkFound(deps, keys, c, m, base, found);
   return { ...checked, ref: found.ref, keptId: found.keptId };
 }
 
 async function checkFound(
   deps: CredentialsDeps,
+  keys: Keys,
   c: Conversation,
   m: Message<"credential">,
   base: Omit<Arrival, "state">,
@@ -862,7 +898,14 @@ async function checkFound(
   // The issuer must be the account this conversation is with, the one the ask went to.
   if (c.them.address === null || !isAddress(c.them.address) || !isAddress(found.ask.issuer) || !isAddress(found.ask.subject) || found.ask.issuer !== c.them.address)
     return { arrival: { ...base, state: "other_issuer" }, opened: null };
-  const opened = openDelivery(found.ask, m.body);
+  // The seed opens only with this account's key pair for the conversation and the ask's secret.
+  const secret = fromBase64Url(found.ask.secret);
+  const lock = secret ? holderLock(secret) : null;
+  const seed = secret && lock?.ok ? await openSeed(keys, c.id, secret, lock.value, m.body.sealedSeed) : null;
+  secret?.fill(0);
+  if (seed === null) return { arrival: { ...base, state: "malformed" }, opened: null };
+  const opened = openDelivery(found.ask, { issuerName: m.body.issuerName, seed: toBase64Url(seed), facts: m.body.facts });
+  seed.fill(0);
   if (!opened.ok) return { arrival: { ...base, state: opened.reason === "bad_ask" ? "malformed" : opened.reason }, opened: null };
   const o = opened.value;
   const arrival = { ...base, issuerName: o.issuerName, facts: o.facts, id: o.id };
@@ -895,7 +938,7 @@ export async function arrivals(deps: CredentialsDeps, conversationId: LocalId): 
   const out: Arrival[] = [];
   for (const m of c.messages) {
     if (m.mine || m.message.kind !== "credential") continue;
-    const a = (await check(deps, store.held, c, m.message as Message<"credential">)).arrival;
+    const a = (await check(deps, book.book.keys, store.held, c, m.message as Message<"credential">)).arrival;
     out.push(a.state === "kept" && a.id !== null ? { ...a, told: toldKept(book.book, c, credentialIdText(a.id)) } : a);
   }
   return { ok: true, arrivals: out };
@@ -925,7 +968,7 @@ export async function keepCredential(deps: CredentialsDeps, conversationId: Loca
   const c = book.book.conversations.get(conversationId);
   const m = c?.messages.find((x) => !x.mine && x.message.id === messageId && x.message.kind === "credential");
   if (!c || !m) return { ok: false, reason: "no_message" };
-  const checked = await check(deps, store.held, c, m.message as Message<"credential">);
+  const checked = await check(deps, book.book.keys, store.held, c, m.message as Message<"credential">);
   if (checked.arrival.state !== "ready" || checked.opened === null || checked.ref === null) return { ok: false, reason: checked.arrival.state };
   const o = checked.opened;
   const ref = checked.ref;
@@ -960,7 +1003,7 @@ export async function tellKept(deps: CredentialsDeps, conversationId: LocalId, m
   const c = book.book.conversations.get(conversationId);
   const m = c?.messages.find((x) => !x.mine && x.message.id === messageId && x.message.kind === "credential");
   if (!c || !m) return { ok: false, reason: "no_message" };
-  const checked = await check(deps, store.held, c, m.message as Message<"credential">);
+  const checked = await check(deps, book.book.keys, store.held, c, m.message as Message<"credential">);
   if (checked.arrival.state !== "kept" || checked.arrival.id === null) return { ok: false, reason: checked.arrival.state };
   const id = credentialIdText(checked.arrival.id);
   if (toldKept(book.book, c, id)) return { ok: false, reason: "told" };
