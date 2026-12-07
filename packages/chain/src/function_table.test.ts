@@ -119,7 +119,7 @@ describe("the function table matches the programs", () => {
   });
 
   it("reads a record input as the record's name, private whatever the function's visibility", () => {
-    // A made-up record of a made-up program: no program of this app takes a record yet.
+    // A made-up record of a made-up program: no function in the table takes a record yet.
     const TICKET = { record: "Ticket", program: "kalux_tickets_v1" as ProgramName, members: [["job", "field"], ["seats", { array: "u8", length: 2 }]] } as const;
     const spec: FunctionSpec = { inputs: [["ticket", TICKET], ["stars", "u8"], ["note", "field", "private"]], visibility: "public", admin: false, touches: [] };
     expect(isRecordShape(TICKET)).toBe(true);

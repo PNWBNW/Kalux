@@ -10,8 +10,8 @@
 // returns plaintexts. The adapter takes no page, cursor or height: each read returns every record
 // Shield holds for the program.
 
-import { type Network, type ProgramName, type RecordShape, deployedProgramId, isProgramName } from "@kalux/chain";
-import { checkRecordText } from "./inputs";
+import { type Network, type NetworkName, type ProgramName, type RecordShape, deployedProgramId, isProgramName } from "@kalux/chain";
+import { type ShieldRecord, checkRecordInput } from "./inputs";
 import { type ShieldPort, addressOf, onNetwork } from "./port";
 import { shortMessage, walletRefusal } from "./wallet_errors";
 
@@ -50,27 +50,26 @@ export async function readRecords(port: ShieldPort, network: Network, program: P
 }
 
 /**
- * From what readRecords gave for a record's program, the plaintexts that can go in as that record
- * input of a write: Shield calls the record by the shape's name, does not mark it spent, and its
- * plaintext passes checkRecordText and names `address` as owner. Everything else is left out
- * without a word, as junk is everywhere (anyone can send a record to any address). The texts are
- * as Shield gave them, in Shield's order.
+ * From what readRecords gave for a record's program, the records that can go in as that record
+ * input of a write, as the write path wants them: each passes checkRecordInput (Shield says it is
+ * of the shape's program on this network and by the shape's name, does not mark it spent, and its
+ * plaintext is well formed with the shape's members) and its plaintext names `address` as owner.
+ * Everything else is left out without a word, as junk is everywhere (anyone can send a record to
+ * any address). Each is a frozen copy of the members the write path reads, in Shield's order.
  *
- * The member names read here (`recordName`, `recordPlaintext`, `spent`, `status`) are Shield's
- * own and not documented; a record with none of the two status members counts as unspent, and
- * the chain refuses a spent one whatever was said here.
+ * The member names read here (`programName`, `recordName`, `recordPlaintext`, `spent`, `status`)
+ * are Shield's own and not documented; a record with neither status member counts as unspent,
+ * and the chain refuses a spent one whatever was said here.
  */
-export function spendableRecords(records: readonly unknown[], shape: RecordShape, address: string): string[] {
-  const out: string[] = [];
+export function spendableRecords(records: readonly unknown[], shape: RecordShape, address: string, network: Network | NetworkName): ShieldRecord[] {
+  const out: ShieldRecord[] = [];
   if (!Array.isArray(records)) return out;
+  const programId = deployedProgramId(network, shape.program);
   for (const raw of records) {
-    if (typeof raw !== "object" || raw === null) continue;
-    const entry = raw as { recordName?: unknown; recordPlaintext?: unknown; spent?: unknown; status?: unknown };
-    if (entry.recordName !== shape.record) continue;
-    if (entry.spent === true || (typeof entry.status === "string" && entry.status.toLowerCase() !== "unspent")) continue;
-    const checked = checkRecordText(entry.recordPlaintext, shape);
+    const checked = checkRecordInput(raw, shape, programId);
     if (!checked.ok || checked.owner !== address) continue;
-    out.push(entry.recordPlaintext as string);
+    const entry = raw as ShieldRecord;
+    out.push(Object.freeze({ programName: entry.programName, recordName: entry.recordName, recordPlaintext: checked.plaintext, ...(entry.spent === undefined ? {} : { spent: entry.spent }), ...(entry.status === undefined ? {} : { status: entry.status }) }));
   }
   return out;
 }

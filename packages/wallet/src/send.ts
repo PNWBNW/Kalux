@@ -7,9 +7,11 @@
 //      the caller says it is the admin), every program the call touches present in this
 //      network's program table from @kalux/chain, each input a well-formed value of the right
 //      shape (inputs.ts), a fee choice. When the function takes a record, that input is the
-//      record's plaintext, checked against the record the function table gives (inputs.ts), and
-//      the fee must be private: a public fee would name the account spending the record, and
-//      nothing here ever falls back to one.
+//      record as Shield's record reader listed it: Shield must say it is of the program and the
+//      record name the function table gives, unspent, and its plaintext must be well formed with
+//      the record's members (inputs.ts). Only its plaintext is sent. The fee must be private: a
+//      public fee would name the account spending the record, and nothing here ever falls back
+//      to one.
 //   2. No other write is waiting on the same wallet, and the wallet is connected, on this app's
 //      network. A record's plaintext must name the connected account as its owner.
 //   3. The pinned-edition check of @kalux/chain (checkEditions) reads every program the call
@@ -49,7 +51,7 @@ import {
   programTable,
 } from "@kalux/chain";
 import { type FeeChoice, isFeeChoice, privateFeeFor } from "./fee";
-import { type InputProblem, type RecordInput, checkInputs } from "./inputs";
+import { type InputProblem, type RecordInput, type ShieldRecord, checkInputs } from "./inputs";
 import { type ShieldPort, addressOf, onNetwork } from "./port";
 import { type FollowOptions, type FollowResult, followTransaction } from "./send_follow";
 import { shortMessage, walletRefusal } from "./wallet_errors";
@@ -66,9 +68,10 @@ type ProgramRequest<P extends ProgramName> = {
   readonly function: FunctionName<P>;
   /**
    * Each input as an Aleo value in the one-line form @kalux/chain's formatValue writes. A record
-   * input is the record's plaintext as Shield handed it out, unchanged.
+   * input is the record as Shield's record reader listed it (`spendableRecords` picks them); its
+   * plaintext is what is sent, unchanged.
    */
-  readonly inputs: readonly string[];
+  readonly inputs: readonly (string | ShieldRecord)[];
   /** How the fee is paid. A call that takes a record is sent with "private" only. */
   readonly fee: FeeChoice;
   /**
@@ -139,7 +142,7 @@ export type WriteOptions = FollowOptions &
     readonly onStage?: (stage: WriteStage) => void;
   };
 
-/** A request as it was when the write path copied it: frozen, read once, and the only thing checked and sent. */
+/** A request as it was when the write path copied it: frozen, read once, and the only thing checked and sent. A record input is its plaintext here. */
 export type CheckedRequest = {
   readonly program: ProgramName;
   readonly function: string;
@@ -151,7 +154,19 @@ const refused = (refusal: Refusal): WriteResult => ({ outcome: "refused", ...ref
 
 type Snapshot = { readonly program: unknown; readonly function: unknown; readonly inputs: unknown; readonly fee: unknown; readonly touches: unknown };
 
-/** Reads each field of the request once and copies its lists, so later changes to the caller's object reach nothing. */
+/** A record input's members, read once into a frozen copy; anything else as it is. */
+function inputSnapshot(input: unknown): unknown {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return input;
+  const r = input as Record<string, unknown>;
+  const copy: Record<string, unknown> = {};
+  for (const key of ["programName", "recordName", "recordPlaintext", "spent", "status"]) {
+    const value = r[key];
+    if (value !== undefined) copy[key] = value;
+  }
+  return Object.freeze(copy);
+}
+
+/** Reads each field of the request once and copies its lists and record inputs, so later changes to the caller's object reach nothing. */
 function snapshotOf(request: unknown): Snapshot | null {
   if (typeof request !== "object" || request === null) return null;
   const r = request as Record<string, unknown>;
@@ -163,7 +178,7 @@ function snapshotOf(request: unknown): Snapshot | null {
   return Object.freeze({
     program,
     function: fn,
-    inputs: Array.isArray(inputs) ? Object.freeze([...inputs]) : inputs,
+    inputs: Array.isArray(inputs) ? Object.freeze(inputs.map(inputSnapshot)) : inputs,
     fee,
     touches: Array.isArray(touches) ? Object.freeze([...touches]) : touches,
   });
@@ -198,7 +213,7 @@ export function checkRequest(
   const table = programTable(network);
   const absent = programs.filter((p) => !table[p].present);
   if (absent.length > 0) return { reason: "not_in_table", programs: absent };
-  const inputs = checkInputs(spec, snap.inputs);
+  const inputs = checkInputs(spec, snap.inputs, (p) => deployedProgramId(network, p));
   if (!inputs.ok) {
     return inputs.reason === "wrong_input_count"
       ? { reason: "wrong_input_count", expected: inputs.expected, found: inputs.found }
@@ -207,8 +222,11 @@ export function checkRequest(
   if (!isFeeChoice(snap.fee)) return { reason: "bad_fee_choice" };
   // Spending a record with a public fee would name the spending account beside the call.
   if (recordShapes.length > 0 && snap.fee !== "private") return { reason: "private_fee_only", function: fn };
-  const checked: CheckedRequest = Object.freeze({ program, function: fn, inputs: snap.inputs as readonly string[], fee: snap.fee });
-  return { reason: null, programs, request: checked, record: inputs.record ?? null };
+  // What is sent: each value as it was given, and in a record input's place its plaintext alone.
+  const record = inputs.record;
+  const texts = (snap.inputs as readonly unknown[]).map((given, i) => (record !== undefined && i === record.index ? record.plaintext : given) as string);
+  const checked: CheckedRequest = Object.freeze({ program, function: fn, inputs: Object.freeze(texts), fee: snap.fee });
+  return { reason: null, programs, request: checked, record: record ?? null };
 }
 
 /**

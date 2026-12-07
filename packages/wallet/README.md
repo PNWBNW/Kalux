@@ -130,11 +130,11 @@ Every outcome after step 4 carries `checked`: the programs whose editions were c
 | `admin_only` | Only the program's admin may run the function, and the caller did not pass `allowAdmin: true`. |
 | `not_in_table` | A program the call touches is not deployed on this network by chain's table (`programs` lists them). Today that is every program. |
 | `wrong_input_count` | Too many or too few inputs (`expected`, `found`). |
-| `bad_input` | An input is not text, not an Aleo value, out of range, carries a visibility suffix, is not in the one-line form, or has the wrong shape (`index`, `name`, `problem`). For a record input the problem is `not_a_record` or `wrong_record`. |
+| `bad_input` | An input is not text, not an Aleo value, out of range, carries a visibility suffix, is not in the one-line form, or has the wrong shape (`index`, `name`, `problem`). For a record input the problem is `not_a_record`, `other_program`, `other_record`, `wrong_record` or `spent` ("Spending a record" below). |
 | `bad_fee_choice` | The fee is neither `public` nor `private`. |
 | `bad_record_spec` | The function table gives the function more than one record input (`more_than_one_record`) or a record of another program (`another_program`). A fault in the table, not in the request (`function`, `problem`). |
 | `private_fee_only` | The function takes a record and the fee choice was `public` (`function`). |
-| `record_not_owned` | The record's plaintext names another account than the connected one as owner (`index`, `name`). |
+| `record_not_owned` | The record's plaintext names another account than the connected one as owner (`index`, `name`). Checked after `not_connected` and `wrong_network`, before the edition check. |
 | `not_connected` | Shield is not connected, or disconnected during the check. |
 | `wrong_network` | Shield is on another network (`expected`, `found`). |
 | `edition_mismatch` | A program on chain is absent, at another edition, or has other text than chain's table pins (`problems`). |
@@ -146,7 +146,7 @@ Every outcome after step 4 carries `checked`: the programs whose editions were c
 
 ## Spending a record
 
-No function of this app takes a record yet, so nothing below has run against Shield: it is
+No function in chain's function table takes a record yet, so nothing below has run against Shield: it is
 tested with a made-up program and the fake wallet (`record_input.test.ts`), and
 [`RECORD_PROBE.md`](RECORD_PROBE.md) is the testnet probe that has to pass first.
 
@@ -163,33 +163,54 @@ default; a public member cannot be listed). A function takes one record at most,
 record of its own program: that is the record the call spends. chain's `function_table.test.ts`
 holds each listed record against the program's own text.
 
-**In the request.** The input at that place is the record's plaintext, the text Shield hands out
-for it (`readRecords`, then `spendableRecords`):
+**In the request.** The input at that place is the record as Shield's record reader lists it
+(`readRecords`, then `spendableRecords`, which gives each as a `ShieldRecord`):
 
 ```
-{ owner: aleo1....private, job: 42field.private, seats: [ 3u8.private, 4u8.private ], _nonce: 7group.public, _version: 1u8.public }
+{ programName: "<the program's id>", recordName: "Ticket", recordPlaintext: "{ owner: aleo1....private, job: 42field.private, seats: [ 3u8.private, 4u8.private ], _nonce: 7group.public, _version: 1u8.public }", spent: false }
 ```
 
-It goes to Shield as it was given, line breaks and all; the write path does not rewrite it.
+Only its `recordPlaintext` goes to Shield, as it was given, line breaks and all; the write path
+does not rewrite it. The record's members are read once, when the request is copied, so a change
+to the caller's object afterwards reaches nothing.
 
-**What is checked before Shield is asked**, each a refusal with nothing sent:
+**What is checked before Shield is asked**, in this order, each a refusal with nothing sent
+(`checkRecordInput`, `checkRecordText`):
 
 | Check | Refused as |
 |---|---|
-| The text is one Aleo value and a record: a private `owner` address first, a public `_nonce` last (then, when there, a public `_version`) | `bad_input`, `not_a_record` |
+| The table gives the function one record, of its own program | `bad_record_spec` (`more_than_one_record`, `another_program`) |
+| The input is an object with `programName`, `recordName` and `recordPlaintext` as text | `bad_input`, `not_a_record` |
+| `programName` is the id the table's program has on this network (none while it is not deployed) | `bad_input`, `other_program` |
+| `recordName` is the record's name in the table, letter for letter | `bad_input`, `other_record` |
+| The plaintext is one Aleo value and a record: a private `owner` address first, a public `_nonce` last (then, when there, a public `_version`) | `bad_input`, `not_a_record` |
 | Its members between those are exactly the ones the table gives the record: names, order, types, lengths, all private | `bad_input`, `wrong_record` |
+| Shield does not mark it spent (`spent: true`, or a `status` other than unspent) | `bad_input`, `spent` |
 | The fee choice is `private` | `private_fee_only` |
 | The owner in the plaintext is the connected account (and still is after the edition check, else `account_changed`) | `record_not_owned` |
-| The table gives the function one record, of its own program | `bad_record_spec` |
 
 `recordRefusalWords(refusal)` gives a plain sentence for each (`RECORD_REFUSAL_WORDS`); a page
-may show it or its own.
+may show it or its own:
 
-**What these checks cannot tell.** A plaintext does not say which program made it or what the
-record is called. A record of another program that happens to have the same members passes
-here; so does a record already spent, and a text that names this account for a record it does
-not own. Shield and the chain refuse those. `spendableRecords` narrows it earlier: it keeps only
-what Shield lists for the program under the record's name and does not mark spent.
+| Refusal | Words |
+|---|---|
+| `not_a_record` | This is not a record as the wallet lists it: a record has a program, a name and its contents, which start with its owner and end with its nonce. Nothing was sent. |
+| `other_program` | This record belongs to another program than the one this step spends from. Nothing was sent. |
+| `other_record` | This is another kind of record than the one this step takes. Nothing was sent. |
+| `wrong_record` | This record's contents are not the ones the program gives that record. Nothing was sent. |
+| `spent` | The wallet says this record is already spent. Nothing was sent. |
+| `record_not_owned` | This record belongs to another account, not the one connected in Shield. Nothing was sent. |
+| `private_fee_only` | A step that spends a record is paid with a private fee only, so the fee does not name the account. Nothing was sent. |
+| `more_than_one_record` | This step is listed as taking more than one record, and only one can be spent in a step. Nothing was sent. |
+| `another_program` | This step is listed as taking a record of another program, which it cannot spend. Nothing was sent. |
+
+**What these checks cannot tell.** The program, the record's name and the spent mark are
+Shield's labels; the plaintext itself carries none of them. A caller that writes a record object
+itself, with this program's label on a record of another program that has the same members,
+passes here; so does a record Shield has not yet marked spent, and a text that names this account
+for a record it does not own. Shield and the chain refuse those, and the write ends as
+`wallet_error`. Passing what `spendableRecords` gave, unchanged, is what makes the labels
+Shield's.
 
 **A private fee only.** A public fee names the account that paid it, in the same transaction as
 the spend. So a call that takes a record is refused unless the fee choice is `private`, and
@@ -246,11 +267,15 @@ account.
   `not_in_table`, `bad_status`, `not_connected`, `wrong_network`, `bad_answer`, `declined`,
   `program_not_allowed`, `failed`. The plaintexts are returned to the caller and never stored or
   logged here.
-- `spendableRecords(records, shape, address)` takes what `readRecords` gave and a record's shape
-  from the function table, and gives the plaintexts that can go in as that record input: Shield
-  calls the record by that name, does not mark it spent, and the plaintext passes
-  `checkRecordText` with `address` as owner. The member names it reads (`recordName`,
-  `recordPlaintext`, `spent`, `status`) are Shield's own and not documented.
+- `spendableRecords(records, shape, address, network)` takes what `readRecords` gave and a
+  record's shape from the function table, and gives the records that can go in as that record
+  input, as frozen `ShieldRecord`s: each passes `checkRecordInput` (Shield lists it under the
+  shape's program on this network and by the shape's name, does not mark it spent, and the
+  plaintext has the shape's members) and names `address` as owner. The member names it reads
+  (`programName`, `recordName`, `recordPlaintext`, `spent`, `status`) are Shield's own and not
+  documented. The same names are in the record type of Provable's `@provablehq/veil-core`
+  (`OwnedRecord`), which is not a dependency here; `RECORD_PROBE.md` step 2 is what confirms
+  them for Shield.
 
 ## The fake wallet
 
@@ -262,8 +287,9 @@ and `calls` records every request. `setReadyState`, `moveNetwork`, `dropConnecti
 
 It can hold records: `held` in the script, or `hold(record)` later, each with its program id,
 record name, plaintext, owner (the connected account unless said) and whether it is spent.
-`requestRecords` lists a program's held records to the account that owns them, by status, unless
-the script answers for that program. An `executeTransaction` whose input is a record's plaintext
+`requestRecords` lists a program's held records to the account that owns them, by status, each
+as `{ programName, recordName, recordPlaintext, spent }` (no plaintext when it is not asked for),
+unless the script answers for that program. An `executeTransaction` whose input is a record's plaintext
 (told by its `_nonce`) spends it when the scripted answer is a handle, and is refused with an
 error, using up no scripted answer and spending nothing, when the record is not held ("The
 wallet does not hold this record"), is held under another program than the one called ("The

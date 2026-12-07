@@ -195,7 +195,7 @@ export function createFakeShield(script: FakeScript = {}): FakeShield {
         const listed = held
           .filter((r) => r.program === program && r.owner === address)
           .filter((r) => status === undefined || status === "all" || (status === "spent") === r.spent)
-          .map((r) => (includePlaintext ? { recordName: r.recordName, recordPlaintext: r.plaintext, spent: r.spent } : { recordName: r.recordName, spent: r.spent }));
+          .map((r) => (includePlaintext ? { programName: r.program, recordName: r.recordName, recordPlaintext: r.plaintext, spent: r.spent } : { programName: r.program, recordName: r.recordName, spent: r.spent }));
         return Promise.resolve(listed);
       }
       return answer(scripted, `${program} is not in the allowed programs`);

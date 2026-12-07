@@ -66,8 +66,11 @@ all.length;
 ```
 
 Note whether Shield asked before handing them over, and write down the member names the last
-line prints. Kalux reads `recordName`, `recordPlaintext` and `spent` (or `status`); if Shield
-uses other names, `spendableRecords` in `src/records.ts` has to change.
+line prints. Kalux reads `programName`, `recordName`, `recordPlaintext` and `spent` (or
+`status`): the write path refuses a record whose `programName` is not the program called or whose
+`recordName` is not the record the function takes, before Shield is asked. If Shield uses other
+names, `checkRecordInput` in `src/inputs.ts` and `spendableRecords` in `src/records.ts` have to
+change before any page relies on them.
 
 **3. Pick the record to spend.**
 
@@ -75,11 +78,14 @@ uses other names, `spendableRecords` in `src/records.ts` has to change.
 const unspent = all.filter((r) => r.spent === false || String(r.status).toLowerCase() === "unspent");
 unspent.length;
 const record = unspent[0].recordPlaintext;
+[unspent[0].programName, unspent[0].recordName];
 [typeof record, record.includes("\n"), /_nonce:\s*\d+group\.public/.test(record), /_version:/.test(record), /owner:\s*aleo1[a-z0-9]+\.private/.test(record)];
 ```
 
-`unspent.length` must be 2 or more. The last line prints five answers without printing the
-record: that the plaintext is text, whether it has line breaks, that it ends with a public nonce,
+`unspent.length` must be 2 or more. The second line prints what Shield says of the record: its
+program and its name, expected `"credits.aleo"` and `"credits"` (Kalux compares the first with
+the program's id, `<name>.aleo`, and the second with the record's name letter for letter). The
+last line prints five answers without printing the record: that the plaintext is text, whether it has line breaks, that it ends with a public nonce,
 whether it carries a version, and that its owner is private. Kalux's check
 (`checkRecordText`) expects text, a private owner and a public nonce; if any of those three is
 `false`, stop and write it down.
@@ -157,7 +163,7 @@ deployment:
 | 1 | Step 4 gave a handle and step 5 ended accepted: Shield took the record's plaintext as text, as it was handed out | The record path does not work as built. The pinned adapter also describes an input that asks Shield to pick the record itself; that would be the next thing to try, in a new slice |
 | 2 | The fee in step 5 is `fee_private` | With `fee_public` paid by this account: the private-fee-only rule cannot be kept on that device, and a spend there would name the account. With a fee paid by Shield: the question is not answered; repeat on a call Shield does not pay for |
 | 3 | After step 6 the record reads as spent, and step 7 did not go through | A second spend accepted on chain would be a fault far beyond Kalux; report it. A record that never reads as spent means the app must not trust Shield's mark and must follow its own sends |
-| 4 | The members step 2 printed include `recordName`, `recordPlaintext` and `spent` or `status` | `spendableRecords` is changed to the names Shield uses, before any page relies on it |
+| 4 | The members step 2 printed include `programName`, `recordName`, `recordPlaintext` and `spent` or `status`, and step 3 printed `"credits.aleo"` and `"credits"` | `checkRecordInput` and `spendableRecords` are changed to the names and values Shield uses, before any page relies on them |
 | 5 | Step 3 printed `"string"`, a public nonce and a private owner | `checkRecordText` is changed to what Shield hands out, before any page relies on it |
 
 Also worth writing down, though nothing waits on it: what Shield's prompt showed for the record
@@ -176,7 +182,7 @@ id is public.
 | Step 1: did the connect prompt list `credits.aleo`? | |
 | Step 2: member names printed | |
 | Step 2: did Shield ask before handing out plaintexts? | |
-| Step 3: the five answers | |
+| Step 3: the program and record name Shield gave, and the five answers | |
 | Step 4: what the prompt showed (program, function, record, amount, fee, private or not, who pays) | |
 | Step 4: a handle, or the error's name and message | |
 | Step 5: status words seen, final status, transaction id | |

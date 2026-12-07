@@ -154,11 +154,13 @@ pinned edition against the explorer, then asks Shield to prove, sign and send (K
 proves one program call at a time, so nothing Kalux does needs two programs in one proof.
 
 A function may take one record of its own program as an input and spend it. The function table
-lists the record's name and members; the write path takes the record's plaintext, refuses one
-that is not that record or that names another account as owner, and sends the call with a
-private fee only, never a public one. No program of Kalux's takes a record yet, and only the
-fake wallet has been asked: `packages/wallet/RECORD_PROBE.md` is the testnet probe Joshua sends
-before one is deployed.
+lists the record's program, name and members; the caller passes the record as Shield's record
+reader listed it, and the write path sends its plaintext only after checking, before Shield is
+asked, that Shield lists it under that program and name and not as spent, that its members are
+the record's, and that it names the connected account as owner. Such a call goes with a private
+fee only, never a public one. No function in chain's function table takes a record yet, and only
+the fake wallet has been asked: `packages/wallet/RECORD_PROBE.md` is the testnet probe Joshua
+sends before one is deployed.
 
 ## Choices still open
 

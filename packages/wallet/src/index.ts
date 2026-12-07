@@ -13,7 +13,7 @@ export { type CheckOptions, type CheckedRequest, type Refusal, type RefusalReaso
 export { DEFAULT_FIRST_DELAY_MS, DEFAULT_MAX_DELAY_MS, DEFAULT_TIME_LIMIT_MS, DEFAULT_WALLET_TIMEOUT_MS, type FollowDeps, type FollowOptions, type FollowResult, type UnknownWhy, followTransaction } from "./send_follow";
 // The function table lives in @kalux/chain (rule K-09); handed on here so a caller of the write path needs one import.
 export { FUNCTIONS, type FunctionName, type FunctionSpec, type InputShape, type RecordShape, functionNames, functionSpec, isRecordShape } from "@kalux/chain";
-export { type InputCheck, type InputProblem, type RecordInput, type RecordTextCheck, checkInputs, checkRecordText, fitsShape } from "./inputs";
+export { type InputCheck, type InputProblem, type RecordInput, type RecordProblem, type RecordTextCheck, type ShieldRecord, checkInputs, checkRecordInput, checkRecordText, fitsShape } from "./inputs";
 export { RECORD_REFUSAL_WORDS, recordRefusalWords } from "./record_words";
 export { FEE_CHOICES, type FeeChoice, isFeeChoice } from "./fee";
 
