@@ -16,6 +16,7 @@ import { SampleTag, StatusTag } from "../ui/Tag";
 import { MESSAGES, MESSAGES_PATHS, threadHref } from "./copy";
 import { type MessagesModel, useMessages } from "./model";
 import { ChainName, RefusedLine, shownText, useShownName } from "../names/ChainName";
+import { credentialMessageText } from "../credentials/copy";
 
 // The messages pages: the list of conversations, a new conversation by name, and one
 // conversation with its hello, its messages, what is on its way and the composer. Every page
@@ -250,7 +251,7 @@ export function StartConversation() {
 function MessageItem({ item, them }: { item: StoredMessage; them: string }) {
   const p = previewOf(item);
   const isHello = item.message.kind === "hello";
-  const body = p.kind === "other" ? MESSAGES.thread.unknownKind : p.text;
+  const body = p.kind === "other" ? (credentialMessageText(item.message) ?? MESSAGES.thread.unknownKind) : p.text;
   return (
     <li className={`flex ${item.mine ? "justify-end" : "justify-start"}`}>
       <div className={`max-w-[85%] rounded-md border p-3 sm:max-w-[70%] ${item.mine ? "border-primary bg-surface" : "border-line bg-sunk"}`}>
@@ -288,7 +289,7 @@ export function PendingList({ pending, model }: { pending: readonly OutboxEntry[
   return (
     <ul className="mt-4 grid gap-3" aria-live="polite">
       {pending.map((entry) => {
-        const text = entry.message.kind === "text" ? entry.message.body.text : entry.message.kind === "hello" ? MESSAGES.thread.helloMessage : "";
+        const text = entry.message.kind === "text" ? entry.message.body.text : entry.message.kind === "hello" ? MESSAGES.thread.helloMessage : (credentialMessageText(entry.message) ?? "");
         const stopped = entry.status === "failed" || ((entry.status === "asking" || entry.status === "sent" || entry.status === "waiting") && !running);
         return (
           <li key={entry.id} className="flex justify-end">
@@ -483,7 +484,8 @@ function HelloPanel({ thread, model }: { thread: Thread; model: MessagesModel })
   );
 }
 
-export function ThreadView({ id }: { id: LocalId | null }) {
+/** `credentials`: the credentials panel for a connected conversation, when the route gives one. */
+export function ThreadView({ id, credentials }: { id: LocalId | null; credentials?: (c: Conversation) => ReactNode }) {
   const model = useMessages();
   const thread = id && model.book ? threadOf(model.book, id) : null;
   const unread = thread?.unread ?? 0;
@@ -549,6 +551,7 @@ export function ThreadView({ id }: { id: LocalId | null }) {
           ))}
         </ol>
         <PendingList pending={thread.pending} model={model} />
+        {credentials && c.hello.status === "connected" ? credentials(c) : null}
         {c.hello.status === "connected" || blocked ? <Composer id={c.id} model={model} blocked={blocked} /> : null}
       </section>
       <Privacy />

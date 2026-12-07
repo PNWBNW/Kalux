@@ -366,6 +366,7 @@ const NEVER_SHIPPED: readonly string[] = [
   "components/post/sample.tsx",
   "components/requests/sample.tsx",
   "components/names/test_support.ts",
+  "components/credentials/sample.tsx",
 ];
 
 /** Whether the walk reads the file at `file` (relative to app/src). */
@@ -385,6 +386,7 @@ const VIEWS: Readonly<Record<string, string>> = {
   "components/directory/ProfilePage.tsx": "a profile's name, opened by link",
   "components/requests/RequestsPages.tsx": "the business name an answer gives",
   "components/messages/MessagesPages.tsx": "the name a conversation is with",
+  "components/credentials/CredentialsPages.tsx": "the name a conversation is with, in the credentials panel, the vouching page and Credentials you vouched",
 };
 
 /**
