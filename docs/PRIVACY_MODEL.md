@@ -84,7 +84,7 @@ blocks and no finished flow where someone proves a fact without showing the data
 | Prove a work history entry is real | A credential issued by the employer, held privately, with a public commitment | Built in `kalux_credentials_v1` (#45), not deployed: one public entry per credential, under the issuing account, with the key of its business name, a status and two heights; the worker and the words are not on chain. The format is built in `packages/core` (#48). Asking for, issuing and showing a credential in the app are not built |
 | Prove "at least N years' experience" or "holds a current licence" without showing the document | A proof checked in an Aleo program | New |
 | Review only if you accepted a job offer from the business | A one-use ticket made when the customer accepts the offer the business signed; Kalux moves no money | Built in `kalux_reviews_v1` (#39), not deployed; the pages are not built |
-| Show a verified business mark | Someone must vouch: an issuer model | Not designed |
+| Show a business mark ("Domain checked") | A marker account the admin adds checks a domain and signs a public mark; the business accepts it on chain | Built in `kalux_marks_v1` (#49), not deployed: the program only; no page makes or shows a mark yet |
 
 ## Showing chosen facts of a resume
 
