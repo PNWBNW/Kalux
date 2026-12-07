@@ -25,6 +25,7 @@ import { StatusMark, labelOf } from "./PostingCard";
 import { type OneState, usePosting } from "./reads";
 import { SAMPLE_BUILD, useJobsSource } from "./source";
 import { NameText, RefusedLine, useShownName } from "../names/ChainName";
+import { MarkPanel } from "../marks/MarkPanel";
 
 // One posting, by the account that posted it and its id in the address. Anyone can open it. The
 // address is checked before anything is read; a removed posting's words are never shown, except
@@ -64,6 +65,7 @@ export function PostingDetail({ posting, signedIn, applyOpen = false }: { postin
         <NameText shown={shown} />
       </p>
       <RefusedLine shown={shown} />
+      <MarkPanel name={posting.business} account={posting.key.poster} />
 
       {posting.businessName !== "held" ? (
         <div className="mt-6 max-w-2xl">

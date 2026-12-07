@@ -436,6 +436,8 @@ function allowedUse(text: string, start: number, end: number): boolean {
   if (/\buseShownName\(\s*$/.test(before) && /^\s*(?:\?\?\s*""\s*)?,/.test(after)) return true;
   if (/\buseShownName\([^()]*,\s*$/.test(before) && /^\s*\)/.test(after)) return true; // the account beside the name
   if (/<ChainName\s+name=\{\s*$/.test(before) && /^\s*\}/.test(after)) return true;
+  if (/<MarkPanel\s+name=\{\s*$/.test(before) && /^\s*\}\s+account=/.test(after)) return true; // the key of a mark, read beside the account; the name is not shown
+  if (/<MarkPanel\s+name=\{[^{}]*\}\s+account=\{\s*$/.test(before) && /^\s*\}/.test(after)) return true; // the account a mark is read for
   if (/\b(?:checkChainNames?|trustOf|shownName)\(\s*(?:[\w.]+\s*,\s*)?$/.test(before) && /^\s*,/.test(after)) return true;
   if (/\{\s*name:\s*$/.test(before) && /^\s*,\s*account:/.test(after)) return true; // a pair for checkChainNames
   if (/\bprofileHref\(\s*$/.test(before) && /^\s*\)/.test(after)) return true;

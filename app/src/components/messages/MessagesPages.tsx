@@ -16,6 +16,7 @@ import { SampleTag, StatusTag } from "../ui/Tag";
 import { MESSAGES, MESSAGES_PATHS, threadHref } from "./copy";
 import { type MessagesModel, useMessages } from "./model";
 import { ChainName, RefusedLine, shownText, useShownName } from "../names/ChainName";
+import { MarkPanel } from "../marks/MarkPanel";
 
 // The messages pages: the list of conversations, a new conversation by name, and one
 // conversation with its hello, its messages, what is on its way and the composer. Every page
@@ -536,6 +537,7 @@ export function ThreadView({ id }: { id: LocalId | null }) {
           ) : null}
         </div>
         {c.them.name !== null ? <RefusedLine shown={them} /> : null}
+        {c.them.name !== null ? <MarkPanel name={c.them.name} account={c.them.address} /> : null}
         <p className="mt-2 text-step--1 text-muted">{MESSAGES.hello.status[statusKey(c)]}</p>
         <div className="mt-6">
           <Notices model={model} />
