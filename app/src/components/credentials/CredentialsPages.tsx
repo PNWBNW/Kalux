@@ -28,7 +28,7 @@ import { StepHeading } from "../app/StepFrame";
 import { threadHref } from "../messages/copy";
 import { shownText, useShownName } from "../names/ChainName";
 import { Button, buttonClass } from "../ui/Button";
-import { SampleTag, StateTag, StatusTag, VisibilityTag } from "../ui/Tag";
+import { Chip, SampleTag, StateTag, StatusTag, VisibilityTag } from "../ui/Tag";
 import { CREDENTIALS, CREDENTIALS_PATHS, LEVEL_LABELS, kindLabel, vouchHref } from "./copy";
 import { type CredentialsModel, useCredentials, useCredentialsIfAny } from "./model";
 
@@ -791,10 +791,11 @@ function VouchedItem({
         <div className="min-w-0">
           <p className="font-semibold [overflow-wrap:anywhere]">{row.theirName ? C.vouched.for(shownText(shown)) : C.vouched.unnamed}</p>
           <p className="mt-1 text-step--1 text-muted">
-            {C.vouched.stage[entry.stage]} {entry.stage !== "saved" && entry.stage !== "kept" ? C.vouched.delivery[delivery] : ""}
+            {C.vouched.stage[entry.stage]}
+            {entry.stage === "issued" || delivery === "on_its_way" || delivery === "lost" ? ` ${C.vouched.delivery[delivery]}` : ""}
           </p>
         </div>
-        {state === "not_live" ? <StateTag label={statusLabel} /> : <StatusTag label={statusLabel} />}
+        {state === "not_live" ? <StateTag label={statusLabel} /> : state === "active" ? <StatusTag label={statusLabel} /> : <Chip>{statusLabel}</Chip>}
       </div>
       {row.facts ? <FactsList facts={row.facts} /> : null}
       {chain.state === "active" || chain.state === "replaced" || chain.state === "withdrawn" ? (
