@@ -28,7 +28,7 @@ import {
   startApplication,
   validateResume,
 } from "@kalux/core";
-import { fromHex, generateKeyPair, hybridOffer } from "@kalux/crypto";
+import { HYBRID_ALG, concatBytes, fromHex, generateKeyPair, hybridOffer } from "@kalux/crypto";
 import type { UseWriteStage } from "@kalux/wallet";
 import { type ReactNode, useEffect, useState } from "react";
 import { type Book, EMPTY_BOOK, putConversation } from "../../messages/book";
@@ -52,6 +52,11 @@ const WORKER = "aleo1qnr4dkkvkgfqph0vzc3y6z2eu975wnpz2925ntjccd5cfqxtyu8s7pyjh9"
 const HIRING_KEY = fromHex("036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296") as Uint8Array;
 /** The whole sample hiring key: the P-256 key above and the ML-KEM-768 key of a fixed sample seed. */
 const HIRING_OFFER = hybridOffer(HIRING_KEY, new Uint8Array(64).fill(0x5a));
+/**
+ * A sample ML-KEM-1024 hiring key, as kalux_jobs_v1 takes it: alg 2, the P-256 key above and 1,568
+ * filler bytes. This app reads such a posting and does not seal to it, so no real key is needed.
+ */
+const HIRING_OFFER_1024 = concatBytes(new Uint8Array([HYBRID_ALG.P256_ML_KEM_1024]), HIRING_KEY, new Uint8Array(1_568).fill(0x5a));
 const HEIGHT = 4_200_000;
 const DAY = 28_800;
 const T0 = Date.UTC(2026, 11, 1, 15, 0, 0);
@@ -70,9 +75,9 @@ const mid = (n: number): MessageId => {
 const nm = (s: string): Name => must(parseName(s));
 
 /** The sample's postings, by number. */
-export const SAMPLE_PICK = { form: 1, interview: 2, sent: 3, failed: 4, unsure: 5, own: 1, ownNoKey: 6, closed: 7 } as const;
+export const SAMPLE_PICK = { form: 1, interview: 2, sent: 3, failed: 4, unsure: 5, own: 1, ownNoKey: 6, closed: 7, mlKem1024: 8 } as const;
 
-const hourly = (lo: number, hi: number) => ({ type: "hourly", minCents: lo * 100, maxCents: hi * 100 }) as const;
+const hourly = (lo: number, hi: number) => ({ type: "hourly", currency: "usd", minCents: lo * 100, maxCents: hi * 100 }) as const;
 
 const POSTINGS: Readonly<Record<number, readonly [business: string, poster: string, title: string, location: string, facts: PostingFacts, stored: "open" | "closed"]>> = {
   1: ["sample-cedar-roofing", CEDAR, "Carpenter for decks and stairs", "Bend, Oregon", { fieldOfWork: "carpentry", jobKind: "full-time", placeType: "on-site", pay: hourly(29, 37) }, "open"],
@@ -82,6 +87,7 @@ const POSTINGS: Readonly<Record<number, readonly [business: string, poster: stri
   5: ["sample-harbor-cafe", HARBOR, "Bakery assistant, early mornings", "Astoria, Oregon", { fieldOfWork: "catering", jobKind: "part-time", placeType: "on-site", pay: hourly(19, 21) }, "open"],
   6: ["sample-cedar-roofing", CEDAR, "Site cleanup crew", "Bend, Oregon", { fieldOfWork: "general-construction", jobKind: "temporary", placeType: "on-site", pay: hourly(20, 22) }, "open"],
   7: ["sample-valley-farms", VALLEY, "Tractor driver", "The Dalles, Oregon", { fieldOfWork: "farming", jobKind: "seasonal", placeType: "on-site", pay: hourly(21, 25) }, "closed"],
+  8: ["sample-north-clinic", CLINIC, "Records clerk", "Tacoma, Washington", { fieldOfWork: "health-care", jobKind: "part-time", placeType: "hybrid", pay: hourly(22, 26) }, "open"],
 };
 
 /** One sample posting as chain's reader would give it. */
@@ -93,7 +99,8 @@ export function samplePosting(n: number): ChainPosting {
     key: { poster, id: must(parsePostingId("5b" + hex(n, 60))) },
     business,
     posting: { title: `Sample: ${title}`, location, description: `This is a sample posting, made up to show how applying reads. ${title} for ${business}.\n\nNothing here is on the network, and nobody is hiring through it.`, hiringKey: HIRING_KEY, ...facts },
-    hiringOffer: HIRING_OFFER,
+    hiringOffer: n === SAMPLE_PICK.mlKem1024 ? HIRING_OFFER_1024 : HIRING_OFFER,
+    hiringAlg: n === SAMPLE_PICK.mlKem1024 ? HYBRID_ALG.P256_ML_KEM_1024 : HYBRID_ALG.P256_ML_KEM_768,
     postedAt,
     updatedAt: postedAt,
     expiresAt: postedAt + 30 * DAY,

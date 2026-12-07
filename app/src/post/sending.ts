@@ -102,12 +102,12 @@ const DETAIL = /^[a-z_]{1,40}$/;
 export function postingBack(raw: unknown): JobPosting | null {
   if (!isRecordOf(raw) || !keysAre(raw, "description,fieldOfWork,jobKind,location,pay,placeType,title")) return null;
   const pay = raw.pay;
-  if (!isRecordOf(pay) || !keysAre(pay, "maxCents,minCents,type")) return null;
-  const checked = validateJobPosting({ ...raw, payType: pay.type, payMin: pay.minCents, payMax: pay.maxCents });
+  if (!isRecordOf(pay) || !keysAre(pay, "currency,maxCents,minCents,type")) return null;
+  const checked = validateJobPosting({ ...raw, payType: pay.type, currency: pay.type === "not-shown" ? undefined : pay.currency, payMin: pay.minCents, payMax: pay.maxCents });
   if (!checked.ok) return null;
   const p = checked.value;
   // The kept form must be exactly the cleaned one: nothing the check would have changed.
-  if (p.title !== raw.title || p.location !== raw.location || p.description !== raw.description) return null;
+  if (p.title !== raw.title || p.location !== raw.location || p.description !== raw.description || p.pay.currency !== pay.currency) return null;
   return p;
 }
 
@@ -119,7 +119,7 @@ export const postingOut = (p: JobPosting): JobPosting => ({
   fieldOfWork: p.fieldOfWork,
   jobKind: p.jobKind,
   placeType: p.placeType,
-  pay: { type: p.pay.type, minCents: p.pay.minCents, maxCents: p.pay.maxCents },
+  pay: { type: p.pay.type, currency: p.pay.currency, minCents: p.pay.minCents, maxCents: p.pay.maxCents },
 });
 
 function parseLastTry(raw: unknown): LastTry | null | undefined {

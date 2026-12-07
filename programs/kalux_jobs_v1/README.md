@@ -3,7 +3,8 @@
 The public job board. A business account posts a job under its registered business name; the
 posting carries the facts of the job, a body (title, place, description; 1,488 bytes packed), and
 a hybrid hiring key that applications are sealed to: a P-256 public key in the posting, and an
-ML-KEM-768 encapsulation key in the `hiring_kems` mapping under the same key as the posting.
+ML-KEM encapsulation key (ML-KEM-768 or ML-KEM-1024) in the `hiring_kems` mapping under the same
+key as the posting.
 Applications never touch this program: they are signed hellos (`kalux_letters_v1`'s `hello`).
 Not deployed.
 
@@ -22,11 +23,15 @@ The full interface, the public state and the admin's powers are in
   block, so a post that is not on chain once the chain is past that block never landed.
 - `update`: the poster changes the facts, key and body and sets a new expiry, while the posting is
   open, not expired, and the poster still owns the name.
+- The currency: the facts carry `currency: u8`, a code from the app's one table
+  (`packages/core`, `currency.ts`). `post` and `update` accept 0 only when pay is not shown
+  (`pay_type` 0) and 1 (US dollars in cents) only when pay is shown; 2 (USDCx) and 3 to 255 are
+  refused until an upgrade of the check accepts them.
 - The ML-KEM half: `post` and `update` take a public `hiring_kem` (`alg: u8`, `length: u16`,
-  `words: [field; 51]`) and accept only algorithm 1 (ML-KEM-768) with a length of exactly 1,184
-  bytes. 51 fields hold 1,581 bytes, so ML-KEM-1024's 1,568-byte key fits later with an upgrade
-  of the check alone. The words are not checked here; the app checks them on every read (FIPS
-  203's modulus check included).
+  `words: [field; 51]`) and accept algorithm 1 (ML-KEM-768) at exactly 1,184 bytes or algorithm 2
+  (ML-KEM-1024) at exactly 1,568; the app seals to ML-KEM-768 only for now. 51 fields hold 1,581
+  bytes. The words are not checked here; the app checks an ML-KEM-768 key on every read (FIPS
+  203's modulus check included) and reads an ML-KEM-1024 key's length only.
 - `close`: the poster closes it, expired or not.
 - Admin (the account that deployed the program, by direct call only): `remove` a posting,
   `set_open_cap` (1 to 1,000), `set_posting_fee`.
@@ -53,13 +58,14 @@ The full interface, the public state and the admin's powers are in
 | `tests/test_kalux_jobs_v1_admin_check.leo` | The admin check: a control, and `remove`, `set_open_cap` and `set_posting_fee` refused when a program calls them, directly or through `kalux_party_jobs`, with the owner signing |
 | `admin_tests/test_kalux_jobs_v1_admin.leo` | Run by `../run_tests.py` against a copy whose admin check reads the signer: 9 that must work and 11 that must fail (removed postings, the cap, the fee setting) |
 | `signer_tests/test_kalux_jobs_v1_signer.leo` | Run as a throwaway signer by `../run_tests.py`: a control that posts and closes, and `remove`, `set_open_cap` and `set_posting_fee` refused |
-| `tests/test_kalux_jobs_v1_kem.leo` | The ML-KEM half: 3 calls that must work (kept with the posting, replaced by `update`, one per poster) and 14 that must fail (algorithm 0, 2 at either length, 3 and 255; a length one short, one long, empty, ML-KEM-1024's, the ciphertext's, far over; and `update` with a wrong algorithm, a wrong length or an empty key) |
+| `tests/test_kalux_jobs_v1_kem.leo` | The ML-KEM half: 5 calls that must work (kept with the posting, replaced by `update`, one per poster, an ML-KEM-1024 key kept with the posting, `update` from ML-KEM-768 to ML-KEM-1024 and back) and 19 that must fail (algorithms 0, 3 and 255 at 1,184 bytes, and 0 and 3 at 1,568; algorithm 1 one short, one long, empty, at ML-KEM-1024's length, at the ciphertext's, far over; algorithm 2 at ML-KEM-768's length, one short, one long, at the struct's full room; and `update` with algorithm 2 at 1,184, algorithm 3 at 1,568, a wrong length or an empty key) |
+| `tests/test_kalux_jobs_v1_currency.leo` | The currency: 5 calls that must work (pay in US dollars, pay not shown, `update` setting and clearing the currency, the currency kept on `close`) and 10 that must fail (pay not shown with currency 1 or 2; pay shown with currency 0, 2, 3 or 255; and `update` with pay not shown and currency 1, or pay shown and currency 0, 2 or 255) |
 
-102 tests in all: 24 must work, 78 must fail.
+124 tests in all: 31 must work, 93 must fail.
 
 ## Before deploying
 
 Deploy after `kalux_names_v1`. The admin address is Joshua's
 (`aleo1z0hm7szzffq864307fvz3hc69xnyaqzy7dftdjcrf0lgnsc5my8sjuwd5z`, given 2026-12-04), in the
-`@admin(address = ...)` annotation on line 395 of `src/main.leo`, the only place it is written;
+`@admin(address = ...)` annotation on line 416 of `src/main.leo`, the only place it is written;
 see [Before deploying](../README.md#before-deploying).

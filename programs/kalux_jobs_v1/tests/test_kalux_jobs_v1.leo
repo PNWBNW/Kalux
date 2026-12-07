@@ -41,8 +41,8 @@ program test_kalux_jobs_v1.aleo {
 
     @test
     fn test_post_update_close() -> Final {
-        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 2u8, pay_type: 1u8, pay_min: 2000u64, pay_max: 2500u64, field_of_work: 7u8 };
-        let other: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 6u8, place: 3u8, pay_type: 5u8, pay_min: 4000000u64, pay_max: 5000000u64, field_of_work: 9u8 };
+        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 2u8, pay_type: 1u8, currency: 1u8, pay_min: 2000u64, pay_max: 2500u64, field_of_work: 7u8 };
+        let other: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 6u8, place: 3u8, pay_type: 5u8, currency: 1u8, pay_min: 4000000u64, pay_max: 5000000u64, field_of_work: 9u8 };
         let body: kalux_jobs_v1.aleo::Body = kalux_jobs_v1.aleo::Body { length: 100u16, words: [5field; 48] };
         let edited: kalux_jobs_v1.aleo::Body = kalux_jobs_v1.aleo::Body { length: 40u16, words: [6field; 48] };
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
@@ -61,6 +61,7 @@ program test_kalux_jobs_v1.aleo {
             assert_eq(p.work_kind, 6u8);
             assert_eq(p.place, 3u8);
             assert_eq(p.pay_type, 5u8);
+            assert_eq(p.currency, 1u8);
             assert_eq(p.pay_min, 4000000u64);
             assert_eq(p.pay_max, 5000000u64);
             assert_eq(p.field_of_work, 9u8);
@@ -81,7 +82,7 @@ program test_kalux_jobs_v1.aleo {
 
     @test
     fn test_post_reads_back() -> Final {
-        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 2u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 255u8 };
+        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 2u8, place: 1u8, pay_type: 0u8, currency: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 255u8 };
         let body: kalux_jobs_v1.aleo::Body = kalux_jobs_v1.aleo::Body { length: 1488u16, words: [7field; 48] };
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f2: Final = kalux_jobs_v1.aleo::post(12field, ACME, facts, KEY, kem(), 1u8, body, LATEST);
@@ -105,12 +106,12 @@ program test_kalux_jobs_v1.aleo {
     fn test_every_kind_place_and_pay() -> Final {
         let body: kalux_jobs_v1.aleo::Body = kalux_jobs_v1.aleo::Body { length: 1u16, words: [0field; 48] };
         let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
-        let f1: Final = kalux_jobs_v1.aleo::post(1field, ACME, kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 1u8, pay_min: 1u64, pay_max: 1u64, field_of_work: 1u8 }, KEY, kem(), 1u8, body, LATEST);
-        let f2: Final = kalux_jobs_v1.aleo::post(2field, ACME, kalux_jobs_v1.aleo::Facts { work_kind: 2u8, place: 2u8, pay_type: 2u8, pay_min: 0u64, pay_max: 1u64, field_of_work: 2u8 }, KEY, kem(), 2u8, body, LATEST);
-        let f3: Final = kalux_jobs_v1.aleo::post(3field, ACME, kalux_jobs_v1.aleo::Facts { work_kind: 3u8, place: 3u8, pay_type: 3u8, pay_min: 5u64, pay_max: 9u64, field_of_work: 3u8 }, KEY, kem(), 3u8, body, LATEST);
-        let f4: Final = kalux_jobs_v1.aleo::post(4field, ACME, kalux_jobs_v1.aleo::Facts { work_kind: 4u8, place: 1u8, pay_type: 4u8, pay_min: 5u64, pay_max: 9u64, field_of_work: 4u8 }, KEY, kem(), 4u8, body, LATEST);
-        let f5: Final = kalux_jobs_v1.aleo::post(5field, ACME, kalux_jobs_v1.aleo::Facts { work_kind: 5u8, place: 2u8, pay_type: 5u8, pay_min: 5u64, pay_max: 9u64, field_of_work: 5u8 }, KEY, kem(), 5u8, body, LATEST);
-        let f6: Final = kalux_jobs_v1.aleo::post(6field, ACME, kalux_jobs_v1.aleo::Facts { work_kind: 6u8, place: 3u8, pay_type: 6u8, pay_min: 18446744073709551615u64, pay_max: 18446744073709551615u64, field_of_work: 6u8 }, KEY, kem(), 30u8, body, LATEST);
+        let f1: Final = kalux_jobs_v1.aleo::post(1field, ACME, kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 1u8, currency: 1u8, pay_min: 1u64, pay_max: 1u64, field_of_work: 1u8 }, KEY, kem(), 1u8, body, LATEST);
+        let f2: Final = kalux_jobs_v1.aleo::post(2field, ACME, kalux_jobs_v1.aleo::Facts { work_kind: 2u8, place: 2u8, pay_type: 2u8, currency: 1u8, pay_min: 0u64, pay_max: 1u64, field_of_work: 2u8 }, KEY, kem(), 2u8, body, LATEST);
+        let f3: Final = kalux_jobs_v1.aleo::post(3field, ACME, kalux_jobs_v1.aleo::Facts { work_kind: 3u8, place: 3u8, pay_type: 3u8, currency: 1u8, pay_min: 5u64, pay_max: 9u64, field_of_work: 3u8 }, KEY, kem(), 3u8, body, LATEST);
+        let f4: Final = kalux_jobs_v1.aleo::post(4field, ACME, kalux_jobs_v1.aleo::Facts { work_kind: 4u8, place: 1u8, pay_type: 4u8, currency: 1u8, pay_min: 5u64, pay_max: 9u64, field_of_work: 4u8 }, KEY, kem(), 4u8, body, LATEST);
+        let f5: Final = kalux_jobs_v1.aleo::post(5field, ACME, kalux_jobs_v1.aleo::Facts { work_kind: 5u8, place: 2u8, pay_type: 5u8, currency: 1u8, pay_min: 5u64, pay_max: 9u64, field_of_work: 5u8 }, KEY, kem(), 5u8, body, LATEST);
+        let f6: Final = kalux_jobs_v1.aleo::post(6field, ACME, kalux_jobs_v1.aleo::Facts { work_kind: 6u8, place: 3u8, pay_type: 6u8, currency: 1u8, pay_min: 18446744073709551615u64, pay_max: 18446744073709551615u64, field_of_work: 6u8 }, KEY, kem(), 30u8, body, LATEST);
         return final {
             f0.run(); f1.run(); f2.run(); f3.run(); f4.run(); f5.run(); f6.run();
             assert_eq(kalux_jobs_v1.aleo::board_count.get(0u8), 6u32);
@@ -124,7 +125,7 @@ program test_kalux_jobs_v1.aleo {
     @test
     fn test_two_businesses() -> Final {
         // The board indexes both; each business's own index holds only its postings.
-        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 };
+        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, currency: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 };
         let body: kalux_jobs_v1.aleo::Body = kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] };
         let f1: Final = kalux_party_jobs.aleo::register(RIVAL, 1u8, 3u8);
         let f2: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
@@ -148,7 +149,7 @@ program test_kalux_jobs_v1.aleo {
     @test
     fn test_close_after_name_released() -> Final {
         // A business that gave its name up can still close what it posted.
-        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 };
+        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, currency: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 };
         let body: kalux_jobs_v1.aleo::Body = kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] };
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f2: Final = kalux_jobs_v1.aleo::post(81field, ACME, facts, KEY, kem(), 5u8, body, LATEST);
@@ -163,7 +164,7 @@ program test_kalux_jobs_v1.aleo {
     @test
     fn test_update_after_take_back() -> Final {
         // A business that releases its name and takes it back keeps its postings.
-        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 };
+        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, currency: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 };
         let body: kalux_jobs_v1.aleo::Body = kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] };
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f2: Final = kalux_jobs_v1.aleo::post(82field, ACME, facts, KEY, kem(), 5u8, body, LATEST);
@@ -176,7 +177,7 @@ program test_kalux_jobs_v1.aleo {
     @test
     fn test_same_id_two_accounts() -> Final {
         // Ids are per account: the party and the test program both use id 1.
-        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 };
+        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, currency: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 };
         let body: kalux_jobs_v1.aleo::Body = kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] };
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f2: Final = kalux_party_jobs.aleo::register(RIVAL, 1u8, 3u8);
@@ -197,7 +198,7 @@ program test_kalux_jobs_v1.aleo {
     fn test_close_one_of_two() -> Final {
         // The control for test_close_twice_of_two_fails: closing one of two open postings leaves
         // one counted open.
-        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 };
+        let facts: kalux_jobs_v1.aleo::Facts = kalux_jobs_v1.aleo::Facts { work_kind: 1u8, place: 1u8, pay_type: 0u8, currency: 0u8, pay_min: 0u64, pay_max: 0u64, field_of_work: 7u8 };
         let body: kalux_jobs_v1.aleo::Body = kalux_jobs_v1.aleo::Body { length: 9u16, words: [1field; 48] };
         let f1: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f2: Final = kalux_jobs_v1.aleo::post(1field, ACME, facts, KEY, kem(), 5u8, body, LATEST);

@@ -2,11 +2,12 @@
 // A job posting: what a business publishes on the board.
 //
 // A posting has two parts on chain. Its facts (field of work, kind of job,
-// place, pay) are small numbers a program can check and a reader can filter
+// place, pay and its currency) are small numbers a program can check and a reader can filter
 // by. Its text (title, location, description) and the business's hiring key
 // travel as the posting's body (posting_body.ts). Both parts are public.
 // ---------------------------------------------------------------------------
 
+import { CURRENCIES } from "./currency";
 import { type PayField, type PayRange, payFromCodes, payProblems } from "./pay";
 import { type Checked, type Problem, type Result, checked, fail, isRecord, ok } from "./result";
 import { type TextRule, cleanBlock, cleanLine, textProblems } from "./text";
@@ -41,6 +42,8 @@ export type JobPostingInput = {
   readonly jobKind?: unknown;
   readonly placeType?: unknown;
   readonly payType?: unknown;
+  /** A currency key (currency.ts): "usd" when pay is shown, "none" or nothing when it is not. */
+  readonly currency?: unknown;
   readonly payMin?: unknown;
   readonly payMax?: unknown;
 };
@@ -73,10 +76,13 @@ export function validateJobPosting(raw: JobPostingInput): Checked<JobPosting, Po
   if (!PLACE_TYPES.isKey(input.placeType)) problems.push({ field: "placeType", code: "not_in_list", message: "Choose where the work is done." });
   else if (typeof location === "string" && !locationFits(input.placeType, location) && !problems.some((p) => p.field === "location"))
     problems.push({ field: "location", code: "required", message: "The location is needed for work on site or hybrid." });
-  problems.push(...payProblems(input.payType, input.payMin, input.payMax));
+  problems.push(...payProblems(input.payType, input.currency, input.payMin, input.payMax));
   return checked(problems, () => {
     const type = input.payType as PayRange["type"];
-    const pay: PayRange = type === "not-shown" ? { type, minCents: 0, maxCents: 0 } : { type, minCents: input.payMin as number, maxCents: input.payMax as number };
+    const pay: PayRange =
+      type === "not-shown"
+        ? { type, currency: "none", minCents: 0, maxCents: 0 }
+        : { type, currency: input.currency as PayRange["currency"], minCents: input.payMin as number, maxCents: input.payMax as number };
     return {
       title: title as string,
       location: location as string,
@@ -95,6 +101,8 @@ export type PostingFactCodes = {
   readonly jobKind: number;
   readonly placeType: number;
   readonly payType: number;
+  /** The currency's code (currency.ts): 0 when pay is not shown, 1 for US dollars. */
+  readonly currency: number;
   readonly payMinCents: number;
   readonly payMaxCents: number;
 };
@@ -105,6 +113,7 @@ export function postingFactCodes(facts: PostingFacts): PostingFactCodes {
     jobKind: JOB_KINDS.codeOf(facts.jobKind),
     placeType: PLACE_TYPES.codeOf(facts.placeType),
     payType: PAY_TYPES.codeOf(facts.pay.type),
+    currency: CURRENCIES.codeOf(facts.pay.currency),
     payMinCents: facts.pay.minCents,
     payMaxCents: facts.pay.maxCents,
   };
@@ -125,7 +134,7 @@ export function parsePostingFacts(raw: unknown): Result<PostingFacts, FactsFailu
   if (!jobKind) return fail("bad_job_kind");
   const placeType = PLACE_TYPES.byCode(raw.placeType)?.key;
   if (!placeType) return fail("bad_place_type");
-  const pay = payFromCodes(raw.payType, raw.payMinCents, raw.payMaxCents);
+  const pay = payFromCodes(raw.payType, raw.currency, raw.payMinCents, raw.payMaxCents);
   if (!pay.ok) return fail("bad_pay");
   return ok({ fieldOfWork: field, jobKind, placeType, pay: pay.value });
 }

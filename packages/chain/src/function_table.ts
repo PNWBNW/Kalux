@@ -62,6 +62,7 @@ const FACTS = {
     ["work_kind", "u8"],
     ["place", "u8"],
     ["pay_type", "u8"],
+    ["currency", "u8"],
     ["pay_min", "u64"],
     ["pay_max", "u64"],
     ["field_of_work", "u8"],

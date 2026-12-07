@@ -12,6 +12,8 @@ export type PostingForm = {
   readonly jobKind: string;
   readonly placeType: string;
   readonly payType: string;
+  /** A currency key (core's currency.ts). Only "usd" is offered; it is sent only when pay is shown. */
+  readonly currency: string;
   /** In dollars, as typed: "28", "28.50", "$1,200". Empty when not given. */
   readonly payMin: string;
   readonly payMax: string;
@@ -19,7 +21,7 @@ export type PostingForm = {
   readonly days: string;
 };
 
-export const EMPTY_FORM: PostingForm = { title: "", location: "", description: "", fieldOfWork: "", jobKind: "", placeType: "", payType: "not-shown", payMin: "", payMax: "", days: "30" };
+export const EMPTY_FORM: PostingForm = { title: "", location: "", description: "", fieldOfWork: "", jobKind: "", placeType: "", payType: "not-shown", currency: "usd", payMin: "", payMax: "", days: "30" };
 
 export type FormField = PostingField | "days";
 
@@ -62,6 +64,7 @@ export function checkForm(form: PostingForm): FormCheck {
     jobKind: form.jobKind,
     placeType: form.placeType,
     payType: form.payType,
+    currency: notShown ? undefined : form.currency,
     // With pay not shown, empty amounts are no amounts; otherwise a missing lowest pay is 0 ("up to").
     payMin: min === null ? 0 : (min ?? (notShown ? undefined : 0)),
     payMax: max === null ? 1 : max,
@@ -84,6 +87,7 @@ export function formOf(posting: JobPosting, days: number): PostingForm {
     jobKind: posting.jobKind,
     placeType: posting.placeType,
     payType: posting.pay.type,
+    currency: posting.pay.currency === "none" ? "usd" : posting.pay.currency,
     payMin: shown && posting.pay.minCents > 0 ? dollarsOf(posting.pay.minCents) : "",
     payMax: shown ? dollarsOf(posting.pay.maxCents) : "",
     days: String(days),
