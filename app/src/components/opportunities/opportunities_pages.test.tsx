@@ -296,8 +296,8 @@ describe("the sample never ships", () => {
 
   it("no file of the app imports it but its own test", () => {
     const importers = walk(root)
-      .filter((p) => /\.(ts|tsx)$/.test(p) && !p.endsWith(join("opportunities", "sample.tsx")) && !p.endsWith(join("opportunities", "sample_responses.ts")) && !p.endsWith(join("opportunities", "sample_received.ts")) && !/\.test\.tsx?$/.test(p))
-      .filter((p) => /["'][^"']*opportunities\/sample(_responses|_received)?["']/.test(readFileSync(p, "utf-8")) || (p.includes(join("components", "opportunities")) && /["']\.\/sample(_responses|_received)?["']/.test(readFileSync(p, "utf-8"))));
+      .filter((p) => /\.(ts|tsx)$/.test(p) && !p.endsWith(join("opportunities", "sample.tsx")) && !p.endsWith(join("opportunities", "sample_responses.ts")) && !p.endsWith(join("opportunities", "sample_received.ts")) && !p.endsWith(join("opportunities", "sample_private.ts")) && !/\.test\.tsx?$/.test(p))
+      .filter((p) => /["'][^"']*opportunities\/sample(_responses|_received|_private)?["']/.test(readFileSync(p, "utf-8")) || (p.includes(join("components", "opportunities")) && /["']\.\/sample(_responses|_received|_private)?["']/.test(readFileSync(p, "utf-8"))));
     expect(importers).toEqual([]);
   });
 
@@ -308,8 +308,8 @@ describe("the sample never ships", () => {
     expect(exported.length).toBeGreaterThan(10);
     for (const path of exported) {
       const text = readFileSync(path, "utf8");
-      for (const mark of ["SAMPLE-FIXTURE-OPPORTUNITIES", "sample-cedar-roofing", "Sample: tear-offs to subcontract", "Sample: spare scaffolding for sale", "SAMPLE-FIXTURE-OPPORTUNITY-BOARD", "sample-pine-builders", "Sample: framing crew for two houses", "SAMPLE-FIXTURE-OPPORTUNITY-RESPONSES", "sample-aspen-roof-co", "Sample: tear-off and reroof"]) expect(text.includes(mark), `${path}: ${mark}`).toBe(false);
+      for (const mark of ["SAMPLE-FIXTURE-OPPORTUNITIES", "sample-cedar-roofing", "Sample: tear-offs to subcontract", "Sample: spare scaffolding for sale", "SAMPLE-FIXTURE-OPPORTUNITY-BOARD", "sample-pine-builders", "Sample: framing crew for two houses", "SAMPLE-FIXTURE-OPPORTUNITY-RESPONSES", "sample-aspen-roof-co", "Sample: tear-off and reroof", "SAMPLE-FIXTURE-OPPORTUNITY-PRIVATE", "sample-birch-roofs", "Sample: cedar shake tear-offs to subcontract", "Sample: spare scaffolding to lend"]) expect(text.includes(mark), `${path}: ${mark}`).toBe(false);
     }
-    for (const page of ["opportunities/index.html", "opportunities/new/index.html", "opportunities/edit/index.html", "opportunities/close/index.html", "opportunities/yours/index.html", "opportunities/sent/index.html", "opportunities/responses/index.html"]) expect(existsSync(join(out, page)), page).toBe(true);
+    for (const page of ["opportunities/index.html", "opportunities/new/index.html", "opportunities/edit/index.html", "opportunities/close/index.html", "opportunities/yours/index.html", "opportunities/sent/index.html", "opportunities/responses/index.html", "opportunities/private/index.html"]) expect(existsSync(join(out, page)), page).toBe(true);
   });
 });

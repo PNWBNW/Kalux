@@ -17,6 +17,7 @@ import { ACCEPTS_COLLECTION, keepPending, loadPending } from "../marks/pending";
 import { EVIDENCE_COLLECTION, parseEvidence } from "../marks/evidence";
 import { fakeMarks } from "../marks/test_support";
 import { EMPTY_RECEIVED, RECEIVED_COLLECTION, parseReceived } from "../opportunities/received";
+import { EMPTY_PRIVATE, PRIVATE_COLLECTION, parsePrivate } from "../opportunities/private_kept";
 import { EMPTY_RESPONDING, RESPONDING_COLLECTION, parseResponding } from "../opportunities/responding";
 import { EMPTY_SENDS as EMPTY_OPPORTUNITY_SENDS, SENDS_COLLECTION as OPPORTUNITY_SENDS, parseSends as parseOpportunitySends } from "../opportunities/sending";
 import { EMPTY_SENDS as EMPTY_POSTING_SENDS, SENDS_COLLECTION as POSTING_SENDS, parseSends as parsePostingSends } from "../post/sending";
@@ -130,6 +131,7 @@ describe("the collections this app keeps beside core's", () => {
       [REQUESTS_COLLECTION]: EMPTY_KEPT,
       [EVIDENCE_COLLECTION]: { v: 1, entries: [] },
       [RECEIVED_COLLECTION]: EMPTY_RECEIVED,
+      [PRIVATE_COLLECTION]: EMPTY_PRIVATE,
       [LEASES_COLLECTION]: { v: 1, leases: { "kalux-send-sample": { holder: "a".repeat(32), until: 1_800_000_000_000 } } },
     };
     await session.transaction((tx) => {
@@ -161,6 +163,7 @@ describe("the collections this app keeps beside core's", () => {
       expect(parseSeen(after[SEEN_COLLECTION])).not.toBeNull();
       expect(parseEvidence(after[EVIDENCE_COLLECTION])).toEqual([]);
       expect(parseReceived(after[RECEIVED_COLLECTION])).not.toBeNull();
+      expect(parsePrivate(after[PRIVATE_COLLECTION])).not.toBeNull();
       expect(parseApplying(after[APPLYING_COLLECTION])).not.toBeNull();
       expect(parsePostingSends(after[POSTING_SENDS])).not.toBeNull();
       expect(parseOfferSends(after[OFFER_SENDS])).not.toBeNull();
