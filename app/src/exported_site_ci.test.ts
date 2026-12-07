@@ -5,7 +5,9 @@
 //
 // This test finds every test file that names the export folder, by a wider rule than CI's, and
 // fails when CI's pattern misses one, or when the step's floor on how many it finds is above the
-// number there are.
+// number there are. It also checks that the step still runs what it finds, after the build, and
+// fails on a failed or skipped test. A file that names the site only through a constant
+// (const OUT = "out"; join(root, OUT)) is not found by either rule.
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -16,10 +18,14 @@ const appRoot = fileURLToPath(new URL("..", import.meta.url));
 const repoRoot = join(appRoot, "..");
 const SELF = "src/exported_site_ci.test.ts";
 
+const BUILD_STEP = "- name: Build the static site";
+const SITE_STEP = "- name: The tests that read the exported site";
+const workflow = (): string => readFileSync(join(repoRoot, ".github/workflows/ci.yml"), "utf8");
+
 /** CI's step, as written in the workflow. */
 function ciStep(): string {
-  const yml = readFileSync(join(repoRoot, ".github/workflows/ci.yml"), "utf8");
-  const start = yml.indexOf("- name: The tests that read the exported site");
+  const yml = workflow();
+  const start = yml.indexOf(SITE_STEP);
   if (start < 0) throw new Error("ci.yml has no step for the tests that read the exported site");
   const next = yml.indexOf("\n      - name:", start + 1);
   return yml.slice(start, next < 0 ? undefined : next);
@@ -48,7 +54,7 @@ function ciFloor(step: string): number {
  */
 const Q = "[\"'`]";
 const NAMES_THE_SITE = [
-  new RegExp(`\\b(?:join|resolve)\\([^()]*,\\s*${Q}out\\/?${Q}`),
+  new RegExp(`\\b(?:join|resolve)\\(.*,\\s*${Q}out\\/?${Q}`),
   new RegExp(`${Q}(?:\\.{1,2}\\/)+(?:[\\w-]+\\/)*out\\/?${Q}`),
   new RegExp(`${Q}(?:\\.{1,2}\\/)+(?:[\\w-]+\\/)*out\\/`),
   new RegExp(`${Q}(?:[\\w-]+\\/)*app\\/out\\b`),
@@ -87,8 +93,21 @@ describe("CI runs every test that reads the exported site, after the build", () 
     expect(floor).toBeGreaterThanOrEqual(reading.length - 3);
   });
 
+  it("runs the files it finds, after the build, and fails on a failure or a skip", () => {
+    // The pattern and the floor above say which files; this says the step still runs them.
+    expect(step).toMatch(/^\s+set -o pipefail$/m);
+    expect(step).toMatch(/^\s+NO_COLOR=1 pnpm --filter @kalux\/app exec vitest run \$files 2>&1 \| tee "\$RUNNER_TEMP\/exported-site-tests\.txt"$/m);
+    expect(step).toMatch(/^\s+if skipped "\$RUNNER_TEMP\/exported-site-tests\.txt"; then .*exit 1; fi$/m);
+    expect(step).toMatch(/^\s+test -f app\/out\/index\.html \|\| \{ .*exit 1; \}$/m);
+    // Nothing turns the step off or lets it fail quietly.
+    expect(step).not.toMatch(/^\s+(?:if|continue-on-error):/m);
+    const yml = workflow();
+    expect(yml.indexOf(BUILD_STEP)).toBeGreaterThan(0);
+    expect(yml.indexOf(BUILD_STEP)).toBeLessThan(yml.indexOf(SITE_STEP));
+  });
+
   it("would fail on a test that names the site another way", () => {
-    const other = ["const site = path.join(root, 'out');", 'const site = resolve(here, "../../..", "out");', 'readdirSync("../../app/out")', "const site = new URL(`../../../out/`, import.meta.url);"];
+    const other = ["const site = path.join(root, 'out');", 'const site = join(dirname(fileURLToPath(import.meta.url)), "../..", "out");', 'const site = resolve(here, "../../..", "out");', 'readdirSync("../../app/out")', "const site = new URL(`../../../out/`, import.meta.url);"];
     for (const source of other) {
       expect(namesTheSite(source), source).toBe(true);
       expect(pattern.test(source), source).toBe(false);

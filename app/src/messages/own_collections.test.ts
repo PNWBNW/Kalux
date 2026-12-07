@@ -44,6 +44,18 @@ function declared(): { name: string; file: string }[] {
   );
 }
 
+/**
+ * What the app's sources write to the vault in a form the constants above do not show: a name
+ * written as a string, or a constant whose name lacks COLLECTION. A name built by a helper or held
+ * in a lower-case variable (conversationCollection, a page's name) is not followed.
+ */
+function writesOtherwise(source: string): string[] {
+  return [...source.matchAll(/\.write\(\s*(["'`][^"'`]*["'`]|[A-Z][A-Z0-9_]*)\s*,/g)]
+    .map((m) => m[1] as string)
+    .filter((first) => !/^[A-Z][A-Z0-9_]*$/.test(first) || !first.includes("COLLECTION"));
+}
+const writtenOtherwise = (): string[] => sources(src).flatMap((path) => writesOtherwise(readFileSync(path, "utf8")).map((first) => `${relative(src, path)}: ${first}`));
+
 describe("the collections this app keeps beside core's", () => {
   const own = OWN_COLLECTIONS as readonly string[];
   const fixed = FIXED_COLLECTIONS as readonly string[];
@@ -65,9 +77,20 @@ describe("the collections this app keeps beside core's", () => {
     for (const name of ["job_offer_sends", "review_sends", "credential_sends", "mark_asks", "mark_accepts", "opportunity_sends", "opportunity_responding"]) expect(own, name).toContain(name);
   });
 
-  it("leaves the vault room for all of them beside the most pages kept", () => {
-    const most = fixed.length + MAX_CONVERSATIONS + MAX_MY_POSTINGS + own.length + (MAX_TOTAL_PAGES - own.length);
-    expect(most).toBeLessThanOrEqual(MAX_COLLECTIONS);
+  it("writes no collection by a string or a constant the check above does not read", () => {
+    // Today every write names its collection through a *COLLECTION* constant or a helper.
+    expect(writtenOtherwise()).toEqual([]);
+    // And it sees one when it is there.
+    expect(writesOtherwise('tx.write("new_list", v)')).toEqual(['"new_list"']);
+    expect(writesOtherwise("tx.write(NEW_LIST, v)")).toEqual(["NEW_LIST"]);
+    expect(writesOtherwise("tx.write(SENDS_COLLECTION, v); tx.write(conversationCollection(id), c)")).toEqual([]);
+  });
+
+  it("core's room adds up to the vault's, and the pages keep most of what is left after these", () => {
+    // Core sets MAX_TOTAL_PAGES so that this sum is the vault's limit; the app's own collections
+    // come out of the pages' share (writeBook), so a growing list is noticed here.
+    expect(fixed.length + MAX_CONVERSATIONS + MAX_MY_POSTINGS + MAX_TOTAL_PAGES).toBe(MAX_COLLECTIONS);
+    expect(MAX_TOTAL_PAGES - own.length).toBeGreaterThanOrEqual(300);
   });
 
   it("a page is given up once the pages reach the room less these collections, and kept one before", () => {
