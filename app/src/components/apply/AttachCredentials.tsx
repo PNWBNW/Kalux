@@ -11,7 +11,7 @@
 import Link from "next/link";
 import { type ReactNode, useEffect, useState } from "react";
 import { CREDENTIAL_FIELDS, type CredentialKind, MAX_APPLICATION_CREDENTIALS, type ResumeFact } from "@kalux/core";
-import type { CredentialPick, KeptToAttach } from "../../apply/credentials";
+import { type CredentialPick, type KeptToAttach, repeatsOf } from "../../apply/credentials";
 import type { Room } from "../../apply/room";
 import type { Received } from "../../apply/view";
 import type { ReaderOutcome } from "../../credentials/reader";
@@ -56,17 +56,20 @@ function CredentialLine({ k }: { k: Pick<KeptToAttach, "kind" | "issuer" | "issu
 /**
  * Picking credentials to attach: each kept credential with "Attach this credential" and, once
  * attached, the fields to show and the bytes it takes. A fifth cannot be ticked; the line under it
- * says why.
+ * says why, and the box stays reachable by keyboard so the line is read with it.
  */
 export function AttachCredentials({
   id,
   kept,
+  damaged,
   picks,
   sizes,
   onChange,
 }: {
   id: string;
   kept: readonly KeptToAttach[];
+  /** The credentials collection did not read: none can be attached, and the panel says so in place of "none kept". */
+  damaged: boolean;
   picks: readonly CredentialPick[];
   /** The bytes each attached credential takes, by its reference; absent while it is being made. */
   sizes: ReadonlyMap<string, number>;
@@ -82,7 +85,11 @@ export function AttachCredentials({
       <p id={`${id}-creds-bound`} className="mt-2 max-w-text text-step--1 text-muted">
         {C.bound}
       </p>
-      {kept.length === 0 ? (
+      {damaged ? (
+        <p role="status" className="mt-3 max-w-text text-step--1 font-medium text-danger">
+          {C.damaged}
+        </p>
+      ) : kept.length === 0 ? (
         <div className="mt-3">
           <p className="max-w-text text-step--1 text-muted">{C.none}</p>
           <Link href={HELD_PATHS.mine} className={LINK}>
@@ -115,10 +122,12 @@ export function AttachCredentials({
                     label={C.attach}
                     hint={blocked ? C.full(MAX_APPLICATION_CREDENTIALS) : C.attachHint}
                     checked={pick !== null}
-                    disabled={blocked}
-                    onChange={(e) =>
-                      onChange(e.target.checked ? [...picks, { ref: k.ref, chosen: defaultPlaces(k) }] : picks.filter((p) => p.ref !== k.ref))
-                    }
+                    // Not `disabled`: a disabled box is skipped by Tab, and its line would go unread.
+                    aria-disabled={blocked ? true : undefined}
+                    onChange={(e) => {
+                      if (blocked) return;
+                      onChange(e.target.checked ? [...picks, { ref: k.ref, chosen: defaultPlaces(k) }] : picks.filter((p) => p.ref !== k.ref));
+                    }}
                   />
                   {pick ? (
                     <fieldset className="mt-4 border-t border-line pt-3" aria-describedby={`${base}-fields-hint`}>
@@ -212,7 +221,7 @@ function Reports({ outcomes, of, failedLine }: { outcomes: readonly { outcome: R
       {outcomes.map(({ outcome, place }) => (
         <li key={place} className="min-w-0 rounded-md border border-line bg-bg p-4">
           <p className="mb-3 text-step--2 font-semibold tracking-[0.12em] text-muted uppercase">{C.preview.item(place, of)}</p>
-          <ReaderReport outcome={outcome} headingLevel={3} />
+          <ReaderReport outcome={outcome} headingLevel={4} />
           {failedLine && outcome.state !== "checked" ? <p className="mt-2 max-w-text text-step--1 text-muted">{failedLine}</p> : null}
         </li>
       ))}
@@ -250,28 +259,30 @@ const setApart = (o: ReaderOutcome) => o.state === "checked" && o.words.setApart
  */
 export function ReceivedCredentials({ row, model }: { row: Received; model: ApplyModel }) {
   const preset = model.checked?.[row.conversationId] ?? null;
-  const [outcomes, setOutcomes] = useState<readonly ReaderOutcome[] | null>(preset);
   const list = row.credentials;
   const sender = row.sender;
-  const key = JSON.stringify(list);
+  // The list's contents and the sender: the same credentials from the same account are checked once,
+  // even when the page reads its data again (Check for applications) and hands a new array.
+  const key = `${sender ?? ""} ${JSON.stringify(list)}`;
+  const [checked, setChecked] = useState<{ key: string; list: readonly ReaderOutcome[] } | null>(() => (preset ? { key, list: preset } : null));
   const check = model.checkCredentials;
   useEffect(() => {
-    if (preset !== null || list.length === 0) return;
+    if (preset !== null || list.length === 0 || checked?.key === key) return;
     let stop = false;
-    setOutcomes(null);
     check(list, sender)
       .then((o) => {
-        if (!stop) setOutcomes(o);
+        if (!stop) setChecked({ key, list: o });
       })
       .catch(() => {
-        if (!stop) setOutcomes(list.map(() => ({ state: "unknown", reason: "unreadable" }) as const));
+        if (!stop) setChecked({ key, list: list.map(() => ({ state: "unknown", reason: "unreadable" }) as const) });
       });
     return () => {
       stop = true;
     };
-    // `key` stands for the list's contents: a new array with the same credentials is not checked again.
+    // `key` stands for the list's contents and the sender.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, sender, check, preset]);
+  }, [key, check, preset]);
+  const outcomes = preset ?? (checked?.key === key ? checked.list : null);
 
   if (list.length === 0) return <p className="mt-2 text-muted">{C.received.none}</p>;
   if (outcomes === null) {
@@ -281,9 +292,12 @@ export function ReceivedCredentials({ row, model }: { row: Received; model: Appl
       </p>
     );
   }
-  const numbered = outcomes.map((outcome, i) => ({ outcome, place: i + 1 }));
-  const main = numbered.filter((x) => !setApart(x.outcome));
-  const apart = numbered.filter((x) => setApart(x.outcome));
+  const repeats = repeatsOf(outcomes);
+  const numbered = outcomes.map((outcome, i) => ({ outcome, place: i + 1, first: repeats[i] ?? null }));
+  const once = numbered.filter((x) => x.first === null);
+  const main = once.filter((x) => !setApart(x.outcome));
+  const apart = once.filter((x) => setApart(x.outcome));
+  const repeated = numbered.filter((x) => x.first !== null);
   return (
     <div className="mt-3">
       <p className="mb-4 max-w-text text-step--1 text-muted">{C.received.text}</p>
@@ -293,6 +307,16 @@ export function ReceivedCredentials({ row, model }: { row: Received; model: Appl
           <p className="font-semibold text-text">{C.received.setApartHeading}</p>
           <p className="mt-1 mb-4 max-w-text text-step--1 text-muted">{C.received.setApartText}</p>
           <Reports outcomes={apart} of={outcomes.length} />
+        </div>
+      ) : null}
+      {repeated.length > 0 ? (
+        <div className={`${main.length + apart.length > 0 ? "mt-6 " : ""}rounded-md border border-dashed border-warning p-4`}>
+          <p className="font-semibold text-text">{C.received.repeatedHeading}</p>
+          <ul className="mt-2 grid list-disc gap-1 pl-5 text-step--1 text-muted">
+            {repeated.map((x) => (
+              <li key={x.place}>{C.received.repeated(x.place, outcomes.length, x.first as number)}</li>
+            ))}
+          </ul>
         </div>
       ) : null}
     </div>

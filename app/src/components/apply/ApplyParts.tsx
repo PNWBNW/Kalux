@@ -9,7 +9,7 @@ import { utf8 } from "@kalux/crypto";
 import { type MyApplicationRow, type Received, myApplicationRows, receivedOn } from "../../apply/view";
 import { draftApplication, toApply } from "../../apply/service";
 import { type Room, factCosts, measureRoom } from "../../apply/room";
-import { type CredentialPick, presentationBytes } from "../../apply/credentials";
+import { type CredentialPick, type KeptToAttach, presentationBytes } from "../../apply/credentials";
 import type { ReaderOutcome } from "../../credentials/reader";
 import { AttachCredentials, CredentialsPreview, DropLine, ReceivedCredentials } from "./AttachCredentials";
 import { APPLY_CREDENTIALS } from "./credentials_copy";
@@ -174,6 +174,7 @@ function refusalText(r: Extract<ApplyResult, { ok: false }>): string {
 export type CredentialsPreset = { readonly presented: Presented; readonly outcomes: readonly ReaderOutcome[] | null };
 
 const picksKey = (picks: readonly CredentialPick[]) => JSON.stringify(picks);
+const NO_KEPT: readonly KeptToAttach[] = [];
 
 /** The form: a note, the resume facts and credentials to attach, exactly what will be sent and to whom, and Send. */
 export function ApplyForm({
@@ -214,7 +215,9 @@ export function ApplyForm({
   }, [listKey]);
 
   // Credentials: the picks in the order attached, those no longer kept here left out (another tab).
-  const keptCredentials = model.data?.credentials ?? [];
+  // Null when the collection did not read: none can be attached, and the panel says so.
+  const credentialsDamaged = model.data?.credentials === null;
+  const keptCredentials = model.data?.credentials ?? NO_KEPT;
   const [credPicks, setCredPicks] = useState<readonly CredentialPick[]>(initialCredentials);
   const picks = useMemo(() => credPicks.filter((p) => keptCredentials.some((k) => k.ref === p.ref)), [credPicks, keptCredentials]);
   const key = picksKey(picks);
@@ -363,7 +366,7 @@ export function ApplyForm({
 
       {model.data ? (
         <div className="mt-6">
-          <AttachCredentials id={id} kept={keptCredentials} picks={picks} sizes={sizes} onChange={setCredPicks} />
+          <AttachCredentials id={id} kept={keptCredentials} damaged={credentialsDamaged} picks={picks} sizes={sizes} onChange={setCredPicks} />
           {room && picks.length > 0 ? <p className="mt-3 text-step--1 text-text">{APPLY_CREDENTIALS.roomLine(room.credentials)}</p> : null}
         </div>
       ) : null}

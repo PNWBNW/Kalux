@@ -76,7 +76,7 @@ function Frame({ model, heading, lead, children }: { model: HeldModel; heading: 
 // ---- The reader's report ---------------------------------------------------------------------------
 
 /** What a reader sees of a credential: why it was refused, why nothing can be said, or the report in core's words. */
-export function ReaderReport({ outcome, headingLevel = 2, headingId }: { outcome: ReaderOutcome; headingLevel?: 2 | 3; headingId?: string }) {
+export function ReaderReport({ outcome, headingLevel = 2, headingId }: { outcome: ReaderOutcome; headingLevel?: 2 | 3 | 4; headingId?: string }) {
   const Hd = `h${headingLevel}` as "h2";
   if (outcome.state === "refused") {
     return (
@@ -560,7 +560,8 @@ export function ShowView({
               <textarea ref={textRef} id={`${id}-text`} readOnly rows={4} value={text} aria-describedby={`${id}-size`} className={`${TEXTAREA} font-mono text-step--1 break-all`} />
             </div>
           ) : null}
-          <div className="mt-6 rounded-md border border-dashed border-line-strong bg-surface p-4">
+          <p className="mt-6 max-w-text text-step--1 text-muted">{H.show.applyNote}</p>
+          <div className="mt-4 rounded-md border border-dashed border-line-strong bg-surface p-4">
             <StateTag label={H.show.sendTag} />
             <p className="mt-2 max-w-text text-step--1 text-muted">{H.show.sendNote}</p>
           </div>

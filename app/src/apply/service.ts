@@ -774,8 +774,11 @@ export type PageData = {
   readonly lists: Readonly<Record<string, ApplicantList>>;
   /** The resume this account keeps, with its commitment (null until first shown), to choose facts from when applying. */
   readonly resume: Kept;
-  /** The credentials this account keeps, newest first, to attach when applying; none when the collection does not read. */
-  readonly credentials: readonly KeptToAttach[];
+  /**
+   * The credentials this account keeps, newest first, to attach when applying. Null when the
+   * collection does not read: the page says so, and never that none is kept.
+   */
+  readonly credentials: readonly KeptToAttach[] | null;
 };
 
 /** Everything the application pages show, read in one transaction. Nothing is written. */
@@ -795,8 +798,8 @@ export async function loadPageData(session: ApplyDeps["session"]): Promise<{ ok:
     // A resume that does not read is shown as none: applying then attaches no facts.
     const kept = await readKept(tx);
     const resume = kept.ok ? kept.kept : EMPTY_KEPT;
-    // Credentials that do not read are shown as none: applying then attaches none.
-    const credentials = (await readKeptToAttach(tx)) ?? [];
+    // Credentials that do not read can attach none, and the page says they did not read.
+    const credentials = await readKeptToAttach(tx);
     return { ok: true as const, data: { ...read.store, postings, lists, resume, credentials } };
   });
 }

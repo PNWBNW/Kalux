@@ -46,7 +46,11 @@ export type KeptToAttach = {
 /** One credential to attach: the kept credential's reference and the places (1 to its kind's last) to show. Place 0 always goes. */
 export type CredentialPick = { readonly ref: string; readonly chosen: readonly number[] };
 
-/** The kept credentials in the vault, newest first; an `asked` entry is not one. Null when the collection does not read. */
+/**
+ * The kept credentials in the vault, newest first; an `asked` entry is not one. Null when the
+ * collection does not read (core's reader refuses the whole collection when any kept entry's
+ * opening does not parse), so the page can say they did not read, never that none is kept.
+ */
 export async function readKeptToAttach(tx: Pick<VaultTransaction, "read">): Promise<KeptToAttach[] | null> {
   const raw = await tx.read(CREDENTIALS_COLLECTION);
   if (raw === undefined) return [];
@@ -56,7 +60,8 @@ export async function readKeptToAttach(tx: Pick<VaultTransaction, "read">): Prom
   for (const e of r.value.value.entries) {
     if (e.state !== "kept") continue;
     const o = parseCredentialOpening(e.opening);
-    if (!o.ok) return null;
+    // The collection's reader parsed this very opening already; were one to fail here, it alone is left out.
+    if (!o.ok) continue;
     out.push({ ref: e.ref, kind: o.value.facts.kind, issuer: o.value.issuer, issuerName: o.value.issuerName, facts: o.value.facts, keptAt: e.keptAt });
     o.value.seed.fill(0);
     o.value.secret.fill(0);
@@ -124,6 +129,23 @@ export async function checkAttached(
       }
     }),
   );
+}
+
+/**
+ * For each outcome, the place (1-based) of an earlier outcome that checked the same credential (the
+ * same issuer and id), or null. This app never attaches one credential twice, but another app can:
+ * a repeat is one vouch, so the page shows it once and says the others are the same.
+ */
+export function repeatsOf(outcomes: readonly ReaderOutcome[]): (number | null)[] {
+  const seen = new Map<string, number>();
+  return outcomes.map((o, i) => {
+    if (o.state !== "checked") return null;
+    const id = `${o.report.checked.issuer} ${o.report.checked.id.toString()}`;
+    const first = seen.get(id);
+    if (first !== undefined) return first;
+    seen.set(id, i + 1);
+    return null;
+  });
 }
 
 /** The names of the accounts this account has conversations with: the reader's check warns of an issuer name near one of them. */

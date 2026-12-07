@@ -23,6 +23,8 @@ import { SAMPLE_PICK, type SampleQuery, loadSample, samplePicks, samplePosting, 
 import * as credentialsCopy from "./credentials_copy";
 import { HELD } from "../credentials/held_copy";
 import { checkAttached } from "../../apply/credentials";
+import { receivedOn } from "../../apply/view";
+import { ReceivedCredentials } from "./AttachCredentials";
 import { factCosts, measureRoom } from "../../apply/room";
 
 // The application pages without a browser: every word in copy.ts, and each state of the Apply
@@ -98,6 +100,15 @@ beforeAll(async () => {
   // The real build's chain: the credentials program absent from the table, so the check says it cannot read yet.
   const realOutcomes = presetTwo.presented.ok ? await checkAttached(realChain, presetTwo.presented.credentials, worker.model.me!.address, { today: "2026-12", known: [] }) : [];
   const longWithCredentials = { ...long.model, data: long.model.data && { ...long.model.data, credentials: worker.model.data!.credentials } };
+  const withKept = (credentials: NonNullable<ApplyModel["data"]>["credentials"]): ApplyModel => ({ ...worker.model, data: worker.model.data && { ...worker.model.data, credentials } });
+  // Another app's application carrying one credential twice: the business's page shows it once.
+  const bData = business.model.data!;
+  const twoRow = Object.values(bData.lists)
+    .flatMap((l) => receivedOn(bData.book, l))
+    .find((r) => (business.model.checked?.[r.conversationId]?.length ?? 0) >= 2)!;
+  const twoChecked = business.model.checked![twoRow.conversationId]!;
+  const repeatModel: ApplyModel = { ...business.model, checked: { ...business.model.checked, [twoRow.conversationId]: [twoChecked[0]!, twoChecked[1]!, twoChecked[0]!] } };
+  const repeatRow = { ...twoRow, credentials: [twoRow.credentials[0]!, twoRow.credentials[1]!, twoRow.credentials[0]!] };
 
   Object.assign(html, {
     credTwo: render(<ApplyForm posting={worker.posting} model={worker.model} initialCredentials={two} preset={presetTwo} />, worker.model),
@@ -109,7 +120,9 @@ beforeAll(async () => {
       worker.model,
     ),
     credOver: render(<ApplyForm posting={long.posting} model={longWithCredentials} initialChosen={overFacts} initialCredentials={withSummary} preset={presetSummary} />, longWithCredentials),
-    credNone: render(<PostingDetail posting={worker.posting} signedIn applyOpen />, { ...worker.model, data: worker.model.data && { ...worker.model.data, credentials: [] } }),
+    credNone: render(<PostingDetail posting={worker.posting} signedIn applyOpen />, withKept([])),
+    credDamaged: render(<PostingDetail posting={worker.posting} signedIn applyOpen />, withKept(null)),
+    receivedRepeat: render(<ReceivedCredentials row={repeatRow} model={repeatModel} />, repeatModel),
     visitor: render(<PostingDetail posting={worker.posting} signedIn={false} applyOpen />, null),
     form: render(<PostingDetail posting={worker.posting} signedIn applyOpen />, worker.model),
     formAbsent: render(<PostingDetail posting={worker.posting} signedIn applyOpen />, workerAbsent.model),
@@ -480,6 +493,13 @@ describe("attaching credentials", () => {
     expect(html.credNone).not.toMatch(/-cred-[^"]*-attach/);
   });
 
+  it("when the credentials do not read, says so and never that none is kept", () => {
+    const t = readable(html.credDamaged!);
+    expect(t).toContain(C.damaged);
+    expect(t).not.toContain(C.none);
+    expect(html.credDamaged).not.toMatch(/-cred-[^"]*-attach/);
+  });
+
   it("shows the fields of each attached one, what it takes of the record, and the business's own check of the very credentials that go", () => {
     const h = html.credTwo!;
     const t = readable(h);
@@ -500,6 +520,9 @@ describe("attaching credentials", () => {
     expect(t).toContain(C.preview.item(2, 2));
     expect(t).not.toContain(HELD.check.setApartTitle);
     expect(h).not.toMatch(new RegExp(`<button[^>]*aria-disabled="true"[^>]*>${A.panel.send}</button>`));
+    // Each report's headings sit one level under the section's h3.
+    expect(h).toMatch(/<h4[^>]*>[^<]*sample-valley-farms[^<]*says:/);
+    expect(h).not.toMatch(/<h3[^>]*>[^<]*says:/);
   });
 
   it("allows at most four: a fifth cannot be ticked, and the line under it says why", () => {
@@ -507,7 +530,13 @@ describe("attaching credentials", () => {
     const t = readable(h);
     expect(t).toContain(C.count(4, 4));
     expect(t).toContain(C.full(4));
-    expect((h.match(/<input id="[^"]*-cred-[^"]*-attach"[^>]*disabled/g) ?? []).length).toBe(1);
+    // The fifth stays reachable by keyboard, with its line as its description: aria-disabled, not disabled.
+    const fifth = h.match(/<input id="[^"]*-cred-[^"]*-attach"[^>]*aria-disabled="true"[^>]*>/g) ?? [];
+    expect(fifth).toHaveLength(1);
+    expect(fifth[0]).not.toMatch(/\sdisabled=/);
+    const fifthId = /id="([^"]+)"/.exec(fifth[0]!)![1]!;
+    expect(fifth[0]).toContain(`aria-describedby="${fifthId}-hint"`);
+    expect(h).toMatch(new RegExp(`id="${fifthId}-hint"[^>]*>${C.full(4)}<`));
     expect(t).toContain(C.ceiling(4));
   });
 
@@ -577,6 +606,17 @@ describe("credentials received", () => {
     expect(bo).toContain(HELD.check.okTitle);
     const [kim] = of("sample-kim-r");
     expect(kim).toContain(`${C.received.heading} sample-kim-r ${C.received.none}`);
+  });
+
+  it("shows one credential sent twice by another app once, and says the repeat is the same one", () => {
+    const t = readable(html.receivedRepeat!);
+    expect(t).toContain(C.received.repeatedHeading);
+    expect(t).toContain(C.received.repeated(3, 3, 1));
+    expect(t).toContain(C.preview.item(1, 3));
+    expect(t).toContain(C.preview.item(2, 3));
+    // Two reports, not three: the repeat has its line only.
+    expect((html.receivedRepeat!.match(/>Credential \d of 3<\/p>/g) ?? []).length).toBe(2);
+    expect(t.split(C.preview.item(3, 3)).length - 1).toBe(1);
   });
 
   it("with the programs absent, says nothing either way", () => {

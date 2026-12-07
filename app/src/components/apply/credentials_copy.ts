@@ -5,6 +5,7 @@
 // credential is its issuer's word that it vouched, never proof that the words are true (rule K-04),
 // and the reader's report says so under every one.
 
+import { MAX_APPLICATION_CREDENTIALS } from "@kalux/core";
 import type { AttachRefusal } from "../../apply/credentials";
 
 const n = (x: number) => x.toLocaleString("en-US");
@@ -18,6 +19,7 @@ export const APPLY_CREDENTIALS = {
   bound:
     "Every credential in an application is bound: it names this account, so the business can tell it was issued to the account that sends the application. The business sets apart one that names another account, or none. The business can keep what you send and show it to others, and it names your account wherever it goes.",
   none: "No credential is kept in this account yet. When a business vouches for you, keep it on Your credentials to attach it here.",
+  damaged: "Your credentials did not read, so none can be attached. Nothing was changed.",
   toCredentials: "Go to your credentials",
   from: "From",
   attach: "Attach this credential",
@@ -46,15 +48,15 @@ export const APPLY_CREDENTIALS = {
   preview: {
     row: "Credentials",
     none: "None attached",
-    count: (count: number) => `${credentials(count)}, bound to this account, checked below as the business will check them`,
+    count: (count: number) => `${credentials(count)}, bound to this account, checked below with the check the business's app runs`,
     heading: "What the business will see of your credentials",
-    text: "This is the business's own check, run on the very credentials that will go, with this account as the one that sends them.",
-    checking: "Checking the credentials as the business will",
+    text: "This is the check the business's app runs, on the very credentials that will go, with this account as the one that sends them. A name warning can differ: the business compares issuer names with the names it knows.",
+    checking: "Checking the credentials with the check the business's app runs",
     item: (place: number, of: number) => `Credential ${n(place)} of ${n(of)}`,
   },
 
   refusal: {
-    too_many_credentials: "An application carries at most 4 credentials. Leave one off. Nothing was sent.",
+    too_many_credentials: `An application carries at most ${n(MAX_APPLICATION_CREDENTIALS)} credentials. Leave one off. Nothing was sent.`,
     credential_twice: "The same credential is attached twice. Leave one off. Nothing was sent.",
     credential_changed: "A credential you attached is no longer kept in this account (another tab, perhaps). This page read them again. Nothing was sent.",
     credential_empty: "A credential you attached shows no field. Tick at least one, or leave it off. Nothing was sent.",
@@ -70,5 +72,7 @@ export const APPLY_CREDENTIALS = {
     setApartHeading: "Set apart",
     setApartText: "These name another account than the one that sent this application, or none, so they say nothing about this applicant.",
     failed: "The rest of this application, its name, note and resume facts, read as usual. Only this credential failed the check.",
+    repeatedHeading: "Sent more than once",
+    repeated: (place: number, of: number, first: number) => `Credential ${n(place)} of ${n(of)} is the same credential as number ${n(first)}, so it is not shown again and counts once.`,
   },
 } as const;

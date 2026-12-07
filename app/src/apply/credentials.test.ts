@@ -20,7 +20,7 @@ import { ADDRESS_A, ADDRESS_B, PASSPHRASE } from "../account/test_support";
 import { CREDENTIALS_COLLECTION } from "../credentials/service";
 import { fakeCredentials } from "../credentials/test_support";
 import { ADDRESS_C, fakeChain, localId, namesTable, randomBytes } from "../messages/test_support";
-import { checkAttached, presentationBytes, presentationsFor } from "./credentials";
+import { checkAttached, presentationBytes, presentationsFor, readKeptToAttach, repeatsOf } from "./credentials";
 import { CREDENTIALS_WRAPPER, credentialsBytes, factCosts, measureRoom, whatToDrop } from "./room";
 import { apply, applicationSize, draftApplication, loadPageData, receiveApplications } from "./service";
 import { type Party, keepCredential as keep, keepPosting, party } from "./test_support";
@@ -176,7 +176,7 @@ describe("credentials in an application", () => {
     const cedarBack = await unlockAccount(cedar.ctx, { username: cedar.username, role: cedar.role, passphrase: PASSPHRASE });
     if (!anaBack.ok || !cedarBack.ok) throw new Error("unlock");
     const page = await loadPageData(anaBack.session);
-    expect(page.ok && page.data.credentials.map((c) => [c.ref, c.kind, c.issuerName])).toEqual([[a.ref, "employment", ISSUER_NAME]]);
+    expect(page.ok && page.data.credentials?.map((c) => [c.ref, c.kind, c.issuerName])).toEqual([[a.ref, "employment", ISSUER_NAME]]);
     const [row] = await receivedBy(cedar, cedarBack.session);
     const [o] = await checkAttached(creds.chain, row!.credentials, row!.sender, TODAY);
     expect(o?.state === "checked" && [o.report.holder.state, o.words.checked]).toEqual(["sender", true]);
@@ -330,5 +330,60 @@ describe("the room, in bytes", () => {
     const left = [3_000, 2_400, 2_400].filter((_, i) => !together!.items.some((d) => d.kind === "credential" && d.index === i));
     const facts = together!.items.some((d) => d.kind === "fact") ? [] : [2];
     expect(bare + (facts.length ? costs.wrapper + 2_000 : 0) + credentialsBytes(left)).toBeLessThanOrEqual(HELLO_BYTES);
+  });
+});
+
+describe("the kept credentials the Apply panel lists", () => {
+  it("none kept: an empty list", async () => {
+    const { ana } = await setup();
+    const page = await loadPageData(ana.session);
+    expect(page.ok && page.data.credentials).toEqual([]);
+  });
+
+  it("one kept entry whose opening does not parse: null, so the page says they did not read, never that none is kept", async () => {
+    const { ana } = await setup();
+    await keepCredential(ana, EMPLOYMENT);
+    await keepCredential(ana, LICENCE);
+    await ana.session.transaction(async (tx) => {
+      const before = (await tx.read(CREDENTIALS_COLLECTION)) as { v: 1; entries: Record<string, unknown>[] };
+      tx.write(CREDENTIALS_COLLECTION, { ...before, entries: before.entries.map((e, i) => (i === 0 ? { ...e, opening: { broken: true } } : e)) });
+    });
+    expect(await ana.session.transaction((tx) => readKeptToAttach(tx))).toBeNull();
+    const page = await loadPageData(ana.session);
+    expect(page.ok && page.data.credentials).toBeNull();
+  });
+
+  it("a collection that does not read at all: null", async () => {
+    const { ana } = await setup();
+    await keepCredential(ana, EMPLOYMENT);
+    await ana.session.transaction(async (tx) => {
+      tx.write(CREDENTIALS_COLLECTION, { v: 99, entries: "no" });
+    });
+    const page = await loadPageData(ana.session);
+    expect(page.ok && page.data.credentials).toBeNull();
+  });
+});
+
+describe("one credential attached more than once by another app", () => {
+  it("each repeat names the place of the first, and a different credential is not a repeat", async () => {
+    const { ana, creds } = await setup();
+    const a = await keepCredential(ana, EMPLOYMENT);
+    const b = await keepCredential(ana, LICENCE);
+    creds.put(ISSUER, a.id, ISSUER_NAME);
+    creds.put(ISSUER, b.id, ISSUER_NAME);
+    const one = await presentationsFor(ana.deps, [{ ref: a.ref, chosen: [1] }]);
+    const other = await presentationsFor(ana.deps, [{ ref: a.ref, chosen: [1, 3] }, { ref: b.ref, chosen: [1] }]);
+    if (!one.ok || !other.ok) throw new Error("present");
+    const [p] = one.credentials;
+    const [pFields, q] = other.credentials;
+    // The same credential with other fields shown is still the same credential.
+    const outcomes = await checkAttached(creds.chain, [p!, q!, p!, pFields!], WORKER, TODAY);
+    expect(outcomes.map((o) => o.state === "checked" && o.words.checked)).toEqual([true, true, true, true]);
+    expect(repeatsOf(outcomes)).toEqual([null, null, 1, 1]);
+  });
+
+  it("refused outcomes are never counted as repeats", () => {
+    const refused = { state: "refused", reason: "malformed" } as const;
+    expect(repeatsOf([refused, refused])).toEqual([null, null]);
   });
 });

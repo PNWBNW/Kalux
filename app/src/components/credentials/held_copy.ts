@@ -131,8 +131,9 @@ export const HELD = {
       "Not the words you left out.",
       "Two readers given the same credential can tell it is the same one, whichever words each was shown.",
     ],
+    applyNote: "To attach a credential to a job application, pick it on the job's Apply panel: it goes bound to your account.",
     sendTag: "Being built",
-    sendNote: "To attach a credential to a job application, pick it on the job's Apply panel: it goes bound to your account. Sending one in a conversation is being built; until then, copy it or save it as a file.",
+    sendNote: "Sending one in a conversation is being built; until then, copy it or save it as a file.",
     refusals: {
       nothing_chosen: "Choose at least one field.",
       bad_choice: "That choice is not one of its fields. Choose again.",
