@@ -50,6 +50,8 @@ given (ids, times, the number of messages) and gives back only a value the vault
 | `review.ts` | A review's stars and tags, review and reply words as bytes (`packReviewWords`, `readReviewWords`, `packReplyWords`, `readReplyWords`), `validateReview`, `validateReply`, a job offer's deadline (`acceptByFor`) |
 | `personal_details.ts` | `findPersonalDetail`: a street address, email address or phone number in public words |
 | `review_vault.ts` | The `jobs` and `reviews` vault collections: `parseJobs`, `parseReviews` |
+| `opportunity.ts` | An opportunity on `kalux_opportunities_v1`'s board: its closed lists (kind, direction, place, value type), the body's bytes (`packOpportunityBody`, `readOpportunityBody`), `validateOpportunity`, its facts as codes and back (`opportunityFactCodes`, `parseOpportunityFacts`), the field code, its id |
+| `opportunity_vault.ts` | The `opportunities` vault collection: what this business posted, the responses it sent with their markers, the responses it admitted: `parseOpportunities` |
 | `business_mark.ts` | The business mark without the chain: the token (`markToken`, `parseMarkToken`), the domain (`parseMarkDomain`), the public suffix rule (`publicSuffix`, `suffixRefusal`), the marking rule (`planMark`), reading the token file and TXT record (`checkMarkFile`, `checkMarkDns`), the evidence record and its commitment (`checkMarkEvidence`, `encodeMarkEvidence`, `evidenceCommitment`), and the words for each check |
 | `public_suffix_list.ts` | The Public Suffix List's rules, pinned at one commit, as data (MPL 2.0, its notice at the top). Written by `scripts/public_suffix_list.py`, never by hand |
 
@@ -112,6 +114,10 @@ fails if one moves. `closedList` refuses a repeated code or one above 255.
 | Kinds of job | full-time 1, part-time 2, seasonal 3, contract 4, temporary 5, apprenticeship 6 |
 | Places | on-site 1, remote 2, hybrid 3 |
 | Pay types | not-shown 0, hourly 1, daily 2, weekly 3, monthly 4, yearly 5, whole-job 6 (the codes `kalux_jobs_v1` checks) |
+| Kinds of opportunity | subcontracting 1, supply 2, partnership 3, referral 4, other 5 (`kalux_opportunities_v1`'s `Facts.kind`) |
+| Opportunity directions | offering 1, seeking 2 (`Facts.direction`) |
+| Opportunity places | on-site 1, remote 2, either 3 (`Facts.place`) |
+| Value types | not-shown 0, whole-job 1, hourly 2, monthly 3, yearly 4, per-unit 5 (`Facts.value_type`) |
 | Fields of work | none 0, general-construction 1, carpentry 2, electrical 3, plumbing 4, heating-cooling 5, roofing 6, painting 7, masonry 8, flooring 9, landscaping 10, cleaning 11, pest-control 12, home-repair 13, moving 14, auto-repair 15, trucking 16, warehousing 17, manufacturing 18, welding 19, farming 20, tree-care 21, food-service 22, catering 23, lodging 24, retail 25, health-care 26, home-care 27, childcare 28, teaching 29, beauty 30, fitness 31, pet-care 32, office 33, bookkeeping 34, legal 35, computers 36, design 37, marketing 38, photography 39, events 40, security-services 41, tailoring 42 |
 
 `none` is for a profile that has not picked a field; a posting, listing or request must pick one.
@@ -136,7 +142,11 @@ posting statuses.
 | Read window | 8 counters, from the next unread one | Each counter looked at is one read of the chain |
 | Gaps remembered | 64 | Older gaps are given up |
 | Messages in a conversation's collection | 400 at most; 200 after `pageOut` | Then the oldest 200 move to a page that is never rewritten, so every page holds 200 |
-| Conversations | 1,500; postings 200; pages 334 in all, 50 per conversation | The vault holds 2,048 collections an account |
+| Conversations | 1,500; postings 200; pages 333 in all, 50 per conversation | The vault holds 2,048 collections an account |
+| Opportunity title, area | 120 bytes each (the title required, the area not); description 1,500 | One line on a card, and a short page |
+| Opportunity body | 1,488 bytes packed at most | The opportunities program's `BODY_BYTES` (48 fields); up to 1,487 bytes of text always fit, and the longest text, 1,747 bytes, fits only when it deflates enough |
+| Opportunity value | As pay: not shown is no currency and no amounts; shown is US dollars in cents, the highest at least the lowest and at least 1, at most 2^53 - 1 | The opportunities program's `facts_ok` |
+| Opportunities kept | 1,000, each with up to 16 response keys; responses sent 1,000, admitted 1,500 | Each list is in one collection, sealed again on every change |
 | Applicants on one posting | 1,000 | |
 | Review and reply words | 1,500 bytes of text; at most 992 bytes packed | 992 bytes is the reviews program's `TEXT_BYTES` (32 fields); up to 990 bytes of text always fit |
 | Job offers kept | 1,000 made, 1,000 received; reviews written 1,000, replies 2,000 | Each list is one collection, sealed again on every change |
@@ -214,6 +224,7 @@ no time; the order is the order this device read them in.
 | `vouch_request` | `kind` (a credential kind), `lock` (the lock of the worker's secret, base64url, 32 bytes; never the secret, and no account: the business's app makes the holder commitment from the lock and the account the conversation is with), `note` |
 | `credential` | `request` (the `vouch_request` it answers), `issuerName`, `seed` (base64url, 32 bytes), `facts` (8 records, base64url); only the outer shape is checked here, `openDelivery` does the rest. The sender records it with `recordCredentialSent`, which keeps a note in its place |
 | `credential_kept` | `id` (decimal text, 1 to 2^248 - 1): the worker kept that credential, so the business's app removes the seed from its `vouched` entry, if that entry is at "delivered" |
+| `opportunity_response` | `poster` (the poster's address text), `opportunityId`, `name` (the responding business's name), `note` (up to 2,000 bytes, may be empty), `listing` (a listing id as decimal text, 1 to 2^248 - 1, or null). Only ever the first message of a conversation, sealed to the opportunity's response key (crypto's `sealResponse`); in a slot it is dropped as `not_expected`. `respondsTo(message, poster, id)` is the poster's check that it names the opportunity whose key opened it |
 
 ## The hello
 
@@ -312,11 +323,17 @@ is kept as a gap to look at again. A malformed message uses up its slot.
 | `reviews` | Reviews this account wrote, by job id, and replies this business sent, one per job and revision | A review or reply is written, revised or withdrawn, or seen on chain |
 | `credentials` | A worker's asks for credentials (each with its secret) and the credentials kept (each opening and its id); 40 together at most | They ask, or keep one |
 | `vouched` | The credentials this business issued: the records, root, id, the lock the ask carried and the holder commitment made from it, the seed until the worker kept the opening, and the stage; 500 at most | It vouches, or the worker keeps one |
+| `opportunities` | The opportunities this business posted (id, title, when), the responses it sent (poster, id, conversation, when) with a responded marker for each, and the responses it admitted (conversation, opportunity, the sending account, the name it carried and the height it was checked at) | It posts or edits one, responds, or admits a response |
 
 `keys` holds, by purpose: the marker secret, P-256 pairs for hiring (by posting) and for hellos (by
 conversation), pair keys, fact seeds, and the ML-KEM seeds (64 bytes) that make the post-quantum
 half of a hybrid key: `kemHiring` beside a posting's hiring pair, `kemHello` beside a hello's pair
 until its answer is in. A `keys` collection written before the ML-KEM seeds reads as having none.
+It also holds the response keys of this business's opportunities, by opportunity id: `opportunity`
+(P-256 pairs) and `kemOpportunity` (ML-KEM seeds), each a list of every key the opportunity ever
+had, oldest first, the n-th of each list making one key, up to 16. Both or neither, naming the
+same opportunities with lists of the same length; a `keys` collection written before them reads
+as having none.
 
 Split this way, a new message rewrites its own conversation and the index (one collection of short
 lines, up to 1,500 of them), never the keys or the other conversations; the vault also seals its
@@ -427,7 +444,7 @@ test file.
 - A duplicate message id is found only among the messages a conversation still keeps, not in its
   pages.
 - The posting body's size after compression is the chain package's to check.
-- Counting pages across all conversations, against the 334 the vault has room for, is the app's:
+- Counting pages across all conversations, against the 333 the vault has room for, is the app's:
   this package reads one collection at a time.
 - An address is checked for its shape only (`aleo1` and 58 lower-case bech32 characters), never
   its checksum: this package has no bech32m. A string of the right shape that is no account is
@@ -444,6 +461,17 @@ test file.
   and would keep its seed. The outbox and the sealed envelope are outside this package.
 - An end before its start is refused wherever a credential's 8 records are read together, and by
   a reader shown both months. A reader shown only one of the two cannot tell.
+- An opportunity's amounts are a u64 on chain; this package reads and writes them up to
+  2^53 - 1, and an opportunity with a larger one reads as `bad_value`.
+- An opportunity keeps 16 response keys at most. The program lets `update` replace the key any
+  number of times; refusing a 17th replacement is the app's.
+- The caps allow 16,000 response keys in all (1,000 opportunities, open or closed, with 16 keys
+  each), and the poster's app tries every key it holds on each hello under its lookup id: about 35
+  seconds at crypto's measured 2.2 ms a key (`../crypto/README.md`, "Trying every key, measured").
+  Nothing here orders the keys or bounds how many are tried on one hello; that is the app's.
+- A responded marker stops an honest app responding twice to one opportunity. Nothing enforces
+  it: another app, or this one on a device without the vault copy, can respond again, and the
+  poster sees the second response beside the first.
 
 ## Reviews
 
@@ -621,6 +649,37 @@ bare domain, `curl` for the file at its `www.` address (the one redirect a marke
 the address read and where a redirect points, which is what a marker writes into the record.
 Beside them: "If the first command prints 301, 302, 307 or 308, run the second." It gives nothing
 for text that is not a mark's domain, since the text goes into a command line.
+
+## An opportunity
+
+A business-to-business posting on `kalux_opportunities_v1`'s board (not deployed yet). All of it
+is public: the poster's name and account, the facts, the field it is for, the words and the
+response key.
+
+```
+text = 0x01 ‖ u16be(len) title ‖ u16be(len) area ‖ u16be(len) description
+body = pack(text)    crypto's pack: stored or deflate-raw, whichever is shorter; at most 1,488 bytes
+```
+
+The text is canonical (the decoder refuses text not in its kept form, a version it does not know
+and any byte after the description); the packing is not, and another encoder's deflate reads the
+same. `packOpportunityBody` says `too_long` when the text does not pack into 1,488 bytes;
+`readOpportunityBody` never throws on what it reads off chain.
+
+The facts travel as codes beside the body, in the order of the program's `Facts`: kind,
+direction, place, value type, currency, lowest value, highest value (`opportunityFactCodes`,
+`parseOpportunityFacts`). The value rule is the program's `facts_ok`: value type 0 takes currency
+0 and both amounts 0; value types 1 to 5 take an accepted currency (`currency.ts`: US dollars,
+code 1; USDCx, code 2, is held and refused), the highest at least the lowest and at least 1. The
+field of work is `post`'s `field_of_work`, 0 for any field (`opportunityFieldCode`,
+`parseOpportunityField`). An opportunity is open for 1 to 30 days (`isOpportunityDays`); a
+business holds 10 open while the admin has not set another cap. Its id is a posting id's shape
+(31 bytes, not all zero, the program's `id: field`); ids are per account, so the poster's account
+and the id together name one opportunity. The 31 bytes are the field read little-endian, as
+chain's `postingIdToField` and `fieldToPostingId`.
+
+A response is an `opportunity_response` message sealed to the opportunity's response key (crypto's
+`sealResponse` and `openResponse`, `../crypto/README.md`, "Responding to an opportunity").
 
 ## Not here
 

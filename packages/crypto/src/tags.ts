@@ -62,6 +62,14 @@ export const TAGS = {
   CREDENTIAL_ID: "KALUX::CREDENTIAL_ID::v1",
   /** The lock of a holder commitment: a hash of the worker's secret alone, which is all of it the issuer is given. */
   CREDENTIAL_SECRET: "KALUX::CREDENTIAL_SECRET::v1",
+  /** HKDF salt: the hybrid (P-256 and ML-KEM) pair key of a response and an opportunity's response key. */
+  HYBRID_OPPORTUNITY_PAIR: "KALUX::HYBRID_OPPORTUNITY_PAIR::v1",
+  /** HKDF salt: the AES-256-GCM key a response to an opportunity is sealed under. */
+  OPPORTUNITY_KEY: "KALUX::OPPORTUNITY_KEY::v1",
+  /** Where every response to one poster's opportunities is addressed. */
+  OPPORTUNITY_LOOKUP: "KALUX::OPPORTUNITY_LOOKUP::v1",
+  /** A responder's own note that it responded to an opportunity. */
+  RESPONDED_MARKER: "KALUX::RESPONDED_MARKER::v1",
 } as const;
 
 export type TagName = keyof typeof TAGS;

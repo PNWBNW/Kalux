@@ -39,3 +39,5 @@ export * from "./review";
 export * from "./review_vault";
 export * from "./public_suffix_list";
 export * from "./business_mark";
+export * from "./opportunity";
+export * from "./opportunity_vault";

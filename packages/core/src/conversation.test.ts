@@ -355,10 +355,11 @@ describe("receiving", () => {
     ["a hello in a slot", "hello", "hello_in_slot"],
     ["a note in a slot", "note", "local_only"],
     ["an application step with no application", "offer", "not_expected"],
+    ["a response to an opportunity, which only opens a conversation", "response", "not_expected"],
     ["a message id already held, as a dropped one", "held", "duplicate"],
   ])("drops %s, and uses up its slot", (_, raw, reason) => {
     const c = connected();
-    const made = raw === "hello" ? hello() : raw === "note" ? msg("note", { text: "x" }) : raw === "offer" ? msg("offer", { postingId: pid, terms: "x" }) : raw === "held" ? c.messages[0]?.message : raw;
+    const made = raw === "hello" ? hello() : raw === "note" ? msg("note", { text: "x" }) : raw === "offer" ? msg("offer", { postingId: pid, terms: "x" }) : raw === "held" ? c.messages[0]?.message : raw === "response" ? msg("opportunity_response", { poster: OTHER_ADDRESS, opportunityId: pid, name: "ridge-homes", note: "x", listing: null }) : raw;
     const r = receive(c, 0, made, 1);
     expect(r.outcome).toEqual(reason === "duplicate" ? { kind: "duplicate" } : { kind: "dropped", reason });
     expect(r.conversation.incoming.nextIn).toBe(1);

@@ -51,6 +51,7 @@ export const MESSAGE_KINDS = [
   "vouch_request",
   "credential",
   "credential_kept",
+  "opportunity_response",
 ] as const;
 export type MessageKind = (typeof MESSAGE_KINDS)[number];
 
@@ -94,6 +95,22 @@ export type MessageBody = {
   credential: { readonly request: MessageId; readonly issuerName: Name; readonly seed: string; readonly facts: readonly string[] };
   /** The worker kept the credential with this id (decimal text): the business's app may delete its seed. */
   credential_kept: { readonly id: string };
+  /**
+   * A business's response to an opportunity (opportunity.ts), the first message of the conversation
+   * it starts, sealed with crypto's `sealResponse` to the opportunity's response key and sent in one
+   * signed hello. `poster` and `opportunityId` name the opportunity (ids are per account); `name` is
+   * the responder's business name, which the poster's app checks the hello's sender holds; `listing`
+   * is the id (decimal text) of one of the responder's own directory listings, whose key is the
+   * sender's account and this id, or null. The poster's app checks that the message names the
+   * opportunity whose key opened it (`respondsTo`).
+   */
+  opportunity_response: {
+    readonly poster: string;
+    readonly opportunityId: PostingId;
+    readonly name: Name;
+    readonly note: string;
+    readonly listing: string | null;
+  };
 };
 
 export type Message<K extends MessageKind = MessageKind> = K extends MessageKind
@@ -111,6 +128,11 @@ function isPublicKeyText(v: unknown): v is string {
   const bytes = fromBase64Url(v);
   return bytes !== null && bytes.length === PUBLIC_KEY_BYTES && isPublicKey(bytes);
 }
+
+/** An account's address text: the shape conversation.ts's ADDRESS checks (message.test.ts holds the two equal). */
+const ADDRESS_TEXT = /^aleo1[02-9ac-hj-np-z]{58}$/;
+/** A listing's id as decimal text: 1 to 2^248 - 1, the ids kalux_listings_v1 keeps (a field below 2^248), with no leading zero. */
+const isListingIdText = (v: unknown): v is string => typeof v === "string" && /^[1-9][0-9]{0,74}$/.test(v) && BigInt(v) < 1n << 248n;
 
 /** Base64url text of exactly `length` bytes. */
 const isB64 = (v: unknown, length: number): v is string => fromBase64Url(v)?.length === length;
@@ -161,6 +183,14 @@ const BODY: { readonly [K in MessageKind]: (b: Record<string, unknown>) => boole
     b.facts.length === CREDENTIAL_PLACES &&
     Array.from({ length: CREDENTIAL_PLACES }, (_, i) => i).every((i) => Object.hasOwn(b.facts as unknown[], i) && isRecordText((b.facts as unknown[])[i])),
   credential_kept: (b) => hasOnlyKeys(b, ["id"]) && isCredentialIdText(b.id),
+  opportunity_response: (b) =>
+    hasOnlyKeys(b, ["poster", "opportunityId", "name", "note", "listing"]) &&
+    typeof b.poster === "string" &&
+    ADDRESS_TEXT.test(b.poster) &&
+    isPostingId(b.opportunityId) &&
+    isName(b.name) &&
+    isText(b.note, NOTE) &&
+    (b.listing === null || isListingIdText(b.listing)),
 };
 
 export const isMessageKind = (k: unknown): k is MessageKind => typeof k === "string" && (MESSAGE_KINDS as readonly string[]).includes(k);
@@ -190,6 +220,14 @@ export function parseMessage(raw: unknown): Result<Message, MessageFailure> {
 export function makeMessage<K extends MessageKind>(id: MessageId, kind: K, body: MessageBody[K]): Result<Message<K>, MessageFailure> {
   const checked = parseMessage({ v: MESSAGE_VERSION, id, kind, body });
   return checked as Result<Message<K>, MessageFailure>;
+}
+
+/**
+ * Whether a message is a response to this poster's opportunity with this id: the poster's app asks
+ * it of every response its key for that opportunity opened, and sets aside any other.
+ */
+export function respondsTo(message: Message, poster: string, opportunityId: PostingId): boolean {
+  return message.kind === "opportunity_response" && message.body.poster === poster && message.body.opportunityId === opportunityId;
 }
 
 /** The posting a message is about, for the kinds that name one. */

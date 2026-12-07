@@ -125,11 +125,12 @@ export function hybridOfferBytes(alg: number): number | null {
 }
 
 /** What a hybrid pair key is for. Each purpose has its own tag as the salt. */
-export type HybridPurpose = "conversation" | "application";
+export type HybridPurpose = "conversation" | "application" | "opportunity";
 
 const PURPOSE_TAG: Record<HybridPurpose, Tag> = {
   conversation: TAGS.HYBRID_CONVERSATION_PAIR,
   application: TAGS.HYBRID_APPLICATION_PAIR,
+  opportunity: TAGS.HYBRID_OPPORTUNITY_PAIR,
 };
 
 export type HybridFailure =

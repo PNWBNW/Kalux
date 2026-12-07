@@ -25,14 +25,16 @@ It has not been reviewed by anyone outside the project.
 | `agreement.ts` | The pair key two parties agree by ECDH |
 | `hybrid.ts` | The hybrid pair key: P-256 ECDH and ML-KEM-768 together, with its offer and answer |
 | `application.ts` | Applying to a posting: the hybrid one-time key exchange and the applied marker |
+| `opportunity.ts` | Responding to an opportunity: the same exchange under its own purpose and tags, the poster's lookup id, trying every key, and the responded marker |
 | `canonical.ts` | Canonical bytes of a small typed record |
 | `merkle.ts` | Merkle root, proof and verification |
 | `disclosure.ts` | Committing to a list of facts and showing some of them |
 | `errors.ts` | `Result` and `CryptoError` |
 
 Outside `src`, and used by nothing in it: `test-support/eager_inflate.ts` is a stand-in
-decompression stream for the tests (see Tests), and `scripts/known_answers.py` derives the known
-answers without this package.
+decompression stream for the tests (see Tests), `scripts/known_answers.py` derives the known
+answers without this package, and `scripts/response_keys.measure.ts` (with
+`scripts/measure.config.ts`) times trying response keys, outside `pnpm test`.
 
 ## Notation
 
@@ -78,6 +80,10 @@ a value is built gets a new tag, never an edit under the old one.
 | `CREDENTIAL_HOLDER` | A worker's holder commitment: their account's address text and the lock of their secret (`@kalux/core`, `credential_id.ts`) |
 | `CREDENTIAL_ID` | A credential's id: the issuer's address text, the holder commitment and the facts' root (`@kalux/core`, `credential_id.ts`) |
 | `CREDENTIAL_SECRET` | The lock of a holder commitment: a hash of the worker's 32-byte secret alone, which is all of it the issuer is given (`@kalux/core`, `credential_id.ts`) |
+| `HYBRID_OPPORTUNITY_PAIR` | HKDF salt for the hybrid pair key of a response and an opportunity's response key |
+| `OPPORTUNITY_KEY` | HKDF salt for the key a response to an opportunity is sealed under |
+| `OPPORTUNITY_LOOKUP` | The lookup id every response to one poster's opportunities is sent under |
+| `RESPONDED_MARKER` | A responder's own "I have responded" marker |
 
 ### SHA3-256
 
@@ -258,7 +264,7 @@ answer  = alg(1) ‖ responder P-256(33) ‖ ct                 ct: 1,088 bytes 
 ikm     = 0x01 ‖ u32be(32) ‖ ECDH-P256 shared(32) ‖ 0x02 ‖ u32be(32) ‖ ML-KEM shared(32)
 info    = alg(1) ‖ u32be(len context) ‖ context ‖ initiator P-256(33) ‖ responder P-256(33)
           ‖ SHA-256(ek)(32) ‖ SHA-256(ct)(32)
-pairKey = HKDF(ikm, HYBRID_CONVERSATION_PAIR or HYBRID_APPLICATION_PAIR, info)
+pairKey = HKDF(ikm, HYBRID_CONVERSATION_PAIR, HYBRID_APPLICATION_PAIR or HYBRID_OPPORTUNITY_PAIR, info)
 ```
 
 Both secrets are in the extract step, so the pair key stays unknown while either one is: an
@@ -331,6 +337,60 @@ marker = taggedHash(APPLIED_MARKER, markerSecret(32), postingId)
 `markerSecret` is 32 random bytes an account keeps in its vault. The same account and posting
 always give the same marker, so the applicant's app can see it has applied before. Without the
 secret a marker says nothing about the applicant or the posting.
+
+### Responding to an opportunity
+
+| Export | For |
+|---|---|
+| `sealResponse({ poster, opportunityId, responseKey, response })` | The responder's side. Returns `{ lookupId, parcel, pairKey, oneTimePublicKey }`, or `bad_response_key` |
+| `openResponse({ poster, keys, parcel })` | The poster's side: tries each key it holds. Returns `{ response, opportunityId, keyIndex, pairKey, oneTimePublicKey }` or a reason |
+| `opportunityLookupId(poster)` | Where every response to one poster's opportunities is addressed |
+| `respondedMarker(markerSecret, poster, opportunityId)` | The responder's own marker for an opportunity |
+| `HeldResponseKey`, `SealedResponse`, `OpenedResponse`, `SealResponseFailure`, `OpenResponseFailure` | Their types |
+| `RESPONSE_OVERHEAD` (1,151), `MAX_RESPONSE_OVERHEAD` (1,631), `MAX_OPPORTUNITY_ID_BYTES` (64), `ADDRESS_TEXT_BYTES` (63) | Sizes |
+
+An opportunity (`kalux_opportunities_v1`) is named by its poster's account and an id the poster's
+app chose; ids are per account. The poster makes a response key for each opportunity as a business
+makes a hiring key (a storable P-256 pair and an ML-KEM seed) and publishes the hybrid offer: the
+program keeps the P-256 half in the opportunity and the algorithm and encapsulation key in
+`response_kems`. `poster` is the account's address text (`aleo1` and 58 characters of the address
+alphabet: this package checks that shape, the chain package the checksum). An id is 1 to 64 bytes;
+Kalux's are 31, the bytes of the program's `id: field` (`@kalux/core`).
+
+```
+context         = utf8(poster)(63) ‖ opportunityId
+answer, pairKey = the hybrid pair key above: a one-time pair answers the response key,
+                  purpose opportunity, this context
+responseKey     = HKDF(pairKey, OPPORTUNITY_KEY, info = empty)   an AES-256-GCM key
+lookupId        = taggedHash(OPPORTUNITY_LOOKUP, utf8(poster))
+parcel          = answer(1,122) ‖ envelope
+marker          = taggedHash(RESPONDED_MARKER, markerSecret(32), utf8(poster), opportunityId)
+```
+
+The envelope is the one above, with `responseKey` as its key and this `lookupId` in its associated
+data. utf8(poster) is always 63 bytes, so the context's two parts cannot run into each other. The
+purpose and the three tags are the opportunity's own, so an application parcel never opens as a
+response and a response never opens as an application, even under the same key and id (tested).
+
+**The lookup id is per poster** (the design's O-10): every response to any of one account's
+opportunities goes under the same id. Whoever proves the hello that carries it (Shield's proving
+service) learns which poster a business wrote to, not which of its opportunities. The poster's app
+gives `openResponse` every response key it holds for its opportunities (an opportunity's earlier
+keys too, after an update replaced one) and the key that opens the parcel says which opportunity it
+answers, since the context binds the poster and the id: the right key held under another id does
+not open it. A key that is not the parcel's costs one ECDH, one ML-KEM key made from its seed and
+one decapsulation, one HKDF and one failed AES-GCM check; the parcel is refused as `not_authentic`
+when no key opens it. Whether the opened response names the opportunity whose key opened it is the
+caller's check (`@kalux/core`'s `opportunity_response` message).
+
+**Trying every key, measured** (`scripts/response_keys.measure.ts`, 2026-12-07, Node 22.23.4, one
+core of a 2.1 GHz Xeon, 200 runs each, a 1,000-byte note): ten keys on a parcel none of them opens,
+median 21.5 ms (slowest 38.3 ms); ten keys where the tenth opens, 21.9 ms; the first of ten opens,
+2.8 ms; one key, 2.8 ms. So about 2.2 ms a key on that machine: a poster holding the default ten
+keys spends about 22 ms on each hello under its lookup id, and one holding every key the vault
+keeps (1,000 opportunities, open or closed, with up to 16 keys each: 16,000) about 35 seconds. Not
+measured in a browser or on a phone. `openResponse` tries the keys in the order the caller gives
+and stops at the first that opens the parcel; it does not order them or stop early on its own.
 
 ### Canonical records, Merkle trees and selective disclosure
 
@@ -432,7 +492,7 @@ seal.
   Whoever gets it, or either party's private key, can read every message of that conversation,
   past and future. There is no forward secrecy.
 - **Post-quantum: ML-KEM-768, not 1024.** The hybrid pair key (P-256 with ML-KEM-768) is used for
-  conversations and applications. ML-KEM-768 is NIST's category 3; ML-KEM-1024 (category 5) has
+  conversations, applications and responses to opportunities. ML-KEM-768 is NIST's category 3; ML-KEM-1024 (category 5) has
   an id reserved and room in every limit, but is not accepted yet. `derivePairKey` (P-256 alone)
   is no longer exported from the package. The ML-KEM implementation is
   `@noble/post-quantum` 0.7.1, which has not been audited by a third party.
@@ -475,7 +535,14 @@ seal.
   for every applicant to a posting and anyone who knows the posting id can compute it. Both are
   visible to whoever can read the record the parcel travels in.
 - **The applied marker is not enforced.** It lets an honest app notice a repeat. Nothing checks
-  that a marker was made as described.
+  that a marker was made as described. The same holds for the responded marker.
+- **A response's lookup id names its poster.** It is the same for every response to one account's
+  opportunities and anyone who knows the account can compute it; whoever reads the record the
+  parcel travels in, or proves it, learns which poster was written to, not which opportunity.
+- **The poster's cost grows with its keys.** Every hello under its lookup id is tried against
+  every response key it holds (about 2.2 ms a key, measured above). Every key held counts,
+  closed opportunities' and replaced keys included. Anyone can send one, so a poster can be made
+  to spend that much for each hello someone pays a fee to send.
 - **A root proves when, not whether.** A commitment shows the facts were fixed when the root was
   made, not that any of them is true. The root and the hashes in a proof are the same for everyone
   they are shown to, so two verifiers can tell they saw the same commitment. Use a fresh seed for
@@ -516,7 +583,9 @@ wrong keys, counters and sides, invalid public keys given as concrete encodings,
 key (both sides agree, every transcript input changes it, either secret alone gives another key, a
 changed ciphertext, unknown and reserved algorithm ids, wrong lengths, a downgrade to P-256 alone), decompression
 bombs, messages nested too deep or carrying a `__proto__` key, the application exchange and
-hostile parcels built from a posting's public values alone, Merkle proofs with changed leaves,
+hostile parcels built from a posting's public values alone, responses to an opportunity (the right
+key among ten, a replaced key kept, another poster, another id, an application parcel and the
+reverse, a parcel built by hand from the written construction), Merkle proofs with changed leaves,
 salts and roots, leaf-as-node forgeries and sparse lists, a seed used for two lists, and the
 uniqueness and shape of every tag.
 
@@ -528,8 +597,8 @@ platform's stream and hold the count to the stated length plus one slice.
 
 `known_answers.test.ts` holds fixed values, each also computed outside this package from the
 descriptions above with other implementations (the reference BLAKE3, OpenSSL for P-256, HKDF
-and AES-GCM, and kyber-py for ML-KEM-768), and opens envelopes and a hybrid parcel sealed by that
-other code. `scripts/known_answers.py` is that
+and AES-GCM, and kyber-py for ML-KEM-768), and opens envelopes and two hybrid parcels (an
+application and a response to an opportunity) sealed by that other code. `scripts/known_answers.py` is that
 other code; its header says how to run it, and `--check` derives every value again and looks for
 each in the test file. It needs three Python packages that are not dependencies of this project,
 so CI does not run it. `separation.test.ts` shows that a

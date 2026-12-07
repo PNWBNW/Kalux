@@ -84,6 +84,23 @@ export {
   sealApplication,
 } from "./application";
 
+// Responding to an opportunity
+export {
+  ADDRESS_TEXT_BYTES,
+  type HeldResponseKey,
+  MAX_OPPORTUNITY_ID_BYTES,
+  MAX_RESPONSE_OVERHEAD,
+  type OpenResponseFailure,
+  type OpenedResponse,
+  RESPONSE_OVERHEAD,
+  type SealResponseFailure,
+  type SealedResponse,
+  openResponse,
+  opportunityLookupId,
+  respondedMarker,
+  sealResponse,
+} from "./opportunity";
+
 // Canonical records, Merkle trees and selective disclosure
 export { type FactRecord, type FactValue, MAX_RECORD_BYTES, MAX_RECORD_FIELDS, MAX_VALUE_BYTES, decodeRecord, encodeRecord } from "./canonical";
 export { HASH_BYTES, MAX_LEAVES, MAX_PROOF_STEPS, merkleProof, merkleRoot, verifyMerkleProof } from "./merkle";
