@@ -127,6 +127,8 @@ describe("function names", () => {
   const typedCall = /\bcall\(\s*"[a-z_]+"/g;
   /** The three bindings, each with the parameter type its call helper must declare. */
   const BINDINGS: Record<string, string> = { "programs/names.ts": "NamesFunction", "programs/letters.ts": "LettersFunction", "programs/jobs.ts": "JobsFunction", "programs/listings.ts": "ListingsFunction", "programs/requests.ts": "RequestsFunction", "programs/cards.ts": "CardsFunction" };
+  BINDINGS["programs/reviews.ts"] = "ReviewsFunction";
+  BINDINGS["programs/credentials.ts"] = "CredentialsFunction";
   /** A declaration of the name `call` as a const, let, var or function. */
   const callDeclarations = (code: string) => code.match(/\b(?:const|let|var)\s+call\b|\bfunction\s+call\b/g) ?? [];
 
