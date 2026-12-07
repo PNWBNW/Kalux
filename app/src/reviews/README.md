@@ -1,4 +1,4 @@
-# Job offers
+# Job offers and reviews
 
 A business sends a job offer from a conversation; the customer finds it, checks it and accepts
 it. Accepting is what will later let the customer review the business (`kalux_reviews_v1`,
@@ -6,8 +6,14 @@ decision 18 in `PLAN.md`). Kalux never moves the money for a job: once an offer 
 paying for the work happens in Hewn (decision 17). The program is not deployed, so on the real
 build every page says job offers are being built and nothing is sent.
 
-The pages are in `components/reviews` (the panel in each conversation, `OfferPanel.tsx`, and the
-"Job offers" page at `/offers/`), their words in `components/reviews/copy.ts`.
+The customer of an accepted job then reviews it, revises the review once and may withdraw it; the
+business replies once to each version; a business's profile shows its reviews. That is below,
+under "Reviews".
+
+The pages are in `components/reviews`: the panel in each conversation (`OfferPanel.tsx`) and the
+"Job offers" page at `/offers/`, with their words in `copy.ts`; the "Reviews" page at `/reviews/`
+(`ReviewsPage.tsx`) and the reviews on a profile (`ProfileReviews.tsx`, drawn by
+`components/directory/ProfilePage.tsx`), with their words in `review_copy.ts`.
 
 | File | What |
 |---|---|
@@ -15,8 +21,12 @@ The pages are in `components/reviews` (the panel in each conversation, `OfferPan
 | `port.ts` | The one door to the chain: an offer or an acceptance made into the wallet's write request, always with a private fee |
 | `about.ts` | The `about` code that ties an offer to its conversation: 16 random bytes and the first 16 bytes of an HMAC-SHA256 of them under the conversation's pair key (`KALUX::JOB_ABOUT::v1`) |
 | `kept.ts` | The vault's `job_offer_sends` collection: one entry per offer or acceptance on its way, its stage, why it failed and the transaction ids Shield gave |
-| `test_support.ts` | A scripted chain that runs the program's offer and accept checks, and a port over it, for the tests |
+| `writing.ts` | `writeReview`, `reviseReview`, `withdrawReview`, `retryReview`, `giveUpReview` for the customer; `replyToReview`, `retryReply`, `giveUpReply` for the business; `checkReviews`; every refusal (`ReviewRefusal`) |
+| `review_sends.ts` | The vault's `review_sends` collection: one entry per review change or reply on its way, how its last try ended, and for a revision or a withdrawal the review as it was before |
+| `profile.ts` | What a profile shows: `readProfileReviews` (who holds the name, whether it moved, a page of the account's reviews), `shownEntries` (withdrawn and removed left out), `summarize` (the count and the average) |
+| `test_support.ts` | A scripted chain that runs the program's offer, accept, review, revise, withdraw and reply checks, and a port over it, for the tests |
 | `offers.test.ts` | Send, find, accept; whole-day deadlines; the vault before Shield; every refusal; retry and give-up; the real write path through the fake Shield |
+| `reviews.test.ts` | Write, revise, withdraw, reply; core's word rules; the vault before Shield; every refusal; retry and give-up for each; the profile's reads and average; the real write path through the fake Shield |
 | `fee_rule.test.ts` | Reads this folder's and the pages' sources and fails on any public fee |
 
 ## Sending an offer
@@ -86,6 +96,90 @@ For an offer, only that the function was called. For an acceptance, `valid_until
 always private; if Shield cannot pay it privately, nothing is sent. Shield's proving service sees
 the inputs while it proves.
 
+## Reviews
+
+### Writing, revising and withdrawing
+
+The customer writes one review per accepted job (`writeReview`): stars 1 to 5, tags from core's
+list, and words, which may be left out. Before anything is kept, the words go through core's
+review rules, not their shape alone: `validateReview` (stars, tags, at most 1,500 bytes, and the
+personal-detail check: no street address, email address or phone number), then `packReviewWords`,
+which runs the check again and fits them to the program's 992 bytes (`bad_words` with the form's
+problems, `personal_detail`, `too_long`). Then, read fresh, it refuses:
+
+- `not_live`; `no_job` (no accepted job with that id in this account); `already_reviewed` (kept
+  here, or a review of the job on chain, shown, withdrawn or removed); `in_progress` (a change of
+  this job is on its way).
+- `records_unreadable`, `no_record`: Shield did not show the records, or the job's ReviewTicket is
+  not among the account's unspent ones (the wallet's `spendableRecords`). A ticket for another
+  business or deadline than the kept job's is refused as `bad_input`.
+- `person_account`, `not_a_business`: the job's business account is not a business on chain.
+- `past_window`: fewer than 100 blocks are left before the window closes (core's
+  `reviewOpenUntil`, a year after the offer's deadline). `valid_until` is at most 1,200 blocks
+  ahead and never past the window.
+
+`reviseReview` (once) and `withdrawReview` spend the Authored record the last change gave back
+(the highest revision unspent). They refuse a review that is not written here, not yet seen on
+chain, or with a change on its way, and, read fresh, `removed`, `already_withdrawn` and
+`already_revised`. A withdrawal clears the words, stars and tags on chain and hides the reply;
+the chain keeps that a review of the job was withdrawn.
+
+In every case one vault transaction writes the change to core's `reviews` collection
+(`WrittenReview`, `onChain` false) and an entry marked "asking" to `review_sends` (with the review
+as it was before, for a revision or a withdrawal) before Shield is asked.
+
+### Replying
+
+The business replies once to each revision of a review about it (`replyToReview`): the words go
+through `validateReply` and `packReplyWords`; read fresh, it refuses `not_a_business`,
+`no_review`, `not_yours` (the review is about another account), `not_shown` (withdrawn or
+removed) and `already_replied` (a reply to this revision on chain). The reply (`SentReply`) and its
+entry are kept before Shield is asked. A reply spends no record.
+
+### When a change fails
+
+As for offers. **Try again** reads the chain first: the change itself (the review, its revision,
+its withdrawal, the reply) and each transaction id Shield gave; one found there is finished and
+never sent again. Then it sends the same words, never different ones. **Give up** forgets a change
+that surely never went (a revision or a withdrawal puts the review back as it was; a review is
+removed), and one that can no longer land (a review past the last block any try named, a revision
+or a reply whose review moved on, or a change or reply whose every try has a transaction id the
+chain holds as rejected). Any other is marked given up, never sent again, and finished by
+`checkReviews` once the chain shows it, or forgotten there once it can no longer land by the same
+rules. A revision, a withdrawal and a reply name no last block, so one given up while it may still
+land is kept until the chain answers; spending the same record twice is refused, so at most one of
+a job's changes lands. For that reason a revision given up never holds up a withdrawal:
+`withdrawReview` goes ahead from the review before the revision (a revision the chain shows by then
+is finished first, and the withdrawal spends the record it gave back). One change per job, and
+one reply per job and revision, runs at a time (`kalux-review-<job>`, `kalux-reply-<job>-<revision>`).
+
+### What a profile shows
+
+`readProfileReviews` reads who holds the name now (`owner_of`), whether that account is a
+business (a person's account is never reviewed), and whether another account released the name
+before (`released`: the moved-name mark, since reviews follow the account, not the name). Then a
+page of 12 of the account's reviews, newest first. Withdrawn and removed reviews, with their
+replies, are left out and counted; a review whose words do not read is a gap; a reply that does
+not read is left out under its review, which says so.
+
+The count is the number of shown reviews read so far. The average is their stars added up and
+divided by that count, to one decimal place (`summarize`); withdrawn, removed and unread reviews
+never count toward it. While more pages remain, the page says the figures are of the reviews read
+so far.
+
+Each review carries "From an account that accepted a job offer from this business". The profile
+shows the limits (a business can still review itself through accounts it controls) and the notice
+that a review shows the block it was written in, so someone who knows when a customer hired the
+business may work out who wrote it, and that Shield's proving service sees the writer's account
+while it proves. Nothing here reads, keeps or shows who wrote a review.
+
+### What is public
+
+For a review: the stars, the tags, the words, the business account it is about, the job id,
+`valid_until`, and the blocks it was written and changed in. Never the customer's account. For a
+reply: its words and its block. Every call pays a private fee; if Shield cannot pay it privately,
+nothing is sent.
+
 ## Open
 
 - Core's `jobs` collection keys a received job by its job id, which exists only after acceptance,
@@ -96,4 +190,8 @@ the inputs while it proves.
 - No nav entry: the page is reached from the panel's "All job offers" link.
 - Seen only against the fake Shield; the record probe (`packages/wallet/RECORD_PROBE.md`) is still
   to be run.
-- No review words are written or kept yet; those come with writing reviews.
+- No nav entry for `/reviews/` either: it is reached from the "Review this job" links beside
+  accepted offers.
+- The page offers no "Tell the business first" step of its own: it links to the conversation.
+- A business reads the reviews of its own account a page at a time on `/reviews/`; a revision of a
+  review it replied to shows the reply form again for the new version.

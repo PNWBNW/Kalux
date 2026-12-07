@@ -21,6 +21,7 @@ import { Card } from "../ui/Card";
 import { CheckList } from "../ui/CheckList";
 import { SampleTag, StateTag, StatusTag } from "../ui/Tag";
 import { OFFERS, OFFERS_PATHS, daysLeft, outcomeLine, stateLine } from "./copy";
+import { REVIEWS, REVIEWS_PATHS } from "./review_copy";
 import { type ActResult, LiveOffers, type OffersModel, useOffers, useOffersIfAny } from "./model";
 
 /**
@@ -296,6 +297,9 @@ function CustomerSide({ conversation: c, model }: { conversation: Conversation; 
             <li key={r.job} className="flex flex-wrap items-center gap-2">
               <StatusTag label={OFFERS.accept.states.accepted} />
               <span className="max-w-text text-step--1">{OFFERS.accept.lines.accepted}</span>
+              <Link href={REVIEWS_PATHS.home} className="inline-flex min-h-11 items-center text-step--1 font-semibold text-primary underline-offset-4 hover:underline">
+                {REVIEWS.page.reviewJob}
+              </Link>
             </li>
           ))}
         </ul>
@@ -398,6 +402,9 @@ export function OffersPage() {
                       <PartyName model={model} id={r.conversationId} />
                       <Link href={threadHref(r.conversationId)} className="inline-flex min-h-11 items-center text-step--1 font-semibold text-primary underline-offset-4 hover:underline">
                         {OFFERS.page.open}
+                      </Link>
+                      <Link href={REVIEWS_PATHS.home} className="inline-flex min-h-11 items-center text-step--1 font-semibold text-primary underline-offset-4 hover:underline">
+                        {REVIEWS.page.reviewJob}
                       </Link>
                     </li>
                   ))}
