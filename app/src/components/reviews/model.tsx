@@ -1,0 +1,251 @@
+"use client";
+
+// What the job offer pages read and do, as one value in React context. The live provider builds it
+// from the open account, the explorer and Shield; the sample fixture (sample.tsx, imported only by
+// pages added for screenshots, never by a route of the app) builds it from fixed data. The pages
+// never know which.
+
+import { REVIEWS_PROGRAM } from "@kalux/chain";
+import type { AccountKind, LocalId, Name, OfferDays } from "@kalux/core";
+import { type UseWriteStage, useShield, useWrite } from "@kalux/wallet";
+import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { holdLock } from "../../locks/hold";
+import { loadBook } from "../../messages/service";
+import { reviewsPort } from "../../reviews/port";
+import {
+  type AcceptDone,
+  type FoundOffer,
+  type OfferDone,
+  type OffersDeps,
+  type OffersMe,
+  type Store,
+  acceptOffer,
+  checkOffersSent,
+  findOffers,
+  giveUpAccept,
+  giveUpOffer,
+  loadStore,
+  offersOpen,
+  retryOffer,
+  sendOffer,
+} from "../../reviews/service";
+import { useAccount } from "../app/session";
+import { walletFor } from "../messages/model";
+import { OFFERS, outcomeLine } from "./copy";
+
+/** How an action ended, with the words the page shows for it. */
+export type ActResult = { readonly ok: boolean; readonly line: string };
+
+export type FoundState = { readonly busy: boolean; readonly offers: readonly FoundOffer[] | null; readonly ignored: number; readonly line: string | null };
+
+/** A conversation of this account, as the job offers page lists it: its id, the name it is with (shown through the chain-name check) and the account. */
+export type Party = { readonly name: Name | null; readonly account: string | null; readonly id: LocalId };
+
+export type OffersModel = {
+  /** True only in the sample fixture: every part then carries the Sample label. */
+  readonly sample: boolean;
+  /** The reviews and names programs are in this network's table. */
+  readonly live: boolean;
+  readonly kind: AccountKind | null;
+  /** Shield is connected, to the account linked to this one. */
+  readonly connected: boolean;
+  readonly otherWallet: boolean;
+  readonly stage: UseWriteStage;
+  readonly store: Store | null;
+  readonly problem: string | null;
+  /** The height last read, for the days left; null before it is read. */
+  readonly height: number | null;
+  readonly found: FoundState;
+  readonly checking: boolean;
+  readonly parties: readonly Party[];
+  send(conversationId: LocalId, days: OfferDays): Promise<ActResult>;
+  retry(ref: LocalId): Promise<ActResult>;
+  giveUp(ref: LocalId): Promise<ActResult>;
+  checkSent(): Promise<ActResult>;
+  find(): Promise<void>;
+  accept(offerId: string): Promise<ActResult>;
+  giveUpAccept(offerId: string): Promise<ActResult>;
+};
+
+const Context = createContext<OffersModel | null>(null);
+
+export const OffersModelProvider = Context.Provider;
+
+/** The model above, or null when there is none (a conversation drawn outside the offer pages). */
+export function useOffersIfAny(): OffersModel | null {
+  return useContext(Context);
+}
+
+export function useOffers(): OffersModel {
+  const value = useContext(Context);
+  if (!value) throw new Error("useOffers needs an offers provider above it");
+  return value;
+}
+
+export const EMPTY_FOUND: FoundState = { busy: false, offers: null, ignored: 0, line: null };
+
+/** The words for how sending an offer ended. */
+export function offerLine(done: OfferDone): ActResult {
+  if (!done.ok) return { ok: false, line: OFFERS.refusal[done.reason] };
+  const o = done.outcome;
+  if (o.kind === "on_chain") return { ok: true, line: OFFERS.outcome.sentOffer };
+  return { ok: false, line: o.kind === "not_sent" ? outcomeLine(o.problem, "offer") : OFFERS.outcome.uncertain };
+}
+
+/** The words for how an acceptance ended: a refusal on chain, or one made before signing for a passed deadline, says not to start work. */
+export function acceptLine(done: AcceptDone): ActResult {
+  if (!done.ok) return { ok: false, line: OFFERS.refusal[done.reason] };
+  const o = done.outcome;
+  if (o.kind === "on_chain") return { ok: true, line: OFFERS.outcome.accepted };
+  return { ok: false, line: o.kind === "not_sent" ? outcomeLine(o.problem, "accept") : OFFERS.outcome.uncertain };
+}
+
+const randomBytes = (length: number) => crypto.getRandomValues(new Uint8Array(length));
+
+/** The live model: the open account's vault, chain's bindings and the wallet's one write path. */
+export function LiveOffers({ children }: { children: ReactNode }) {
+  const account = useAccount();
+  const shield = useShield();
+  const write = useWrite();
+  const { session, state, chain } = account;
+  const [store, setStore] = useState<Store | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [height, setHeight] = useState<number | null>(null);
+  const [found, setFound] = useState<FoundState>(EMPTY_FOUND);
+  const [checking, setChecking] = useState(false);
+  const [parties, setParties] = useState<readonly Party[]>([]);
+
+  const live = offersOpen(chain);
+  const wallet = walletFor(shield.state, state?.setup.wallet ?? null);
+  const connected = wallet === "connected";
+
+  const me: OffersMe | null = useMemo(() => {
+    const address = state?.setup.wallet ?? null;
+    return address && state ? { address, name: state.profile.name ?? null, kind: state.profile.accountKind } : null;
+  }, [state]);
+
+  const { send: writeSend } = write;
+  const { readRecords } = shield;
+  const deps: OffersDeps | null = useMemo(() => {
+    if (!session || !me) return null;
+    return {
+      session,
+      chain,
+      me,
+      port: reviewsPort({ write: (r) => writeSend(r), records: () => readRecords(REVIEWS_PROGRAM) }),
+      now: () => Date.now(),
+      random: randomBytes,
+      lock: holdLock(session),
+    };
+  }, [session, me, chain, writeSend, readRecords]);
+
+  const reload = useCallback(async () => {
+    if (!session) return;
+    try {
+      const s = await loadStore(session);
+      setStore(s);
+      setProblem(s ? null : "damaged");
+      const b = await loadBook(session);
+      if (b.ok) setParties([...b.book.conversations.values()].map((c) => ({ name: c.them.name, account: c.them.address, id: c.id })));
+    } catch {
+      setProblem("damaged");
+    }
+  }, [session]);
+
+  const readHeight = useCallback(async () => {
+    if (!live) return;
+    try {
+      const h = await chain.explorer.latestHeight();
+      if (h.ok) setHeight(h.value);
+    } catch {
+      // the days left are left out
+    }
+  }, [chain, live]);
+
+  const first = useRef(false);
+  useEffect(() => {
+    if (first.current || !session) return;
+    first.current = true;
+    void reload();
+    void readHeight();
+  }, [session, reload, readHeight]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload, write.stage]);
+
+  const guarded = useCallback(
+    async (run: (d: OffersDeps) => Promise<ActResult>): Promise<ActResult> => {
+      if (!deps) return { ok: false, line: OFFERS.refusal.damaged };
+      // Nothing is made or kept while the programs are absent or Shield is not the linked account.
+      if (!live) return { ok: false, line: OFFERS.notLiveSend };
+      if (!connected) return { ok: false, line: OFFERS.wallet.none };
+      try {
+        return await run(deps);
+      } catch {
+        return { ok: false, line: OFFERS.refusal.bad_input };
+      } finally {
+        await reload();
+      }
+    },
+    [deps, live, connected, reload],
+  );
+
+  const find = useCallback(async () => {
+    if (!deps || !live || !connected) return;
+    setFound((f) => ({ ...f, busy: true, line: null }));
+    try {
+      const r = await findOffers(deps);
+      if (r.ok && r.height !== null) setHeight(r.height);
+      setFound(r.ok ? { busy: false, offers: r.offers, ignored: r.ignored, line: null } : { busy: false, offers: null, ignored: 0, line: OFFERS.refusal[r.reason] });
+    } catch {
+      setFound({ busy: false, offers: null, ignored: 0, line: OFFERS.refusal.chain_unreadable });
+    } finally {
+      await reload();
+    }
+  }, [deps, live, connected, reload]);
+
+  const model: OffersModel = {
+    sample: false,
+    live,
+    kind: me?.kind ?? null,
+    connected,
+    otherWallet: wallet === "other",
+    stage: write.stage,
+    store,
+    problem,
+    height,
+    found,
+    checking,
+    parties,
+    send: (id, days) => guarded(async (d) => offerLine(await sendOffer(d, id, days))),
+    retry: (ref) => guarded(async (d) => offerLine(await retryOffer(d, ref))),
+    giveUp: (ref) =>
+      guarded(async (d) => {
+        const r = await giveUpOffer(d, ref);
+        return r.ok ? { ok: true, line: r.result === "landed" ? OFFERS.outcome.sentOffer : OFFERS.sent.states.given_up } : { ok: false, line: OFFERS.refusal[r.reason] };
+      }),
+    checkSent: () =>
+      guarded(async (d) => {
+        setChecking(true);
+        try {
+          const r = await checkOffersSent(d);
+          return r.ok ? { ok: true, line: OFFERS.sent.checked(r.accepted) } : { ok: false, line: OFFERS.refusal[r.reason] };
+        } finally {
+          setChecking(false);
+        }
+      }),
+    find,
+    accept: async (offerId) => {
+      const r = await guarded(async (d) => acceptLine(await acceptOffer(d, offerId)));
+      await find();
+      return r;
+    },
+    giveUpAccept: (offerId) =>
+      guarded(async (d) => {
+        const r = await giveUpAccept(d, offerId);
+        return r.ok ? { ok: true, line: r.result === "landed" ? OFFERS.outcome.accepted : OFFERS.accept.givenUp } : { ok: false, line: OFFERS.refusal[r.reason] };
+      }),
+  };
+  return <OffersModelProvider value={model}>{children}</OffersModelProvider>;
+}
