@@ -215,6 +215,30 @@ describe("a reader refuses anything changed", () => {
     expect(checkResumeDisclosure(disclosureText(d)).ok).toBe(true);
   });
 
+  it("as text, takes one spelling only: what disclosureText writes", () => {
+    const text = disclosureText(d);
+    expect(checkResumeDisclosure(`\n  ${text}\n`).ok).toBe(true);
+    const first = d.facts[0]!;
+    const looksAlike: [string, string][] = [
+      ["the format name with an escaped letter", text.replace(`"${RESUME_DISCLOSURE_FORMAT}"`, `"${RESUME_DISCLOSURE_FORMAT.slice(0, -1)}\\u0073"`)],
+      ["a member name with an escaped letter", text.replace('"root":', '"\\u0072oot":')],
+      ["a member given twice, the first another root", text.replace('"root":', `"root":"${flip(d.root)}","root":`)],
+      ["the version as 1.0", text.replace('"v":1,', '"v":1.0,')],
+      ["the places as 64e0", text.replace(`"places":${RESUME_PLACES},`, `"places":64e0,`)],
+      ["a place written another way", text.replace(`"place":${first.place},`, `"place":${first.place}.0,`)],
+      ["a space inside", text.replace('"v":1,', '"v": 1,')],
+      ["a byte order mark before it", `\ufeff${text}`],
+    ];
+    for (const [what, changed] of looksAlike) {
+      expect(changed, what).not.toBe(text);
+      expect(checkResumeDisclosure(changed), what).toEqual({ ok: false, reason: "malformed" });
+    }
+    // The first six read, as JSON, to the very disclosure that passes: only the text differs.
+    for (const [what, changed] of looksAlike.slice(0, 6)) expect(JSON.stringify(JSON.parse(changed)), what).toBe(text);
+    // The same disclosure as an object, not text, is checked as it is.
+    expect(checkResumeDisclosure(JSON.parse(text)).ok).toBe(true);
+  });
+
   it("refuses the same fact shown at two places, even when both lead to the root", () => {
     const twice = resumeOf([
       { kind: "skill", fields: { name: "Roofing" } },
