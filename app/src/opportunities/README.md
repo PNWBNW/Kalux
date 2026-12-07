@@ -1,4 +1,4 @@
-# Posting an opportunity
+# Posting an opportunity, the board and responding
 
 A business posts, edits and closes an opportunity on the business-to-business board
 (`kalux_opportunities_v1`). It follows `app/src/post`, the job postings, step for step; what
@@ -6,8 +6,10 @@ differs is said below. The pages are in `components/opportunities`, their words 
 `components/opportunities/copy.ts`. The routes are `app/(app)/opportunities` (the home),
 `opportunities/new`, `opportunities/edit` (`#id=`), `opportunities/close` (`#id=`) and
 `opportunities/yours` ("Your opportunities", the business's own, read from the network 20 at a
-time). The nav carries one entry, "Opportunities". Reading other businesses' opportunities and
-responding to one are the next slice: no page here has a respond button.
+time). The nav carries one entry, "Opportunities". The home also carries the board of open
+opportunities, whose cards open one opportunity in place of the list, with Respond, and
+`opportunities/sent` is "Your responses" (see [The board](#the-board) and
+[Responding](#responding) below). Responses received are the next slice: there is no inbox yet.
 
 | File | What |
 |---|---|
@@ -17,6 +19,11 @@ responding to one are the next slice: no page here has a respond button.
 | `form.ts` | The form's fields as typed, checked into an opportunity core accepts, and an opportunity turned back into the form for an edit |
 | `test_support.ts` | A scripted chain and a fake Shield that runs the program's checks (too late, fee, owner, exists, cap, missing, status, expired), for the tests |
 | `opportunities.test.ts` | Post, edit and close over a real vault in memory: the keys before the send, refusals that send nothing, failed and uncertain sends, keys kept across edits, lock and reopen |
+| `board.ts` | The board: `readBoard` a page of 12 at a time, newest first, every opportunity or a field's view merged with field 0; `boardView`, what it shows and counts |
+| `hide_list.ts` | This app's published hide list (PLAN decision 4, the design's O-15): opportunities and business names it does not show. Empty |
+| `respond.ts` | `draftResponse`, `respond`, `deliverResponse` (Try again), `giveUpResponse`, `loadResponding`; every refusal before sealing |
+| `responding.ts` | The vault's `opportunity_responding` collection: responses on their way, and the words of those that landed |
+| `board.test.ts`, `respond.test.ts`, `respond_shield.test.ts` | The board over the fake program; responding over the fake program and the fake letters chain; one response through the wallet's real write path with a private fee |
 
 The program and function names come only from chain's builders (`postOpportunityInputs`,
 `updateOpportunityInputs`, `closeOpportunityInputs`). Every call goes through the wallet's one
@@ -103,11 +110,99 @@ send buttons also do nothing while a send runs in the tab. A transaction id from
 not read as one is not kept, so the kept sends always read back.
 
 Closing is public and permanent. The keys and the line stay in the vault, so responses that arrive
-before or after the close can still be opened once responding is built.
+before or after the close can still be opened once receiving responses is built.
+
+## The board
+
+`readBoard` reads through chain's readers only: `readOpportunityBoardPage` for every opportunity,
+`readFieldOpportunities` for one field. A field's view merges that field's index with field 0's
+("open to any field") by when each was posted, newest first, so a business sees everything open to
+it; field 0 alone shows only those open to any field. The chain's height is read once, with the
+first page, and every status is worked out at it. The page shows 12 at a time with "Show older
+ones".
+
+What the board leaves out, and what it counts (`boardView`):
+
+| Opportunity | Shown | Counted |
+|---|---|---|
+| Removed by the program's administrator, or named by this app's hide list (by key or business name) | never | never |
+| Closed, or past its end | no | "closed or ended left out" |
+| Its business name not held by the account that posted it, or not checked | only when the person asks, marked | yes |
+| Under a name this app keeps back (`account/chain_names.ts`) | no | yes |
+| One that cannot be read, or whose words or facts this app would not write | a gap at its place | yes |
+
+The hide list (`hide_list.ts`) is published in this app's source, so anyone can read what is
+hidden and why; only the administrator adds to it, by a pull request. It is empty: nothing is
+deployed. A hidden opportunity reads as removed (chain's `opportunityStatusAt` with `hidden`), so
+this app also sends no response to it. The program is not changed by it.
+
+While the opportunities or names program is not in chain's table (the real build today), the board
+reads nothing and says it opens when the program is live.
+
+## Responding
+
+A response is core's `opportunity_response` message: the opportunity's poster and id, this
+business's registered name, a note of up to 2,000 bytes, and a listing id (the logic takes one; the
+page sends none yet). `respond` seals it with crypto's `sealResponse` to the opportunity's hybrid
+response key (P-256 and ML-KEM-768), under the poster's lookup id (`opportunityLookupId`, one per
+poster, the design's O-10), and sends it as one signed `hello` record of the letters program
+through the messages' letters port, whose every call asks for a private fee. The largest response
+(a note of 2,000 bytes of the characters JSON writes longest, and a listing id) fits one hello's
+7,936 bytes sealed (`respond.test.ts` checks it); `too_long` is still checked before sealing. An
+opportunity has no address of its own yet: a link to one would need a new address builder in
+`components/address`, so the board opens it in place.
+
+### Refused before anything is sealed or signed
+
+Each returns with nothing sealed, nothing kept and nothing sent.
+
+| Refusal | Where |
+|---|---|
+| A person's account (`not_a_business`), no registered name (`no_name`) | `opportunityRefusal`, inside `draftResponse`; the page shows no form |
+| The account's own opportunity (`own_opportunity`) | the same; the page shows no form |
+| Closed, expired or removed, or on the hide list (`closed`, `expired`, `removed`) | the same, on the opportunity as the page read it, then again on a fresh read (`opportunityNow`) just before sealing |
+| The poster no longer holds the business name, or it could not be checked (`name_not_held`, `name_unchecked`) | the same two reads |
+| A response key this app cannot seal to (`response_key_not_supported`) | the same |
+| A note over 2,000 bytes, or a response over one hello (`too_long`), words core does not take (`bad_note`) | `draftResponse`; the page counts the bytes as they are typed |
+| The programs not in the table (`not_live`) | `respondLive` (opportunities, names and letters); the page shows "Respond opens when the programs are live" and no Send |
+| The wallet cannot pay a private fee (`no_private_fee`) | `privateFeeOrRefuse`, asked before the fresh read and again on every Try again. There is never a public fallback |
+| No such opportunity on chain (`no_opportunity`), the chain not readable (`opportunity_unchecked`) | `opportunityNow` |
+| Responded before, or one on its way (`already_responded`) | inside the vault transaction: core's `responded` list, this collection's entries, and core's responded marker |
+| Too many kept (`full`), the vault not readable (`damaged`) | the vault transaction |
+
+The live page answers "unknown" for the private fee: this app cannot see the wallet's private
+records before Shield is asked, and Shield refuses when there is none. The page says to move
+credits into a private record first.
+
+### Kept before Shield is asked
+
+In one vault transaction, before the letters port is called: the responded marker (in core's
+`opportunities.markers`, with a marker secret made the first time), the pair key the response
+starts (in core's `keys.pairs`, under the conversation's id), and the entry in
+`opportunity_responding`: the sealed bytes, the lookup id, the message, the title, this side of the
+pair and its status. Try again sends the same sealed bytes, never a new seal, after reading the
+opportunity again. Give up takes away one surely not sent, with its marker and pair key, so the
+business may respond again; one that may have landed is kept as given up, with its marker, and
+this app never sends a second. A lock (`kalux-respond-<conversation>`) keeps two tabs from sending
+or giving up the same response.
+
+On landing, core's `opportunities.responded` gets the record (poster, opportunity, conversation,
+when) and the words move to the collection's `landed` list. The conversation itself is not made
+yet: core's conversations take only hellos and applications as their first message, so it waits
+for responses received, the next slice, which can build it from the pair key and the words kept.
+
+### What the chain does not stop
+
+Responding once is this app's rule, kept in the vault. Another device without this vault, another
+app or a second account can respond again; the letters program takes any letter. The response is
+signed, so the poster holds a record proving which account sent it. Shield's proving service sees
+which account sends it and to which poster.
 
 ## The sample
 
 `components/opportunities/sample.tsx` is a fixture for screenshots and page tests: a sample
 business with three opportunities, one failed post and one given up, every page labelled
-"Sample". No route imports it. `opportunities_pages.test.tsx` checks that, and that a built
-`app/out` holds none of its marks.
+"Sample". `components/opportunities/sample_responses.ts` adds the data of a board of other
+businesses' opportunities and a business's responses, which `sample.tsx` (`SampleBoardRoute`)
+puts on the pages. No route imports either. `opportunities_pages.test.tsx`
+checks that, and that a built `app/out` holds none of their marks.

@@ -19,6 +19,9 @@ import { OpportunitiesHome, OpportunityFromAddress, PostOpportunityBody, YoursBo
 import { valueText } from "./OpportunityCard";
 import { closeHref, editHref, opportunityIdIn } from "./paths";
 import { SAMPLE_IDS, type SampleQuery, sampleModel } from "./sample";
+import { RESPOND } from "./respond_copy";
+import { type RespondModel, RespondModelProvider } from "./respond_model";
+import { sampleRespondModel } from "./sample_responses";
 
 // The opportunity pages without a browser: every word in copy.ts, and each page (the home for a
 // business and for a person, posting, editing with the new-key choice, closing, and the business's
@@ -32,7 +35,17 @@ const O = copy.OPPORTUNITIES;
 const { explorer } = scriptedExplorer();
 const realChain = { explorer };
 
-const render = (node: ReactNode, model: OpportunitiesModel) => renderToStaticMarkup(<OpportunitiesModelProvider value={model}>{node}</OpportunitiesModelProvider>);
+/** The respond model that goes with an opportunities model: the sample's, or the real build's (no program in the table). */
+const respondFor = (model: OpportunitiesModel): RespondModel => {
+  const r = sampleRespondModel({ as: model.me?.kind === "person" ? "worker" : "business", absent: !model.live, stage: model.stage });
+  return model.sample ? r : { ...r, sample: false };
+};
+const render = (node: ReactNode, model: OpportunitiesModel) =>
+  renderToStaticMarkup(
+    <OpportunitiesModelProvider value={model}>
+      <RespondModelProvider value={respondFor(model)}>{node}</RespondModelProvider>
+    </OpportunitiesModelProvider>,
+  );
 const sample = (over: Partial<SampleQuery> = {}) => sampleModel({ as: "business", absent: false, stage: "idle", ...over });
 /** The model as the real build has it today: no program in the table, nothing sample about it. */
 const real = (over: Partial<SampleQuery> = {}): OpportunitiesModel => ({ ...sample({ absent: true, empty: true, ...over }), sample: false, live: programsLive(realChain) });
@@ -131,19 +144,24 @@ describe("the pages", () => {
     }
     expect(readable(html.postAbsent!)).toContain(O.closed.title);
     expect(readable(html.yoursAbsent!)).toContain(O.yours.notLive.title);
-    expect(readable(html.homeAbsent!)).toContain(O.home.next.title);
+    expect(readable(html.homeAbsent!)).toContain(RESPOND.board.notLive.title);
+    expect(readable(html.homeAbsent!)).not.toContain(RESPOND.respond.send);
   });
 
-  it("the home: a business gets the way to post and to its own list; a person is told only businesses post; neither gets a respond button", () => {
+  it("the home: a business gets the way to post, to its own list and to its responses; a person is told only businesses post; both get the board", () => {
     const b = readable(html.home!);
     expect(b).toContain(O.sample);
     expect(b).toContain(O.home.post);
     expect(b).toContain(O.home.yours);
-    expect(b).toContain(O.home.next.title);
+    expect(b).toContain(O.home.sent);
+    expect(b).toContain(RESPOND.board.heading);
+    expect(b).toContain("Sample: framing crew for two houses");
     const w = readable(html.homeWorker!);
     expect(w).toContain(O.home.notBusiness.title);
     expect(w).not.toContain(O.home.post);
-    for (const h of Object.values(html)) expect(readable(h).toLowerCase()).not.toMatch(/\brespond to (this|it)\b|\bsend a response\b/);
+    expect(w).toContain(RESPOND.board.heading);
+    // The pages that post, edit and close carry no Respond: that is on one opportunity's own page.
+    for (const h of Object.values(html)) expect(readable(h)).not.toContain(RESPOND.respond.send);
   });
 
   it("posting: the form, its preview, what is public, the standing, the changes on their way with Try again and Give up", () => {
@@ -278,8 +296,8 @@ describe("the sample never ships", () => {
 
   it("no file of the app imports it but its own test", () => {
     const importers = walk(root)
-      .filter((p) => /\.(ts|tsx)$/.test(p) && !p.endsWith(join("opportunities", "sample.tsx")) && !/\.test\.tsx?$/.test(p))
-      .filter((p) => /["'][^"']*opportunities\/sample["']/.test(readFileSync(p, "utf-8")) || (p.includes(join("components", "opportunities")) && /["']\.\/sample["']/.test(readFileSync(p, "utf-8"))));
+      .filter((p) => /\.(ts|tsx)$/.test(p) && !p.endsWith(join("opportunities", "sample.tsx")) && !p.endsWith(join("opportunities", "sample_responses.ts")) && !/\.test\.tsx?$/.test(p))
+      .filter((p) => /["'][^"']*opportunities\/sample(_responses)?["']/.test(readFileSync(p, "utf-8")) || (p.includes(join("components", "opportunities")) && /["']\.\/sample(_responses)?["']/.test(readFileSync(p, "utf-8"))));
     expect(importers).toEqual([]);
   });
 
@@ -290,8 +308,8 @@ describe("the sample never ships", () => {
     expect(exported.length).toBeGreaterThan(10);
     for (const path of exported) {
       const text = readFileSync(path, "utf8");
-      for (const mark of ["SAMPLE-FIXTURE-OPPORTUNITIES", "sample-cedar-roofing", "Sample: tear-offs to subcontract", "Sample: spare scaffolding for sale"]) expect(text.includes(mark), `${path}: ${mark}`).toBe(false);
+      for (const mark of ["SAMPLE-FIXTURE-OPPORTUNITIES", "sample-cedar-roofing", "Sample: tear-offs to subcontract", "Sample: spare scaffolding for sale", "SAMPLE-FIXTURE-OPPORTUNITY-BOARD", "sample-pine-builders", "Sample: framing crew for two houses"]) expect(text.includes(mark), `${path}: ${mark}`).toBe(false);
     }
-    for (const page of ["opportunities/index.html", "opportunities/new/index.html", "opportunities/edit/index.html", "opportunities/close/index.html", "opportunities/yours/index.html"]) expect(existsSync(join(out, page)), page).toBe(true);
+    for (const page of ["opportunities/index.html", "opportunities/new/index.html", "opportunities/edit/index.html", "opportunities/close/index.html", "opportunities/yours/index.html", "opportunities/sent/index.html"]) expect(existsSync(join(out, page)), page).toBe(true);
   });
 });

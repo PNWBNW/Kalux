@@ -13,7 +13,7 @@ import type { Row } from "./model";
 
 // One opportunity as a card: title, business, area and where the work is done, the kind, whether it
 // is offered or sought, the field of work, the value if shown, when it was posted and roughly when it
-// closes. Nothing on it is a link yet: reading an opportunity on its own page is the next part. The
+// closes. On the board its title is a button that opens the opportunity in place, with Respond. The
 // business name is shown through the one name view (../names/ChainName.tsx).
 
 const C = OPPORTUNITIES.card;
@@ -61,14 +61,20 @@ function NameMark({ name }: { name: NameCheck }) {
 
 // Everything a business wrote may be long and unbroken, or written right to left: it may break
 // anywhere, and sits in its own direction so the text around it keeps its place.
-export function OpportunityCard({ view, showStatus = false, headingLevel = 3 }: { view: CardView; showStatus?: boolean; headingLevel?: 2 | 3 }) {
+export function OpportunityCard({ view, showStatus = false, headingLevel = 3, onOpen, openId }: { view: CardView; showStatus?: boolean; headingLevel?: 2 | 3; onOpen?: () => void; openId?: string }) {
   const shown = useShownName(view.business, view.poster);
   const value = valueText(view.value);
   const Heading = headingLevel === 2 ? "h2" : "h3";
   return (
     <article className="flex h-full min-h-60 flex-col rounded-md border border-line bg-surface p-5 text-text">
       <Heading dir="auto" className="line-clamp-2 text-step-2 font-bold [overflow-wrap:anywhere]">
-        {view.title}
+        {onOpen ? (
+          <button type="button" id={openId} onClick={onOpen} className="min-h-11 text-left text-primary underline underline-offset-4 hover:no-underline">
+            {view.title}
+          </button>
+        ) : (
+          view.title
+        )}
       </Heading>
       <p className={`mt-1 text-muted ${shown.kind === "name" ? "truncate" : "[overflow-wrap:anywhere]"}`}>
         <NameText shown={shown} />

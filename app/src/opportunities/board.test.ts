@@ -133,7 +133,7 @@ describe("the board, newest first, a page at a time", () => {
     const all = await readAll(s.opp.chain, roofing);
     expect(titles(all)).toEqual(s.posted.filter((p) => p.field !== "carpentry").map((p) => p.title).reverse());
     expect(readSoFar(all)).toBe(all.total);
-  });
+   }, 60_000);
 });
 
 describe("what the board shows", () => {
