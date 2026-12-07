@@ -222,15 +222,41 @@ batch answers `done`. Before the names program is deployed it can only answer `c
 
 ## How a real business gets its name
 
-A reserved name stays reserved until the admin acts. The plan:
+A reserved name stays reserved until the admin acts. The flow is built in the app (slices M5 and
+M6, #67 and #71) and waits on deploying `kalux_names_v1` and `kalux_marks_v1`; none of it has been
+done on chain. The marking policy it follows is `MARKING_POLICY.md`.
 
-1. The business asks for its name. There is no contact address for this yet.
-2. The admin checks that it is that business.
-3. The admin gives the name to the business's own Shield account with the names program's
-   `reserve_for` (#20), and that account registers the name itself. Nothing is deployed yet, so
-   none of this has been done on chain.
-
-Later, the claim opens with the verified business mark (`../PLAN.md`, "Later"), which is not built.
+1. **The name step refuses it, and offers a way to ask.** A business account that types its own
+   name, exactly as a form on its organisation's line, is refused like anyone else, and under that
+   refusal the step links to "Ask for your name" (`/mark/name/`). An impostor form such as
+   `paypal-help`, a look-alike or one of the app's own words gets no such link.
+2. **The business builds its token.** "Ask for your name" takes the name and the business's
+   domain, says first what the token makes public (a box must be ticked), and refuses a request no
+   marker could ever mark (the marking rule, with a placeholder marker): a subdomain, a shared
+   host, a suffix, a domain that reads like the app's words or another business's kept name, and a
+   domain whose first part is not one of that business's own names on the list. It then shows the
+   token line, `kalux-mark v1 network=… name=… account=…`, to publish at
+   `https://<domain>/.well-known/kalux.txt` or in a TXT record at `_kalux.<domain>`, and keeps the
+   request on the device (the vault's `mark_asks`, ten at most). Nothing is sent: there is no
+   contact address for this yet, and the page says so.
+3. **A marker checks it.** On "Check a business" (`/mark/check/`), a marker the admin added pastes
+   the token, reads the file or the DNS record from its own machine, and types in what it read.
+   For a name nobody holds that the admin may keep for the token's account (an organisation's own
+   name on the business list, kept back for nobody or for another account), the check passes the
+   same rules as a mark, and the marker keeps its evidence record in its vault and signs nothing.
+4. **The admin keeps the name for that account.** The admin's part of the same page sends the
+   names program's `reserve_for` (#20) from the business's token: only for an organisation's own
+   name on the business list that the chain keeps reserved, never for a name someone holds, one in
+   its release hold, a person's account or the admin's own. When the admin is a marker on that
+   device and keeps no record of that token, it is refused; when the admin is not a marker, the
+   page says to keep a name only once the marker who checked the token says it keeps the record.
+5. **The business registers it.** The name step reads `reserved_for` for an exact business-list
+   name typed by a business account, and lets that exact name through only when it names the
+   connected Shield account. Its look-alikes, the app's own words and the same name for any other
+   account are still refused. The program registers a name kept for one account only as a business
+   name, and only for that account.
+6. **The mark, if wanted.** Once the admin has kept the name, the marker can make the mark from the
+   record it kept (the same commitment), and the business accepts it on "Your mark" (`/mark/`).
 
 ## Adding or removing an entry
 

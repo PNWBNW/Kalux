@@ -163,6 +163,9 @@ of it.
 "Check a business" at `/mark/check/` (`components/marks/MarkerPage.tsx`). Its words are in
 `components/marks/marker_copy.ts`; none says verified, trusted, safe or official.
 
+The marking policy, which names and domains a marker may mark, written for markers and for
+businesses: [`docs/MARKING_POLICY.md`](../../../docs/MARKING_POLICY.md).
+
 - **Who sees what** (`marker_role.ts`): `readMarkerRole` reads the `markers` entry of the linked
   Shield account and the latest height, fresh. The form, the records and "End a mark by name"
   open only for an entry the admin added and has not retired; the admin's part only for the

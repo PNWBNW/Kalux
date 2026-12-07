@@ -9,8 +9,8 @@ A static web app, three places data lives, and nothing else:
 
 | Place | Holds | Who reads it |
 |---|---|---|
-| Public mappings on Aleo | What is public on purpose: postings, listings, cards; for names, only a hash of each, which anyone can match to a name they guess | Anyone, through the explorer |
-| Private records on Aleo | Messages, applications, offers, private requests to chosen businesses | The record's owner, through Shield |
+| Public mappings on Aleo | What is public on purpose: postings, listings, cards, opportunities, reviews, marks and markers, and an entry for each credential naming only its issuer; for names, only a hash of each, which anyone can match to a name they guess | Anyone, through the explorer |
+| Private records on Aleo | Messages, applications, job offers and review tickets, private requests to chosen businesses, responses to opportunities | The record's owner, through Shield |
 | The vault (encrypted IndexedDB in the browser) | The working copy of an account: conversations, drafts, keys | Whoever unlocks it |
 
 No server and no database (K-02).
@@ -294,6 +294,125 @@ details are in `app/src/requests/README.md`.
 
 An application carries it as its body's `disclosure` (or null), inside the sealed parcel; the room
 it takes in one hello record is counted before sealing (`app/src/apply/room.ts`).
+
+## Job offers and reviews
+
+Decisions 17 and 18. The logic is in `app/src/reviews/`, the pages in `app/src/components/reviews/`:
+the panel in each conversation, "Job offers" (`/offers/`), "Reviews" (`/reviews/`) and the reviews
+on a business's profile. The program is `kalux_reviews_v1`; its bindings are chain's.
+
+- **An offer.** A business sends one from a connected conversation to the account it is with, for
+  7, 14 or 30 days; the deadline is the last block of a whole day. The offer carries `about`, 16
+  random bytes and the first 16 bytes of an HMAC-SHA256 of them under the conversation's pair key
+  (`KALUX::JOB_ABOUT::v1`), so the customer's app takes only offers that belong to one of its own
+  conversations. Kalux moves no money: once an offer is accepted, paying for the work happens in
+  Hewn.
+- **Accepting.** The customer's app lists the account's JobOffer records through Shield, checks
+  each against the chain (sender, business account, whole-day deadline, at least 100 blocks left)
+  and accepts one by spending it: the same transaction gives the customer a one-use review ticket.
+- **A review.** One per accepted job, spending the ticket: stars, tags and words, checked by core's
+  review rules (no street address, email address or phone number) and fitted to the program's 992
+  bytes. It can be revised once and withdrawn, each spending the record the last change gave
+  back. The business replies once to each version, spending nothing. A profile reads 12 reviews a
+  page, newest first, leaves out withdrawn and removed ones, and shows the count and the average of
+  those read so far.
+- **The vault.** Core's `jobs` (offers made and received) and `reviews` (reviews written, replies),
+  and the app's `job_offer_sends` and `review_sends`: each change and how its last try ended,
+  written before Shield is asked.
+- **Writes.** `offer`, `accept`, `review`, `revise`, `withdraw` and `reply` go through `port.ts` to
+  the wallet's one write path, always with a private fee and no public fallback (a public fee would
+  name the customer, or count a business's offers). `accept`, `review`, `revise` and `withdraw`
+  spend a record (The wallet, above). Try again reads the chain first and sends the same inputs;
+  one send per offer, acceptance or review runs at a time across tabs.
+- **Not deployed.** Every write stops before Shield is asked, and the pages say job offers and
+  reviews open when the reviews program is live. Only the fake wallet has spent a record; the record probe is Joshua's.
+
+## Credentials: work history
+
+Decision 20 and the work-history design. The logic is in `app/src/credentials/`, the pages in
+`app/src/components/credentials/`: "Vouch for someone" (`/credentials/vouch/`), "Credentials you
+vouched" (`/credentials/vouched/`), "Your credentials" (`/credentials/`), "Show a credential"
+(`/credentials/show/`) and "Check a credential" (`/credentials/check/`). Attaching credentials to a
+job application is `app/src/apply/credentials.ts`. The program is `kalux_credentials_v1`.
+
+- **Asking.** In a connected conversation, a worker asks an account holding a business name. The
+  `vouch_request` message carries the lock of a 32-byte secret kept in the vault and a hybrid offer
+  the seed will be sealed to; it is longer than one letter, so it goes as a page.
+- **Vouching.** Only in answer to a request, and only to a person's account. Core makes the holder
+  commitment, the root of the facts under a fresh seed, and the id; the entry and its seed are kept
+  before Shield signs `issue(id)`. Once the chain shows it, the `credential` message goes, the seed
+  sealed to the worker's offer (`seed_seal.ts`), so nothing the business holds opens it after the
+  worker's `credential_kept` arrives and the seed is deleted from the business's list.
+- **Keeping, showing, checking.** The worker keeps an arrival only when it opens with the ask's
+  secret and the chain shows it active under that issuer. A presentation shows chosen facts, naming
+  the worker's account only when the worker turns that on; up to four go with a job application,
+  always bound to the applicant. A reader's check (`reader.ts`) checks every word against the root,
+  then reads the credential's entry and the issuer's name from the chain; it says "Checked" only
+  for an active credential within its expiry.
+- **The vault.** Core's `credentials` (the worker's asks and kept credentials) and `vouched` (the
+  business's), and the app's `credential_sends`. Stages: saved, issued, delivered, kept.
+- **Writes.** `issue` and `revoke` (replaced or withdrawn) go through `port.ts` with a public fee:
+  both store the issuing account in public anyway. The messages go through the messages' letters
+  port. A retry reads the chain first and sends the same id.
+- **Not deployed.** Every write is refused as not live before Shield is asked, and nothing is read.
+
+## The business mark
+
+Decision 19; the rules a marker follows are `MARKING_POLICY.md`. The logic is in `app/src/marks/`,
+the pages in `app/src/components/marks/`. The program is `kalux_marks_v1`, with `kalux_names_v1`'s
+`reserve_for` for a name kept for a business.
+
+- **The label.** `MarkPanel` shows "Domain checked: <domain>" beside a business on a posting, a
+  listing, a profile, an answer to a request and a conversation's header, and the label alone on
+  the board's and the directory's cards, only when chain's `markStanding` says the mark shows for
+  the account the page shows beside the name, and the viewer's app passes the marking rule again
+  on the mark as stored. It loads its reading code only when the build's table holds the marks and
+  names programs; it draws nothing otherwise, and never the word "Verified".
+- **Asking and accepting.** "Your mark" (`/mark/`) and "Ask for your name" (`/mark/name/`) build the
+  token after a note on what it makes public, and keep the request in the vault; nothing is sent,
+  since there is no contact address or named marker yet. A business accepts a waiting mark with
+  `accept_mark`, naming the checks, domain and evidence it read, and reads the mark again after.
+- **The marker's page.** "Check a business" (`/mark/check/`) opens its form only for an account the
+  `markers` mapping holds as trusted, and the admin's part (`add_marker`, `retire_marker`,
+  `reserve_for`) only for the admin's account. The evidence record and its salt are kept before
+  Shield is asked; on chain goes only their commitment. There is no page for `drop_mark`.
+- **The vault.** The app's `mark_asks` (ten at most), `mark_accepts` (an accept whose end is not
+  known) and `mark_evidence` (a marker's records, a hundred at most).
+- **Writes.** `accept_mark`, `mark` and `unmark` go with a public fee (the mark names the holder
+  and the marker anyway); the admin's calls go through the same write path, marked as the admin's.
+- **Not deployed.** No page reads or sends anything, and the label draws nothing. Chain's mark rule
+  and core's suffix list still load with every page that shows a business (about 52 KB gzipped;
+  `PLAN.md`, Waiting on Joshua).
+
+## Opportunities
+
+Decision 20 and the opportunities design: a board where businesses post for other businesses. The
+logic is in `app/src/opportunities/`, the pages in `app/src/components/opportunities/`, under one
+nav entry, "Opportunities": the home with the board (`/opportunities/`), post (`/new/`), edit
+(`/edit/`), close (`/close/`), "Your opportunities" (`/yours/`), "Your responses" (`/sent/`) and
+"Responses received" (`/responses/`). The program is `kalux_opportunities_v1`; responses go
+through `kalux_letters_v1`.
+
+- **Posting.** Only an account holding a business name posts, for 1 to 30 days, words of at most
+  1,488 bytes packed. Each opportunity gets a fresh hybrid response key; its private halves are
+  kept in core's `keys` before Shield is asked. An edit may add a new key and keeps every old one
+  (16 at most), so a response sealed to an older key still opens. `post`, `update` and `close` each
+  name the last block they may land in.
+- **The board.** 12 at a time, newest first; a field's view merges that field's index with field 0
+  (open to any field). Closed, ended, removed and hidden ones are left out (this app's hide list,
+  `hide_list.ts`, is empty). It sits in the app's shell, so it needs an open account.
+- **Responding.** A business seals its response to the opportunity's response key and sends it as
+  one signed `hello`, with a private fee only. It refuses before sealing a second response, one to
+  its own opportunity, to a closed, expired or removed one, or from a person's account.
+- **Responses received.** Each hello under the poster's lookup id is opened with every key kept for
+  any of its opportunities, its sender checked once against the names program, and the verdict
+  kept; an admitted response becomes a connected conversation in Messages.
+- **The vault.** Core's `opportunities` (posted; responded, with the responded markers; received)
+  and `keys`; the app's `opportunity_sends`, `opportunity_responding` and `opportunity_received`.
+- **Writes.** `post`, `update` and `close` through `port.ts` with a public fee (the opportunity names
+  its poster); a response through the letters port with a private fee.
+- **Not deployed.** The board and the pages read and send nothing, and say they open when the
+  programs are live. Sending an opportunity privately to chosen businesses is not on `main` yet.
 
 ## Identifiers in the address
 
