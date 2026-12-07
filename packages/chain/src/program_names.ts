@@ -9,6 +9,8 @@ export const PROGRAM_NAMES = [
   "kalux_listings_v1",
   "kalux_requests_v1",
   "kalux_cards_v1",
+  "kalux_reviews_v1",
+  "kalux_credentials_v1",
   "kalux_marks_v1",
   "kalux_opportunities_v1",
 ] as const;
@@ -32,5 +34,7 @@ export const JOBS_PROGRAM = "kalux_jobs_v1" satisfies ProgramName;
 export const LISTINGS_PROGRAM = "kalux_listings_v1" satisfies ProgramName;
 export const REQUESTS_PROGRAM = "kalux_requests_v1" satisfies ProgramName;
 export const CARDS_PROGRAM = "kalux_cards_v1" satisfies ProgramName;
+export const REVIEWS_PROGRAM = "kalux_reviews_v1" satisfies ProgramName;
+export const CREDENTIALS_PROGRAM = "kalux_credentials_v1" satisfies ProgramName;
 export const MARKS_PROGRAM = "kalux_marks_v1" satisfies ProgramName;
 export const OPPORTUNITIES_PROGRAM = "kalux_opportunities_v1" satisfies ProgramName;

@@ -64,6 +64,9 @@ Six programs: `kalux_names_v1`, `kalux_letters_v1`, `kalux_jobs_v1`, and the pla
 `kalux_listings_v1`, `kalux_requests_v1`, `kalux_cards_v1`. On each network each is either absent,
 or present with its program id (`<name>.aleo`), its pinned edition and the SHA-256 of its text.
 
+Two more written programs follow them in the table: `kalux_reviews_v1` and
+`kalux_credentials_v1`. Both are absent on both networks, like the rest.
+
 | Export | For |
 |---|---|
 | `isDeployed(network, name)` | False for every program on both networks today |
@@ -86,6 +89,8 @@ with one missing, and the table is checked again when the module loads (a whole-
 Program ids appear in shipped code only in `program_names.ts`, `deployments.ts`,
 `program_table.ts` and `function_table.ts` (rule K-09; a test holds it). The bindings name their
 program through `NAMES_PROGRAM`, `LETTERS_PROGRAM` and `JOBS_PROGRAM` in `program_names.ts`.
+The reviews and credentials bindings name theirs through `REVIEWS_PROGRAM` and
+`CREDENTIALS_PROGRAM`.
 
 `CREDITS_PROGRAM_ID` (`credits.aleo`) is Aleo's own program, which pays every fee. It is not one of
 this app's programs and is not in the table; the wallet asks Shield to allow it at connect, beside
@@ -100,6 +105,16 @@ which other programs it reads or calls, so the wallet checks their editions too.
 has no functions, so nothing can be sent to it. The wallet checks every write against this table,
 and each binding's builders take their function names from it (`NAMES_FUNCTIONS`,
 `LETTERS_FUNCTIONS` and `JOBS_FUNCTIONS` are its entries for the three written programs).
+`REVIEWS_FUNCTIONS` and `CREDENTIALS_FUNCTIONS` are its entries for the reviews and
+credentials programs.
+
+Four functions of the reviews program spend a record, and they are the only ones in the table
+that do: `accept` takes a `JobOffer`, `review` a `ReviewTicket`, `revise` and `withdraw` an
+`Authored`. Each such input is a `RecordShape` (`JOB_OFFER_RECORD`, `REVIEW_TICKET_RECORD`,
+`AUTHORED_RECORD`): the record's name, its program, and its members after `owner` in order. It is
+always the function's first input, and it is private whatever the function's visibility. The
+builder puts the record among the inputs as the wallet's record reader listed it (`programName`,
+`recordName`, `recordPlaintext`), so the wallet can check it again and send only its plaintext.
 
 | Export | For |
 |---|---|
@@ -114,6 +129,8 @@ touched programs, and no other. A function name is written as text in shipped co
 `function_table.ts`, or as the name one of the bindings (`names.ts`, `letters.ts`,
 `jobs.ts`, `listings.ts`, `requests.ts`, `cards.ts`) hands its own call helper, which each declares once with the table's function type, so
 TypeScript checks the name against the table (a test holds both).
+`reviews.ts` and `credentials.ts` do the same, and the boundary test lists them beside the
+others.
 
 These scans cover this package. The app is scanned from the wallet's boundary test, beside the one
 write path: no shipped app file writes out a program id, a `.aleo` id or a function name given to
@@ -474,8 +491,15 @@ type changed in the Leo fails the test instead of turning every value into a `wr
 | `listings.ts` | The listings program |
 | `requests.ts` | The requests program, and a request's id from its secret |
 | `cards.ts` | The cards program |
+| `reviews.ts` | The reviews program: offers, tickets, reviews, replies, and a business's reviews a page at a time |
+| `credentials.ts` | The credentials program: issue, revoke, and one credential's public entry |
 | `marks.ts` | The marks program, the codec of a mark's domain, and `markStanding`, the rule for whether a mark shows |
 | `opportunities.ts` | The opportunities program: the facts codec, the board, a field merged with field 0, a business's own |
+
+The reviews and credentials bindings are checked in their own tests, not in `contract.test.ts`:
+`reviews.test.ts` and `credentials.test.ts` read each `main.leo` and compare the functions with
+their inputs, the mappings, the structs, the records and the constants; `readme_contract.test.ts`
+compares the same tables with the two programs' sections of `programs/README.md`.
 
 ### Builders and readers, in general
 
@@ -834,6 +858,93 @@ holderName }` or null; `holderName` is `held` while `owner_of[key]` is the holde
 card only while it is `shown` and `held`. A card with any member other than the three, or of
 another type, is `bad_value`.
 
+### kalux_reviews_v1
+
+A business offers a job to one account; that account accepts it; a review comes only from an
+account that accepted. Kalux never moves the job's money: the offer is a record, not a payment.
+
+| Builder | Inputs | Refuses |
+|---|---|---|
+| `offerInputs({ business, to, nonce, acceptBy, about })` | `to`, `nonce`, `accept_by`, `about` | `bad_address`, `zero_address`, `to_self` (the business itself), `bad_nonce` (not 31 bytes, or all zero), `bad_accept_by` (not a whole number from 0 to `REVIEW_MAX_ACCEPT_BY`), `bad_about` (not 32 bytes) |
+| `acceptInputs(offer, salt, validUntil)` | the `JobOffer` record, `salt`, public `valid_until` | `not_listed`, any record failure, `spent`, `bad_salt`, `bad_valid_until`, `past_accept_by` |
+| `reviewInputs(ticket, { stars, tags, words, validUntil })` | the `ReviewTicket` record; public `stars`, `tags`, `text`, `valid_until` | `not_listed`, any record failure, `spent`, `bad_stars` (not 1 to 5), `bad_tags` (not one byte), `text_too_long` (over 992 bytes), `bad_text`, `bad_valid_until`, `past_review_window` |
+| `reviseInputs(authored, { stars, tags, words })` | the `Authored` record; public `stars`, `tags`, `text` | as `review`, and `already_revised` (an `Authored` of revision 1) |
+| `withdrawReviewInputs(authored)` | the `Authored` record | `not_listed`, any record failure, `spent` |
+| `replyInputs(job, words)` | `job`, `text` (public) | `bad_job`, `text_too_short` (empty), `text_too_long`, `bad_text` |
+| `removeReviewInputs(job)`, `removeReplyInputs(job)` | `job` (public; admin only) | `bad_job` |
+| `setOfferFeeInputs(fee)` | `fee` (public; admin only) | `bad_fee` (not a u64) |
+
+`business` in `offerInputs` is the signer's own account; it is not sent, it is there so the
+builder can refuse an offer to oneself. The offer id and the job id are made in the circuit (a
+Poseidon2 hash of the seed structs `OfferSeed` and `JobSeed`); the app never computes either, and
+reads them from the records. A review's text is 0 to 992 bytes (a rating alone has none), a
+reply's 1 to 992, packed 31 bytes to a field into 32 fields (Packed bytes, above).
+
+Records, read with `decodeJobOfferRecord`, `decodeOfferCopyRecord`, `decodeReviewTicketRecord`,
+`decodeJobAcceptedRecord` and `decodeAuthoredRecord`, from a plaintext or a record as listed: the
+record's name must match; a listing's program must be this one. The members are read as the
+wallet's `checkRecordText` reads them: `owner` first, then the record's other members in the
+program's order, each private (a member marked public or with no visibility is `wrong_type`),
+then `_nonce` (a public group) and, when present, `_version` (a public u8) after it; `_nonce` or
+`_version` anywhere else is `not_a_record`. Every account is checked with `isAddress`. An offer or
+ticket to the business itself is `to_self`, and an `Authored` of a revision other than 0 or 1 is
+`bad_revision`. A builder also refuses a record its listing does not mark unspent (`spent`):
+only `spent` absent or false, with `status` absent or "unspent", passes, as in the wallet's
+`checkRecordInput`.
+
+| Reader | Answers |
+|---|---|
+| `readReview(ctx, job)` | `{ job, business, reviewedAt, updatedAt, revision, state, stars, tags, words, reply }` or null |
+| `readReviewCount(ctx, business)` | How many reviews were ever written about the account, withdrawn and removed ones included |
+| `readBusinessReviews(ctx, business, { size, before, concurrency })` | A page of the account's reviews, newest first |
+| `reviewTally(entries)` | `{ shown, withdrawn, removed, gaps, shownStars }` for a page |
+| `readReviewSettings(ctx)` | `{ offerFee, offersAllowed }`: `offer` runs only while the fee is 0 |
+
+A review's `state` is `shown`, `withdrawn` or `removed` (status 1, 2, 3); the plan's "kept" is
+`shown` here. A withdrawn or removed review keeps its place in a page with its state, and its
+stars, tags and words cleared; `reviewTally` counts each state, so a page can leave them out and
+still say how many there were. A reply is `shown`, `hidden` (its review withdrawn) or `removed`.
+One bad entry in a page is a gap at its place (Paged lists in mappings): an index with no job id,
+a review missing or not decoding, or a review about another account (`bad_item`), which the
+program could not have written.
+
+The program checks a text's length and nothing more, so a review or reply may carry bytes past
+its length. They are public all the same. A reader returns the first `length` bytes only and sets
+`padded`; this app never writes such words. A `Review` value is `bad_value` when a member is
+missing, extra or of another type, its status is not 1 to 3, its revision is not 0 or 1, its
+heights are out of order, its stars are not 1 to 5 while shown, or its stars and tags are not 0
+once withdrawn or removed. A `Reply` is `bad_value` when it does not fit its review: a later
+revision, an earlier height, words beside a review not shown, or words left in a hidden or
+removed reply.
+
+### kalux_credentials_v1
+
+A business's word about work a person did for it. The program holds one entry per credential,
+keyed by the issuing account and the credential's id: the key of the business name the issuer
+held at issue, a status (1 active, 2 replaced, 3 withdrawn) and two heights. The words, the person
+and their account are never on chain.
+
+`issueCredentialInputs(id)` sends the id as a field. `revokeCredentialInputs(id, why)` sends the
+id and 2 for `replaced` or 3 for `withdrawn`, and refuses any other reason (`bad_why`). Both
+refuse an id outside 1 to 2^248 - 1 (`bad_id`). The program refuses only 0; the narrower range is
+the range of `@kalux/core`'s `credentialId`, so an id outside it is none this app could have
+made (chosen here).
+
+The id is made in the browser by `@kalux/core` (`credential_id.ts`), in two steps: the worker's
+lock from a 32-byte secret (`holderLock`), then the holder commitment from the account and the
+lock (`holderFromLock`), then the id from the issuer's address, that commitment and the facts'
+root (`credentialId`): the first 31 bytes of a tagged hash, read little-endian. The program never
+sees the commitment or the root. `credentials.test.ts` makes core's fixed vector in those two
+steps and checks the input `issue` gets, the mapping key and the explorer address it reads.
+
+`readCredential(ctx, issuer, id)` checks the issuer with `isAddress` and the id's range before
+anything is sent, then answers `{ issuer, id, issuerKey, status, issuedAt, changedAt, issuerName }`
+or null. `issuerName` is `held` while `owner_of[issuerKey]` is the issuer (read and checked with
+`isAddress`), `not_held` once it is not, and `unchecked` when the names program could not be
+read. `credentialIssuedUnder(credential, name)` says whether a credential was issued under a
+business name. A `Credential` value is `bad_value` when a member is missing, extra or of another
+type, its name key is 0 or 2^248 or more, its status is not 1 to 3, its heights are out of order,
+or an active one's two heights differ.
 ### kalux_marks_v1
 
 Neither this program nor `kalux_opportunities_v1` is in `deployments.ts`: their readers answer

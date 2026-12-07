@@ -212,6 +212,69 @@ const CARDS = {
   set_shown: { inputs: [["shown", "bool"]], visibility: "public", admin: false, touches: ["kalux_names_v1"] },
 } as const satisfies Record<string, FunctionSpec>;
 
+/** The words of a review or a reply, as the reviews program takes them: a length and 32 fields (992 bytes). */
+const REVIEW_TEXT = {
+  struct: "Text",
+  members: [
+    ["length", "u16"],
+    ["words", { array: "field", length: 32 }],
+  ],
+} as const satisfies InputShape;
+
+/** The reviews program's three records a function spends: each one's members after `owner`, in order. */
+export const JOB_OFFER_RECORD = {
+  record: "JobOffer",
+  program: "kalux_reviews_v1",
+  members: [
+    ["business", "address"],
+    ["offer_id", "field"],
+    ["accept_by", "u32"],
+    ["about", field2],
+  ],
+} as const satisfies RecordShape;
+
+export const REVIEW_TICKET_RECORD = {
+  record: "ReviewTicket",
+  program: "kalux_reviews_v1",
+  members: [
+    ["business", "address"],
+    ["offer_id", "field"],
+    ["job", "field"],
+    ["accept_by", "u32"],
+  ],
+} as const satisfies RecordShape;
+
+export const AUTHORED_RECORD = {
+  record: "Authored",
+  program: "kalux_reviews_v1",
+  members: [
+    ["job", "field"],
+    ["revision", "u8"],
+  ],
+} as const satisfies RecordShape;
+
+const REVIEWS = {
+  offer: { inputs: [["to", "address"], ["nonce", "field"], ["accept_by", "u32"], ["about", field2]], visibility: "private", admin: false, touches: [] },
+  accept: { inputs: [["offer", JOB_OFFER_RECORD], ["salt", "field"], ["valid_until", "u32", "public"]], visibility: "private", admin: false, touches: [] },
+  review: {
+    inputs: [["ticket", REVIEW_TICKET_RECORD], ["stars", "u8", "public"], ["tags", "u8", "public"], ["text", REVIEW_TEXT, "public"], ["valid_until", "u32", "public"]],
+    visibility: "private",
+    admin: false,
+    touches: ["kalux_names_v1"],
+  },
+  revise: { inputs: [["authored", AUTHORED_RECORD], ["stars", "u8", "public"], ["tags", "u8", "public"], ["text", REVIEW_TEXT, "public"]], visibility: "private", admin: false, touches: [] },
+  withdraw: { inputs: [["authored", AUTHORED_RECORD]], visibility: "private", admin: false, touches: [] },
+  reply: { inputs: [["job", "field"], ["text", REVIEW_TEXT]], visibility: "public", admin: false, touches: [] },
+  remove: { inputs: [["job", "field"]], visibility: "public", admin: true, touches: [] },
+  remove_reply: { inputs: [["job", "field"]], visibility: "public", admin: true, touches: [] },
+  set_offer_fee: { inputs: [["fee", "u64"]], visibility: "public", admin: true, touches: [] },
+} as const satisfies Record<string, FunctionSpec>;
+
+const CREDENTIALS = {
+  issue: { inputs: [["id", "field"]], visibility: "public", admin: false, touches: ["kalux_names_v1"] },
+  revoke: { inputs: [["id", "field"], ["why", "u8"]], visibility: "public", admin: false, touches: [] },
+} as const satisfies Record<string, FunctionSpec>;
+
 /** A mark's domain: lowercase ASCII, packed into 9 fields (279 bytes of room for at most 253). */
 const MARK_DOMAIN = { array: "field", length: 9 } as const;
 
@@ -296,6 +359,8 @@ export const FUNCTIONS = {
   kalux_listings_v1: LISTINGS,
   kalux_requests_v1: REQUESTS,
   kalux_cards_v1: CARDS,
+  kalux_reviews_v1: REVIEWS,
+  kalux_credentials_v1: CREDENTIALS,
   kalux_marks_v1: MARKS,
   kalux_opportunities_v1: OPPORTUNITIES,
 } as const satisfies Record<ProgramName, Record<string, FunctionSpec>>;
