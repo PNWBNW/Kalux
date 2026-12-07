@@ -121,8 +121,8 @@ export function pageOutOf(book: Book, c: Conversation, now: number): { book: Boo
 
 const PAGE_NAME = /^conversation\.([0-9a-f]{32})\.(\d+)$/;
 
-/** This app's own collections, which core's count of the vault's room does not include ("applying" is the applications', app/src/apply; "posting_sends" the postings', app/src/post). */
-const OWN_COLLECTIONS = [OUTBOX_COLLECTION, SEEN_COLLECTION, "applying", "posting_sends"] as const;
+/** This app's own collections, which core's count of the vault's room does not include ("applying" is the applications', app/src/apply; "posting_sends" the postings', app/src/post; "job_offer_sends" the job offers', app/src/reviews). */
+const OWN_COLLECTIONS = [OUTBOX_COLLECTION, SEEN_COLLECTION, "applying", "posting_sends", "job_offer_sends"] as const;
 
 /**
  * Writes what changed between `before` and `after`, and the pages split off. A page is kept

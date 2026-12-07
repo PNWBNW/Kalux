@@ -17,6 +17,7 @@ import { MESSAGES, MESSAGES_PATHS, threadHref } from "./copy";
 import { type MessagesModel, useMessages } from "./model";
 import { ChainName, RefusedLine, shownText, useShownName } from "../names/ChainName";
 import { credentialMessageText } from "../credentials/copy";
+import { JobOfferPanel } from "../reviews/OfferPanel";
 
 // The messages pages: the list of conversations, a new conversation by name, and one
 // conversation with its hello, its messages, what is on its way and the composer. Every page
@@ -543,6 +544,7 @@ export function ThreadView({ id, credentials }: { id: LocalId | null; credential
           <Notices model={model} />
         </div>
         <HelloPanel thread={thread} model={model} />
+        <JobOfferPanel conversation={c} />
         <h2 className="sr-only">{MESSAGES.thread.messages}</h2>
         {thread.messages.length === 0 && thread.pending.length === 0 ? <p className="mt-6 text-muted">{MESSAGES.thread.empty}</p> : null}
         <ol aria-label={MESSAGES.thread.messages} className="mt-6 grid gap-3">
