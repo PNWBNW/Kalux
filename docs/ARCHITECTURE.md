@@ -156,11 +156,17 @@ proves one program call at a time, so nothing Kalux does needs two programs in o
 A function may take one record of its own program as an input and spend it. The function table
 lists the record's program, name and members; the caller passes the record as Shield's record
 reader listed it, and the write path sends its plaintext only after checking, before Shield is
-asked, that Shield lists it under that program and name and not as spent, that its members are
-the record's, and that it names the connected account as owner. Such a call goes with a private
+asked, that the record carries Shield's labels for that program and name and is not marked spent
+(labels the caller must pass on unchanged from Shield's reader), that its members are the
+record's, and that it names the connected account as owner. Such a call goes with a private
 fee only, never a public one. No function in chain's function table takes a record yet, and only
 the fake wallet has been asked: `packages/wallet/RECORD_PROBE.md` is the testnet probe Joshua
 sends before one is deployed.
+
+When such a call fails in Shield, the result keeps Shield's message only if it cannot be
+repeating the record (no brace, visibility, nonce, address or literal of the record in it);
+otherwise it carries fixed words, so a record's contents never reach a page from the write path.
+The adapter's own console line for the failure is outside Kalux's code.
 
 ## Choices still open
 

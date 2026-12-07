@@ -93,14 +93,17 @@ whether it carries a version, and that its owner is private. Kalux's check
 **4. Spend it.** 1,000 microcredits (0.001 credit) to the same account, fee private:
 
 ```js
-const sent = await shield.executeTransaction({ network: "testnet", program: "credits.aleo", function: "transfer_private", inputs: [record, address, "1000u64"], privateFee: true });
+const said = (error) => (/_nonce|owner|\.private|\.public|microcredits|aleo1|\{/.test(String(error?.message)) ? "(names the record, not copied)" : error?.message);
+const sent = await shield.executeTransaction({ network: "testnet", program: "credits.aleo", function: "transfer_private", inputs: [record, address, "1000u64"], privateFee: true }).then((ok) => ok, (error) => (console.log([error?.name, said(error)]), null));
 sent;
 ```
 
 Shield opens its prompt. Before approving, note what the prompt shows: the program and function,
 whether it shows the record or the amount, the fee and whether the fee is said to be private, and
-whether Shield says it pays the fee itself. Then approve. If Shield refuses or fails here, write
-down `error.name` and `error.message` and stop: that is the answer to question 1.
+whether Shield says it pays the fee itself. Then approve. If Shield refuses or fails here, `sent`
+is `null` and the console shows the error's name and its message, or "(names the record, not
+copied)" in place of a message that may repeat the record: write down what it shows and stop.
+That is the answer to question 1.
 
 **5. Follow it.**
 
@@ -135,12 +138,13 @@ the rest; a private fee makes one more, what is left of the record that paid it)
 **7. Try to spend the same record again.** The same line as step 4, with the same `record`:
 
 ```js
-await shield.executeTransaction({ network: "testnet", program: "credits.aleo", function: "transfer_private", inputs: [record, address, "1000u64"], privateFee: true }).then((ok) => ["a handle", ok], (error) => [error.name, error.message]);
+await shield.executeTransaction({ network: "testnet", program: "credits.aleo", function: "transfer_private", inputs: [record, address, "1000u64"], privateFee: true }).then((ok) => ["a handle", ok], (error) => [error?.name, said(error)]);
 ```
 
 This must not go through. Note **where** it stops: before Shield's prompt, after approval while
 Shield proves, or with a handle whose status later reads failed or rejected (follow it as in
-step 5). Note the error's name and message. If a prompt opens, approving it is part of the
+step 5). Note the error's name and the message as printed: "(names the record, not copied)"
+stands for a message that may repeat the record. If a prompt opens, approving it is part of the
 probe. If this second spend is accepted on chain, stop everything and report it.
 
 **8. Optional: the same on a phone.** A private fee through Shield's prover has failed on Android
@@ -174,7 +178,9 @@ says when a record was already spent).
 ## What to send back
 
 Fill this in and put it in the pull request or the plan. Nothing in it is secret; the transaction
-id is public.
+id is public. An error message that shows a record's contents is not copied; write down only that
+it did. Shield or the page may print the same error in full elsewhere in the console: do not
+copy those lines either.
 
 | Question | Answer |
 |---|---|

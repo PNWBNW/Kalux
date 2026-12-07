@@ -55,19 +55,27 @@ export async function readRecords(port: ShieldPort, network: Network, program: P
  * of the shape's program on this network and by the shape's name, does not mark it spent, and its
  * plaintext is well formed with the shape's members) and its plaintext names `address` as owner.
  * Everything else is left out without a word, as junk is everywhere (anyone can send a record to
- * any address). Each is a frozen copy of the members the write path reads, in Shield's order.
+ * any address). A record Shield lists more than once (the same plaintext, whatever its line breaks
+ * and spaces) is given once, as Shield first listed it. Each is a frozen copy of the members the
+ * write path reads, in Shield's order.
  *
  * The member names read here (`programName`, `recordName`, `recordPlaintext`, `spent`, `status`)
- * are Shield's own and not documented; a record with neither status member counts as unspent,
- * and the chain refuses a spent one whatever was said here.
+ * are Shield's own and not documented; a record with neither status member counts as unspent, one
+ * with a mark this package does not read as unspent is left out, and the chain refuses a spent one
+ * whatever was said here.
  */
 export function spendableRecords(records: readonly unknown[], shape: RecordShape, address: string, network: Network | NetworkName): ShieldRecord[] {
   const out: ShieldRecord[] = [];
   if (!Array.isArray(records)) return out;
   const programId = deployedProgramId(network, shape.program);
+  // Shield may list one record twice (two scans of the chain): one entry for each plaintext, read without its layout.
+  const seen = new Set<string>();
   for (const raw of records) {
     const checked = checkRecordInput(raw, shape, programId);
     if (!checked.ok || checked.owner !== address) continue;
+    const key = checked.plaintext.replace(/\s+/g, "");
+    if (seen.has(key)) continue;
+    seen.add(key);
     const entry = raw as ShieldRecord;
     out.push(Object.freeze({ programName: entry.programName, recordName: entry.recordName, recordPlaintext: checked.plaintext, ...(entry.spent === undefined ? {} : { spent: entry.spent }), ...(entry.status === undefined ? {} : { status: entry.status }) }));
   }

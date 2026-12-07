@@ -81,6 +81,22 @@ function everyLiteralIs(value: AleoValue, visibility: "private" | "public"): boo
 const isLiteralOf = (value: AleoValue | undefined, type: string, visibility: "private" | "public"): boolean =>
   value !== undefined && value.kind === "literal" && value.literal.type === type && value.visibility === visibility;
 
+/** How many literals a value of this shape holds. */
+function literalCount(shape: InputShape): number {
+  if (typeof shape === "string") return 1;
+  if ("array" in shape) return shape.length * literalCount(shape.array);
+  return shape.members.reduce((sum, [, member]) => sum + literalCount(member), 0);
+}
+
+/**
+ * The longest plaintext taken for a record of this shape: 1 KiB for each of its literals (its
+ * members, its owner, its nonce and its version) and 4 KiB more. A literal Shield writes, with its
+ * member name, visibility and indentation, is well under that; anything longer is padding.
+ */
+export function recordTextLimit(shape: RecordShape): number {
+  return 4096 + 1024 * (3 + shape.members.reduce((sum, [, member]) => sum + literalCount(member), 0));
+}
+
 export type RecordTextCheck = { readonly ok: true; readonly owner: string } | { readonly ok: false; readonly problem: "not_a_record" | "wrong_record" };
 
 /**
@@ -89,7 +105,7 @@ export type RecordTextCheck = { readonly ok: true; readonly owner: string } | { 
  *
  *   { owner: aleo1....private, <the record's members, each literal .private>, _nonce: <group>.public, _version: <u8>.public }
  *
- * - "not_a_record": not text, not one Aleo value, or not a record: it must start with a private
+ * - "not_a_record": not text, longer than recordTextLimit, not one Aleo value, or not a record: it must start with a private
  *   `owner` address and end with a public `_nonce` (and after it, when there, a public
  *   `_version`).
  * - "wrong_record": a record, but its members are not the ones the function table gives for this
@@ -100,7 +116,7 @@ export type RecordTextCheck = { readonly ok: true; readonly owner: string } | { 
  * checks those against what Shield says of the record. Never throws.
  */
 export function checkRecordText(text: unknown, shape: RecordShape): RecordTextCheck {
-  if (typeof text !== "string") return { ok: false, problem: "not_a_record" };
+  if (typeof text !== "string" || text.length > recordTextLimit(shape)) return { ok: false, problem: "not_a_record" };
   const parsed = parseValue(text);
   if (!parsed.ok || parsed.value.kind !== "struct") return { ok: false, problem: "not_a_record" };
   const members = [...parsed.value.members];
@@ -133,7 +149,9 @@ export function checkRecordText(text: unknown, shape: RecordShape): RecordTextCh
  *   function table's program has on this network.
  * - "other_record": Shield calls it by another name than the one the function table gives.
  * - "wrong_record": its members are not the ones the function table gives (checkRecordText).
- * - "spent": Shield marks it spent (`spent: true`, or a `status` other than unspent).
+ * - "spent": Shield does not mark it unspent. Only `spent` absent or `false`, with `status` absent
+ *   or the text "unspent" in any letter case, counts as unspent; any other mark (`spent: "true"`,
+ *   `spent: 1`, a status that is not text) is taken as spent.
  *
  * The program and the name are Shield's labels; the plaintext itself carries neither. Whether the
  * record exists, is unspent and is really this account's is for Shield and the chain to say.
@@ -148,7 +166,8 @@ export function checkRecordInput(value: unknown, shape: RecordShape, programId: 
   if (recordName !== shape.record) return { ok: false, problem: "other_record" };
   const text = checkRecordText(recordPlaintext, shape);
   if (!text.ok) return text;
-  if (spent === true || (typeof status === "string" && status.toLowerCase() !== "unspent")) return { ok: false, problem: "spent" };
+  const unspent = (spent === undefined || spent === false) && (status === undefined || (typeof status === "string" && status.toLowerCase() === "unspent"));
+  if (!unspent) return { ok: false, problem: "spent" };
   return { ok: true, plaintext: recordPlaintext, owner: text.owner };
 }
 
@@ -182,4 +201,41 @@ export function checkInputs(spec: FunctionSpec, inputs: unknown, programIdOf: (p
     if (!fitsShape(parsed.value, shape)) return bad("wrong_shape");
   }
   return record === undefined ? { ok: true } : { ok: true, record };
+}
+
+/** Every literal in `value`, as text that could show it: an address, a number with its type, and a long number alone. */
+function literalTexts(value: AleoValue, out: string[]): void {
+  switch (value.kind) {
+    case "literal": {
+      const { literal } = value;
+      if (literal.type === "address") out.push(literal.value);
+      else if (literal.type !== "bool") {
+        const digits = literal.value.toString();
+        out.push(`${digits}${literal.type}`);
+        if (digits.replace("-", "").length >= 6) out.push(digits);
+      }
+      return;
+    }
+    case "array":
+      for (const item of value.items) literalTexts(item, out);
+      return;
+    case "struct":
+      for (const [, member] of value.members) literalTexts(member, out);
+  }
+}
+
+/**
+ * True when `text` (a wallet's error message) may repeat the record whose plaintext is
+ * `plaintext`: it has a brace, a visibility, a record's own member name or an address, or any
+ * of the record's literals (its owner, a number with its type, a long number alone). Such a
+ * message is not shown or kept. Errs towards true. Never throws.
+ */
+export function mentionsRecord(text: string, plaintext: string): boolean {
+  const flat = text.replace(/\s+/g, "");
+  if (/[{}]|\.private|\.public|_nonce|_version|aleo1/i.test(flat)) return true;
+  const parsed = parseValue(plaintext);
+  if (!parsed.ok) return true;
+  const literals: string[] = [];
+  literalTexts(parsed.value, literals);
+  return literals.some((literal) => literal !== "" && flat.includes(literal));
 }

@@ -26,6 +26,9 @@
 //      they approve. What its prompt shows is in ../README.md; it is not promised here.
 //   6. The transaction is followed to a final status (send_follow.ts).
 //
+// When the call spends a record and Shield's error message may repeat it, the result carries fixed
+// words in place of that message (messageFor), so the record's contents never reach a page.
+//
 // Steps 1 to 4 refuse with a typed reason and never ask the wallet. Every outcome is a typed
 // result; the promise never rejects. Nothing here stores or logs the request, its inputs, or what
 // the wallet answers.
@@ -51,7 +54,7 @@ import {
   programTable,
 } from "@kalux/chain";
 import { type FeeChoice, isFeeChoice, privateFeeFor } from "./fee";
-import { type InputProblem, type RecordInput, type ShieldRecord, checkInputs } from "./inputs";
+import { type InputProblem, type RecordInput, type ShieldRecord, checkInputs, mentionsRecord } from "./inputs";
 import { type ShieldPort, addressOf, onNetwork } from "./port";
 import { type FollowOptions, type FollowResult, followTransaction } from "./send_follow";
 import { shortMessage, walletRefusal } from "./wallet_errors";
@@ -151,6 +154,21 @@ export type CheckedRequest = {
 };
 
 const refused = (refusal: Refusal): WriteResult => ({ outcome: "refused", ...refusal });
+
+/** What a write's result says in place of a wallet message that may repeat the record it spends. */
+export const RECORD_MESSAGE_WITHHELD = "Shield did not take the step, and its message repeated the record, so it is not shown here.";
+
+/**
+ * The wallet's message for the result: shortened to one line, and when the call spends a record
+ * and the message may repeat it (mentionsRecord, read on the whole message), fixed words instead.
+ */
+function messageFor(error: unknown, record: RecordInput | null): string {
+  if (record !== null) {
+    const whole = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+    if (typeof whole !== "string" || mentionsRecord(whole, record.plaintext)) return RECORD_MESSAGE_WITHHELD;
+  }
+  return shortMessage(error);
+}
 
 type Snapshot = { readonly program: unknown; readonly function: unknown; readonly inputs: unknown; readonly fee: unknown; readonly touches: unknown };
 
@@ -360,7 +378,8 @@ export async function sendWrite(deps: WriteDeps, request: WriteRequest, options:
     if (answer === "cancelled") return { outcome: "unknown", handle: null, transactionId: null, why: "cancelled", checked };
     if (!answer.done) {
       const why = walletRefusal(answer.error);
-      const message = shortMessage(answer.error);
+      // Sorted by the error's name and words first; the message kept is never the record's text.
+      const message = messageFor(answer.error, shape.record);
       if (why === "failed") return { outcome: "wallet_error", message, checked };
       return { outcome: "not_sent", reason: why, message, checked };
     }

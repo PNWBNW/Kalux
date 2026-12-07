@@ -183,9 +183,9 @@ to the caller's object afterwards reaches nothing.
 | The input is an object with `programName`, `recordName` and `recordPlaintext` as text | `bad_input`, `not_a_record` |
 | `programName` is the id the table's program has on this network (none while it is not deployed) | `bad_input`, `other_program` |
 | `recordName` is the record's name in the table, letter for letter | `bad_input`, `other_record` |
-| The plaintext is one Aleo value and a record: a private `owner` address first, a public `_nonce` last (then, when there, a public `_version`) | `bad_input`, `not_a_record` |
+| The plaintext is one Aleo value and a record: a private `owner` address first, a public `_nonce` last (then, when there, a public `_version`), and no longer than `recordTextLimit` (4 KiB, and 1 KiB for each literal the record holds) | `bad_input`, `not_a_record` |
 | Its members between those are exactly the ones the table gives the record: names, order, types, lengths, all private | `bad_input`, `wrong_record` |
-| Shield does not mark it spent (`spent: true`, or a `status` other than unspent) | `bad_input`, `spent` |
+| Shield marks it unspent: `spent` absent or `false`, and `status` absent or the text `unspent` in any letter case. Any other mark (`spent: "true"`, `spent: 1`, a status that is not text) counts as spent | `bad_input`, `spent` |
 | The fee choice is `private` | `private_fee_only` |
 | The owner in the plaintext is the connected account (and still is after the edition check, else `account_changed`) | `record_not_owned` |
 
@@ -211,6 +211,18 @@ passes here; so does a record Shield has not yet marked spent, and a text that n
 for a record it does not own. Shield and the chain refuse those, and the write ends as
 `wallet_error`. Passing what `spendableRecords` gave, unchanged, is what makes the labels
 Shield's.
+
+**Shield's error messages.** When a call spends a record and Shield fails or is declined, the
+result's `message` is Shield's message only when it cannot be repeating the record: one with a
+brace, `.private`, `.public`, `_nonce`, `_version`, an address, or any of the record's literals
+(`mentionsRecord`, read on the whole message, not only the part kept) is replaced by
+`RECORD_MESSAGE_WITHHELD`. The outcome is sorted from Shield's error first, as for any write. The
+pinned adapter itself writes the same error to the browser console when `executeTransaction`
+fails; this package cannot stop that.
+
+**The same record twice.** `spendableRecords` gives each plaintext once, read without its line
+breaks and spaces, as Shield first listed it, so a record Shield lists twice is not offered
+twice.
 
 **A private fee only.** A public fee names the account that paid it, in the same transaction as
 the spend. So a call that takes a record is refused unless the fee choice is `private`, and

@@ -5,11 +5,11 @@
 import type { FunctionSpec, RecordShape } from "@kalux/chain";
 import { describe, expect, it, vi } from "vitest";
 import { createFakeShield, type FakeRecord, type FakeScript } from "./fake_wallet";
-import { type ShieldRecord, checkInputs, checkRecordInput, checkRecordText } from "./inputs";
+import { type ShieldRecord, checkInputs, checkRecordInput, checkRecordText, mentionsRecord, recordTextLimit } from "./inputs";
 import { RECORD_REFUSAL_WORDS, recordRefusalWords } from "./record_words";
 import type { ShieldPort } from "./port";
 import { readRecords, spendableRecords } from "./records";
-import { type Refusal, type WriteRequest, checkRequest, sendWrite } from "./send";
+import { RECORD_MESSAGE_WITHHELD, type Refusal, type WriteRequest, checkRequest, sendWrite } from "./send";
 import { drive, json, status, testExplorer, transactionId } from "./test_support";
 
 const MADE_UP = vi.hoisted(() => {
@@ -174,6 +174,19 @@ describe("a record's plaintext against the record the function takes", () => {
     });
   }
 
+  it("takes a record with some spaces in it, and refuses one padded beyond what its members could need, as not a record", () => {
+    // Ticket: six literals of its own, then its owner, nonce and version: 4 KiB and 9 KiB.
+    expect(recordTextLimit(TICKET)).toBe(4096 + 1024 * 9);
+    expect(recordTextLimit(PASS)).toBe(4096 + 1024 * 3);
+    const padded = (spaces: number) => ticket(ME).replace("  job:", `  ${" ".repeat(spaces)}job:`);
+    expect(checkRecordText(padded(1000), TICKET)).toEqual({ ok: true, owner: ME });
+    expect(checkRecordText(padded(recordTextLimit(TICKET) - ticket(ME).length), TICKET)).toEqual({ ok: true, owner: ME });
+    expect(checkRecordText(padded(recordTextLimit(TICKET) - ticket(ME).length + 1), TICKET)).toEqual({ ok: false, problem: "not_a_record" });
+    expect(checkRecordText(padded(1_000_000), TICKET)).toEqual({ ok: false, problem: "not_a_record" });
+    expect(checkRecordInput(listed(padded(1_000_000)), TICKET, PROGRAM_ID)).toEqual({ ok: false, problem: "not_a_record" });
+    expect(checkRecordText(pass(ME).replace("{", `{${" ".repeat(recordTextLimit(PASS))}`), PASS)).toEqual({ ok: false, problem: "not_a_record" });
+  });
+
   it("refuses a Ticket where a record with no members is due", () => {
     expect(checkRecordText(ticket(ME), PASS)).toEqual({ ok: false, problem: "wrong_record" });
   });
@@ -215,6 +228,13 @@ describe("a record as Shield lists it, against the record the function takes", (
     ["a record Shield marks spent", listed(ticket(ME), { spent: true }), PROGRAM_ID, "spent"],
     ["a record whose status is spent", listed(ticket(ME), { spent: undefined, status: "Spent" }), PROGRAM_ID, "spent"],
     ["a record whose status is anything but unspent", listed(ticket(ME), { spent: undefined, status: "pending" }), PROGRAM_ID, "spent"],
+    // A mark this package does not read as unspent is taken as spent.
+    ["a spent mark written as text", listed(ticket(ME), { spent: "true" as never }), PROGRAM_ID, "spent"],
+    ["a spent mark written as a number", listed(ticket(ME), { spent: 1 as never }), PROGRAM_ID, "spent"],
+    ["a spent mark of null", listed(ticket(ME), { spent: null as never }), PROGRAM_ID, "spent"],
+    ["a status that is a number", listed(ticket(ME), { spent: undefined, status: 2 as never }), PROGRAM_ID, "spent"],
+    ["a status that is true", listed(ticket(ME), { spent: undefined, status: true as never }), PROGRAM_ID, "spent"],
+    ["an unspent status beside a spent mark", listed(ticket(ME), { spent: true, status: "unspent" }), PROGRAM_ID, "spent"],
   ];
   for (const [what, value, id, problem] of refused) {
     it(`refuses ${what} as ${problem}`, () => {
@@ -264,6 +284,51 @@ describe("spending a record through the write path", () => {
     expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, spend(listed(mine))), vc)).toEqual({ outcome: "wallet_error", message: "The prover could not build the fee", checked: [MADE_UP.program] });
     expect(fake.calls.execute.map((c) => c.privateFee)).toEqual([true]);
     expect(fake.held()[0]!.spent).toBe(false);
+  });
+
+  it("never gives back a wallet message that repeats the record: fixed words in its place, sorted as before", async () => {
+    const mine = ticket(ME);
+    const echo = `Failed to parse input #0 ('${oneLine(mine)}')`;
+    const cases: [string, { error: string; name?: string }, object][] = [
+      ["a failure that repeats the record", { error: echo }, { outcome: "wallet_error" }],
+      ["a failure that repeats it laid out over lines", { error: `Bad input:\n${mine}` }, { outcome: "wallet_error" }],
+      ["a decline that repeats it", { error: `User rejected ${oneLine(mine)}`, name: "WalletTransactionRejectedError" }, { outcome: "not_sent", reason: "declined" }],
+      ["a failure that names only the owner", { error: `No records for ${ME}` }, { outcome: "wallet_error" }],
+      ["a failure that names only a member's value", { error: "Expected 42 field, found 42field" }, { outcome: "wallet_error" }],
+      ["a failure that names only the nonce", { error: "Unknown commitment for nonce 7group" }, { outcome: "wallet_error" }],
+      ["a failure whose record text comes after the first 200 characters", { error: `${"x".repeat(300)} ${oneLine(mine)}` }, { outcome: "wallet_error" }],
+    ];
+    for (const [what, error, sorted] of cases) {
+      const { fake, explorer, vc } = setup({ held: [held(mine)], execute: [error] });
+      await connected(fake);
+      const r = await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, spend(listed(mine))), vc);
+      expect(r, what).toEqual({ ...sorted, message: RECORD_MESSAGE_WITHHELD, checked: [MADE_UP.program] });
+      const said = JSON.stringify(r);
+      expect(said, what).not.toContain(ME);
+      expect(said, what).not.toContain(".private");
+      expect(said, what).not.toContain("42field");
+      expect(fake.held()[0]!.spent).toBe(false);
+    }
+  });
+
+  it("a wallet message that does not repeat the record is kept, and a call with no record keeps its message as it was", async () => {
+    const { fake, explorer, vc } = setup({ held: [held(ticket(ME))], execute: [{ error: "The prover ran out of memory" }, { error: "Bad input { to: 1u8 }" }] });
+    await connected(fake);
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, spend(listed(ticket(ME)))), vc)).toMatchObject({ outcome: "wallet_error", message: "The prover ran out of memory" });
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, request("mint", [SOMEONE])), vc)).toMatchObject({ outcome: "wallet_error", message: "Bad input { to: 1u8 }" });
+  });
+
+  it("reads a message as repeating the record on any of its marks or literals, and errs towards yes", () => {
+    const mine = ticket(ME);
+    for (const text of ["{", "x.private", "a.public", "_nonce", "_version", "aleo1", ME, "42field", "5 field", "seats 3u8", "7group"]) {
+      expect(mentionsRecord(text, mine), text).toBe(true);
+    }
+    // A long number alone is taken for a value of the record.
+    expect(mentionsRecord("value 123456", ticket(ME, 7, { job: "123456field" }))).toBe(true);
+    for (const text of ["", "The prover ran out of memory", "Transaction rejected by the user", "The record is already spent"]) {
+      expect(mentionsRecord(text, mine), text).toBe(false);
+    }
+    expect(mentionsRecord("anything", "not a record")).toBe(true);
   });
 
   it("a fee choice that is neither is still refused as that", async () => {
@@ -541,6 +606,18 @@ describe("picking the records that can be spent", () => {
     expect(spendableRecords(shown, TICKET, ME, "mainnet")).toEqual([]);
     expect(spendableRecords("nothing" as never, TICKET, ME, "testnet")).toEqual([]);
     expect(Object.isFrozen(spendableRecords(shown, TICKET, ME, "testnet")[0])).toBe(true);
+  });
+
+  it("gives a record Shield lists twice once, whatever its layout, as Shield first listed it", () => {
+    const mine = ticket(ME);
+    const t = (plaintext: string, over: object = {}) => ({ programName: PROGRAM_ID, recordName: "Ticket", recordPlaintext: plaintext, ...over });
+    const shown = [t(mine, { uid: "1" }), t(mine, { uid: "2" }), t(oneLine(mine)), t(mine.replace(/\n/g, "\r\n")), t(ticket(ME, 8)), t(ticket(ME, 8))];
+    expect(spendableRecords(shown, TICKET, ME, "testnet")).toEqual([
+      { programName: PROGRAM_ID, recordName: "Ticket", recordPlaintext: mine },
+      { programName: PROGRAM_ID, recordName: "Ticket", recordPlaintext: ticket(ME, 8) },
+    ]);
+    // A copy Shield marks spent does not hide the unspent one after it.
+    expect(spendableRecords([t(mine, { spent: true }), t(mine)], TICKET, ME, "testnet")).toHaveLength(1);
   });
 
   it("from readRecords to a spend: the record read is the record spent, and it is not offered again", async () => {
