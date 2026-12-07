@@ -17,8 +17,24 @@ export type InputShape =
   | { readonly array: InputShape; readonly length: number }
   | { readonly struct: string; readonly members: readonly (readonly [string, InputShape])[] };
 
-/** One input: its name and shape, and its visibility when it differs from the function's. */
-export type InputEntry = readonly [string, InputShape] | readonly [string, InputShape, "public" | "private"];
+/**
+ * A record input: one of the called program's own records, which the call spends. `program` is the
+ * program that defines the record and must be the function's own; `members` are the record's
+ * members after `owner`, in the order the program declares them, every one private (Leo's
+ * default). A function takes one record input at most. The wallet takes the record's plaintext
+ * for this input and sends such a call with a private fee only.
+ */
+export type RecordShape = {
+  readonly record: string;
+  readonly program: ProgramName;
+  readonly members: readonly (readonly [string, InputShape])[];
+};
+
+/** True for a record input's shape. */
+export const isRecordShape = (shape: InputShape | RecordShape): shape is RecordShape => typeof shape === "object" && shape !== null && "record" in shape;
+
+/** One input: its name and shape, and its visibility when it differs from the function's; or a record input. */
+export type InputEntry = readonly [string, InputShape] | readonly [string, InputShape, "public" | "private"] | readonly [string, RecordShape];
 
 export type FunctionSpec = {
   /** Each input's name and shape, in the order the function takes them. */
@@ -222,14 +238,15 @@ export function functionNames(program: ProgramName): readonly string[] {
   return table ? Object.keys(table) : [];
 }
 
-/** The Leo type a shape stands for, as the program writes it: `field`, `[field; 2]`, `Facts`. */
-export function leoType(shape: InputShape): string {
+/** The Leo type a shape stands for, as the program writes it: `field`, `[field; 2]`, `Facts`, or a record's name. */
+export function leoType(shape: InputShape | RecordShape): string {
   if (typeof shape === "string") return shape;
   if ("array" in shape) return `[${leoType(shape.array)}; ${shape.length}]`;
+  if ("record" in shape) return shape.record;
   return shape.struct;
 }
 
-/** A function's inputs as the program writes them: name, Leo type and visibility, in order. */
+/** A function's inputs as the program writes them: name, Leo type and visibility, in order. A record input is private whatever the function's visibility. */
 export function inputSpecs(spec: FunctionSpec): InputSpec[] {
-  return spec.inputs.map(([name, shape, visibility]) => ({ name, type: leoType(shape), visibility: visibility ?? spec.visibility }));
+  return spec.inputs.map(([name, shape, visibility]) => ({ name, type: leoType(shape), visibility: isRecordShape(shape) ? "private" : (visibility ?? spec.visibility) }));
 }

@@ -54,6 +54,7 @@ business mark (domain checked), Opportunities (business to business). Mainnet co
 | Decision 14 below | The sizes of structs and inputs are fixed once the programs are deployed | 2026-12-04 |
 | Where the admin's launch transactions are signed (decision 22) | GitHub cannot require his review on this private repository on the free plan, which signing from a GitHub secret depends on: GitHub Pro, a public repository at deployment, or signing from his own computer with Leo | 2026-12-04 |
 | A check of the landing page in Safari and Firefox, and with a screen reader | Only Chromium was available to the build | 2026-12-03 |
+| The record probe: one testnet `transfer_private` to himself through Shield, by the steps in `packages/wallet/RECORD_PROBE.md` | The wallet can now take a record as an input and spend it (for reviews: accepting a job offer, writing a review), but only the fake wallet has been asked. Whether Shield lists a record's program and name as the wallet expects, takes its plaintext, keeps the fee private beside it and refuses a second spend has to be seen before `kalux_reviews_v1` is deployed | 2026-12-06 |
 
 ## Open decisions
 

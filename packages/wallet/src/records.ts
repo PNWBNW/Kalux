@@ -10,7 +10,8 @@
 // returns plaintexts. The adapter takes no page, cursor or height: each read returns every record
 // Shield holds for the program.
 
-import { type Network, type ProgramName, deployedProgramId, isProgramName } from "@kalux/chain";
+import { type Network, type NetworkName, type ProgramName, type RecordShape, deployedProgramId, isProgramName } from "@kalux/chain";
+import { type ShieldRecord, checkRecordInput } from "./inputs";
 import { type ShieldPort, addressOf, onNetwork } from "./port";
 import { shortMessage, walletRefusal } from "./wallet_errors";
 
@@ -46,4 +47,37 @@ export async function readRecords(port: ShieldPort, network: Network, program: P
   } catch (error) {
     return { ok: false, reason: walletRefusal(error), message: shortMessage(error) };
   }
+}
+
+/**
+ * From what readRecords gave for a record's program, the records that can go in as that record
+ * input of a write, as the write path wants them: each passes checkRecordInput (Shield says it is
+ * of the shape's program on this network and by the shape's name, does not mark it spent, and its
+ * plaintext is well formed with the shape's members) and its plaintext names `address` as owner.
+ * Everything else is left out without a word, as junk is everywhere (anyone can send a record to
+ * any address). A record Shield lists more than once (the same plaintext, whatever its line breaks
+ * and spaces) is given once, as Shield first listed it. Each is a frozen copy of the members the
+ * write path reads, in Shield's order.
+ *
+ * The member names read here (`programName`, `recordName`, `recordPlaintext`, `spent`, `status`)
+ * are Shield's own and not documented; a record with neither status member counts as unspent, one
+ * with a mark this package does not read as unspent is left out, and the chain refuses a spent one
+ * whatever was said here.
+ */
+export function spendableRecords(records: readonly unknown[], shape: RecordShape, address: string, network: Network | NetworkName): ShieldRecord[] {
+  const out: ShieldRecord[] = [];
+  if (!Array.isArray(records)) return out;
+  const programId = deployedProgramId(network, shape.program);
+  // Shield may list one record twice (two scans of the chain): one entry for each plaintext, read without its layout.
+  const seen = new Set<string>();
+  for (const raw of records) {
+    const checked = checkRecordInput(raw, shape, programId);
+    if (!checked.ok || checked.owner !== address) continue;
+    const key = checked.plaintext.replace(/\s+/g, "");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const entry = raw as ShieldRecord;
+    out.push(Object.freeze({ programName: entry.programName, recordName: entry.recordName, recordPlaintext: checked.plaintext, ...(entry.spent === undefined ? {} : { spent: entry.spent }), ...(entry.status === undefined ? {} : { status: entry.status }) }));
+  }
+  return out;
 }
