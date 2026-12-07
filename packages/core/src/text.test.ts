@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { packReviewWords, validateReview } from "./review";
 import { isInvisible, textProblems } from "./text";
 
 const line = { maxBytes: 200, required: true, multiline: false };
@@ -61,5 +62,66 @@ describe("variation selectors and the other default-ignorable code points", () =
       const contextual = c === 0x200c || c === 0x200d || (c >= 0xfe00 && c <= 0xfe0f) || (c >= 0xe0020 && c <= 0xe007f) || (c >= 0xe0100 && c <= 0xe01ef);
       if (!contextual) expect(refused(`\u2764${ch}\u2764`), c.toString(16)).toBe(true);
     }
+  });
+});
+
+describe("the zero-width joiner and non-joiner", () => {
+  it("refuses two in a row, and one at either edge of ASCII text", () => {
+    for (const text of ["Kal‍‍ux", "Kal‌‌ux", "Kal‍‌‍ux", "‍Kalux", "Kalux‍", "‌Kalux", "Kalux‌", "‍", "Kal‍", "می‌‌خ"]) {
+      expect(refused(text), JSON.stringify(text)).toBe(true);
+      expect(refused(`${text}\nnext line`, block), JSON.stringify(text)).toBe(true);
+    }
+  });
+
+  it("keeps one where emoji, Persian or Hindi text needs it", () => {
+    const kept = [
+      "\u{1F468}‍\u{1F469}‍\u{1F467}", // a family
+      "❤️‍\u{1F525}", // a heart on fire
+      "\u{1F3F3}️‍⚧️", // the transgender flag
+      "می‌خواهم", // Persian with a non-joiner
+      "क्‍ष", // Devanagari with a joiner
+      "नमस्‌ते", // Hindi with a non-joiner
+    ];
+    for (const text of kept) expect(textProblems("f", "F", text, line), text).toEqual([]);
+  });
+});
+
+describe("tag characters", () => {
+  const tags = (s: string) => Array.from(s, (ch) => String.fromCodePoint(0xe0000 + (ch.codePointAt(0) as number))).join("");
+  const flag = (s: string) => `\u{1F3F4}${tags(s)}\u{E007F}`;
+
+  it("keeps the flags of England, Scotland and Wales", () => {
+    for (const code of ["gbeng", "gbsct", "gbwls"]) {
+      expect(textProblems("f", "F", `Made in ${flag(code)}`, line), code).toEqual([]);
+      expect(textProblems("f", "F", `${flag(code)}${flag(code)}`, line), code).toEqual([]);
+    }
+  });
+
+  it("refuses any other run of tags after the black flag, so tags cannot carry hidden words", () => {
+    for (const code of ["5551234567", "john@example.com", "gb", "gbeng1", "gbengx", "usca", "gbsc", "GBENG", "gbwls gbeng"]) {
+      const text = `Great job ${flag(code)}`;
+      expect(refused(text), code).toBe(true);
+    }
+    // The black flag on its own is kept.
+    expect(refused("Great job \u{1F3F4}")).toBe(false);
+    // The right tags without the cancel tag, or with another tag before it.
+    expect(refused(`\u{1F3F4}${tags("gbeng")}`)).toBe(true);
+    expect(refused(`\u{1F3F4}${tags("gbeng")}${tags("x")}\u{E007F}`)).toBe(true);
+    // A flag's tail without the flag.
+    expect(refused(`Great job ${tags("gbeng")}\u{E007F}`)).toBe(true);
+  });
+});
+
+describe("review words with hidden joiners or tags", () => {
+  const tags = (s: string) => Array.from(s, (ch) => String.fromCodePoint(0xe0000 + (ch.codePointAt(0) as number))).join("");
+  it.each([
+    ["two joiners inside a word", "Great work by Kal\u200D\u200Dux"],
+    ["a phone number in tags", `Great job \u{1F3F4}${tags("5551234567")}\u{E007F}`],
+    ["an email address in tags", `Great job \u{1F3F4}${tags("john@example.com")}\u{E007F}`],
+  ])("are refused in the form and when packed: %s", async (_, text) => {
+    const form = validateReview({ stars: 5, words: text });
+    expect(form.ok).toBe(false);
+    if (!form.ok) expect(form.problems.map((p) => [p.field, p.code])).toEqual([["words", "bad_characters"]]);
+    expect(await packReviewWords(text)).toEqual({ ok: false, reason: "bad_text" });
   });
 });

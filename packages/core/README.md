@@ -158,19 +158,23 @@ interlinear annotation marks (U+FFF9 to U+FFFB); a test walks the whole code spa
 engine marks one that is let through. Three kinds are kept where they change how text is drawn,
 and refused everywhere else:
 
-- The zero-width joiner and non-joiner (U+200D, U+200C): refused between two ASCII characters,
-  kept elsewhere, where emoji and Persian or Indic text need them.
+- The zero-width joiner and non-joiner (U+200D, U+200C): refused two in a row, and where the
+  characters on both sides are ASCII or the edge of the text; kept elsewhere, where emoji and
+  Persian or Indic text need them.
 - The variation selectors. U+FE0E and U+FE0F only after a character Unicode marks Emoji (a heart,
   the information sign), and after an ASCII one (a digit, `#`, `*`) only as a keycap, with U+20E3
   next. U+FE00 to U+FE0D only after a Han ideograph or a symbol outside ASCII (the standardized
   variants of CJK ideographs and of mathematical symbols). U+E0100 to U+E01EF only after a Han
   ideograph. Never first, never two in a row, and never after a letter but a Han ideograph or one
   Unicode marks Emoji (the information sign).
-- The tag characters (U+E0020 to U+E007F): only as a flag emoji's tail, the black flag, then tags,
-  then the cancel tag (how England's flag is written).
+- The tag characters (U+E0020 to U+E007F): only as the flags of England, Scotland and Wales, the
+  black flag, then the tags "gbeng", "gbsct" or "gbwls", then the cancel tag. Any other run of
+  tags is refused, so tags, which draw nothing, cannot carry hidden words.
 
-So "Kal" and "ux" with an invisible character between, a zero-width space or a variation selector,
-cannot pass for one word, and "555", a variation selector and "1234" cannot pass for two numbers.
+So "Kal" and "ux" with an invisible character between, a zero-width space, two joiners or a
+variation selector, cannot pass for one word, and "555", a bare variation selector and "1234"
+cannot pass for two numbers. A number written as keycaps is a different matter: see what the
+personal-detail check does not find.
 Which characters count as Emoji or Han is the browser's own Unicode data, so a character added to
 Unicode after the browser was made reads as neither.
 
@@ -518,6 +522,9 @@ detail this version finds; packing them to send refuses them (`personal_detail`)
 - a phone number of fewer than 7 digits, of 7 to 9 digits in an unusual grouping, of two groups
   with a space beside their separator ("555 - 1234", which reads as a range), or split over
   lines;
+- a phone number written as keycaps (each digit followed by U+20E3, with or without U+FE0F
+  before it), or with U+2800, the blank Braille pattern, which draws as a space, between its
+  groups;
 - a street address without a house number before the street ("Main Street"), or one whose
   street is a plain English word in lower case ("12 old mill road");
 - an email address spelled out in a form not listed above, or with an uncommon ending after a

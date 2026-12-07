@@ -14,7 +14,7 @@
 // selector between cannot pass for one word. Three kinds of them are kept
 // where a script or an emoji needs them and refused everywhere else: the
 // zero-width joiner and non-joiner, the variation selectors and the tag
-// characters (`firstRefused`). The check walks code points, not UTF-16
+// characters, only in the flags of England, Scotland and Wales (`firstRefused`). The check walks code points, not UTF-16
 // units, so characters past U+FFFF are seen whole.
 // ---------------------------------------------------------------------------
 
@@ -46,8 +46,8 @@ const isDirection = (c: number): boolean =>
  * Unicode 17 marks Default_Ignorable_Code_Point except those that steer
  * direction (U+061C, U+200E, U+200F and U+202A to U+202E, refused by
  * `isDirection`) and the
- * zero-width joiner and non-joiner (U+200C, U+200D, refused only between two
- * ASCII characters, below); and the interlinear annotation marks. By range:
+ * zero-width joiner and non-joiner (U+200C, U+200D, refused two in a row and
+ * between ASCII characters or the edge of the text, below); and the interlinear annotation marks. By range:
  * the soft hyphen U+00AD, the combining grapheme joiner U+034F, the Hangul
  * fillers U+115F, U+1160, U+3164 and U+FFA0, the Khmer inherent vowels
  * U+17B4 and U+17B5, the Mongolian selectors and vowel separator U+180B to
@@ -91,10 +91,13 @@ const isRefused = (c: number, multiline: boolean): boolean =>
 
 const BLACK_FLAG = 0x1f3f4;
 const TAG_FIRST = 0xe0020;
-const TAG_LAST = 0xe007e;
+const TAG_LAST = 0xe007f;
 const CANCEL_TAG = 0xe007f;
+/** The tags of the three flags Unicode recommends, each followed by the cancel tag: England, Scotland, Wales. */
+const FLAG_TAGS: readonly (readonly number[])[] = ["gbeng", "gbsct", "gbwls"].map((s) => Array.from(s, (ch) => 0xe0000 + (ch.codePointAt(0) as number)));
 const ZWNJ = 0x200c;
 const ZWJ = 0x200d;
+const isJoiner = (c: number | undefined): boolean => c === ZWJ || c === ZWNJ;
 const isAscii = (c: number | undefined): boolean => c !== undefined && c < 0x80;
 
 const KEYCAP = 0x20e3;
@@ -124,26 +127,42 @@ function selectorFits(c: number, before: number | undefined, after: number | und
   return is(HAN, before);
 }
 
+/** The length of the flag tail (tags and cancel tag) at `at`, if it is one of `FLAG_TAGS`, or 0. */
+function flagTail(points: readonly number[], at: number): number {
+  for (const tags of FLAG_TAGS) {
+    if (tags.every((t, k) => points[at + k] === t) && points[at + tags.length] === CANCEL_TAG) return tags.length + 1;
+  }
+  return 0;
+}
+
 /**
  * The first refused character in a list of code points, as its index, or -1.
- * Tag characters pass only as a flag emoji's tail: the black flag, one or more
- * tags, then the cancel tag (how the flags of England, Scotland and Wales are
- * written). The zero-width joiner and non-joiner, which emoji and Persian and
- * Indic text need, are refused between two ASCII characters, where they draw
- * nothing and only split a word that looks whole. A variation selector passes
- * only after a character it can change (`selectorFits`).
+ * Tag characters pass only as the tail of one of the three flags Unicode
+ * recommends: the black flag, the tags "gbeng", "gbsct" or "gbwls", then the
+ * cancel tag (England, Scotland, Wales). Any other run of tags is refused at
+ * its first tag, since tags draw nothing and could carry hidden words. The
+ * zero-width joiner and non-joiner, which emoji and Persian and Indic text
+ * need, are refused two in a row, and where the characters on both sides are
+ * ASCII or the edge of the text: there they draw nothing and only split a word
+ * that looks whole, or hang off its end. A variation selector passes only
+ * after a character it can change (`selectorFits`).
  */
 function firstRefused(points: readonly number[], multiline: boolean): number {
   for (let i = 0; i < points.length; i++) {
     const c = points[i] as number;
     if (c === BLACK_FLAG && (points[i + 1] ?? 0) >= TAG_FIRST && (points[i + 1] ?? 0) <= TAG_LAST) {
-      let j = i + 1;
-      while (j < points.length && (points[j] as number) >= TAG_FIRST && (points[j] as number) <= TAG_LAST) j++;
-      if (points[j] !== CANCEL_TAG) return j < points.length ? j : i + 1;
-      i = j;
+      const tail = flagTail(points, i + 1);
+      if (tail === 0) return i + 1;
+      i += tail;
       continue;
     }
-    if ((c === ZWJ || c === ZWNJ) && isAscii(points[i - 1]) && isAscii(points[i + 1])) return i;
+    if (isJoiner(c)) {
+      const before = points[i - 1];
+      const after = points[i + 1];
+      if (isJoiner(before) || isJoiner(after)) return i;
+      if ((before === undefined || isAscii(before)) && (after === undefined || isAscii(after))) return i;
+      continue;
+    }
     if (isVariationSelector(c)) {
       if (!selectorFits(c, points[i - 1], points[i + 1])) return i;
       continue;
