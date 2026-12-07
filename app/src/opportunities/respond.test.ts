@@ -15,6 +15,7 @@ import {
   buildProgramTable,
   createExplorer,
   decodeLetterRecord,
+  helloInputs,
   readOpportunity,
 } from "@kalux/chain";
 import { type LocalId, type Opportunity, type OpportunityId, opportunityIdBytes, opportunityIdFrom, validateOpportunity } from "@kalux/core";
@@ -430,6 +431,71 @@ describe("Try again and Give up", () => {
     expect(v.opportunities.markers).toHaveLength(1);
     expect(await respond(s.deps, await s.shown(), NOTE)).toEqual({ ok: false, reason: "already_responded" });
     expect(await deliverResponse(s.deps, id)).toEqual({ ok: false, reason: "given_up" });
+  });
+
+  it("Try again on one that landed though Shield did not say so: finds this account's own copy, records it, sends nothing", async () => {
+    const s = await setup();
+    const real = s.letters.port(ADDRESS_C);
+    // The hello lands, but Shield never says so.
+    const silent = s.depsOf(s.pine, { letters: { send: async (call, onStage) => (await real.send(call, onStage), { kind: "maybe", detail: "timeout" }), records: () => real.records() } });
+    const out = await respond(silent, await s.shown(), NOTE);
+    if (!out.ok || !out.entry) throw new Error("expected a kept entry");
+    expect(out.entry).toMatchObject({ problem: "uncertain", mayHaveLanded: true });
+    expect(hellosTo(s)).toHaveLength(1);
+
+    const again = await deliverResponse(s.deps, out.entry.conversationId);
+    expect(again.ok && again.outcome).toEqual({ kind: "on_chain" });
+    expect(hellosTo(s)).toHaveLength(1);
+    const kept = await vaultOf(s.pine.session);
+    expect(kept.responding.entries).toEqual([]);
+    expect(kept.responding.landed).toHaveLength(1);
+    expect(kept.opportunities.responded).toHaveLength(1);
+  });
+
+  it("Try again on one that may have landed and did not: no copy found, the same sealed bytes go once", async () => {
+    const s = await setup();
+    const id = await failedOnce(s, { kind: "maybe", detail: "timeout" });
+    const sealed = (await vaultOf(s.pine.session)).responding.entries[0]!.sealed;
+    const again = await deliverResponse(s.deps, id);
+    expect(again.ok && again.outcome).toEqual({ kind: "on_chain" });
+    const hellos = hellosTo(s);
+    expect(hellos).toHaveLength(1);
+    expect(toBase64Url(hellos[0]!.bytes)).toBe(sealed);
+  });
+
+  it("Try again when the records cannot be read: goes on and sends the same sealed bytes", async () => {
+    const s = await setup();
+    const id = await failedOnce(s, { kind: "maybe", detail: "timeout" });
+    const real = s.letters.port(ADDRESS_C);
+    const blind = s.depsOf(s.pine, { letters: { send: (call, onStage) => real.send(call, onStage), records: async () => ({ ok: false, reason: "wallet_error" }) } });
+    const again = await deliverResponse(blind, id);
+    expect(again.ok && again.outcome).toEqual({ kind: "on_chain" });
+    expect(hellosTo(s)).toHaveLength(1);
+  });
+
+  it("a copy with the same lookup id but other bytes is not taken as this response", async () => {
+    const s = await setup();
+    const real = s.letters.port(ADDRESS_C);
+    let first = true;
+    // The first try lands with other bytes (another response under the same poster's lookup id), and Shield does not say so.
+    const odd = s.depsOf(s.pine, {
+      letters: {
+        send: async (call, onStage) => {
+          if (!first) return real.send(call, onStage);
+          first = false;
+          const other = helloInputs(ADDRESS_B, opportunityLookupId(ADDRESS_B), randomBytes(300));
+          if (!other.ok) throw new Error(other.reason);
+          await real.send(other.value, onStage);
+          return { kind: "maybe", detail: "timeout" };
+        },
+        records: () => real.records(),
+      },
+    });
+    const out = await respond(odd, await s.shown(), NOTE);
+    if (!out.ok || !out.entry) throw new Error("expected a kept entry");
+    const again = await deliverResponse(odd, out.entry.conversationId);
+    expect(again.ok && again.outcome).toEqual({ kind: "on_chain" });
+    expect(hellosTo(s)).toHaveLength(2);
   });
 
   it("another tab holding the lock: nothing sent, nothing given up", async () => {

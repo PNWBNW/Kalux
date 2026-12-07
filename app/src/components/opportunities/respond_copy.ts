@@ -155,7 +155,7 @@ export const RESPOND = {
       refused: "This app stopped it before Shield was asked.",
       rejected: "The chain rejected it.",
       wallet_failed: "Shield could not send it. If it could not pay the fee privately, move credits into a private record and try again.",
-      uncertain: "Shield did not say whether it was sent. It may still reach the chain. Try again sends the same sealed response: if the first one lands too, the business gets it twice and you pay a second fee.",
+      uncertain: "Shield did not say whether it was sent. It may still reach the chain. Try again looks for your own copy of it in Shield's records first, and sends nothing if it is there. If it is not there yet, Try again sends the same sealed response: if the first one lands too, the business gets it twice and you pay a second fee.",
     } satisfies Record<OutboxProblem, string>,
     discardNote: "Giving it up deletes it from this account, so you may respond to this opportunity again.",
     discardMaybe: "Shield may have sent it, so giving it up keeps it in this account, and this app sends no second response to this opportunity.",

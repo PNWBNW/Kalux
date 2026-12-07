@@ -133,6 +133,16 @@ describe("the pages", () => {
     expect(readable(html.boardEmpty!)).toContain(R.board.empty.title);
   });
 
+  it("clamps a long title inside its button, so nothing around the button cuts its focus ring", () => {
+    const titles = [...(html.board ?? "").matchAll(/<h[23] dir="auto" class="([^"]*)"><button type="button" id="open-[^"]*"[^>]*><span class="([^"]*)">/g)];
+    expect(titles.length).toBeGreaterThan(0);
+    for (const [, heading, span] of titles) {
+      expect(heading).not.toMatch(/line-clamp|overflow-hidden|truncate/);
+      expect(span).toContain("line-clamp-2");
+    }
+    expect(html.board).not.toMatch(/<h[23][^>]*class="[^"]*(?:line-clamp|overflow-hidden|truncate)[^"]*"><button/);
+  });
+
   it("with the programs absent, as on the real build: says so, reads nothing, offers no send, and shows nothing as sample", () => {
     for (const page of ["boardAbsent", "formAbsent", "sentAbsent"]) {
       const t = readable(html[page]!);

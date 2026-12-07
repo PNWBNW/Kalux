@@ -139,6 +139,10 @@ this app also sends no response to it. The program is not changed by it.
 While the opportunities or names program is not in chain's table (the real build today), the board
 reads nothing and says it opens when the program is live.
 
+The board sits inside the app's shell, so it needs an open account. The design lets anyone read it,
+as on Jobs, where a visitor gets a plain frame (`components/jobs/JobsFrame.tsx`); a visitor's board
+is not built yet, and `PLAN.md` (decision 20) carries it as an open point.
+
 ## Responding
 
 A response is core's `opportunity_response` message: the opportunity's poster and id, this
@@ -181,7 +185,10 @@ In one vault transaction, before the letters port is called: the responded marke
 starts (in core's `keys.pairs`, under the conversation's id), and the entry in
 `opportunity_responding`: the sealed bytes, the lookup id, the message, the title, this side of the
 pair and its status. Try again sends the same sealed bytes, never a new seal, after reading the
-opportunity again. Give up takes away one surely not sent, with its marker and pair key, so the
+opportunity again. A try that may have landed (Shield did not answer, or a page left it with
+Shield) is looked for first among the account's own letter records: `hello` hands the signer the
+same record, so one found with the entry's lookup id and sealed bytes is recorded as landed and
+nothing is sent. One still on its way is not found yet, and a second send then pays a second fee. Give up takes away one surely not sent, with its marker and pair key, so the
 business may respond again; one that may have landed is kept as given up, with its marker, and
 this app never sends a second. A lock (`kalux-respond-<conversation>`) keeps two tabs from sending
 or giving up the same response.

@@ -67,10 +67,11 @@ export function OpportunityCard({ view, showStatus = false, headingLevel = 3, on
   const Heading = headingLevel === 2 ? "h2" : "h3";
   return (
     <article className="flex h-full min-h-60 flex-col rounded-md border border-line bg-surface p-5 text-text">
-      <Heading dir="auto" className="line-clamp-2 text-step-2 font-bold [overflow-wrap:anywhere]">
+      {/* With a button, the clamp sits inside it: on the heading, its hidden overflow would cut the focus ring. */}
+      <Heading dir="auto" className={`${onOpen ? "" : "line-clamp-2 "}text-step-2 font-bold [overflow-wrap:anywhere]`}>
         {onOpen ? (
-          <button type="button" id={openId} onClick={onOpen} className="min-h-11 text-left text-primary underline underline-offset-4 hover:no-underline">
-            {view.title}
+          <button type="button" id={openId} onClick={onOpen} className="block min-h-11 rounded-sm text-left text-primary underline underline-offset-4 hover:no-underline">
+            <span className="line-clamp-2">{view.title}</span>
           </button>
         ) : (
           view.title

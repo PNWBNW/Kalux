@@ -71,10 +71,10 @@ import {
   opportunityIdBytes,
   readCollection,
 } from "@kalux/core";
-import { MARKER_SECRET_BYTES, RESPONSE_OVERHEAD, fromBase64Url, parseOffer, respondedMarker, sealResponse, sideOf, toBase64Url, utf8 } from "@kalux/crypto";
+import { MARKER_SECRET_BYTES, RESPONSE_OVERHEAD, equalBytes, fromBase64Url, parseOffer, respondedMarker, sealResponse, sideOf, toBase64Url, toHex, utf8 } from "@kalux/crypto";
 import type { VaultSession, VaultTransaction } from "@kalux/vault";
 import type { HoldLock } from "../locks/hold";
-import type { Me } from "../messages/incoming";
+import { type Me, gather } from "../messages/incoming";
 import type { LettersPort, SendOutcome, SendStage } from "../messages/letters";
 import type { OutboxProblem } from "../messages/outbox";
 import { HIDE_LIST, type HideList } from "./hide_list";
@@ -424,6 +424,20 @@ async function deliverHeld(deps: RespondDeps, conversationId: LocalId, onStage: 
   const seen = entryFor(first.store.responding, conversationId);
   if (!seen) return { ok: false, reason: "no_entry" };
   if (seen.status === "given_up") return { ok: false, reason: "given_up" };
+  // A try that may have landed is looked for first among this account's own records: the letters
+  // program's hello hands the signer the same record. One found is recorded as landed and never
+  // sent a second time. When the records cannot be read, Try again goes on as before.
+  if (seen.mayHaveLanded || seen.status === "asking" || seen.problem === "uncertain") {
+    if (await ownCopyLanded(deps, seen)) {
+      const landed = await change<null>(deps.session, async (store) => {
+        const now = entryFor(store.responding, conversationId);
+        if (!now || now.status === "given_up") return { refused: "no_entry" };
+        return { store: recordLanded(store, now, deps.now()), value: null };
+      });
+      if (!landed.ok) return landed;
+      return { ok: true, outcome: { kind: "on_chain" }, entry: null };
+    }
+  }
   if (!options.checked) {
     if (!respondLive(deps.chain)) return { ok: false, reason: "not_live" };
     const fee = await privateFeeOrRefuse(deps);
@@ -474,6 +488,21 @@ async function deliverHeld(deps: RespondDeps, conversationId: LocalId, onStage: 
   });
   if (!finished.ok) return finished;
   return { ok: true, outcome, entry: finished.value };
+}
+
+/** Whether this account holds its own copy of the response: a hello it signed, with the entry's lookup id and sealed bytes. */
+async function ownCopyLanded(deps: Pick<RespondDeps, "letters" | "me">, entry: RespondingEntry): Promise<boolean> {
+  const lookupId = fromBase64Url(entry.lookupId);
+  const sealed = fromBase64Url(entry.sealed);
+  if (!lookupId || !sealed) return false;
+  try {
+    const read = await deps.letters.records();
+    if (!read.ok) return false;
+    const gathered = await gather(read.records, deps.me);
+    return (gathered.hellos.get(toHex(lookupId)) ?? []).some((c) => c.from === deps.me.address && equalBytes(c.bytes, sealed));
+  } catch {
+    return false;
+  }
 }
 
 /** A landed response: core's record of it, and its words beside it. */

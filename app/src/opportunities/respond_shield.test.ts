@@ -180,4 +180,14 @@ describe("only a private fee", () => {
     expect(found).toEqual(["port.ts"]);
     expect(readFileSync(join(dir, "respond.ts"), "utf8")).not.toMatch(/"public"/);
   });
+
+  it("the live model sends through the letters port, which asks for a private fee, and never asks for a public one", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const model = readFileSync(join(__dirname, "../components/opportunities/respond_model.tsx"), "utf8");
+    expect(model).toContain("lettersPort(");
+    expect(model).not.toMatch(/fee:\s*"public"|privateFee:\s*false|"public"/);
+    // The port it builds asks for a private fee on every call.
+    expect(readFileSync(join(__dirname, "../messages/letters.ts"), "utf8")).toMatch(/fee:\s*"private"/);
+  });
 });
