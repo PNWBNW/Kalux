@@ -121,8 +121,8 @@ export function pageOutOf(book: Book, c: Conversation, now: number): { book: Boo
 
 const PAGE_NAME = /^conversation\.([0-9a-f]{32})\.(\d+)$/;
 
-/** This app's own collections, which core's count of the vault's room does not include ("applying" is the applications', app/src/apply; "posting_sends" the postings', app/src/post; "job_offer_sends" the job offers', app/src/reviews). */
-const OWN_COLLECTIONS = [OUTBOX_COLLECTION, SEEN_COLLECTION, "applying", "posting_sends", "job_offer_sends"] as const;
+/** This app's own collections, which core's count of the vault's room does not include ("applying" is the applications', app/src/apply; "posting_sends" the postings', app/src/post; "job_offer_sends" the job offers', app/src/reviews; "review_sends" the reviews', app/src/reviews; "credential_sends" the credentials', app/src/credentials; "mark_asks" and "mark_accepts" the marks', app/src/marks; "opportunity_sends" and "opportunity_responding" the opportunities', app/src/opportunities; "requests" the requests', app/src/requests; "send_leases" the send locks without Web Locks, app/src/locks). own_collections.test.ts fails on one left out. */
+export const OWN_COLLECTIONS = [OUTBOX_COLLECTION, SEEN_COLLECTION, "applying", "posting_sends", "job_offer_sends", "review_sends", "credential_sends", "mark_asks", "mark_accepts", "opportunity_sends", "opportunity_responding", "requests", "send_leases"] as const;
 
 /**
  * Writes what changed between `before` and `after`, and the pages split off. A page is kept
