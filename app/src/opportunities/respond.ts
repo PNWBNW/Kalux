@@ -22,7 +22,8 @@
 //   name_not_held,       the poster no longer holds the business name, or it could not be checked
 //   name_unchecked
 //   response_key_not_supported  a response key this app cannot seal to yet (ML-KEM-1024)
-//   bad_note, too_long   a note core does not take, or a response that would not fit one hello record
+//   too_long             a note over core's 2,000 bytes, or a response that would not fit one hello record
+//   bad_note             a note or listing id core does not take
 //   already_responded    this account responded to it before, or has a response to it on its way
 //                        (core's responded marker, written when the response is sealed, before
 //                        Shield is asked)
@@ -55,6 +56,7 @@ import {
   type Keys,
   type LocalId,
   MAX_CONVERSATIONS,
+  MAX_NOTE_BYTES,
   MAX_SENT_RESPONSES,
   type Message,
   type Name,
@@ -264,6 +266,7 @@ export function opportunityRefusal(me: Me, o: OpportunityToRespond): DraftRefusa
 export function draftResponse(me: Me, o: OpportunityToRespond, input: ResponseInput): { ok: true; draft: Draft } | { ok: false; reason: DraftRefusal } {
   const refused = opportunityRefusal(me, o);
   if (refused) return { ok: false, reason: refused };
+  if (utf8(cleanBlock(input.note)).length > MAX_NOTE_BYTES) return { ok: false, reason: "too_long" };
   const made = makeMessage(DRAFT_ID, "opportunity_response", bodyOf(o, me.name, input));
   if (!made.ok) return { ok: false, reason: made.reason === "too_large" ? "too_long" : "bad_note" };
   const largest = largestParcel(made.value);
