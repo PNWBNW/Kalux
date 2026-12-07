@@ -16,7 +16,7 @@ nothing in this package has read a Kalux program from the chain.
 | File | What it holds |
 |---|---|
 | `networks.ts` | Testnet and mainnet: explorer base, wallet network, network id; `pickNetwork` |
-| `program_names.ts` | The six program names and the `Deployment` type |
+| `program_names.ts` | The program names and the `Deployment` type |
 | `deployments.ts` | The one data file of what is deployed where (empty today) |
 | `program_table.ts` | The table built from it, checked on load; `isDeployed`, `programEntry`, `deployedProgramId`; `CREDITS_PROGRAM_ID` |
 | `function_table.ts` | The function table: each program's functions, each input's shape, the admin flag, the programs each touches |
@@ -474,6 +474,8 @@ type changed in the Leo fails the test instead of turning every value into a `wr
 | `listings.ts` | The listings program |
 | `requests.ts` | The requests program, and a request's id from its secret |
 | `cards.ts` | The cards program |
+| `marks.ts` | The marks program, the codec of a mark's domain, and `markStanding`, the rule for whether a mark shows |
+| `opportunities.ts` | The opportunities program: the facts codec, the board, a field merged with field 0, a business's own |
 
 ### Builders and readers, in general
 
@@ -831,6 +833,117 @@ the signer's, or already as asked (`set_shown`).
 holderName }` or null; `holderName` is `held` while `owner_of[key]` is the holder. The app draws a
 card only while it is `shown` and `held`. A card with any member other than the three, or of
 another type, is `bad_value`.
+
+### kalux_marks_v1
+
+Neither this program nor `kalux_opportunities_v1` is in `deployments.ts`: their readers answer
+`not_deployed` until one is, and their builders work today. `marks.test.ts` compares every function's inputs, both mappings, both
+structs and the constants (the three check bits the program names, the domain's 4 to 253 bytes and
+9 fields, the 400 days, `NEVER`, `NOBODY`) with the Leo source and with core's `MARK_CHECKS` and
+domain sizes, and every function's inputs with the table in `programs/README.md`.
+
+| Builder | Refuses |
+|---|---|
+| `addMarkerInputs(marker)` (admin) | `bad_address`, `zero_address` |
+| `retireMarkerInputs(marker, voidFrom)` (admin) | `bad_address`, `bad_void_from` (not 0 to 2^32 - 2; the largest u32 means trusted) |
+| `markInputs({ name, account, marker, checks, domain, evidence, days })` | `bad_name`, `bad_address`, `zero_address`, `own_account` (the account is the marker's), `bad_checks` (core's `markChecksFailure`), `bad_domain` (core's `parseMarkDomain`), `bad_evidence` (0 or not a field), `bad_days` (not 1 to 400) |
+| `unmarkInputs(nameOrKey)` | `bad_name`, `bad_key` |
+| `acceptMarkInputs(mark)` | `bad_mark` (not a mark this reader decoded) |
+| `dropMarkInputs()` | Nothing: it has no inputs |
+
+`markInputs` takes the name and computes its key, so a key is never typed in. A check bit the app
+has no words for passes, as on chain; the marker page refuses it (core's `planMark`).
+`acceptMarkInputs` sends back the stored mark's `checks`, `domain_len`, `domain` and `evidence`
+exactly as `readMark` decoded them, the fields as stored, never packed again, so the program's
+check that each equals the stored mark passes only for the mark the holder read.
+
+`packMarkDomain(domain)` packs a domain core takes into its length and 9 fields of 31 bytes,
+little-endian; null is length 0 and nine zero fields. `unpackMarkDomain(length, fields)` gives the
+text back only when the fields are exactly as packing makes them and every byte is ASCII.
+
+| Reader | Answer |
+|---|---|
+| `readMark(ctx, name)`, `readMarkByKey(ctx, key)` | One `ChainMark`, or null |
+| `readMarker(ctx, account)` | `{ account, addedAt, voidFrom }`, or null when the admin never added it |
+| `readMarkStanding(ctx, nameOrKey, shown, { height? })` | `markStanding` over the mark, `owner_of` and `info` by the same key, `markers[by]`, `markers[ended_by]` when someone other than the holder ended it, and the latest height. Any read that fails fails the answer: the page says it could not check (core's `MARK_COULD_NOT_CHECK`), never that there is no mark |
+
+A mark is `bad_value` when a member differs; the holder or the marker is the zero address, or they
+are one account; the checks break the program's rule; the domain length is not 0 with no domain
+bit and 4 to 253 with one, or a field past it is not 0; the evidence is 0; its life is not a whole
+1 to 400 days of 28,800 blocks; an accept is outside `[marked_at, expires_at)`; or an end height is
+set with nobody as the ender, or comes before the mark or its accept.
+
+`markStanding({ mark, name, marker, ender, height, shown })` is pure. It checks the design's six
+rules in order and gives the first that fails:
+
+| Rule | Shown when | Reasons |
+|---|---|---|
+| 1 | There is a mark, and its holder accepted it | `no_mark`, `not_accepted` |
+| 2 | It has not ended (or rule 6 ignores the end), and the height is below `expires_at` | `ended` (with `endedBy`: `holder` or `marker`), `expired` |
+| 3 | The shown account, the holder and `owner_of[key]` are one account, and `info[key]` is a business name | `not_the_holder`, `name_not_held`, `not_a_business` |
+| 4 | `markers[by].void_from` is above `marked_at` | `marker_not_read`, `marker_unknown`, `marker_void` |
+| 5 | Every check bit is one core has words for, and the domain is exactly as packed, ASCII, and one core shows | `unknown_check`, `bad_domain` |
+| 6 | An end by anyone but the holder is ignored when `markers[ended_by].void_from` is at or below `ended_at`; the holder's end always counts; an ender not in `markers` counts, as the program reads it | `ender_not_read` |
+
+A shown mark comes with the domain, core's sentences and label, and `endIgnored` when rule 6
+ignored an end. For `marker` and `ender`, null is "not in `markers`" and undefined "not read", so a
+mark is never shown on a guess.
+
+### kalux_opportunities_v1
+
+An opportunity is keyed by its poster and an id from 1 to 2^248 - 1 the app chooses
+(`opportunityIdFromBytes(31 random bytes)`, little-endian). Its body is bytes the app writes; this
+package packs them into the program's `Body` (1 to 1,488 bytes, 48 fields) and reads them back
+exactly, and judges nothing inside them. `opportunities.test.ts` compares every function's inputs,
+every mapping and struct, and the constants with the Leo source; the codes the comments on `Facts`
+list with the ranges the codec takes; `CURRENCY_NONE` and `CURRENCY_USD` with core's `CURRENCIES`;
+the two algorithms and their key lengths with the jobs binding's; and every function's inputs with
+the table in `programs/README.md`.
+
+The facts are codes, as the program stores them (`OpportunityFactCodes`): kind 1 to 5, direction 1
+or 2, place 1 to 3, value type 0 to 5, the currency, and the two amounts in its smallest unit.
+`opportunityFactsFit` is the program's `facts_ok` with core's `currencyFits`: no value (type 0,
+currency 0, both amounts 0), or a value (type 1 to 5, a currency the programs accept, which is US
+dollars only today, the top at least the bottom and at least 1).
+
+| Builder | Refuses |
+|---|---|
+| `postOpportunityInputs({ id, business, fieldOfWork, facts, responseOffer, days, body, validUntil })` | `bad_opportunity_id`, `bad_name`, `bad_field_of_work` (not 0 and not in core's list), `bad_facts`, `bad_response_key` (not a hybrid offer crypto accepts), `bad_days` (not 1 to 30), `body_too_short`, `body_too_long`, `bad_body`, `bad_valid_until` |
+| `updateOpportunityInputs({ id, facts, responseOffer, days, body, validUntil })` | The same, less the name and the field of work |
+| `closeOpportunityInputs(id, validUntil)` | `bad_opportunity_id`, `bad_valid_until` |
+| `removeOpportunityInputs(poster, id)` (admin) | `bad_address`, `bad_opportunity_id` (any field from 1 the program holds) |
+| `setOpportunityCapInputs(cap)` (admin) | `bad_cap` (not 1 to 1,000) |
+| `setOpportunityFeeInputs(fee)` (admin) | `bad_fee` (not a u64) |
+
+The response key is split as the program holds it: the P-256 half packed into `response_key`, the
+algorithm and the ML-KEM encapsulation key into `response_kem`. On chain only: a block past
+`valid_until`, an opportunity fee other than 0, a signer that does not own the business name, an
+id already used, the open cap reached (`post`); no such opportunity, not open or expired, the name
+no longer held (`update`); not open (`close`); a caller that is not the signer (`post`, `update`).
+
+| Reader | Answer |
+|---|---|
+| `readOpportunity(ctx, poster, id, { height? })` | One `ChainOpportunity` (the facts, field of work, heights, `stored` and `status` at the height, body bytes, the whole response offer and its algorithm, and `businessName`), or null |
+| `readOpportunityBoardPage(ctx, { size, before?, height? })` | A page of the whole board, newest first |
+| `readFieldOpportunities(ctx, fieldOfWork, { size, before?, height? })` | Field n merged with field 0 by `posted_at`, newest first, the field's own first on a tie; each entry says which list it came from; the cursor holds a `before` index per list. Field 0 alone gives only those open to any field |
+| `readBusinessOpportunities(ctx, account, { size, before?, height? })` | A page of one account's own |
+| `readOpportunityBoardCount(ctx)`, `readOpportunityOpenCount(ctx, account)` | The counts; 0 when unset |
+| `readOpportunitySettings(ctx)` | `{ openCap, opportunityFee, postingAllowed }`; unset means 10 and 0 |
+
+`businessName` is `held` while `owner_of` (read by the key computed from the name the opportunity
+publishes) is the poster, `not_held` once it is not, and `unchecked` when the names program could
+not be read. The app shows an opportunity only while it is `held`. The status is worked out here:
+removed, closed, expired from `expires_at` on, else open.
+
+One bad entry is a gap at its place, never a blank page. An opportunity is `bad_value` (a
+`bad_item` gap in a page) when a member differs; the business is not a valid name or its key is not
+the stored key; the facts break `facts_ok`; the field of work is not 0 and not in core's list; the
+response key is not a point on the curve; the status is not 1 to 3; the heights are out of order,
+or an open one does not expire a whole 1 to 30 days after its last update; its poster is not the
+key's; it is listed under a field index that is not its own; or its body or ML-KEM half is missing
+or not exactly as packed. An ML-KEM-768 half is checked by crypto (FIPS 203's modulus check
+included); an ML-KEM-1024 half, which the program accepts and crypto does not seal to yet, is
+checked for its length only.
 
 ## Limits
 

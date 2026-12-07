@@ -116,7 +116,7 @@ export function unpackMarkDomain(length: number, fields: readonly bigint[]): Res
   if (fields.length !== MARK_DOMAIN_FIELDS || !isWhole(length, 0, MARK_DOMAIN_FIELDS * 31)) return fail("bad_domain_length");
   if (length === 0) return fields.every((f) => f === 0n) ? ok(null) : fail("nonzero_past_length");
   const bytes = unpackBytes(fields, length);
-  if (!bytes.ok) return fail(bytes.reason === "nonzero_padding" ? "nonzero_past_length" : "bad_domain_packing");
+  if (!bytes.ok) return fail(bytes.reason === "nonzero_padding" || bytes.reason === "bytes_past_length" ? "nonzero_past_length" : "bad_domain_packing");
   let text = "";
   for (const b of bytes.value) {
     if (b === 0 || b >= 0x80) return fail("not_ascii");
