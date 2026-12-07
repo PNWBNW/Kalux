@@ -104,7 +104,9 @@ describe("the function table matches the programs", () => {
         }
         expect(spec.inputs.filter(([, shape]) => isRecordShape(shape)).length).toBeLessThanOrEqual(1);
         expect(fn.visibilities).toEqual(spec.inputs.map(([, , v]) => v ?? spec.visibility));
-        expect(spec.admin).toBe(/std::ctx::program_owner\(\)/.test(fn.body));
+        // Admin-only means the caller must be the owner; kalux_marks_v1's `mark` and `unmark` also
+        // name the owner, as one way among others to replace or end a mark, and are not admin-only.
+        expect(spec.admin).toBe(/assert_eq\(admin_caller, std::ctx::program_owner\(\)\)/.test(fn.body));
         const others = PROGRAM_NAMES.filter((p) => p !== program && fn.body.includes(`${p}.aleo`));
         expect([...spec.touches].sort()).toEqual(others.sort());
       });
