@@ -157,3 +157,74 @@ business's own name on the list (never under an impostor form such as `paypal-he
 The sample (`components/marks/sample.tsx`, marked `SAMPLE-FIXTURE-MARK-ASKS`) is imported by no
 route; `components/marks/ask_pages.test.tsx` checks that and that the exported site holds none
 of it.
+
+## The marker's page (slice M6)
+
+"Check a business" at `/mark/check/` (`components/marks/MarkerPage.tsx`). Its words are in
+`components/marks/marker_copy.ts`; none says verified, trusted, safe or official.
+
+- **Who sees what** (`marker_role.ts`): `readMarkerRole` reads the `markers` entry of the linked
+  Shield account and the latest height, fresh. The form, the records and "End a mark by name"
+  open only for an entry the admin added and has not retired; the admin's part only for the
+  account every program's admin annotation names. An account never added sees that and nothing
+  else. A retired one sees that, and its records read only (nothing can be made or ended), so it
+  can hand them over: they travel in the account file. While the build's table has no marks or names program nothing is read and
+  the page says what opens when they are live.
+- **Planning a mark** (`marker.ts`): `planMarkLocal` parses the business's token, refuses another
+  network, then runs core's `planMark` (the marking rule) before anything else, then refuses the
+  app's own words, days outside 1 to 400, and a record core's `checkMarkEvidence` refuses. The
+  rule comes first because the evidence check alone accepts a record for a domain the rule refuses
+  (a shared host's address, a look-alike). `planMarkerMark` then reads, fresh, the marker's entry,
+  the height, `owner_of`, `info`, `reserved_for`, `account_kind` and the mark on the name, and
+  refuses what the program would: the marker's own name or one kept for it, a name held by another
+  account or as a person's, a name nobody holds that is not kept for the token's account (unless
+  the admin may keep it for that account, below), a person's account, and a standing mark by
+  another marker the admin has not retired (unless the caller is the admin). It also refuses the
+  marker's own standing mark on the name unless the marker ticks "Renew my mark on this name"
+  (`already_made`): a renewal replaces it and resets the business's accept. Nothing is read when
+  the local rules refuse.
+- **Making it**: `makeMark` plans again, makes a 32-byte salt and the commitment, keeps the record
+  in the vault collection `mark_evidence` (`evidence.ts`, a hundred at most) with the time Shield
+  is asked (`sentAt`) before Shield is asked, then sends `mark` built by chain's `markInputs` (the
+  key computed from the token's name) through the wallet's one write path with a public fee, and
+  reads the mark back. When Shield surely did not send it the record is removed; when the end is
+  not known it stays. Nothing is signed when the record cannot be kept first.
+- **A mark that may still land**: `mark` names no last block, so for `MARK_SEND_HOLD_MS` (24 hours,
+  this app's choice) after Shield was asked, a record whose mark is not on chain stays, and
+  `makeMark` refuses another mark for the same name, account and marker (`may_still_land`, with
+  the time to look again): it would carry a second record and a second public fee, and replace the
+  first. The page also drops the plan after every answer, so Make is not pressed twice for one
+  check.
+- **A name the admin keeps for the business** (business-mark.md, section 5, steps 3 and 4): when
+  nobody holds the name and the admin has not kept it for the token's account yet but may (an
+  organisation's own name on the business list, kept back for nobody or for another account), the
+  check passes every rule a mark does, and the summary offers "Keep the record" instead of "Make
+  the mark". `keepRecord` keeps the record and its salt with `sentAt` null and signs nothing. Once
+  the admin has kept the name for the account, "Your records" offers "Make the mark", and
+  `makeKeptMark` plans it again fresh and sends `mark` with that same commitment (the time Shield
+  is asked written first; set back to null when Shield surely did not send it). The admin's
+  `reserve_for` is refused (`no_record`) when the admin is a marker itself and keeps no record of
+  that token on this device; when the admin is not a marker, the step says to keep a name only once
+  the marker who checked the token says it keeps the record.
+- **The signing account**: every call is planned for the linked account, and the port
+  (`marker_port.ts`) sends nothing when Shield holds another one just before the write path is
+  asked (`account_changed`, or `not_connected`).
+- **Ending a mark** (`planUnmark`, `endMark`): the program's rules for `unmark`: an end that
+  counts (the holder's, or a marker's made before its retirement) cannot be ended again, and
+  another standing marker's mark only by the admin.
+- **The records** (`readKept`, `removeKept`): each kept record with what its mark is now. A record
+  can be removed: at any time when nothing was signed with it; when no mark carries it, once
+  `MARK_SEND_HOLD_MS` has passed since Shield was asked; when its mark ended or ran out, a year
+  (`EVIDENCE_KEEP_BLOCKS`) after; when another mark replaced it, a year after it could have ended
+  (the replacing mark's height plus the record's days, since a replaced mark was made before the
+  one that replaced it), and not within the hold. `removeKept` reads the chain again and removes
+  only what those rules allow.
+- **The admin's part** (`marker_admin.ts`): `add_marker` (refused for the zero address and for any
+  account the mapping holds), `retire_marker` (refused above the latest block and unless it moves
+  earlier), and `reserve_for` taken from a business's token (only an organisation's own name on the
+  business list that the chain keeps reserved, never a held name, one in its release hold, a
+  person's account or the admin's). Each is sent with `allowAdmin` and read back.
+
+The sample (`components/marks/marker_sample.tsx`, marked `SAMPLE-FIXTURE-MARKER`) is imported by no
+route; `components/marks/marker_pages.test.tsx` checks that and that the exported site holds none
+of it.

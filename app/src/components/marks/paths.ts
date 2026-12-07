@@ -6,6 +6,8 @@ import { fragmentHref } from "../address/fragment";
 export const MARKS_PATHS = {
   mine: "/mark/",
   askName: "/mark/name/",
+  /** "Check a business", the marker's page; the admin's part is on it too. */
+  marker: "/mark/check/",
 } as const;
 
 /** The key of "Ask for your name"'s address: the name asked for. */
