@@ -16,7 +16,10 @@
 //                                   token's. Offered only for an organisation's own name on the
 //                                   business list that the chain keeps reserved (for nobody, or for
 //                                   another account), never for a held name or one in a release
-//                                   hold, never for a person's account or the admin's own.
+//                                   hold, never for a person's account or the admin's own. A
+//                                   marker keeps its record of the token first (marker.ts,
+//                                   `keepRecord`); when the admin is a marker itself on this
+//                                   device, the call is refused unless that record is here.
 //
 // Each goes through the wallet's one write path with the caller saying it is the admin (K-09); the
 // program still decides on chain. While the programs are not in the build's table nothing is read
@@ -42,6 +45,7 @@ import {
 import { type MarkNetwork, type MarkTokenFailure, type Name, businessMatch, parseMarkToken } from "@kalux/core";
 import { isOrganisationForm } from "./ask";
 import { marksLive } from "./live";
+import type { KeptEvidence } from "./evidence";
 import type { MarkerPort } from "./marker_port";
 import { ADMIN_ACCOUNT, isAdminAccount } from "./marker_role";
 import type { ReadOptions, WriteOutcome } from "./marker";
@@ -72,7 +76,9 @@ export type AdminRefusal =
   | { readonly reason: "in_hold"; readonly endsAt: number }
   | { readonly reason: "account_is_person" }
   /** reserve_for: the admin account claims no name (D17). */
-  | { readonly reason: "account_is_admin" };
+  | { readonly reason: "account_is_admin" }
+  /** reserve_for: the admin is a marker on this device and keeps no record of this token. */
+  | { readonly reason: "no_record" };
 
 type Refused = { ok: false; refusal: AdminRefusal };
 const no = (refusal: AdminRefusal): Refused => ({ ok: false, refusal });
@@ -143,7 +149,19 @@ export type PlannedKeep = {
   readonly movesFrom: string | null;
 };
 
-export async function planKeepName(chain: ChainContext | null, me: string | null, typedToken: string, options: ReadOptions = {}): Promise<{ ok: true; plan: PlannedKeep } | Refused> {
+/**
+ * Plans `reserve_for` from a business's token. `records`, when given, are the records this account
+ * keeps as a marker on this device: the call is then refused unless one of them is for the token's
+ * name and account (the marker's check comes before the admin's write, business-mark.md, section 5).
+ * When the admin is not a marker, another account holds the record, and the page says so.
+ */
+export async function planKeepName(
+  chain: ChainContext | null,
+  me: string | null,
+  typedToken: string,
+  options: ReadOptions = {},
+  records?: readonly KeptEvidence[],
+): Promise<{ ok: true; plan: PlannedKeep } | Refused> {
   const closed = gate(chain, me);
   if (closed) return closed;
   const c = chain as ChainContext;
@@ -156,6 +174,7 @@ export async function planKeepName(chain: ChainContext | null, me: string | null
   if (account === ADMIN_ACCOUNT) return no({ reason: "account_is_admin" });
   // Only an organisation's own name on the list: never an impostor form kept around it.
   if (businessMatch(name)?.exact !== true || !isOrganisationForm(name)) return no({ reason: "not_listed" });
+  if (records !== undefined && !records.some((e) => e.record.name === name && e.record.account === account && e.record.marker === me)) return no({ reason: "no_record" });
   const read = freshRead(options);
   const [owner, reserved, keptFor, release, kind, height] = await Promise.all([
     readOwnerOf(c, name, read),
@@ -182,9 +201,9 @@ export type AdminDone = { readonly ok: false; readonly refusal: AdminRefusal } |
 
 type Deps = { readonly chain: ChainContext | null; readonly port: MarkerPort };
 
-async function sendAdmin(deps: Deps, call: { ok: true; value: Parameters<MarkerPort["send"]>[0] } | { ok: false }, confirm: () => Promise<boolean>): Promise<AdminDone> {
+async function sendAdmin(deps: Deps, me: string, call: { ok: true; value: Parameters<MarkerPort["send"]>[0] } | { ok: false }, confirm: () => Promise<boolean>): Promise<AdminDone> {
   if (!call.ok) return no({ reason: "not_buildable" });
-  const sent = await deps.port.send(call.value, { admin: true });
+  const sent = await deps.port.send(call.value, { admin: true, as: me });
   if (sent.kind === "not_sent" && sent.problem === "refused" && sent.detail === "not_in_table") return no({ reason: "not_live" });
   if (sent.kind !== "on_chain") return { ok: true, outcome: sent };
   const done = await confirm().catch(() => false);
@@ -196,7 +215,7 @@ export async function addMarker(deps: Deps, me: string | null, typed: string, op
   const planned = await planAddMarker(deps.chain, me, typed, options);
   if (!planned.ok) return planned;
   const { marker } = planned.plan;
-  return sendAdmin(deps, addMarkerInputs(marker), async () => {
+  return sendAdmin(deps, me as string, addMarkerInputs(marker), async () => {
     const r = await readMarker(deps.chain as ChainContext, marker, freshRead(options));
     return r.ok && r.value !== null && r.value.voidFrom === MARKER_TRUSTED;
   });
@@ -207,18 +226,18 @@ export async function retireMarker(deps: Deps, me: string | null, typed: string,
   const planned = await planRetireMarker(deps.chain, me, typed, typedFrom, options);
   if (!planned.ok) return planned;
   const { marker, voidFrom } = planned.plan;
-  return sendAdmin(deps, retireMarkerInputs(marker, voidFrom), async () => {
+  return sendAdmin(deps, me as string, retireMarkerInputs(marker, voidFrom), async () => {
     const r = await readMarker(deps.chain as ChainContext, marker, freshRead(options));
     return r.ok && r.value !== null && r.value.voidFrom === voidFrom;
   });
 }
 
 /** Keeps a name for the token's account: planned again fresh, then one approval in Shield, then read back. */
-export async function keepName(deps: Deps, me: string | null, typedToken: string, options: ReadOptions = {}): Promise<AdminDone> {
-  const planned = await planKeepName(deps.chain, me, typedToken, options);
+export async function keepName(deps: Deps, me: string | null, typedToken: string, options: ReadOptions = {}, records?: readonly KeptEvidence[]): Promise<AdminDone> {
+  const planned = await planKeepName(deps.chain, me, typedToken, options, records);
   if (!planned.ok) return planned;
   const { name, account } = planned.plan;
-  return sendAdmin(deps, reserveForInputs(name, account), async () => {
+  return sendAdmin(deps, me as string, reserveForInputs(name, account), async () => {
     const r = await readReservedFor(deps.chain as ChainContext, name, freshRead(options));
     return r.ok && r.value === account;
   });

@@ -7,7 +7,7 @@ import { MARKER_TRUSTED } from "@kalux/chain";
 import { type MarkRefusal, checkMarkEvidence, markToken } from "@kalux/core";
 import { ADDRESS_A } from "../../account/test_support";
 import { loadEvidence } from "../../marks/evidence";
-import { type MarkerRefusal, type UnmarkRefusal, makeMark, planMarkerMark, readKept } from "../../marks/marker";
+import { type MarkerRefusal, type UnmarkRefusal, keepRecord, makeMark, planMarkerMark, readKept } from "../../marks/marker";
 import type { AdminRefusal } from "../../marks/marker_admin";
 import { ADMIN_ACCOUNT, type MarkerRole, readMarkerRole } from "../../marks/marker_role";
 import { DAY, fakeMarks } from "../../marks/test_support";
@@ -56,6 +56,8 @@ function model(over: Partial<MarkerModel> = {}): MarkerModel {
     kept: [],
     planMark: refused,
     makeMark: no,
+    keepRecord: no,
+    makeKept: no,
     planEnd: refused,
     end: no,
     remove: no,
@@ -179,7 +181,10 @@ describe("the form and the summary", () => {
   it("a mark that replaces this marker's own, or one for a name kept and not held, says so", async () => {
     const own = world();
     own.mark(NAME, { holder: ADDRESS_A, by: MARKER_ACCOUNT, checks: 1, domain: DOMAIN });
-    const p = await planMarkerMark(own.chain, formOf(filled()), MARKER_ACCOUNT);
+    const again = await planMarkerMark(own.chain, formOf(filled()), MARKER_ACCOUNT);
+    expect(again.ok).toBe(false);
+    if (!again.ok) expect(markerRefusalLine(again.refusal).title).toBe(MARKER.refusal.already_made(own.get(NAME)!.expiresAt));
+    const p = await planMarkerMark(own.chain, formOf(filled({ renew: true })), MARKER_ACCOUNT);
     if (!p.ok) throw new Error("plan");
     const m = model({ role: await readMarkerRole(own.chain, MARKER_ACCOUNT) });
     expect(readable(renderToStaticMarkup(<PlanSummary model={m} plan={p.plan} onMake={() => undefined} />))).toContain(MARKER.plan.replaces(MARKER_ACCOUNT, true));
@@ -189,6 +194,27 @@ describe("the form and the summary", () => {
     const k = await planMarkerMark(kept.chain, formOf(filled()), MARKER_ACCOUNT);
     if (!k.ok) throw new Error("plan");
     expect(readable(renderToStaticMarkup(<PlanSummary model={m} plan={k.plan} onMake={() => undefined} />))).toContain(MARKER.plan.keptNotHeld);
+    // A name the admin has not kept for the account yet: the summary offers to keep the record, never to make the mark.
+    const waiting = fakeMarks();
+    waiting.addMarker(MARKER_ACCOUNT);
+    waiting.reserve("paypal");
+    const pp = await planMarkerMark(
+      waiting.chain,
+      formOf(filled({ token: tokenOf("paypal"), domain: "paypal.com", fileText: `${tokenOf("paypal")}\n`, own: true })),
+      MARKER_ACCOUNT,
+    );
+    if (!pp.ok) throw new Error("plan");
+    const markup = renderToStaticMarkup(<PlanSummary model={{ ...m, connected: false }} plan={pp.plan} onMake={() => undefined} />);
+    expect(readable(markup)).toContain(MARKER.plan.awaitingReserve);
+    expect(markup).toMatch(/<button[^>]*>Keep the record<\/button>/);
+    expect(markup).not.toContain(MARKER.plan.make);
+    expect(markup).not.toContain('disabled=""');
+  });
+
+  it("the renewal box is not shown until a check finds this marker's own mark standing", () => {
+    expect(page(model())).not.toContain(MARKER.form.renew);
+    expect(formOf(filled({ renew: true })).renew).toBe(true);
+    expect(formOf(filled()).renew).toBe(false);
   });
 });
 
@@ -206,19 +232,69 @@ describe("the records", () => {
     expect(waiting).toContain(MARKER.kept.keepFor);
     expect(waiting).not.toContain(MARKER.kept.remove(NAME));
     f.set(NAME, { evidence: 5n });
-    const replaced = page(model({ role, kept: await readKept(f.chain, entries, MARKER_ACCOUNT) }));
-    expect(replaced).toContain(MARKER.kept.state.replaced);
-    expect(replaced).toContain(MARKER.kept.remove(NAME));
+    const until = f.get(NAME)!.markedAt + 365 * DAY + 365 * DAY;
+    const replaced = page(model({ role, kept: await readKept(f.chain, entries, MARKER_ACCOUNT, { now: Date.now() + 2 * 86_400_000 }) }));
+    expect(replaced).toContain(MARKER.kept.state.replaced(until));
+    expect(replaced).toContain(MARKER.kept.keepFor);
+    expect(replaced).not.toContain(MARKER.kept.remove(NAME));
     expect(replaced).not.toContain(MARKER.kept.end(NAME));
+    f.height = until;
+    expect(page(model({ role, kept: await readKept(f.chain, entries, MARKER_ACCOUNT, { now: Date.now() + 2 * 86_400_000 }) }))).toContain(MARKER.kept.remove(NAME));
     expect(page(model({ role, kept: null }))).toContain(MARKER.kept.damaged);
     expect(page(model({ role, kept: [] }))).toContain(MARKER.kept.none);
+  });
+
+  it("a record whose mark may still land offers no Remove; a record waiting for the admin offers Make once the name is kept", async () => {
+    const f = world();
+    f.failNext(MARKER_ACCOUNT, { kind: "maybe", detail: "timeout" });
+    await makeMark({ chain: f.chain, port: f.writer(MARKER_ACCOUNT), session: f.session, now: () => 1_000 }, formOf(filled()), MARKER_ACCOUNT);
+    const entries = (await loadEvidence(f.session))!;
+    const role = await readMarkerRole(f.chain, MARKER_ACCOUNT);
+    const soon = page(model({ role, kept: await readKept(f.chain, entries, MARKER_ACCOUNT, { now: 2_000 }) }));
+    expect(soon).not.toContain(MARKER.kept.remove(NAME));
+    expect(soon).toContain(MARKER.kept.keepFor);
+    expect(soon).not.toContain(MARKER.kept.state.noMark);
+    const later = page(model({ role, kept: await readKept(f.chain, entries, MARKER_ACCOUNT, { now: 1_000 + 86_400_000 }) }));
+    expect(later).toContain(MARKER.kept.state.noMark);
+    expect(later).toContain(MARKER.kept.remove(NAME));
+
+    const g = fakeMarks();
+    g.addMarker(MARKER_ACCOUNT);
+    g.reserve("paypal");
+    const pp = formOf(filled({ token: tokenOf("paypal"), domain: "paypal.com", fileText: `${tokenOf("paypal")}\n`, own: true }));
+    expect((await keepRecord({ chain: g.chain, session: g.session }, pp, MARKER_ACCOUNT)).ok).toBe(true);
+    const waiting = (await loadEvidence(g.session))!;
+    const gRole = await readMarkerRole(g.chain, MARKER_ACCOUNT);
+    const before = page(model({ role: gRole, kept: await readKept(g.chain, waiting, MARKER_ACCOUNT) }));
+    expect(before).toContain(MARKER.kept.state.awaiting);
+    expect(before).not.toContain(MARKER.kept.make("paypal"));
+    expect(before).toContain(MARKER.kept.remove("paypal"));
+    g.keepFor("paypal", ADDRESS_A);
+    const after = page(model({ role: gRole, kept: await readKept(g.chain, waiting, MARKER_ACCOUNT) }));
+    expect(after).toContain(MARKER.kept.state.awaitingReady);
+    expect(after).toContain(MARKER.kept.make("paypal"));
+  });
+
+  it("a retired marker sees its records, read only, and no form", async () => {
+    const f = world();
+    await makeMark({ chain: f.chain, port: f.writer(MARKER_ACCOUNT), session: f.session }, formOf(filled()), MARKER_ACCOUNT);
+    f.addMarker(MARKER_ACCOUNT, f.height - 1);
+    const role = await readMarkerRole(f.chain, MARKER_ACCOUNT);
+    const text = page(model({ role, kept: await readKept(f.chain, (await loadEvidence(f.session))!, MARKER_ACCOUNT, { trusted: false }) }));
+    expect(text).toContain(MARKER.role.retiredTitle);
+    expect(text).toContain(MARKER.role.retiredRecords);
+    expect(text).toContain(MARKER.kept.made(NAME, DOMAIN));
+    for (const absent of [MARKER.form.check, MARKER.kept.end(NAME), MARKER.end.heading, MARKER.admin.heading]) expect(text).not.toContain(absent);
   });
 
   it("every state of a record's mark has its words", () => {
     const m = { expiresAt: 9 } as never;
     const lines = [
-      keptLine({ kind: "no_mark" }),
-      keptLine({ kind: "replaced" }),
+      keptLine({ kind: "awaiting_reserve", ready: false }),
+      keptLine({ kind: "awaiting_reserve", ready: true }),
+      keptLine({ kind: "no_mark", until: 2_000, mayLand: true }),
+      keptLine({ kind: "no_mark", until: 2_000, mayLand: false }),
+      keptLine({ kind: "replaced", until: 9 }),
       keptLine({ kind: "waiting", mark: m }),
       keptLine({ kind: "accepted", mark: m }),
       keptLine({ kind: "ended", mark: m, by: "holder" }),
@@ -239,6 +315,7 @@ const MARKER_REFUSALS: MarkerRefusal[] = [
   { reason: "bad_token", failure: "bad_name" }, { reason: "bad_token", failure: "bad_account" }, { reason: "other_network", network: "mainnet" },
   { reason: "app_name" }, { reason: "bad_days" }, { reason: "marker_holds" }, { reason: "held_by_other" }, { reason: "held_as_person" },
   { reason: "not_kept_for_account" }, { reason: "account_is_person" }, { reason: "standing_other", by: MARKER_ACCOUNT }, { reason: "unreadable" },
+  { reason: "already_made", expiresAt: 9 }, { reason: "may_still_land", sentAt: 1, until: 2 }, { reason: "not_needed" }, { reason: "record_waiting" }, { reason: "not_found" },
   { reason: "not_kept" }, { reason: "too_many" }, { reason: "damaged" }, { reason: "not_buildable" },
 ];
 const RULE_REFUSALS: MarkRefusal[] = [
@@ -261,6 +338,7 @@ const ADMIN_REFUSALS: AdminRefusal[] = [
   { reason: "above_height", height: 9 }, { reason: "not_earlier", stored: 9 }, { reason: "bad_token", failure: "not_a_token" }, { reason: "other_network", network: "mainnet" },
   { reason: "not_listed" }, { reason: "not_reserved" }, { reason: "already_kept" }, { reason: "held" }, { reason: "in_hold", endsAt: 9 }, { reason: "account_is_person" },
   { reason: "account_is_admin" },
+  { reason: "no_record" },
 ];
 
 /** Core's words for what does not hold together in a record, as the page shows them. */

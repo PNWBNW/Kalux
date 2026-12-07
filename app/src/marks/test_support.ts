@@ -114,6 +114,8 @@ export type FakeMarks = {
   get(name: string): ChainMark | undefined;
   port(address: string, before?: () => void | Promise<void>): MarksPort & { readonly shield: FakeShield };
   failNext(address: string, outcome: SendOutcome): void;
+  /** The next call from `address` through `writer` runs on chain, but the page is told `outcome` (a mark that landed while the page stopped waiting). */
+  landButSay(address: string, outcome: SendOutcome): void;
   /** The names program keeps the name reserved for nobody (`reserve`). */
   reserve(name: string): void;
   /** The name was released at `height` (a release hold runs 365 days from it). */
@@ -138,6 +140,7 @@ export function fakeMarks(): FakeMarks {
   const released = new Map<string, number>();
   const kinds = new Map<string, "business" | "person">();
   const failures = new Map<string, SendOutcome[]>();
+  const landings = new Map<string, SendOutcome[]>();
   const calls: { by: string; call: MarksCall }[] = [];
   const marksPath = `program/${idOf(MARKS_PROGRAM)}/mapping/`;
   const namesPath = `program/${idOf(NAMES_PROGRAM)}/mapping/`;
@@ -389,7 +392,9 @@ export function fakeMarks(): FakeMarks {
           admin.push(options.admin);
           const failure = failures.get(address)?.shift();
           if (failure) return failure;
+          const said = landings.get(address)?.shift();
           const refused = runMarker(address, call);
+          if (said) return said;
           if (refused !== null) return { kind: "not_sent", problem: "rejected", detail: `rejected_${refused}` };
           return { kind: "on_chain" };
         },
@@ -399,6 +404,11 @@ export function fakeMarks(): FakeMarks {
       const list = failures.get(address) ?? [];
       list.push(outcome);
       failures.set(address, list);
+    },
+    landButSay(address, outcome) {
+      const list = landings.get(address) ?? [];
+      list.push(outcome);
+      landings.set(address, list);
     },
   };
   return fake;

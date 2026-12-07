@@ -8,8 +8,8 @@
 import { randomBytes } from "@kalux/crypto";
 import type { MarkNetwork } from "@kalux/core";
 import { useShield, useWrite } from "@kalux/wallet";
-import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { type KeptEvidence, loadEvidence, removeEvidence } from "../../marks/evidence";
+import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { type KeptEvidence, loadEvidence } from "../../marks/evidence";
 import { marksLive } from "../../marks/live";
 import {
   type KeptView,
@@ -21,11 +21,16 @@ import {
   type PlannedUnmark,
   type UnmarkDone,
   type UnmarkRefusal,
+  type KeepDone,
+  type RemoveDone,
   endMark,
+  keepRecord,
+  makeKeptMark,
   makeMark,
   planMarkerMark,
   planUnmark,
   readKept,
+  removeKept,
 } from "../../marks/marker";
 import {
   type AdminDone,
@@ -68,6 +73,10 @@ export type MarkerModel = {
   readonly kept: readonly KeptView[] | null | undefined;
   planMark(form: MarkForm): Promise<Planned<PlannedMark, MarkerRefusal>>;
   makeMark(form: MarkForm): Promise<ActResult>;
+  /** Keeps the record for a name the admin has not kept for the account yet; nothing is signed. */
+  keepRecord(form: MarkForm): Promise<ActResult>;
+  /** Makes the mark from a record kept with nothing signed. */
+  makeKept(entry: KeptEvidence): Promise<ActResult>;
   planEnd(name: string): Promise<Planned<PlannedUnmark, UnmarkRefusal>>;
   end(name: string): Promise<ActResult>;
   remove(entry: KeptEvidence): Promise<ActResult>;
@@ -90,17 +99,30 @@ export function useMarker(): MarkerModel {
   return value;
 }
 
-/** The words for how making a mark ended, with what happened to its record. */
-export function markLine(done: MarkDone): ActResult {
+/** The words for how making a mark ended, with what happened to its record (`fromKept`: made from a record that waited, which goes back to waiting). */
+export function markLine(done: MarkDone, fromKept = false): ActResult {
   if (!done.ok) {
     const r = markerRefusalLine(done.refusal);
     return { ok: false, line: r.title, lines: r.lines };
   }
   const said = outcomeLine("mark", done.outcome);
   const o = done.outcome;
-  if (o.kind === "not_sent") return { ...said, lines: [MARKER.outcome.recordGone] };
+  if (o.kind === "not_sent") return { ...said, lines: [fromKept ? MARKER.outcome.recordBackToWaiting : MARKER.outcome.recordGone] };
   if (o.kind === "maybe") return { ...said, lines: [MARKER.outcome.recordKept] };
   return said;
+}
+
+/** The words for keeping a record with nothing signed. */
+export function keepRecordLine(done: KeepDone): ActResult {
+  if (done.ok) return { ok: true, line: MARKER.outcome.recordWaiting };
+  const r = markerRefusalLine(done.refusal);
+  return { ok: false, line: r.title, lines: r.lines };
+}
+
+/** The words for removing a record. */
+export function removeLine(done: RemoveDone): ActResult {
+  if (done.ok) return { ok: true, line: MARKER.kept.removed };
+  return { ok: false, line: done.reason === "kept" ? MARKER.kept.notRemovedKept : MARKER.kept.notRemoved };
 }
 
 export function endLine(done: UnmarkDone): ActResult {
@@ -126,6 +148,10 @@ export function LiveMarker({ children }: { children: ReactNode }) {
   const [kept, setKept] = useState<readonly KeptView[] | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const me = role?.kind === "read" ? role.account : null;
+  const trusted = role?.kind === "read" && role.trusted;
+  // The account Shield holds right now, read by the port just before each call.
+  const holds = useRef<string | null>(null);
+  holds.current = shield.state.status === "connected" ? shield.state.address : null;
 
   const refresh = useCallback(async () => {
     let read: MarkerRole;
@@ -138,7 +164,7 @@ export function LiveMarker({ children }: { children: ReactNode }) {
     if (!session || read.kind !== "read") return setKept(undefined);
     try {
       const entries = await loadEvidence(session);
-      setKept(entries === null ? null : await readKept(chain, entries, read.account));
+      setKept(entries === null ? null : await readKept(chain, entries, read.account, { trusted: read.trusted }));
     } catch {
       setKept(null);
     }
@@ -149,7 +175,7 @@ export function LiveMarker({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const { send } = write;
-  const port = useMemo(() => markerPort((r, o) => send(r, o)), [send]);
+  const port = useMemo(() => markerPort((r, o) => send(r, o), () => holds.current), [send]);
   const deps = useMemo<MarkerDeps | null>(() => (session ? { chain, port, session, now: Date.now, random: randomBytes } : null), [chain, port, session]);
 
   /** Runs one action with the page marked busy, then reads everything again. */
@@ -167,6 +193,12 @@ export function LiveMarker({ children }: { children: ReactNode }) {
     },
     [refresh],
   );
+  /** The records the admin's reserve_for is checked against: this account's, when it is a marker too. */
+  const adminRecords = useCallback(async (): Promise<readonly KeptEvidence[] | undefined> => {
+    if (!trusted) return undefined;
+    if (!session) return [];
+    return (await loadEvidence(session).catch(() => null)) ?? [];
+  }, [trusted, session]);
   const safely = useCallback(async <P, R>(work: () => Promise<Planned<P, R>>, failed: R): Promise<Planned<P, R>> => {
     try {
       return await work();
@@ -186,19 +218,21 @@ export function LiveMarker({ children }: { children: ReactNode }) {
     kept,
     planMark: (form) => safely(() => planMarkerMark(chain, form, me), { reason: "unreadable" } as MarkerRefusal),
     makeMark: (form) => act(async () => (deps ? markLine(await makeMark(deps, form, me)) : { ok: false, line: MARKER.refusal.damaged })),
+    keepRecord: (form) => act(async () => (deps ? keepRecordLine(await keepRecord(deps, form, me)) : { ok: false, line: MARKER.refusal.damaged })),
+    makeKept: (entry) => act(async () => (deps ? markLine(await makeKeptMark(deps, entry.commitment, me), true) : { ok: false, line: MARKER.refusal.damaged })),
     planEnd: (name) => safely(() => planUnmark(chain, name, me), { reason: "unreadable" } as UnmarkRefusal),
     end: (name) => act(async () => endLine(await endMark({ chain, port }, name, me))),
     remove: (entry) =>
       act(async () => {
         if (!session) return failedRead;
-        return (await removeEvidence(session, entry.commitment)) ? { ok: true, line: MARKER.kept.removed } : { ok: false, line: MARKER.kept.notRemoved };
+        return removeLine(await removeKept({ chain, session, now: Date.now }, entry.commitment, me, { trusted }));
       }),
     planAdd: (typed) => safely(() => planAddMarker(chain, me, typed), { reason: "unreadable" } as AdminRefusal),
     add: (typed) => act(async () => adminLine("add", await addMarker({ chain, port }, me, typed))),
     planRetire: (typed, from) => safely(() => planRetireMarker(chain, me, typed, from), { reason: "unreadable" } as AdminRefusal),
     retire: (typed, from) => act(async () => adminLine("retire", await retireMarker({ chain, port }, me, typed, from))),
-    planKeep: (token) => safely(() => planKeepName(chain, me, token), { reason: "unreadable" } as AdminRefusal),
-    keep: (token) => act(async () => adminLine("keep", await keepName({ chain, port }, me, token))),
+    planKeep: (token) => safely(async () => planKeepName(chain, me, token, {}, await adminRecords()), { reason: "unreadable" } as AdminRefusal),
+    keep: (token) => act(async () => adminLine("keep", await keepName({ chain, port }, me, token, {}, await adminRecords()))),
     refresh,
   };
   return <MarkerProvider value={value}>{children}</MarkerProvider>;

@@ -5,7 +5,21 @@ import { createAccount, exportAccount, importAccount, MemoryStore, unlockAccount
 import { createFakeShield, sendWrite } from "@kalux/wallet";
 import { ADDRESS_A, ADDRESS_B, PASSPHRASE, memoryVault } from "../account/test_support";
 import { EVIDENCE_COLLECTION, MAX_EVIDENCE, keepEvidence, loadEvidence, newEvidence, parseEvidence, removeEvidence } from "./evidence";
-import { EVIDENCE_KEEP_BLOCKS, type MarkForm, endMark, makeMark, planMarkLocal, planMarkerMark, planUnmark, readKept } from "./marker";
+import {
+  EVIDENCE_KEEP_BLOCKS,
+  MARK_SEND_HOLD_MS,
+  type MarkForm,
+  endMark,
+  keepRecord,
+  makeKeptMark,
+  makeMark,
+  planMarkLocal,
+  planMarkerMark,
+  planUnmark,
+  readKept,
+  removeKept,
+} from "./marker";
+import { keepName, planKeepName } from "./marker_admin";
 import { MARKER_FEE, markerPort, markerRequest } from "./marker_port";
 import { ADMIN_ACCOUNT, readMarkerRole } from "./marker_role";
 import { DAY, fakeMarks } from "./test_support";
@@ -190,6 +204,11 @@ describe("planning against the chain", () => {
   it("may write over its own mark, an ended or expired one, a retired marker's, and, as the admin, any", async () => {
     const own = world();
     own.mark(NAME, { holder: ADDRESS_A, by: MARKER, checks: 1, domain: DOMAIN });
+    // Its own standing mark only as a renewal, asked for.
+    expect(await planMarkerMark(own.chain, form(), MARKER)).toEqual({ ok: false, refusal: { reason: "already_made", expiresAt: own.get(NAME)!.expiresAt } });
+    expect(await planMarkerMark(own.chain, form({ renew: true }), MARKER)).toMatchObject({ ok: true, plan: { replaces: { by: MARKER } } });
+    // Once it ended or ran out, no renewal is needed.
+    own.set(NAME, { expiresAt: own.height });
     expect(await planMarkerMark(own.chain, form(), MARKER)).toMatchObject({ ok: true, plan: { replaces: { by: MARKER } } });
     for (const change of [
       (f: ReturnType<typeof fakeMarks>) => f.set(NAME, { endedBy: OTHER_MARKER, endedAt: f.height }),
@@ -311,7 +330,7 @@ describe("while the marks program is not deployed", () => {
   it("through the wallet's real write path, the pinned-edition check stops it before Shield is asked, and the record goes", async () => {
     const f = world();
     const shield = createFakeShield({ connect: ["approve"], execute: [{ value: { transactionId: "at1x" } }] });
-    const port = markerPort((r, o) => sendWrite({ port: shield, explorer: createExplorer({ network: NETWORKS.testnet, fetch: async () => new Response("null") }) }, r, o));
+    const port = markerPort((r, o) => sendWrite({ port: shield, explorer: createExplorer({ network: NETWORKS.testnet, fetch: async () => new Response("null") }) }, r, o), () => MARKER);
     expect(await makeMark({ chain: f.chain, port, session: f.session }, form(), MARKER)).toEqual({ ok: false, refusal: { reason: "not_live" } });
     expect(shield.calls.execute).toEqual([]);
     expect(await loadEvidence(f.session)).toEqual([]);
@@ -380,7 +399,10 @@ describe("the records kept", () => {
     expect(await states()).toEqual({ [NAME]: ["accepted", true, false], "birch-tiles": ["ended", false, false] });
     f.height += EVIDENCE_KEEP_BLOCKS;
     expect((await states())["birch-tiles"]).toEqual(["ended", false, true]);
+    // Replaced: kept until a year after the replaced mark could have ended (made at the latest when the one there now was).
     f.set(NAME, { evidence: 5n });
+    expect((await states())[NAME]).toEqual(["replaced", false, false]);
+    f.height = f.get(NAME)!.markedAt + 365 * DAY + EVIDENCE_KEEP_BLOCKS;
     expect((await states())[NAME]).toEqual(["replaced", false, true]);
     f.broken = true;
     expect((await states())[NAME]?.[0]).toBe("failed");
@@ -399,6 +421,9 @@ describe("the records kept", () => {
       { ...entry, record: { ...entry.record, notes: "changed after" } },
       { ...entry, record: { ...entry.record, domain: "cedar-roofing.net" } },
       { ...entry, extra: 1 },
+      { ...entry, sentAt: -1 },
+      { ...entry, sentAt: "1" },
+      (({ sentAt: _, ...rest }) => rest)(entry),
     ])
       expect(parseEvidence({ v: 1, entries: [bad] })).toBeNull();
     expect(parseEvidence({ v: 1, entries: [entry, entry] })).toBeNull();
@@ -432,5 +457,179 @@ describe("the records kept", () => {
 describe("the checks this page makes", () => {
   it("each check bit is the one core names", () => {
     expect(MARK_CHECKS).toEqual({ DOMAIN_FILE: 1, DOMAIN_DNS: 2, OFFICIAL_DOMAIN: 4, PUBLIC_REGISTER: 8 });
+  });
+});
+
+describe("a mark that may still land", () => {
+  const states = async (f: ReturnType<typeof fakeMarks>, now: number) =>
+    (await readKept(f.chain, (await loadEvidence(f.session))!, MARKER, { now })).map((v) => [v.state.kind, v.canRemove]);
+
+  it("a record whose mark Shield may still send cannot be removed until the hold has run, and is there when the mark lands", async () => {
+    const f = world();
+    const deps = { chain: f.chain, port: f.writer(MARKER), session: f.session, random: fixed, now: () => 1_000 };
+    f.failNext(MARKER, { kind: "maybe", detail: "timeout" });
+    const done = await makeMark(deps, form(), MARKER);
+    if (!done.ok) throw new Error("refused");
+    expect(done.outcome).toEqual({ kind: "maybe", detail: "timeout" });
+    expect(await states(f, 1_000 + MARK_SEND_HOLD_MS - 1)).toEqual([["no_mark", false]]);
+    expect(await removeKept(deps, done.commitment, MARKER, { now: 1_000 + MARK_SEND_HOLD_MS - 1 })).toEqual({ ok: false, reason: "kept" });
+    // The mark lands later, with the record's commitment: the record is still on this device.
+    f.mark(NAME, { holder: ADDRESS_A, by: MARKER, checks: 1, domain: DOMAIN, evidence: done.commitment });
+    expect(await states(f, 1_000 + MARK_SEND_HOLD_MS - 1)).toEqual([["waiting", false]]);
+    expect((await loadEvidence(f.session))!.map((e) => e.commitment)).toEqual([done.commitment]);
+  });
+
+  it("once the hold has run with no mark, the record may go", async () => {
+    const f = world();
+    const deps = { chain: f.chain, port: f.writer(MARKER), session: f.session, random: fixed, now: () => 1_000 };
+    f.failNext(MARKER, { kind: "maybe", detail: "timeout" });
+    const done = await makeMark(deps, form(), MARKER);
+    if (!done.ok) throw new Error("refused");
+    expect(await states(f, 1_000 + MARK_SEND_HOLD_MS)).toEqual([["no_mark", true]]);
+    expect(await removeKept({ ...deps, now: () => 1_000 + MARK_SEND_HOLD_MS }, done.commitment, MARKER)).toEqual({ ok: true });
+    expect(await loadEvidence(f.session)).toEqual([]);
+  });
+
+  it("no second mark while the first may still land; one that landed is made again only as a renewal", async () => {
+    const f = world();
+    let t = 1_000;
+    const deps = { chain: f.chain, port: f.writer(MARKER), session: f.session, now: () => t };
+    // Not landed, end not known: a second try is refused, and nothing more is kept or sent.
+    f.failNext(MARKER, { kind: "maybe", detail: "timeout" });
+    expect(await makeMark(deps, form(), MARKER)).toMatchObject({ ok: true, outcome: { kind: "maybe" } });
+    t += 60_000;
+    expect(await makeMark(deps, form(), MARKER)).toEqual({ ok: false, refusal: { reason: "may_still_land", sentAt: 1_000, until: 1_000 + MARK_SEND_HOLD_MS } });
+    expect(f.calls).toHaveLength(1);
+    expect(await loadEvidence(f.session)).toHaveLength(1);
+    // Landed, though the page was told it may not have: the same form is refused as already made.
+    const g = world();
+    const gd = { chain: g.chain, port: g.writer(MARKER), session: g.session, now: () => t };
+    g.landButSay(MARKER, { kind: "maybe", detail: "timeout" });
+    const first = await makeMark(gd, form(), MARKER);
+    if (!first.ok) throw new Error("refused");
+    expect(g.get(NAME)?.evidence).toBe(first.commitment);
+    g.set(NAME, { acceptedAt: g.height });
+    expect(await makeMark(gd, form(), MARKER)).toEqual({ ok: false, refusal: { reason: "already_made", expiresAt: g.get(NAME)!.expiresAt } });
+    expect(await planMarkerMark(g.chain, form(), MARKER)).toEqual({ ok: false, refusal: { reason: "already_made", expiresAt: g.get(NAME)!.expiresAt } });
+    expect(g.calls).toHaveLength(1);
+    expect(g.get(NAME)?.acceptedAt).toBe(g.height);
+    // Asked for on purpose, it is a renewal.
+    expect(await makeMark(gd, form({ renew: true }), MARKER)).toMatchObject({ ok: true, outcome: { kind: "done" } });
+    expect(g.calls).toHaveLength(2);
+    expect(g.get(NAME)?.acceptedAt).toBe(0);
+  });
+
+  it("a replaced record stays until a year after its mark could have ended", async () => {
+    const f = world();
+    let t = 1_000;
+    const deps = { chain: f.chain, port: f.writer(MARKER), session: f.session, now: () => t };
+    const first = await makeMark(deps, form(), MARKER);
+    if (!first.ok) throw new Error("refused");
+    f.set(NAME, { acceptedAt: f.height });
+    f.height += 1;
+    t += MARK_SEND_HOLD_MS;
+    const renewed = await makeMark(deps, form({ renew: true }), MARKER);
+    if (!renewed.ok) throw new Error("refused");
+    const view = async () => (await readKept(f.chain, (await loadEvidence(f.session))!, MARKER, { now: t })).find((v) => v.entry.commitment === first.commitment)!;
+    const until = f.get(NAME)!.markedAt + 365 * DAY + EVIDENCE_KEEP_BLOCKS;
+    expect(await view()).toMatchObject({ state: { kind: "replaced", until }, canRemove: false });
+    expect(await removeKept({ ...deps, now: () => t }, first.commitment, MARKER)).toEqual({ ok: false, reason: "kept" });
+    f.height = until;
+    expect(await view()).toMatchObject({ state: { kind: "replaced" }, canRemove: true });
+  });
+
+  it("a retired marker reads its records, and can end or make nothing from them", async () => {
+    const f = world();
+    const done = await makeMark({ chain: f.chain, port: f.writer(MARKER), session: f.session }, form(), MARKER);
+    if (!done.ok) throw new Error("refused");
+    f.addMarker(MARKER, f.height - 1);
+    const [v] = await readKept(f.chain, (await loadEvidence(f.session))!, MARKER, { trusted: false });
+    expect(v).toMatchObject({ state: { kind: "waiting" }, canEnd: false, canMake: false, canRemove: false });
+  });
+});
+
+describe("a name the admin keeps for the business after the marker's check (section 5)", () => {
+  const PAYPAL = form({ domain: "paypal.com", checks: { file: true, dns: false, official: true, register: false } }, "paypal");
+  function reserved() {
+    const f = fakeMarks();
+    f.addMarker(MARKER);
+    f.addMarker(ADMIN_ACCOUNT);
+    f.reserve("paypal");
+    return f;
+  }
+
+  it("the marker keeps the record first, with nothing signed; the admin then keeps the name; the mark is made from that record", async () => {
+    const f = reserved();
+    const deps = { chain: f.chain, port: f.writer(MARKER), session: f.session, random: fixed, now: () => 5 };
+    // Making the mark now is refused, and nothing is kept.
+    expect(await makeMark(deps, PAYPAL, MARKER)).toEqual({ ok: false, refusal: { reason: "not_kept_for_account" } });
+    expect(await loadEvidence(f.session)).toEqual([]);
+    expect(await planMarkerMark(f.chain, PAYPAL, MARKER)).toMatchObject({ ok: true, plan: { awaitingReserve: true, keptNotHeld: true } });
+    // Keeping the record: planned by every rule, kept, nothing signed.
+    const kept = await keepRecord(deps, PAYPAL, MARKER);
+    if (!kept.ok) throw new Error("refused");
+    expect(f.calls).toEqual([]);
+    expect(deps.port.shield.calls.execute).toEqual([]);
+    const entries = (await loadEvidence(f.session))!;
+    expect(entries).toMatchObject([{ commitment: kept.commitment, sentAt: null }]);
+    expect(await keepRecord(deps, PAYPAL, MARKER)).toEqual({ ok: false, refusal: { reason: "record_waiting" } });
+    expect(await readKept(f.chain, entries, MARKER)).toMatchObject([{ state: { kind: "awaiting_reserve", ready: false }, canMake: false, canRemove: true }]);
+    expect(await makeKeptMark(deps, kept.commitment, MARKER)).toEqual({ ok: false, refusal: { reason: "not_kept_for_account" } });
+    // The admin, a marker on another device, keeps the name.
+    const admin = f.writer(ADMIN_ACCOUNT);
+    expect(await keepName({ chain: f.chain, port: admin }, ADMIN_ACCOUNT, tokenFor("paypal", ADDRESS_A))).toEqual({ ok: true, outcome: { kind: "done" } });
+    expect(await readKept(f.chain, entries, MARKER)).toMatchObject([{ state: { kind: "awaiting_reserve", ready: true }, canMake: true }]);
+    // The mark is made from the same record, salt and commitment.
+    const made = await makeKeptMark(deps, kept.commitment, MARKER);
+    expect(made).toMatchObject({ ok: true, outcome: { kind: "done" }, commitment: kept.commitment });
+    expect(f.get("paypal")).toMatchObject({ holder: ADDRESS_A, by: MARKER, evidence: kept.commitment, checks: 5 });
+    expect((await loadEvidence(f.session))!).toMatchObject([{ commitment: kept.commitment, sentAt: 5, salt: fixed(32) }]);
+    expect(await makeKeptMark(deps, kept.commitment, MARKER)).toEqual({ ok: false, refusal: { reason: "not_found" } });
+  });
+
+  it("a record made from but not sent goes back to waiting; one for a name that needs no keeping, or that the admin may not keep, is refused", async () => {
+    const f = reserved();
+    const deps = { chain: f.chain, port: f.writer(MARKER), session: f.session, now: () => 5 };
+    const kept = await keepRecord(deps, PAYPAL, MARKER);
+    if (!kept.ok) throw new Error("refused");
+    f.keepFor("paypal", ADDRESS_A);
+    f.failNext(MARKER, { kind: "not_sent", problem: "declined", detail: "declined" });
+    expect(await makeKeptMark(deps, kept.commitment, MARKER)).toMatchObject({ ok: true, outcome: { kind: "not_sent" } });
+    expect((await loadEvidence(f.session))!).toMatchObject([{ commitment: kept.commitment, sentAt: null }]);
+    // The name is kept for the account now: make the mark instead.
+    expect(await keepRecord(deps, PAYPAL, MARKER)).toEqual({ ok: false, refusal: { reason: "not_needed" } });
+    // A name off the business list that nobody holds is never kept by the admin: nothing to wait for.
+    const g = fakeMarks();
+    g.addMarker(MARKER);
+    expect(await keepRecord({ ...deps, chain: g.chain, session: g.session }, form(), MARKER)).toEqual({ ok: false, refusal: { reason: "not_kept_for_account" } });
+    expect(await loadEvidence(g.session)).toEqual([]);
+  });
+
+  it("the admin, a marker on this device, keeps a name only for a token whose record is here", async () => {
+    const f = reserved();
+    const token = tokenFor("paypal", ADDRESS_A);
+    expect(await planKeepName(f.chain, ADMIN_ACCOUNT, token, {}, [])).toEqual({ ok: false, refusal: { reason: "no_record" } });
+    const admin = f.writer(ADMIN_ACCOUNT);
+    expect(await keepName({ chain: f.chain, port: admin }, ADMIN_ACCOUNT, token, {}, [])).toEqual({ ok: false, refusal: { reason: "no_record" } });
+    expect(admin.shield.calls.execute).toEqual([]);
+    const kept = await keepRecord({ chain: f.chain, session: f.session }, PAYPAL, ADMIN_ACCOUNT);
+    if (!kept.ok) throw new Error(JSON.stringify(kept));
+    expect(await planKeepName(f.chain, ADMIN_ACCOUNT, token, {}, (await loadEvidence(f.session))!)).toMatchObject({ ok: true, plan: { name: "paypal", account: ADDRESS_A } });
+  });
+});
+
+describe("the account that signs", () => {
+  it("nothing is sent when Shield holds another account than the one the call was planned for", async () => {
+    const f = world();
+    const shield = createFakeShield({ address: ADDRESS_B, connect: ["approve"], execute: [{ value: { transactionId: "at1x" } }] });
+    const write = async (r: Parameters<typeof sendWrite>[1], o: Parameters<typeof sendWrite>[2]) => sendWrite({ port: shield, explorer: f.chain.explorer }, r, o);
+    const port = markerPort(write, () => ADDRESS_B);
+    expect(await makeMark({ chain: f.chain, port, session: f.session }, form(), MARKER)).toMatchObject({ ok: true, outcome: { kind: "not_sent", problem: "refused", detail: "account_changed" } });
+    expect(await endMark({ chain: f.chain, port }, NAME, MARKER)).toMatchObject({ ok: false });
+    expect(shield.calls.execute).toEqual([]);
+    expect(await loadEvidence(f.session)).toEqual([]);
+    const none = markerPort(write, () => null);
+    expect(await none.send({ program: "x", function: "y", inputs: [] } as never, { admin: false, as: MARKER })).toEqual({ kind: "not_sent", problem: "refused", detail: "not_connected" });
+    expect(shield.calls.execute).toEqual([]);
   });
 });

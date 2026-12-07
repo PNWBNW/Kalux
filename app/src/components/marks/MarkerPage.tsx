@@ -125,10 +125,20 @@ function Role({ model }: { model: MarkerModel }) {
       </div>
     );
   if (!role.trusted && !role.admin) {
-    const retired = role.entry !== null;
+    if (role.entry !== null)
+      // A retired marker keeps its records on this device for the hand-over; nothing is made or ended here.
+      return (
+        <>
+          <div className="mt-6">
+            <EmptyState title={R.retiredTitle} line={R.retired(role.entry.voidFrom)} />
+            <p className="mt-4 max-w-text text-muted">{R.retiredRecords}</p>
+          </div>
+          <Kept model={model} />
+        </>
+      );
     return (
       <div className="mt-6">
-        <EmptyState title={retired ? R.retiredTitle : R.notMarkerTitle} line={retired && role.entry ? R.retired(role.entry.voidFrom) : R.notMarker(role.account)} />
+        <EmptyState title={R.notMarkerTitle} line={R.notMarker(role.account)} />
       </div>
     );
   }
@@ -169,6 +179,7 @@ export type FormState = {
   contact: string;
   notes: string;
   days: string;
+  renew: boolean;
 };
 
 export const EMPTY_FORM: FormState = {
@@ -187,6 +198,7 @@ export const EMPTY_FORM: FormState = {
   contact: "",
   notes: "",
   days: String(MARK_DAYS_OFFERED),
+  renew: false,
 };
 
 const wholeOr = (s: string, fallback: number) => (/^[0-9]{1,4}$/.test(s.trim()) ? Number(s.trim()) : fallback);
@@ -205,6 +217,7 @@ export function formOf(s: FormState): MarkForm {
     register: s.register ? s.registerText : "",
     contact: s.contact,
     notes: s.notes,
+    renew: s.renew,
   };
 }
 
@@ -215,6 +228,8 @@ function CheckForm({ model }: { model: MarkerModel }) {
   const [planned, setPlanned] = useState<PlannedMark | null>(null);
   const [result, setResult] = useState<ActResult | null>(null);
   const [checking, setChecking] = useState(false);
+  // The renewal box shows once a check found this marker's own mark standing, or once ticked.
+  const [renewOffered, setRenewOffered] = useState(false);
   const set = useCallback(<K extends keyof FormState>(key: K, value: FormState[K]) => {
     setS((now) => ({ ...now, [key]: value }));
     setPlanned(null);
@@ -231,6 +246,7 @@ function CheckForm({ model }: { model: MarkerModel }) {
         if (p.ok) setPlanned(p.plan);
         else {
           setPlanned(null);
+          if (p.refusal.reason === "already_made") setRenewOffered(true);
           const r = markerRefusalLine(p.refusal);
           setResult({ ok: false, line: r.title, lines: r.lines });
         }
@@ -242,13 +258,15 @@ function CheckForm({ model }: { model: MarkerModel }) {
   );
   const make = useCallback(async () => {
     setResult(null);
-    const done = await model.makeMark(formOf(s));
+    const done = await (planned?.awaitingReserve ? model.keepRecord(formOf(s)) : model.makeMark(formOf(s)));
     setResult(done);
+    // After any answer the plan goes: a mark that may still land is never offered again from the same plan.
+    setPlanned(null);
     if (done.ok) {
       setS(EMPTY_FORM);
-      setPlanned(null);
+      setRenewOffered(false);
     }
-  }, [model, s]);
+  }, [model, s, planned]);
   const redirect = s.fileStatus !== "200";
   return (
     <section aria-labelledby={`${id}-title`} className="mt-10">
@@ -319,6 +337,7 @@ function CheckForm({ model }: { model: MarkerModel }) {
         <TextArea id={`${id}-contact`} label={F.contact} hint={F.contactHint} value={s.contact} rows={2} onChange={(v) => set("contact", v)} />
         <TextArea id={`${id}-notes`} label={F.notes} hint={F.notesHint} value={s.notes} rows={2} onChange={(v) => set("notes", v)} />
         <TextField id={`${id}-days`} label={F.days} hint={F.daysHint(MARK_MAX_DAYS)} value={s.days} inputMode="numeric" autoComplete="off" className="max-w-xs" onChange={(e) => set("days", e.target.value)} />
+        {renewOffered || s.renew ? <CheckField id={`${id}-renew`} label={F.renew} hint={F.renewHint} checked={s.renew} onChange={(e) => set("renew", e.target.checked)} /> : null}
         <div>
           <Button type="submit" variant="secondary" disabled={checking || model.busy} aria-disabled={checking || model.busy}>
             {checking ? F.checking : F.check}
@@ -358,7 +377,7 @@ export function PlanSummary({ model, plan, onMake }: { model: MarkerModel; plan:
         ))}
       </ul>
       {plan.replaces ? <p className="mt-4 text-step--1">{P.replaces(plan.replaces.by, plan.replaces.by === me)}</p> : null}
-      {plan.keptNotHeld ? <p className="mt-4 text-step--1">{P.keptNotHeld}</p> : null}
+      {plan.awaitingReserve ? <p className="mt-4 text-step--1">{P.awaitingReserve}</p> : plan.keptNotHeld ? <p className="mt-4 text-step--1">{P.keptNotHeld}</p> : null}
       <div className="mt-4 grid gap-4 sm:grid-cols-2">
         <div>
           <h4 className="font-semibold">{P.publicTitle}</h4>
@@ -378,10 +397,18 @@ export function PlanSummary({ model, plan, onMake }: { model: MarkerModel; plan:
         </div>
       </div>
       <p className="mt-4 max-w-text text-step--1 text-muted">{P.doesNotMean}</p>
-      {!model.connected ? <p className="mt-4 text-step--1 text-muted">{P.connect}</p> : null}
-      <Button className="mt-4" disabled={model.busy || !model.connected} aria-disabled={model.busy || !model.connected} onClick={onMake}>
-        {model.busy ? P.making : P.make}
-      </Button>
+      {plan.awaitingReserve ? (
+        <Button className="mt-4" disabled={model.busy} aria-disabled={model.busy} onClick={onMake}>
+          {model.busy ? P.keeping : P.keep}
+        </Button>
+      ) : (
+        <>
+          {!model.connected ? <p className="mt-4 text-step--1 text-muted">{P.connect}</p> : null}
+          <Button className="mt-4" disabled={model.busy || !model.connected} aria-disabled={model.busy || !model.connected} onClick={onMake}>
+            {model.busy ? P.making : P.make}
+          </Button>
+        </>
+      )}
     </div>
   );
 }
@@ -423,11 +450,16 @@ function KeptItem({ view, model }: { view: KeptView; model: MarkerModel }) {
   const E = MARKER.end;
   const { record } = view.entry;
   const [confirming, setConfirming] = useState(false);
+  const [making, setMaking] = useState(false);
   const [result, setResult] = useState<ActResult | null>(null);
   const end = useCallback(async () => {
     setResult(await model.end(record.name));
     setConfirming(false);
   }, [model, record.name]);
+  const makeKept = useCallback(async () => {
+    setResult(await model.makeKept(view.entry));
+    setMaking(false);
+  }, [model, view.entry]);
   const remove = useCallback(async () => setResult(await model.remove(view.entry)), [model, view.entry]);
   return (
     <li className="rounded-md border border-line-strong bg-surface p-5">
@@ -441,6 +473,11 @@ function KeptItem({ view, model }: { view: KeptView; model: MarkerModel }) {
       <p className="break-all font-mono text-step--1">{String(view.entry.commitment)}</p>
       {!view.canRemove && view.state.kind !== "failed" && view.state.kind !== "not_live" ? <p className="mt-2 text-step--1 text-muted">{K.keepFor}</p> : null}
       <div className="mt-3 flex flex-wrap gap-3">
+        {view.canMake && !making ? (
+          <Button variant="secondary" disabled={model.busy} aria-disabled={model.busy} onClick={() => setMaking(true)}>
+            {K.make(record.name)}
+          </Button>
+        ) : null}
         {view.canEnd && !confirming ? (
           <Button variant="secondary" disabled={model.busy} aria-disabled={model.busy} onClick={() => setConfirming(true)}>
             {K.end(record.name)}
@@ -452,6 +489,21 @@ function KeptItem({ view, model }: { view: KeptView; model: MarkerModel }) {
           </Button>
         ) : null}
       </div>
+      {making ? (
+        <div className="mt-3">
+          <p className="max-w-text text-step--1">{K.makePublic}</p>
+          <p className="mt-2 max-w-text text-step--1 text-muted">{MARKER.plan.doesNotMean}</p>
+          {!model.connected ? <p className="mt-2 text-step--1 text-muted">{MARKER.plan.connect}</p> : null}
+          <div className="mt-3 flex flex-wrap gap-3">
+            <Button disabled={model.busy || !model.connected} aria-disabled={model.busy || !model.connected} onClick={() => void makeKept()}>
+              {model.busy ? MARKER.plan.making : K.make(record.name)}
+            </Button>
+            <Button variant="quiet" onClick={() => setMaking(false)}>
+              {MARKER.cancel}
+            </Button>
+          </div>
+        </div>
+      ) : null}
       {confirming ? (
         <div className="mt-3">
           <p className="max-w-text text-step--1">{E.public}</p>
@@ -710,7 +762,7 @@ function KeepName({ model }: { model: MarkerModel }) {
     <AdminStep
       model={model}
       heading={A.keepHeading}
-      lead={A.keepLead}
+      lead={model.role?.kind === "read" && !model.role.trusted ? `${A.keepLead} ${A.keepNoRecordHere}` : A.keepLead}
       checkLabel={A.keepCheck}
       result={result}
       onCheck={async () => {

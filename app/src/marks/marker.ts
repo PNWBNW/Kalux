@@ -31,6 +31,19 @@
 // nothing is signed. While kalux_marks_v1 is not in the build's table, nothing is read or built, and
 // the wallet's pinned-edition check would stop the write before Shield in any case.
 //
+// A mark names no last block, so once Shield has been asked it may land at any later time, even
+// after the page said the network had not answered. So for MARK_SEND_HOLD_MS after Shield was asked,
+// a record whose mark is not on chain cannot be removed, and no second mark for the same name,
+// account and marker is made (`may_still_land`): it would carry a second record and a second public
+// fee, and replace the first. A standing mark of this marker's is made again only when the marker
+// asks for a renewal (`already_made`), since the business must accept it again.
+//
+// A name nobody holds, which the admin has not yet kept for the token's account but may (an
+// organisation's own name on the business list, kept back for nobody or for another account), is
+// checked the same way, and its record is kept with nothing signed (`keepRecord`, business-mark.md,
+// section 5, step 3). Once the admin keeps the name for the account, the mark is made from that
+// record, with the same salt and commitment (`makeKeptMark`).
+//
 // Ending a mark (`unmark`) is planned the same way: a trusted marker, a mark on the name, not
 // already ended by an end that counts, and made by this marker or by one the admin retired (the
 // admin may end any).
@@ -48,6 +61,7 @@ import {
   readMarker,
   readNameInfo,
   readOwnerOf,
+  readReserved,
   readReservedFor,
   unmarkInputs,
 } from "@kalux/chain";
@@ -63,6 +77,7 @@ import {
   type Problem,
   type EvidenceField,
   appReservedWords,
+  businessMatch,
   checkMarkEvidence,
   cleanBlock,
   cleanLine,
@@ -75,14 +90,21 @@ import {
 } from "@kalux/core";
 import { randomBytes } from "@kalux/crypto";
 import type { VaultSession } from "@kalux/vault";
-import { domainAsTyped } from "./ask";
-import { type KeptEvidence, keepEvidence, newEvidence, removeEvidence } from "./evidence";
+import { domainAsTyped, isOrganisationForm } from "./ask";
+import { type KeptEvidence, keepEvidence, loadEvidence, newEvidence, removeEvidence, setSentAt } from "./evidence";
 import { marksLive } from "./live";
 import type { MarkerPort, SendOutcome } from "./marker_port";
 import { ADMIN_ACCOUNT, isTrusted } from "./marker_role";
 
 /** The days the page offers for a mark (D7: up to 400, 365 offered). */
 export const MARK_DAYS_OFFERED = 365;
+
+/**
+ * How long after Shield was asked a mark is taken as one that may still land (this app's choice: a
+ * mark names no last block, and a day is far longer than a transaction waits to be taken). While it
+ * runs, the record behind it stays and no second mark for the same name is made.
+ */
+export const MARK_SEND_HOLD_MS = 24 * 60 * 60_000;
 
 // ---------------------------------------------------------------------------
 // The form
@@ -108,6 +130,8 @@ export type MarkForm = {
   readonly register: string;
   readonly contact: string;
   readonly notes: string;
+  /** The marker asks to make its own standing mark on this name again (the business must accept it again). */
+  readonly renew?: boolean;
 };
 
 /** The checks value of the bits chosen. */
@@ -149,6 +173,16 @@ export type MarkerRefusal =
   | { readonly reason: "account_is_person" }
   /** Another marker the program still trusts has a mark standing on this name. */
   | { readonly reason: "standing_other"; readonly by: string }
+  /** This marker's own mark stands on this name until `expiresAt`, and no renewal was asked for. */
+  | { readonly reason: "already_made"; readonly expiresAt: number }
+  /** Shield was asked for a mark on this name for this account at `sentAt`; it may still land until `until` (this device's clock, ms). */
+  | { readonly reason: "may_still_land"; readonly sentAt: number; readonly until: number }
+  /** keepRecord: the name is held by the account, or kept for it, already: make the mark instead. */
+  | { readonly reason: "not_needed" }
+  /** keepRecord: a record for this name and account waits on this device already, with nothing signed. */
+  | { readonly reason: "record_waiting" }
+  /** makeKeptMark: no record waiting with that commitment on this device. */
+  | { readonly reason: "not_found" }
   /** The explorer could not be read: nothing was kept or signed. */
   | { readonly reason: "unreadable" }
   /** The record could not be kept in the vault first: nothing was signed. */
@@ -181,6 +215,11 @@ export type PlannedMark = {
   readonly replaces: ChainMark | null;
   /** True when the name is not held yet: the admin keeps it for the account (`reserve_for`), and it must register the name as a business. */
   readonly keptNotHeld: boolean;
+  /**
+   * True when nobody holds the name and the admin has not kept it for the account yet, but may: the
+   * record can be kept now (`keepRecord`), and the mark made from it once the admin has.
+   */
+  readonly awaitingReserve: boolean;
 };
 
 const BLOCKS_PER_DAY = 28_800;
@@ -189,7 +228,9 @@ const BLOCKS_PER_DAY = 28_800;
  * The rules that need no chain: the token, the marking rule (planMark, first), the app's own names,
  * the days and the evidence record. `marker` is this account; `height` the latest height. Pure.
  */
-export function planMarkLocal(form: MarkForm, marker: string, network: MarkNetwork, height: number): { ok: true; plan: Omit<PlannedMark, "replaces" | "keptNotHeld"> } | { ok: false; refusal: MarkerRefusal } {
+type LocalPlan = Omit<PlannedMark, "replaces" | "keptNotHeld" | "awaitingReserve">;
+
+export function planMarkLocal(form: MarkForm, marker: string, network: MarkNetwork, height: number): { ok: true; plan: LocalPlan } | { ok: false; refusal: MarkerRefusal } {
   const line = typeof form.token === "string" ? form.token.trim() : "";
   if (line.length === 0) return refuse({ reason: "bad_token", failure: "empty" });
   const token = parseMarkToken(line);
@@ -273,29 +314,69 @@ export async function planMarkerMark(chain: ChainContext | null, form: MarkForm,
   if (!planned.ok) return planned;
   const p = planned.plan;
 
-  const [owner, info, keptFor, kind, existing] = await Promise.all([
+  return planOnChain(chain, p, me, role.height, form.renew === true, read);
+}
+
+/** Whether the admin may keep `name` for `account` (an organisation's own name on the business list, kept back): the record can wait for it. */
+const adminMayKeep = (name: Name, account: string, reserved: boolean, keptFor: string | null): boolean =>
+  account !== ADMIN_ACCOUNT && businessMatch(name)?.exact === true && isOrganisationForm(name) && (reserved || keptFor !== null);
+
+/** The rules that read the chain, for a plan the local rules passed, at the latest height `height`. */
+async function planOnChain(
+  chain: ChainContext,
+  p: LocalPlan,
+  me: string,
+  height: number,
+  renew: boolean,
+  read: { fresh: true; signal?: AbortSignal },
+): Promise<{ ok: true; plan: PlannedMark } | { ok: false; refusal: MarkerRefusal }> {
+  const [owner, info, keptFor, reserved, kind, existing] = await Promise.all([
     readOwnerOf(chain, p.name, read),
     readNameInfo(chain, p.name, read),
     readReservedFor(chain, p.name, read),
+    readReserved(chain, p.name, read),
     readAccountKind(chain, p.account, read),
     readMark(chain, p.name, read),
   ]);
-  if (!owner.ok || !info.ok || !keptFor.ok || !kind.ok || !existing.ok) return refuse({ reason: "unreadable" });
+  if (!owner.ok || !info.ok || !keptFor.ok || !reserved.ok || !kind.ok || !existing.ok) return refuse({ reason: "unreadable" });
   // A marker never marks a name it holds, or one the admin keeps for it.
   if (owner.value === me || (owner.value === null && keptFor.value === me)) return refuse({ reason: "marker_holds" });
+  let awaitingReserve = false;
   if (owner.value !== null) {
     if (owner.value !== p.account) return refuse({ reason: "held_by_other" });
     if (info.value?.kind !== "business") return refuse({ reason: "held_as_person" });
-  } else if (keptFor.value !== p.account) return refuse({ reason: "not_kept_for_account" });
+  } else if (keptFor.value !== p.account) {
+    if (!adminMayKeep(p.name, p.account, reserved.value, keptFor.value)) return refuse({ reason: "not_kept_for_account" });
+    awaitingReserve = true;
+  }
   if (kind.value === "person") return refuse({ reason: "account_is_person" });
 
   const m = existing.value;
-  if (m !== null && m.endedBy === null && role.height < m.expiresAt && m.by !== me && me !== ADMIN_ACCOUNT) {
+  const stands = m !== null && m.endedBy === null && height < m.expiresAt;
+  if (m !== null && stands && m.by !== me && me !== ADMIN_ACCOUNT) {
     const by = await readMarker(chain, m.by, read);
     if (!by.ok) return refuse({ reason: "unreadable" });
     if (isTrusted(by.value)) return refuse({ reason: "standing_other", by: m.by });
   }
-  return { ok: true, plan: { ...p, replaces: m, keptNotHeld: owner.value === null } };
+  // This marker's own standing mark is made again only on purpose: the business must accept it again.
+  if (m !== null && stands && m.by === me && !renew) return refuse({ reason: "already_made", expiresAt: m.expiresAt });
+  return { ok: true, plan: { ...p, expiresAt: height + p.days * BLOCKS_PER_DAY, replaces: m, keptNotHeld: owner.value === null, awaitingReserve } };
+}
+
+/**
+ * A record of this marker's for the same name and account whose mark Shield was asked for less than
+ * MARK_SEND_HOLD_MS ago and which the chain does not carry now: that mark may still land.
+ */
+function stillLanding(entries: readonly KeptEvidence[], p: PlannedMark, now: number, except: bigint | null = null): { sentAt: number; until: number } | null {
+  let found: { sentAt: number; until: number } | null = null;
+  for (const e of entries) {
+    if (e.sentAt === null || e.commitment === except) continue;
+    if (e.record.name !== p.name || e.record.account !== p.account || e.record.marker !== p.marker) continue;
+    if (p.replaces !== null && p.replaces.evidence === e.commitment) continue;
+    const until = e.sentAt + MARK_SEND_HOLD_MS;
+    if (now < until && (found === null || until > found.until)) found = { sentAt: e.sentAt, until };
+  }
+  return found;
 }
 
 // ---------------------------------------------------------------------------
@@ -321,33 +402,114 @@ export type MarkDone =
   /** Shield was asked. `commitment` is the evidence commitment the mark carries. */
   | { readonly ok: true; readonly outcome: WriteOutcome; readonly plan: PlannedMark; readonly commitment: bigint };
 
+/** The kept records, or a refusal when they cannot be read. */
+async function keptNow(session: MarkerDeps["session"]): Promise<{ ok: true; entries: KeptEvidence[] } | { ok: false; refusal: MarkerRefusal }> {
+  try {
+    const entries = await loadEvidence(session);
+    return entries === null ? refuse({ reason: "damaged" }) : { ok: true, entries };
+  } catch {
+    return refuse({ reason: "not_kept" });
+  }
+}
+
 /**
- * Makes the mark the form describes: planned again, fresh, just before anything is kept; the record
- * kept in the vault with a new salt; then one approval in Shield; then the mark read back. When
- * Shield surely did not send it, the record goes again (no mark can rest on it).
+ * Makes the mark the form describes: planned again, fresh, just before anything is kept; refused
+ * while an earlier mark for the same name may still land; the record kept in the vault with a new
+ * salt; then one approval in Shield; then the mark read back. When Shield surely did not send it,
+ * the record goes again (no mark can rest on it).
  */
 export async function makeMark(deps: MarkerDeps, form: MarkForm, me: string | null, options: ReadOptions = {}): Promise<MarkDone> {
   const planned = await planMarkerMark(deps.chain, form, me, options);
   if (!planned.ok) return planned;
   const p = planned.plan;
-  const entry = newEvidence(p.record, p.days, (deps.now ?? Date.now)(), deps.random ?? randomBytes);
+  // The admin must keep the name for the account first: the page keeps the record instead (keepRecord).
+  if (p.awaitingReserve) return refuse({ reason: "not_kept_for_account" });
+  const now = (deps.now ?? Date.now)();
+  const kept = await keptNow(deps.session);
+  if (!kept.ok) return kept;
+  const landing = stillLanding(kept.entries, p, now);
+  if (landing) return refuse({ reason: "may_still_land", ...landing });
+  const entry = newEvidence(p.record, p.days, now, deps.random ?? randomBytes);
   if (entry === null) return refuse({ reason: "not_kept" });
   const call = markInputs({ name: p.name, account: p.account, marker: p.marker, checks: p.checks, domain: p.domain, evidence: entry.commitment, days: p.days });
   if (!call.ok) return refuse({ reason: "not_buildable" });
   // Kept before Shield is asked: from here the mark may land at any later time.
-  const kept = await keepEvidence(deps.session, entry);
-  if (!kept.ok) return refuse({ reason: kept.reason });
-  const sent = await deps.port.send(call.value, { admin: false });
+  const stored = await keepEvidence(deps.session, entry);
+  if (!stored.ok) return refuse({ reason: stored.reason });
+  return sendMark(deps, p, entry.commitment, call.value, () => removeEvidence(deps.session, entry.commitment), options);
+}
+
+/** Sends a mark whose record is kept, and reads it back. `unsent` runs when Shield surely did not send it. */
+async function sendMark(deps: MarkerDeps, p: PlannedMark, commitment: bigint, call: MarksCall, unsent: () => Promise<unknown>, options: ReadOptions): Promise<MarkDone> {
+  const sent = await deps.port.send(call, { admin: false, as: p.marker });
   if (sent.kind === "not_sent") {
     // Shield did not send it, or the network refused it: no mark rests on this record.
-    await removeEvidence(deps.session, entry.commitment).catch(() => false);
+    await unsent().catch(() => false);
     if (sent.problem === "refused" && sent.detail === "not_in_table") return refuse({ reason: "not_live" });
-    return { ok: true, outcome: sent, plan: p, commitment: entry.commitment };
+    return { ok: true, outcome: sent, plan: p, commitment };
   }
-  if (sent.kind === "maybe") return { ok: true, outcome: sent, plan: p, commitment: entry.commitment };
+  if (sent.kind === "maybe") return { ok: true, outcome: sent, plan: p, commitment };
   const after = await readMarkAfter(deps.chain as ChainContext, p.name, options);
-  const done = after !== null && after.evidence === entry.commitment && after.by === p.marker && after.holder === p.account && after.acceptedAt === 0 && after.endedBy === null;
-  return { ok: true, outcome: { kind: done ? "done" : "unconfirmed" }, plan: p, commitment: entry.commitment };
+  const done = after !== null && after.evidence === commitment && after.by === p.marker && after.holder === p.account && after.acceptedAt === 0 && after.endedBy === null;
+  return { ok: true, outcome: { kind: done ? "done" : "unconfirmed" }, plan: p, commitment };
+}
+
+export type KeepDone = { readonly ok: false; readonly refusal: MarkerRefusal } | { readonly ok: true; readonly plan: PlannedMark; readonly commitment: bigint };
+
+/**
+ * Keeps the record for a name nobody holds that the admin has not kept for the token's account yet
+ * (business-mark.md, section 5, step 3): planned fresh, by every rule a mark is, and kept in the vault
+ * with a new salt. Nothing is signed. The mark is made from it later (`makeKeptMark`).
+ */
+export async function keepRecord(deps: Pick<MarkerDeps, "chain" | "session" | "now" | "random">, form: MarkForm, me: string | null, options: ReadOptions = {}): Promise<KeepDone> {
+  const planned = await planMarkerMark(deps.chain, form, me, options);
+  if (!planned.ok) return planned;
+  const p = planned.plan;
+  if (!p.awaitingReserve) return refuse({ reason: "not_needed" });
+  const kept = await keptNow(deps.session);
+  if (!kept.ok) return kept;
+  if (kept.entries.some((e) => e.sentAt === null && e.record.name === p.name && e.record.account === p.account && e.record.marker === p.marker)) return refuse({ reason: "record_waiting" });
+  const entry = newEvidence(p.record, p.days, (deps.now ?? Date.now)(), deps.random ?? randomBytes, false);
+  if (entry === null) return refuse({ reason: "not_kept" });
+  const stored = await keepEvidence(deps.session, entry);
+  if (!stored.ok) return refuse({ reason: stored.reason });
+  return { ok: true, plan: p, commitment: entry.commitment };
+}
+
+/**
+ * Makes the mark from a record kept with nothing signed (`keepRecord`), once the admin keeps the name
+ * for its account: the same record, salt and commitment. Planned fresh by every rule, the time Shield
+ * is asked written to the record first, then one approval in Shield. When Shield surely did not send
+ * it, the record goes back to waiting.
+ */
+export async function makeKeptMark(deps: MarkerDeps, commitment: bigint, me: string | null, options: ReadOptions = {}): Promise<MarkDone> {
+  if (!marksLive(deps.chain)) return refuse({ reason: "not_live" });
+  if (me === null || !isAddress(me)) return refuse({ reason: "no_wallet" });
+  const chain = deps.chain;
+  const kept = await keptNow(deps.session);
+  if (!kept.ok) return kept;
+  const entry = kept.entries.find((e) => e.commitment === commitment && e.sentAt === null && e.record.marker === me);
+  if (!entry) return refuse({ reason: "not_found" });
+  const r = entry.record;
+  const rule = planMark({ name: r.name, account: r.account, marker: me, domain: r.domain, checks: r.checks });
+  if (!rule.ok) return refuse({ reason: "rule", refusal: rule.reason });
+  if (appReservedWords().includes(r.name)) return refuse({ reason: "app_name" });
+  const read = { fresh: true as const, ...(options.signal ? { signal: options.signal } : {}) };
+  const role = await trustedNow(chain, me, read);
+  if (!role.ok) return role;
+  const local: LocalPlan = { name: r.name, account: r.account, marker: me, domain: rule.value.domain, checks: r.checks, days: entry.days, network: r.network, height: r.height, expiresAt: 0, record: r };
+  const planned = await planOnChain(chain, local, me, role.height, false, read);
+  if (!planned.ok) return planned;
+  const p = planned.plan;
+  if (p.awaitingReserve) return refuse({ reason: "not_kept_for_account" });
+  const now = (deps.now ?? Date.now)();
+  const landing = stillLanding(kept.entries, p, now, commitment);
+  if (landing) return refuse({ reason: "may_still_land", ...landing });
+  const call = markInputs({ name: p.name, account: p.account, marker: p.marker, checks: p.checks, domain: p.domain, evidence: commitment, days: p.days });
+  if (!call.ok) return refuse({ reason: "not_buildable" });
+  // The time Shield is asked is in the vault before it is asked.
+  if (!(await setSentAt(deps.session, commitment, now))) return refuse({ reason: "not_kept" });
+  return sendMark(deps, p, commitment, call.value, () => setSentAt(deps.session, commitment, null), options);
 }
 
 async function readMarkAfter(chain: ChainContext, name: string, options: ReadOptions): Promise<ChainMark | null> {
@@ -423,7 +585,7 @@ export async function endMark(deps: Pick<MarkerDeps, "chain" | "port">, typedNam
   if (!planned.ok) return planned;
   const call: ReturnType<typeof unmarkInputs> = unmarkInputs(planned.plan.name);
   if (!call.ok) return { ok: false, refusal: { reason: "not_buildable" } };
-  const sent = await deps.port.send(call.value as MarksCall, { admin: false });
+  const sent = await deps.port.send(call.value as MarksCall, { admin: false, as: me as string });
   if (sent.kind === "not_sent" && sent.problem === "refused" && sent.detail === "not_in_table") return { ok: false, refusal: { reason: "not_live" } };
   if (sent.kind !== "on_chain") return { ok: true, outcome: sent };
   const after = await readMarkAfter(deps.chain as ChainContext, planned.plan.name, options);
@@ -438,9 +600,12 @@ export async function endMark(deps: Pick<MarkerDeps, "chain" | "port">, typedNam
 export const EVIDENCE_KEEP_BLOCKS = 365 * BLOCKS_PER_DAY;
 
 export type KeptState =
-  /** No mark on the name carries this record's commitment: the mark was never made, or another replaced it. */
-  | { readonly kind: "no_mark" }
-  | { readonly kind: "replaced" }
+  /** Kept with nothing signed: the admin has not kept the name for the account yet (`ready` once it has, or once the account holds the name). */
+  | { readonly kind: "awaiting_reserve"; readonly ready: boolean }
+  /** No mark on the name carries this record. It may still land until `until` (this device's clock, ms): `mayLand` while that has not passed. */
+  | { readonly kind: "no_mark"; readonly until: number; readonly mayLand: boolean }
+  /** Another mark is on the name now. The record stays until block `until`: a year after this one could have ended. */
+  | { readonly kind: "replaced"; readonly until: number }
   /** The mark carries this record and waits for its holder. */
   | { readonly kind: "waiting"; readonly mark: ChainMark }
   | { readonly kind: "accepted"; readonly mark: ChainMark }
@@ -452,29 +617,66 @@ export type KeptState =
 export type KeptView = {
   readonly entry: KeptEvidence;
   readonly state: KeptState;
-  /** This marker may end the mark now (it is the marker's, standing, not expired). */
+  /** This marker may end the mark now (it is the marker's, standing, not expired, and the marker is trusted). */
   readonly canEnd: boolean;
-  /** The record may be removed from this device: no standing mark rests on it, and a year has passed since its mark ended. */
+  /** The mark can be made from this record now (it waits, the name is kept for or held by its account, and the marker is trusted). */
+  readonly canMake: boolean;
+  /**
+   * The record may be removed from this device: nothing was signed with it; or its mark cannot land
+   * any more (MARK_SEND_HOLD_MS after Shield was asked) and it never stood, or stood and ended, ran
+   * out or was replaced a year ago.
+   */
   readonly canRemove: boolean;
+};
+
+export type KeptReadOptions = ReadOptions & {
+  /** This device's clock, in milliseconds. */
+  readonly now?: number;
+  /** The account is a marker the admin has not retired; when false nothing can be ended or made from here. */
+  readonly trusted?: boolean;
 };
 
 /**
  * Each kept record with what the chain says of its mark now, read fresh. A record whose mark ended
  * by an end that does not count reads as still standing, as every page reads it.
  */
-export async function readKept(chain: ChainContext | null, entries: readonly KeptEvidence[], me: string | null, options: ReadOptions = {}): Promise<KeptView[]> {
-  const view = (entry: KeptEvidence, state: KeptState, canEnd = false, canRemove = false): KeptView => ({ entry, state, canEnd, canRemove });
+export async function readKept(chain: ChainContext | null, entries: readonly KeptEvidence[], me: string | null, options: KeptReadOptions = {}): Promise<KeptView[]> {
+  const view = (entry: KeptEvidence, state: KeptState, flags: { canEnd?: boolean; canMake?: boolean; canRemove?: boolean } = {}): KeptView => ({
+    entry,
+    state,
+    canEnd: flags.canEnd ?? false,
+    canMake: flags.canMake ?? false,
+    canRemove: flags.canRemove ?? false,
+  });
   if (!marksLive(chain)) return entries.map((e) => view(e, { kind: "not_live" }));
+  const now = options.now ?? Date.now();
+  const trusted = options.trusted ?? true;
   const read = { fresh: true as const, ...(options.signal ? { signal: options.signal } : {}) };
   const height = await chain.explorer.latestHeight(read);
   return Promise.all(
     entries.map(async (entry): Promise<KeptView> => {
       if (!height.ok) return view(entry, { kind: "failed" });
-      const got = await readMark(chain, entry.record.name, read);
+      const name = entry.record.name;
+      if (entry.sentAt === null) {
+        // Nothing signed with it: it can go at any time, and the mark is made from it once the name is the account's.
+        const [owner, keptFor, info] = await Promise.all([readOwnerOf(chain, name, read), readReservedFor(chain, name, read), readNameInfo(chain, name, read)]);
+        if (!owner.ok || !keptFor.ok || !info.ok) return view(entry, { kind: "failed" }, { canRemove: true });
+        const account = entry.record.account;
+        const ready = owner.value === null ? keptFor.value === account : owner.value === account && info.value?.kind === "business";
+        return view(entry, { kind: "awaiting_reserve", ready }, { canMake: ready && trusted, canRemove: true });
+      }
+      const got = await readMark(chain, name, read);
       if (!got.ok) return view(entry, { kind: "failed" });
       const m = got.value;
-      if (m === null) return view(entry, { kind: "no_mark" }, false, true);
-      if (m.evidence !== entry.commitment || m.by !== entry.record.marker) return view(entry, { kind: "replaced" }, false, true);
+      // Shield was asked at sentAt, and a mark names no last block: until the hold has run, it may still land.
+      const landing = entry.sentAt + MARK_SEND_HOLD_MS;
+      const mayLand = now < landing;
+      if (m === null) return view(entry, { kind: "no_mark", until: landing, mayLand }, { canRemove: !mayLand });
+      if (m.evidence !== entry.commitment || m.by !== entry.record.marker) {
+        // If this record's mark ever stood, it stood before the mark there now was made, so it ended by m.markedAt + its days at the latest.
+        const until = m.markedAt + entry.days * BLOCKS_PER_DAY + EVIDENCE_KEEP_BLOCKS;
+        return view(entry, { kind: "replaced", until }, { canRemove: !mayLand && height.value >= until });
+      }
       const pastYear = (h: number) => height.value >= h + EVIDENCE_KEEP_BLOCKS;
       if (m.endedBy !== null) {
         let ender: ChainMarker | null = null;
@@ -483,11 +685,35 @@ export async function readKept(chain: ChainContext | null, entries: readonly Kep
           if (!e.ok) return view(entry, { kind: "failed" });
           ender = e.value;
         }
-        if (endCounts(m, ender)) return view(entry, { kind: "ended", mark: m, by: m.endedBy === m.holder ? "holder" : "marker" }, false, pastYear(m.endedAt));
+        if (endCounts(m, ender)) return view(entry, { kind: "ended", mark: m, by: m.endedBy === m.holder ? "holder" : "marker" }, { canRemove: pastYear(m.endedAt) });
       }
-      if (height.value >= m.expiresAt) return view(entry, { kind: "expired", mark: m }, false, pastYear(m.expiresAt));
-      const mine = me !== null && (m.by === me || me === ADMIN_ACCOUNT);
-      return view(entry, m.acceptedAt === 0 ? { kind: "waiting", mark: m } : { kind: "accepted", mark: m }, mine);
+      if (height.value >= m.expiresAt) return view(entry, { kind: "expired", mark: m }, { canRemove: pastYear(m.expiresAt) });
+      const mine = trusted && me !== null && (m.by === me || me === ADMIN_ACCOUNT);
+      return view(entry, m.acceptedAt === 0 ? { kind: "waiting", mark: m } : { kind: "accepted", mark: m }, { canEnd: mine });
     }),
   );
+}
+
+export type RemoveDone = { readonly ok: true } | { readonly ok: false; readonly reason: "kept" | "not_found" | "damaged" | "unreadable" };
+
+/**
+ * Removes a kept record, only when `readKept`, read fresh, says it may go: never while its mark may
+ * still land, stands, or ended less than a year ago.
+ */
+export async function removeKept(deps: Pick<MarkerDeps, "chain" | "session" | "now">, commitment: bigint, me: string | null, options: KeptReadOptions = {}): Promise<RemoveDone> {
+  let entries: KeptEvidence[] | null;
+  try {
+    entries = await loadEvidence(deps.session);
+  } catch {
+    return { ok: false, reason: "unreadable" };
+  }
+  if (entries === null) return { ok: false, reason: "damaged" };
+  const entry = entries.find((e) => e.commitment === commitment);
+  if (!entry) return { ok: false, reason: "not_found" };
+  // Nothing was ever signed with a record that waits for the admin: it may go at any time.
+  if (entry.sentAt === null) return (await removeEvidence(deps.session, commitment)) ? { ok: true } : { ok: false, reason: "not_found" };
+  const [v] = await readKept(deps.chain, [entry], me, { ...options, now: (deps.now ?? Date.now)() });
+  if (!v || v.state.kind === "failed" || v.state.kind === "not_live") return { ok: false, reason: "unreadable" };
+  if (!v.canRemove) return { ok: false, reason: "kept" };
+  return (await removeEvidence(deps.session, commitment)) ? { ok: true } : { ok: false, reason: "not_found" };
 }

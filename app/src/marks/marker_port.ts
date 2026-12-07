@@ -29,6 +29,8 @@ export const MARKER_FEE: FeeChoice = "public";
 export type MarkerSendOptions = {
   /** True for the admin's own functions: the write path refuses them otherwise. */
   readonly admin: boolean;
+  /** The account the call was planned for, and must be signed by: nothing is sent when Shield holds another. */
+  readonly as: string;
   readonly onStage?: (stage: SendStage) => void;
 };
 
@@ -42,8 +44,17 @@ export function markerRequest(call: MarkerCall): WriteRequest {
   return { program: call.program, function: call.function, inputs: call.inputs, fee: MARKER_FEE, touches: [] } as WriteRequest;
 }
 
-/** The port over the wallet's write path (useWrite's `send`, or sendWrite in the tests). */
-export function markerPort(write: (request: WriteRequest, options: Pick<WriteOptions, "allowAdmin">) => Promise<WriteResult>): MarkerPort {
+/**
+ * The port over the wallet's write path (useWrite's `send`, or sendWrite in the tests). `connected`
+ * says which account Shield holds right now: every call is planned for one account (`as`), whose
+ * rights the program checks, so when Shield holds another one nothing is sent (`account_changed`),
+ * before its fee could be paid for a call the program refuses. The write path itself then checks
+ * that the account does not change while it runs.
+ */
+export function markerPort(
+  write: (request: WriteRequest, options: Pick<WriteOptions, "allowAdmin">) => Promise<WriteResult>,
+  connected: () => string | null,
+): MarkerPort {
   return {
     async send(call, options) {
       try {
@@ -51,6 +62,13 @@ export function markerPort(write: (request: WriteRequest, options: Pick<WriteOpt
       } catch {
         // a display callback cannot stop a send
       }
+      let holds: string | null;
+      try {
+        holds = connected();
+      } catch {
+        holds = null;
+      }
+      if (holds === null || holds !== options.as) return outcomeOf({ outcome: "refused", reason: holds === null ? "not_connected" : "account_changed" });
       try {
         return outcomeOf(await write(markerRequest(call), options.admin ? { allowAdmin: true } : {}));
       } catch {

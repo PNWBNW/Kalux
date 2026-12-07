@@ -143,7 +143,7 @@ export function SampleMarker({ children, as = "marker", absent = false, walletOf
   const wallet = walletOf(as);
   useEffect(() => {
     void readMarkerRole(chain, wallet).then(setRole);
-    void readKept(chain, KEPT, wallet).then(setKept);
+    void readKept(chain, KEPT, wallet, { trusted: as !== "retired" && as !== "not" && as !== "admin" }).then(setKept);
   }, [chain, wallet]);
   const me = role?.kind === "read" ? role.account : null;
   const sent = async (): Promise<ActResult> => ({ ok: false, line: NOT_SENT });
@@ -158,6 +158,8 @@ export function SampleMarker({ children, as = "marker", absent = false, walletOf
     kept,
     planMark: (form) => planMarkerMark(chain, form, me),
     makeMark: sent,
+    keepRecord: sent,
+    makeKept: sent,
     planEnd: (name) => planUnmark(chain, name, me),
     end: sent,
     remove: sent,

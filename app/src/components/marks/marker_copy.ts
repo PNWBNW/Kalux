@@ -9,6 +9,8 @@ import type { KeptState, MarkerRefusal, UnmarkRefusal, WriteOutcome } from "../.
 
 const block = (n: number) => n.toLocaleString("en-US");
 const short = (a: string) => (a.length > 20 ? `${a.slice(0, 10)}...${a.slice(-6)}` : a);
+/** A time by this device's clock, to the minute. */
+export const clockTime = (ms: number) => new Date(ms).toLocaleString("en-US", { year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 /** What a write is, for its outcome lines. */
 export type MarkerAction = "mark" | "end" | "add" | "retire" | "keep";
@@ -36,6 +38,7 @@ export const MARKER = {
       `The marks program does not list the Shield account ${account} as a marker. Markers are named by the admin, one account at a time.`,
     retiredTitle: "The admin retired this account as a marker",
     retired: (from: number) => `Marks and ends this account made from block ${block(from)} on do not count. It cannot make or end a mark.`,
+    retiredRecords: "Your records stay on this device, below, and travel in the account file. Nothing can be made or ended from here.",
     youAre: (account: string) => `You are a marker: the marks program lists ${account} and the admin has not retired it.`,
     youAreAdmin: "You are the admin. Your part of this page is below.",
     youAreAdminAndMarker: "You are the admin, and a marker as well.",
@@ -78,6 +81,8 @@ export const MARKER = {
     notesHint: "Anything else you want to keep with the record. It is never public.",
     days: "Days until the mark ends",
     daysHint: (max: number) => `From 1 to ${max}. The business accepts it before it shows.`,
+    renew: "Renew my mark on this name",
+    renewHint: "Your own mark on this name still stands. A renewal replaces it, and the business must accept it again before it shows.",
     check: "Check against the rules",
     checking: "Checking",
     changed: "You changed the form since it was checked. Check it again.",
@@ -95,6 +100,10 @@ export const MARKER = {
     replaces: (by: string, mine: boolean) =>
       mine ? "It replaces your own earlier mark on this name." : `It replaces the mark ${short(by)} made, which no longer counts or which you may write over as the admin.`,
     keptNotHeld: "Nobody holds this name yet. The admin kept it for this account, and the mark shows only once the business registers it.",
+    awaitingReserve:
+      "Nobody holds this name, and the admin has not kept it for this account yet. Keep the record now: nothing is signed. Once the admin keeps the name for the account, make the mark from it under Your records.",
+    keep: "Keep the record",
+    keeping: "Keeping the record.",
     publicTitle: "What goes on chain, in public",
     publicLines: [
       "The mark: the business's account, your account, the checks, the domain, the days, and a commitment to your record.",
@@ -113,7 +122,7 @@ export const MARKER = {
   /** The records kept on this device. */
   kept: {
     heading: "Your records",
-    lead: "Each mark you made from this account on this device, with its record. A record is kept while its mark stands and one year after.",
+    lead: "Each mark you made from this account on this device, with its record. A record stays while its mark may still land or stands, and for a year after the mark ends, runs out or is replaced. A record whose mark never landed stays for a day after Shield was asked, and one kept with nothing signed can go at any time.",
     none: "No record is kept on this device.",
     reading: "Reading.",
     damaged: "Your records could not be read on this device, so nothing was changed.",
@@ -121,8 +130,11 @@ export const MARKER = {
     keptAt: (when: string) => `Kept on this device ${when}.`,
     commitment: "Commitment on chain",
     state: {
-      no_mark: "No mark on this name carries this record. If Shield did not send it, it never will.",
-      replaced: "Another mark replaced this one.",
+      awaitingReady: "The admin keeps this name for the account now, or the account holds it. Make the mark from this record.",
+      awaiting: "Kept, and nothing signed. The mark can be made from this record once the admin keeps the name for the account.",
+      noMarkYet: (until: string) => `No mark on this name carries this record yet. Shield was asked for it, and it may still land, so the record stays until ${until}.`,
+      noMark: "No mark on this name carries this record. Shield was asked more than a day ago, so you may remove it. If that mark still landed later, its record would be gone.",
+      replaced: (until: number) => `Another mark is on this name now. This record stays until block ${block(until)}, a year after its mark could have ended.`,
       waiting: (ends: number) => `Waiting for the business to accept it. It ends at block ${block(ends)}.`,
       accepted: (ends: number) => `Accepted. It shows beside the business's name until block ${block(ends)}.`,
       endedHolder: "The business ended this mark.",
@@ -133,9 +145,12 @@ export const MARKER = {
     },
     end: (name: string) => `End the mark on ${name}`,
     remove: (name: string) => `Remove the record for ${name}`,
+    make: (name: string) => `Make the mark on ${name}`,
+    makePublic: "Making a mark is a public transaction from your Shield account, with a public network fee. The mark carries a commitment to this record.",
     removed: "Removed from this device.",
     notRemoved: "Nothing was removed. The record could not be found, or your records could not be read.",
-    keepFor: "A mark still rests on this record, or it ended less than a year ago, so it stays.",
+    notRemovedKept: "Nothing was removed: its mark may still land, still stands, or ended less than a year ago.",
+    keepFor: "Its mark may still land, still stands, or ended less than a year ago, so it stays.",
   },
 
   /** Ending a mark by its name. */
@@ -177,6 +192,8 @@ export const MARKER = {
     keepSummary: (name: string, a: string) => `Keep ${name} for ${a}.`,
     keepMoves: (from: string) => `It is kept for ${from} now. This moves it.`,
     keepConfirm: "Keep this name",
+    keepNoRecordHere:
+      "This account is not a marker, so this page cannot see a marker's record. Keep a name only once the marker who checked the token says it keeps the record.",
     working: "Approve the request in Shield. Waiting for the network to take it.",
     note: "A public transaction from the admin account, with a public network fee.",
   },
@@ -198,6 +215,8 @@ export const MARKER = {
     notSent: "Nothing was sent.",
     recordGone: "The record was taken back off this device, since no mark can rest on it.",
     recordKept: "The record stays on this device in case the mark lands.",
+    recordWaiting: "The record is kept on this device. Nothing was signed. Once the admin keeps the name for this account, make the mark from it under Your records.",
+    recordBackToWaiting: "The record stays on this device, waiting, since no mark rests on it.",
   },
 
   /** Why a mark was refused, in the order the rules are asked. */
@@ -223,6 +242,13 @@ export const MARKER = {
     not_kept_for_account: "Nobody holds this name, and it is not kept for the account the token names.",
     account_is_person: "The account the token names is a person's account. Only a business is marked.",
     standing_other: (by: string) => `A mark by another marker, ${short(by)}, stands on this name. Only that marker or the admin may write over it.`,
+    already_made: (ends: number) =>
+      `Your own mark on this name stands until block ${block(ends)}. Making it again replaces it, and the business must accept it again. Tick "Renew my mark on this name" to do that.`,
+    may_still_land: (sentAt: string, until: string) =>
+      `You asked Shield for a mark on this name for this account on ${sentAt}, and it may still land. Look again after ${until}. A second mark now would carry a second record and a second public fee, and replace the first.`,
+    not_needed: "The account holds this name, or the admin keeps it for the account already. Make the mark instead.",
+    record_waiting: "A record for this name and account waits on this device already. Make the mark from it under Your records once the admin keeps the name.",
+    not_found: "That record is not waiting on this device. Read your records again.",
     unreadable: "The Aleo explorer could not be read just now. Nothing was kept or signed. Try again in a moment.",
     not_kept: "The record could not be kept on this device first, so nothing was signed. Try again in a moment.",
     too_many: "A hundred records are kept already. Remove one whose mark no longer stands.",
@@ -296,6 +322,7 @@ export const MARKER = {
     in_hold: (ends: number) => `That name was released and is held back until block ${block(ends)}.`,
     account_is_person: "The token names a person's account. A name is kept only for a business.",
     account_is_admin: "The token names the admin account, which holds no name.",
+    no_record: "You are a marker on this device and keep no record of this token. Check the business and keep its record first, under Check a business.",
   },
 } as const;
 
@@ -320,6 +347,10 @@ export function markerRefusalLine(r: MarkerRefusal): { title: string; lines: rea
       return { title: R.evidence, lines: [...new Set(r.problems.map((p) => p.message))] };
     case "standing_other":
       return one(R.standing_other(r.by));
+    case "already_made":
+      return one(R.already_made(r.expiresAt));
+    case "may_still_land":
+      return one(R.may_still_land(clockTime(r.sentAt), clockTime(r.until)));
     default:
       return one(R[r.reason]);
   }
@@ -398,6 +429,12 @@ export function outcomeLine(action: MarkerAction, o: WriteOutcome): { ok: boolea
 export function keptLine(s: KeptState): string {
   const S = MARKER.kept.state;
   switch (s.kind) {
+    case "awaiting_reserve":
+      return s.ready ? S.awaitingReady : S.awaiting;
+    case "no_mark":
+      return s.mayLand ? S.noMarkYet(clockTime(s.until)) : S.noMark;
+    case "replaced":
+      return S.replaced(s.until);
     case "waiting":
       return S.waiting(s.mark.expiresAt);
     case "accepted":
