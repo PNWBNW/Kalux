@@ -20,9 +20,11 @@
 //     "facts": [ { "place": n, "salt": b64(32), "fact": b64(record),
 //                  "path": [b64(32) x 6] }, ... ] }
 //
-// As text it is read in one spelling only, what `disclosureText` writes:
-// no escaped letters, repeated members, other ways of writing a number, or
-// space inside (blank space around it is allowed).
+// As text it is read with its members in any order but each written one way
+// only, as `disclosureText` writes them: no escaped letters, repeated
+// members, other ways of writing a number, or space inside (blank space
+// around it is allowed). The order does not matter for safety: every fact is
+// checked against the root.
 //
 // What a reader learns from one: the facts shown, the root, and the places
 // of the facts shown, which were drawn at random and say nothing. Not how
@@ -203,7 +205,7 @@ export function discloseResume(resume: Resume, commitment: ResumeCommitment, cho
 export const disclosureText = (d: ResumeDisclosure): string => JSON.stringify(d);
 
 export type DisclosureRefusal =
-  /** Not a disclosure of this format: not JSON, text in another spelling than `disclosureText` writes (a member given twice, a number or a letter written another way, space inside), a missing or extra part, a wrong length, a version this app never wrote. */
+  /** Not a disclosure of this format: not JSON, a member written another way than `disclosureText` writes it (given twice, a number or a letter written another way, space inside; the members may come in any order), a missing or extra part, a wrong length, a version this app never wrote. */
   | "malformed"
   /** More text than any disclosure needs. */
   | "too_long"
