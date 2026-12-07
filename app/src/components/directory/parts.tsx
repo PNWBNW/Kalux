@@ -19,6 +19,7 @@ import { Button } from "../ui/Button";
 import { Chip, SampleTag } from "../ui/Tag";
 import { DIRECTORY } from "./copy";
 import { DIRECTORY_PATHS, listingHref } from "./paths";
+import { NameText, RefusedLine, shownText, useShownName } from "../names/ChainName";
 import { type ListPhase, busy } from "./reads";
 
 // Small parts the directory pages share: a read's failure with a retry, the "not live yet" state,
@@ -115,6 +116,7 @@ export function TakingMark({ taking }: { taking: boolean }) {
 // anywhere, and sits in its own direction so the text around it keeps its place.
 export function ListingCard({ item, name, height, showStatus = false, actions }: { item: ReadListing; name: NameCheck; height: number; showStatus?: boolean; actions?: ReactNode }) {
   const l = item.listing;
+  const shown = useShownName(l.business, l.key.poster);
   return (
     <article className="relative flex h-full min-h-52 flex-col rounded-md border border-line bg-surface p-5 text-text transition-colors hover:border-primary has-[a:focus-visible]:border-primary">
       {/* The clamp sits inside the link: on the heading, its hidden overflow would cut the focus ring. */}
@@ -123,9 +125,10 @@ export function ListingCard({ item, name, height, showStatus = false, actions }:
           <span className="line-clamp-2">{item.text.headline}</span>
         </Link>
       </h3>
-      <p className="mt-1 truncate text-muted">
-        <bdi>{l.business}</bdi>
+      <p className={`mt-1 text-muted ${shown.kind === "name" ? "truncate" : "[overflow-wrap:anywhere]"}`}>
+        <NameText shown={shown} />
       </p>
+      <RefusedLine shown={shown} />
       {name !== "held" || showStatus ? (
         <div className="mt-2 flex flex-wrap gap-2">
           {showStatus ? <StatusMark stored={l.stored} /> : null}
@@ -287,12 +290,13 @@ export function RefreshButton({ phase, label, busyLabel, onRefresh }: { phase: L
  */
 export function CardFaceView({ face, tag }: { face: CardFaceData; tag?: ReactNode }) {
   const since = useCardSince(face.issuedAt);
+  const shown = useShownName(face.name, face.account);
   return (
     <div className="max-w-md">
       <KaluxCard
         card={{
           label: DIRECTORY.face.label,
-          name: face.name,
+          name: shownText(shown),
           rows: [
             { term: DIRECTORY.face.kind, value: DIRECTORY.face.kinds[face.kind] },
             ...(since.words === null ? [] : [{ term: WHEN.card.since, value: since.words }]),
@@ -302,6 +306,7 @@ export function CardFaceView({ face, tag }: { face: CardFaceData; tag?: ReactNod
         }}
         {...(tag ? { tag } : {})}
       />
+      <RefusedLine shown={shown} className="mt-2" />
       <p className="mt-2 text-step--1 text-muted" data-when={since.time.kind}>
         {since.note}
       </p>

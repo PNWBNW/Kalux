@@ -17,6 +17,8 @@ import { Card } from "../ui/Card";
 import { Chip, SampleTag, StateTag, StatusTag, VisibilityTag } from "../ui/Tag";
 import { REQUESTS, REQUESTS_PATHS, requestHref } from "./copy";
 import { type ActResult, type OneRead, type RequestsModel, useRequests } from "./model";
+import { RefusedLine, shownText, useShownName } from "../names/ChainName";
+import { CHAIN_NAME } from "../names/copy";
 
 // The requests pages: "Requests" (a customer's own requests with their answers, or a business's
 // board of its field), "Write a request" (on the board, or privately to businesses picked) and
@@ -360,10 +362,17 @@ function AnswerItem({ model, answer: a }: { model: RequestsModel; answer: ReadAn
         <span>{a.kind === "gap" ? R.mine.answerGap : a.reason === "wrong_name" ? R.mine.wrongName : R.mine.unopened}</span>
       </p>
     );
+  return <OpenedAnswerItem model={model} answer={a} />;
+}
+
+/** An answer that opened: the name it gives (through the chain-name check, with the account that sent it), its words, and what can follow. */
+function OpenedAnswerItem({ model, answer: a }: { model: RequestsModel; answer: Extract<ReadAnswer, { kind: "opened" }> }) {
+  const shown = useShownName(a.answer.from, a.business);
   return (
     <>
-      <p className="font-semibold">{R.mine.answerFrom(a.answer.from)}</p>
-      <p className="mt-1 text-step--1 text-muted">{R.mine.nameChecked}</p>
+      <p className="font-semibold [overflow-wrap:anywhere]">{R.mine.answerFrom(shownText(shown))}</p>
+      <RefusedLine shown={shown} />
+      {shown.kind === "name" ? <p className="mt-1 text-step--1 text-muted">{R.mine.nameChecked}</p> : null}
       <p dir="auto" className="mt-3 whitespace-pre-line [overflow-wrap:anywhere]">
         {a.answer.text}
       </p>
@@ -751,6 +760,7 @@ export function PrivateSend({ model, draft, input, onEdit }: { model: RequestsMo
   const id = useId();
   const [names, setNames] = useState("");
   const [listed, setListed] = useState<readonly string[] | null>(null);
+  const [keptBack, setKeptBack] = useState(0);
   const [listFailure, setListFailure] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -812,7 +822,10 @@ export function PrivateSend({ model, draft, input, onEdit }: { model: RequestsMo
               setListFailure(null);
               try {
                 const r = await model.businessesIn(draft.fieldCode);
-                if (r.ok) setListed(r.names);
+                if (r.ok) {
+                  setListed(r.names);
+                  setKeptBack(r.keptBack ?? 0);
+                }
                 else setListFailure(r.reason);
               } finally {
                 setLoading(false);
@@ -825,6 +838,7 @@ export function PrivateSend({ model, draft, input, onEdit }: { model: RequestsMo
           <p className="mt-2 text-step--1 text-muted">{R.privately.listingsNotLive}</p>
         )}
         {listFailure ? <p className="mt-2 text-step--1 text-danger">{reasonText(listFailure)}</p> : null}
+        {listed !== null && keptBack > 0 ? <p className="mt-2 text-step--1 text-muted">{CHAIN_NAME.hidden.businesses(keptBack)}</p> : null}
         {listed !== null ? (
           listed.length === 0 ? (
             <p className="mt-3 text-step--1 text-muted">{R.privately.noneListed}</p>

@@ -97,7 +97,8 @@ export type RequestsModel = {
   giveUpAnswer(id: string): Promise<ActResult>;
   sendPrivately(input: RequestInput, names: readonly string[]): Promise<ActResult>;
   forward(): Promise<{ ok: true; sent: number } | { ok: false; reason: string }>;
-  businessesIn(fieldCode: number): Promise<{ ok: true; names: readonly string[] } | { ok: false; reason: string }>;
+  /** `keptBack`: listed businesses left out because their name is one this app keeps back. */
+  businessesIn(fieldCode: number): Promise<{ ok: true; names: readonly string[]; keptBack?: number } | { ok: false; reason: string }>;
   /** Starts (or opens) a conversation with a business and goes to it. */
   continueWith(name: string): Promise<ActResult>;
   go(href: string): void;

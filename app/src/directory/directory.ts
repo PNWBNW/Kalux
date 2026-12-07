@@ -14,6 +14,9 @@
 //   name       a listing whose business name is no longer held by the account that published it
 //              in the listing's field of work, or could not be checked: hidden unless the person
 //              asks, counted, and marked when shown
+//   kept back  a listing whose business name reads like a name this app keeps back (the setup
+//              check, ../account/chain_names.ts), unless the account the admin kept it for holds
+//              it: left out, counted, never shown in the directory (D14). Its own page marks it.
 
 import {
   type ChainContext,
@@ -35,6 +38,7 @@ import {
 } from "@kalux/chain";
 import type { ListingBody } from "@kalux/core";
 import { readListingText } from "./listing_text";
+import { checkChainName, checkChainNames, trustOf } from "../account/chain_names";
 
 /** Listings read a page at a time. */
 export const PAGE_SIZE = 12;
@@ -140,6 +144,10 @@ export async function nextPage(context: ChainContext, which: ListKind, list: Lis
         : await readBusinessListings(context, which.account, options);
   if (signal?.aborted) return { kind: "aborted" };
   if (!page.ok) return failureOf(page);
+  // Every refused business name on the page: whether the account it was kept for holds it.
+  const pairs = page.value.entries.flatMap((e) => (e.kind === "item" ? [{ name: e.item.business, account: e.item.key.poster }] : []));
+  await checkChainNames(context, pairs, signal ? { signal } : {});
+  if (signal?.aborted) return { kind: "aborted" };
   return { kind: "ok", value: await addPage(list, page.value, height) };
 }
 
@@ -157,6 +165,8 @@ export type DirectoryView = {
   readonly hiddenByName: number;
   /** Of those, how many are shown because the person asked. */
   readonly shownByName: number;
+  /** Listed listings under a business name this app keeps back: never shown here. */
+  readonly keptBack: number;
   /** Listings read that their business withdrew. */
   readonly withdrawn: number;
   /** Listings that could not be read, or listed ones whose words do not read. */
@@ -171,6 +181,7 @@ export function directoryView(list: ListingList, showNameNotHeld: boolean): Dire
   let shown = 0;
   let hiddenByName = 0;
   let shownByName = 0;
+  let keptBack = 0;
   let withdrawn = 0;
   let gaps = 0;
   for (const e of list.entries) {
@@ -191,6 +202,10 @@ export function directoryView(list: ListingList, showNameNotHeld: boolean): Dire
       rows.push({ kind: "gap", index: e.index, reason: "bad_item" });
       continue;
     }
+    if (trustOf(l.business, l.key.poster) === "refused") {
+      keptBack++;
+      continue;
+    }
     if (l.businessName !== "held") {
       if (!showNameNotHeld) {
         hiddenByName++;
@@ -201,7 +216,7 @@ export function directoryView(list: ListingList, showNameNotHeld: boolean): Dire
     shown++;
     rows.push({ kind: "listing", index: e.index, item: { listing: l, text }, name: l.businessName });
   }
-  return { rows, shown, hiddenByName, shownByName, withdrawn, gaps };
+  return { rows, shown, hiddenByName, shownByName, keptBack, withdrawn, gaps };
 }
 
 /**
@@ -263,6 +278,8 @@ export async function readOne(context: ChainContext, key: ListingKey, signal?: A
   if (!read.ok) return failureOf(read);
   if (read.value === null) return { kind: "ok", value: { item: null, height: h.value } };
   if (read.value.stored === "removed") return { kind: "ok", value: { item: "removed", height: h.value } };
+  await checkChainName(context, read.value.business, read.value.key.poster, options);
+  if (signal?.aborted) return { kind: "aborted" };
   const text = await readListingText(read.value.body);
   return { kind: "ok", value: text.ok ? { item: { listing: read.value, text: text.text }, height: h.value } : { item: "bad", height: h.value } };
 }

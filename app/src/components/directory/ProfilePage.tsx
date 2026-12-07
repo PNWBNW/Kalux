@@ -14,6 +14,8 @@ import { useAddress } from "../address/useAddress";
 import { DIRECTORY_PATHS } from "./paths";
 import { type OneState, useProfileCard } from "./reads";
 import { SAMPLE_BUILD, useDirectorySource } from "./source";
+import { useShownName } from "../names/ChainName";
+import { CHAIN_NAME } from "../names/copy";
 
 // A profile: an account's card, by its registered name in the address. Anyone can open it. The
 // name is checked before anything is read; the card is drawn only when its holder shows it and
@@ -58,10 +60,14 @@ export function ProfileFromAddress() {
 function ProfileAt({ name }: { name: string | null }) {
   const source = useDirectorySource();
   const { state, retry } = useProfileCard(source.chain, name);
+  // The heading names the profile only when the app would show the name: a name it keeps back is
+  // replaced by its holder's account on the card, once read, where the plain line says why.
+  const holder = state.phase === "done" && state.value.state === "shown" ? state.value.face.account : null;
+  const shown = useShownName(name ?? "", holder, source.chain);
   if (name === null) return <EmptyState title={DIRECTORY.profile.bad.title} line={DIRECTORY.profile.bad.line} />;
   return (
     <>
-      <h1 className="text-step-4 font-extrabold [overflow-wrap:anywhere]">{DIRECTORY.profile.heading(name)}</h1>
+      <h1 className="text-step-4 font-extrabold [overflow-wrap:anywhere]">{shown.kind === "name" ? DIRECTORY.profile.heading(name) : CHAIN_NAME.profileHeading}</h1>
       <p className="mt-3 max-w-lead text-step-1 text-muted">{DIRECTORY.profile.lead}</p>
       <div className="mt-8">
         <BlockTimesProvider chain={source.chain}>

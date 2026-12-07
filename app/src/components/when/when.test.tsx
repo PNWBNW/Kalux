@@ -263,7 +263,7 @@ describe("the pages, from real block times and from the fallback", () => {
   it("a card: the date its block records once read; the block and an estimate, or the block alone, until then", async () => {
     const { explorer } = blockExplorer({ 22_000_000: NOW_S - 30 * DAY_S });
     const chain: ChainContext = { explorer };
-    const face = { name: "sample-harbor-cafe", kind: "business" as const, issuedAt: 22_000_000 };
+    const face = { name: "sample-harbor-cafe", account: "aleo1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq3ljyzc", kind: "business" as const, issuedAt: 22_000_000 };
     // Nothing read: the block, and no since row.
     const none = html(<CardFaceView face={face} />);
     expect(none).toContain("Block 22,000,000");
@@ -289,7 +289,7 @@ describe("the pages, from real block times and from the fallback", () => {
   it("a card whose explorer answers a time in 2099 stays on the estimate, with no date and no <time>", async () => {
     const { explorer } = blockExplorer({ 22_000_000: 4_102_000_000 });
     const chain: ChainContext = { explorer };
-    const face = { name: "sample-harbor-cafe", kind: "business" as const, issuedAt: 22_000_000 };
+    const face = { name: "sample-harbor-cafe", account: "aleo1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq3ljyzc", kind: "business" as const, issuedAt: 22_000_000 };
     const times = blockTimesFor(explorer);
     times.wantLatest();
     times.want(22_000_000);

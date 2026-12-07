@@ -53,6 +53,11 @@ export function useAccount(): AccountContext {
   return value;
 }
 
+/** The account context when there is one above, or null: for parts also drawn outside the app's pages. */
+export function useAccountIfAny(): AccountContext | null {
+  return useContext(Context);
+}
+
 function openChannel() {
   try {
     return typeof BroadcastChannel === "function" ? new BroadcastChannel(channelName(PRODUCT_NAME)) : null;

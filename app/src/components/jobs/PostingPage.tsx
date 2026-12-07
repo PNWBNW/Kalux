@@ -24,6 +24,7 @@ import { JOBS_PATHS } from "./paths";
 import { StatusMark, labelOf } from "./PostingCard";
 import { type OneState, usePosting } from "./reads";
 import { SAMPLE_BUILD, useJobsSource } from "./source";
+import { NameText, RefusedLine, useShownName } from "../names/ChainName";
 
 // One posting, by the account that posted it and its id in the address. Anyone can open it. The
 // address is checked before anything is read; a removed posting's words are never shown, except
@@ -45,6 +46,7 @@ function Fact({ term, children, dir }: { term: string; children: ReactNode; dir?
 export function PostingDetail({ posting, signedIn, applyOpen = false }: { posting: ChainPosting; signedIn: boolean; applyOpen?: boolean }) {
   const p = posting.posting;
   const pay = payText(p.pay);
+  const shown = useShownName(posting.business, posting.key.poster);
   return (
     <article aria-labelledby="posting-title">
       <div className="flex flex-wrap items-center gap-2">
@@ -59,8 +61,9 @@ export function PostingDetail({ posting, signedIn, applyOpen = false }: { postin
         {p.title}
       </h1>
       <p className="mt-2 text-step-1 text-muted [overflow-wrap:anywhere]">
-        <bdi>{posting.business}</bdi>
+        <NameText shown={shown} />
       </p>
+      <RefusedLine shown={shown} />
 
       {posting.businessName !== "held" ? (
         <div className="mt-6 max-w-2xl">
@@ -96,7 +99,9 @@ export function PostingDetail({ posting, signedIn, applyOpen = false }: { postin
             {JOBS.posting.facts}
           </h2>
           <dl className="mt-4 border-b border-line">
-            <Fact term={JOBS.posting.business}>{posting.business}</Fact>
+            <Fact term={JOBS.posting.business}>
+              <NameText shown={shown} />
+            </Fact>
             <Fact term={JOBS.posting.jobKind}>{labelOf.jobKind(p.jobKind)}</Fact>
             <Fact term={JOBS.posting.placeType}>{labelOf.placeType(p.placeType)}</Fact>
             {p.location ? (
