@@ -12,7 +12,9 @@ import { at, linkProblems } from "../address/test_support";
 import { EM_DASH, FISHING, readable, spoken, strings } from "../copy_rules";
 import * as copy from "./copy";
 import { type OpportunitiesModel, OpportunitiesModelProvider } from "./model";
-import { CloseConfirm, OpportunityFormView, daysLeft } from "./OpportunitiesParts";
+import { CloseConfirm, KeptLine, OpportunityFormView, actWords, daysLeft, discardNote, mayStartSend } from "./OpportunitiesParts";
+import { SETTLED_BLOCKS } from "../../opportunities/service";
+import type { SendEntry } from "../../opportunities/sending";
 import { OpportunitiesHome, OpportunityFromAddress, PostOpportunityBody, YoursBody } from "./OpportunitiesPages";
 import { valueText } from "./OpportunityCard";
 import { closeHref, editHref, opportunityIdIn } from "./paths";
@@ -55,10 +57,12 @@ beforeAll(async () => {
   const row = one.row;
   const editForm = formOf(row.read!, daysLeft(row));
   const full = { ...business, data: { ...business.data!, keys: { ...business.data!.keys, opportunity: { ...business.data!.keys.opportunity, [SAMPLE_IDS.open]: Array.from({ length: 16 }, () => ({ publicKey: "A", scalar: "A" })) }, kemOpportunity: { ...business.data!.keys.kemOpportunity, [SAMPLE_IDS.open]: Array.from({ length: 16 }, () => "A") } } } };
+  const noKeys = { ...business, data: { ...business.data!, keys: { ...business.data!.keys, opportunity: {}, kemOpportunity: {} } } };
   Object.assign(html, {
     home: render(<OpportunitiesHome />, business),
     homeAbsent: render(<OpportunitiesHome />, real()),
     homeWorker: render(<OpportunitiesHome />, sample({ as: "worker" })),
+    homeOpening: render(<OpportunitiesHome />, { ...business, me: null }),
     post: render(<PostOpportunityBody height={5_120_000} />, business),
     postAbsent: render(<PostOpportunityBody />, real()),
     postNoWallet: render(<PostOpportunityBody />, { ...business, connected: false }),
@@ -66,6 +70,9 @@ beforeAll(async () => {
     postAsking: render(<PostOpportunityBody />, { ...business, stage: "asking_wallet" }),
     postWorker: render(<PostOpportunityBody />, sample({ as: "worker" })),
     editForm: render(<OpportunityFormView model={business} mode="edit" opportunityId={SAMPLE_IDS.open} initial={editForm} height={row.chain.height} onDone={() => {}} />, business),
+    editNoKey: render(<OpportunityFormView model={noKeys} mode="edit" opportunityId={SAMPLE_IDS.open} initial={editForm} height={row.chain.height} keyLocked onDone={() => {}} />, noKeys),
+    yoursNoKeys: render(<YoursBody />, noKeys),
+    kept: render(<KeptLine />, business),
     editFull: render(<OpportunityFormView model={full} mode="edit" opportunityId={SAMPLE_IDS.open} initial={editForm} height={row.chain.height} onDone={() => {}} />, full),
     editPage: at(editHref(SAMPLE_IDS.open), () => render(<OpportunityFromAddress page="edit" />, business)),
     editBadLink: at("/opportunities/edit/#id=xyz", () => render(<OpportunityFromAddress page="edit" />, business)),
@@ -167,6 +174,45 @@ describe("the pages", () => {
     // The page reads the opportunity first; a link naming none says so.
     expect(readable(html.editPage!)).toContain(O.edit.loading);
     expect(readable(html.editBadLink!)).toContain(O.edit.badLink.title);
+  });
+
+  it("the home while the account opens or has no name: not told only a business posts", () => {
+    const t = readable(html.homeOpening!);
+    expect(t).toContain(O.noName.title);
+    expect(t).not.toContain(O.home.notBusiness.title);
+    expect(t).not.toContain(O.home.post);
+  });
+
+  it("editing from a device with none of the opportunity's keys: Save is there, with a new key ticked and locked on", () => {
+    const t = readable(html.editNoKey!);
+    expect(t).toContain(O.send.edit);
+    expect(t).toContain(O.key.noKey.locked);
+    expect(t).not.toContain(O.key.same);
+    expect(html.editNoKey).toMatch(/<input[^>]*type="checkbox"[^>]*disabled=""[^>]*checked=""|<input[^>]*type="checkbox"[^>]*checked=""[^>]*disabled=""/);
+    // Your opportunities offers Edit for it all the same.
+    expect(html.yoursNoKeys).toMatch(new RegExp(`href="/opportunities/edit/?#id=${SAMPLE_IDS.open}"`));
+    expect(O.key.noKey.text).not.toMatch(/Edit from that device/);
+  });
+
+  it("a post kept and not posted: the form says where it is in place of the button, and no press starts a second send", () => {
+    const t = readable(html.kept!);
+    expect(t).toContain(O.send.kept);
+    expect(t).not.toContain(O.send.post);
+    expect(mayStartSend(false, "idle")).toBe(true);
+    expect(mayStartSend(true, "idle")).toBe(false);
+    for (const stage of ["checking", "asking_wallet", "following", "wallet_still_open"] as const) expect(mayStartSend(false, stage), stage).toBe(false);
+  });
+
+  it("Give up on a change Shield may have sent: says from which block, and does not say it was given up", () => {
+    const base = { opportunityId: SAMPLE_IDS.open, action: "update", status: "failed", mayHaveLanded: false, landBy: null } as unknown as SendEntry;
+    expect(discardNote(base)).toBe(O.stage.discardChange);
+    const maybe = { ...base, mayHaveLanded: true, landBy: 5_000_000 } as SendEntry;
+    expect(discardNote(maybe)).toBe(O.stage.discardChangeMaybe(5_000_000 + SETTLED_BLOCKS + 1));
+    expect(discardNote({ ...maybe, action: "close" })).toBe(O.stage.discardChangeMaybe(5_000_000 + SETTLED_BLOCKS + 1));
+    expect(O.stage.discardChange).not.toMatch(/may have sent/);
+    const said = actWords("discard", "Tear-offs", { ok: false, reason: "may_still_land", after: 5_000_101 });
+    expect(said).toEqual({ words: O.stage.notGivenUp("Tear-offs", 5_000_101), alert: false });
+    expect(said!.words).toContain("not given up");
   });
 
   it("closing: the warning, the box to tick, the card with its status", () => {

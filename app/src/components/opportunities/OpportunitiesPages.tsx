@@ -77,6 +77,8 @@ export function OpportunitiesHome() {
   const model = useOpportunitiesModel();
   if (!model) return null;
   const business = model.me?.kind === "business";
+  // Null while the account opens, or for a business with no registered name yet: not "only a business posts".
+  const who = model.me === null ? O.noName : O.home.notBusiness;
   return (
     <div>
       <SampleMark model={model} />
@@ -98,7 +100,7 @@ export function OpportunitiesHome() {
         </>
       ) : (
         <div className="mt-8 max-w-3xl">
-          <EmptyState title={O.home.notBusiness.title} line={O.home.notBusiness.line} />
+          <EmptyState title={who.title} line={who.line} />
         </div>
       )}
       <div className="mt-8 max-w-3xl">
@@ -217,7 +219,7 @@ export function EditBody({ id }: { id: OpportunityId | null }) {
               </div>
             ) : null}
             <p className="mb-6 max-w-text text-step--1 text-muted">{O.edit.note}</p>
-            <OpportunityFormView model={model} mode="edit" opportunityId={id} initial={formOf(row.read, daysLeft(row))} height={row.chain.height} canSend={keyHere} onDone={() => setDone(true)} />
+            <OpportunityFormView model={model} mode="edit" opportunityId={id} initial={formOf(row.read, daysLeft(row))} height={row.chain.height} canSend={model.data !== null} keyLocked={!keyHere} onDone={() => setDone(true)} />
           </>
         )}
       </div>

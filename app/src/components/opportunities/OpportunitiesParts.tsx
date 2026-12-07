@@ -6,7 +6,7 @@ import { OPPORTUNITY_BLOCKS_PER_DAY } from "@kalux/chain";
 import { FIELDS_OF_WORK, MAX_RESPONSE_KEYS, OPPORTUNITY_DIRECTIONS, OPPORTUNITY_KINDS, OPPORTUNITY_PLACES, type OpportunityId, VALUE_TYPES } from "@kalux/core";
 import { utf8 } from "@kalux/crypto";
 import { type FormField, type OpportunityForm, centsOf, checkForm } from "../../opportunities/form";
-import { hasKey, keyCount } from "../../opportunities/service";
+import { SETTLED_BLOCKS, keyCount } from "../../opportunities/service";
 import type { SendEntry } from "../../opportunities/sending";
 import { lockKind } from "../../locks/hold";
 import { PATHS } from "../app/AppShell";
@@ -102,6 +102,13 @@ export function entryWords(entry: SendEntry, stage: OpportunitiesModel["stage"])
   return entry.status === "waiting" ? O.stage.waiting : O.stage.unfinished;
 }
 
+/** What Give up does to an entry, in words. */
+export function discardNote(entry: SendEntry): string {
+  if (entry.action === "post") return O.stage.discardPost;
+  const maybe = entry.mayHaveLanded || entry.status === "asking";
+  return maybe && entry.landBy !== null ? O.stage.discardChangeMaybe(entry.landBy + SETTLED_BLOCKS + 1) : O.stage.discardChange;
+}
+
 const titleOf = (model: OpportunitiesModel, entry: SendEntry): string =>
   entry.opportunity?.title ?? model.data?.opportunities.posted.find((p) => p.opportunityId === entry.opportunityId)?.title ?? entry.opportunityId.slice(0, 12);
 
@@ -109,7 +116,11 @@ type Said = { readonly words: string; readonly alert: boolean };
 
 /** What the list says once a Try again or a Give up ends: the entry it was about, by title. */
 export function actWords(act: "retry" | "discard", title: string, r: ActResult): Said | null {
-  if (!r.ok) return r.shown ? null : { words: refusalText(r.reason), alert: true };
+  if (!r.ok) {
+    if (r.shown) return null;
+    if (act === "discard" && r.reason === "may_still_land" && r.after !== undefined) return { words: O.stage.notGivenUp(title, r.after), alert: false };
+    return { words: refusalText(r.reason), alert: true };
+  }
   if (act === "retry") return { words: O.stage.retried(title), alert: false };
   return { words: r.kept ? O.stage.discardedKept(title) : O.stage.discarded(title), alert: false };
 }
@@ -205,7 +216,7 @@ export function PendingList({ model, only }: { model: OpportunitiesModel; only?:
                   </Button>
                 </div>
               ) : null}
-              {stopped ? <p className="mt-1 max-w-text text-step--1 text-muted">{e.action === "post" ? O.stage.discardPost : O.stage.discardChange}</p> : null}
+              {stopped ? <p className="mt-1 max-w-text text-step--1 text-muted">{discardNote(e)}</p> : null}
             </li>
           );
         })}
@@ -314,6 +325,18 @@ export function Done({ kind }: { kind: "post" | "edit" | "close" }) {
   );
 }
 
+/** Whether a press of a send button may start a send: none running in this form, and none in this tab. */
+export const mayStartSend = (busy: boolean, stage: OpportunitiesModel["stage"]): boolean => !busy && stage === "idle";
+
+/** Where the send button was, once a post is kept: the entry under On their way is the post now. */
+export function KeptLine() {
+  return (
+    <p className="mt-6 max-w-text font-medium" role="status">
+      {O.send.kept}
+    </p>
+  );
+}
+
 /** The send button and what the send is doing. Not shown while nothing can be sent. */
 function SendRow({ label, model, busy, onSend }: { label: string; model: OpportunitiesModel; busy: boolean; onSend: () => void }) {
   if (!model.live || !model.connected) return null;
@@ -359,6 +382,7 @@ export function OpportunityFormView({
   opportunityId,
   height,
   canSend = true,
+  keyLocked = false,
   onDone,
 }: {
   model: OpportunitiesModel;
@@ -367,11 +391,16 @@ export function OpportunityFormView({
   opportunityId?: OpportunityId;
   height: number;
   canSend?: boolean;
+  /** For an edit from a device that keeps none of the opportunity's keys: a new key is made, and the box cannot be unticked. */
+  keyLocked?: boolean;
   onDone: (id: OpportunityId) => void;
 }) {
   const id = useId();
   const [form, setForm] = useState<OpportunityForm>(initial);
-  const [newKey, setNewKey] = useState(false);
+  const [ownNewKey, setNewKey] = useState(false);
+  const newKey = keyLocked || ownNewKey;
+  // Once a post is kept, its entry under On their way is the post: the form does not send again.
+  const [kept, setKept] = useState(false);
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
@@ -407,7 +436,7 @@ export function OpportunityFormView({
   const err = (field: FormField) => problems[field];
 
   async function send() {
-    if (busy) return;
+    if (!mayStartSend(busy, model.stage) || kept) return;
     setRefused(null);
     if (!checked.ok) {
       setTried(true);
@@ -426,6 +455,7 @@ export function OpportunityFormView({
             : { ok: false as const, reason: "no_opportunity" };
       if (r.ok) onDone(r.opportunityId);
       else if (!r.shown) setRefused(refusalText(r.reason));
+      else if (mode === "post") setKept(true);
     } finally {
       setBusy(false);
     }
@@ -540,7 +570,14 @@ export function OpportunityFormView({
             {keys >= MAX_RESPONSE_KEYS ? (
               <p className="max-w-text text-step--1">{O.key.full}</p>
             ) : (
-              <CheckField id={`${id}-newKey`} label={O.key.newKey} hint={O.key.newKeyHint} checked={newKey} onChange={(e) => setNewKey(e.target.checked)} />
+              <CheckField
+                id={`${id}-newKey`}
+                label={O.key.newKey}
+                hint={keyLocked ? `${O.key.newKeyHint} ${O.key.noKey.locked}` : O.key.newKeyHint}
+                checked={newKey}
+                disabled={keyLocked}
+                onChange={(e) => setNewKey(e.target.checked)}
+              />
             )}
             {!newKey ? <p className="max-w-text text-step--1 text-muted">{O.key.same}</p> : null}
           </div>
@@ -559,7 +596,7 @@ export function OpportunityFormView({
             </Banner>
           </div>
         ) : null}
-        {canSend ? <SendRow label={mode === "post" ? O.send.post : O.send.edit} model={model} busy={busy} onSend={() => void send()} /> : null}
+        {kept ? <KeptLine /> : canSend ? <SendRow label={mode === "post" ? O.send.post : O.send.edit} model={model} busy={busy} onSend={() => void send()} /> : null}
       </form>
 
       <div className="grid content-start gap-6">
@@ -583,7 +620,7 @@ export function CloseConfirm({ model, id: opportunityId, row, onDone }: { model:
   const view = viewOf(row);
 
   async function send() {
-    if (busy) return;
+    if (!mayStartSend(busy, model.stage)) return;
     setRefused(null);
     if (!sure) {
       setTried(true);
@@ -648,8 +685,8 @@ function CloseLayout({ card, children }: { card: ReactNode; children: ReactNode 
 /** An opportunity's actions on "Your opportunities": Edit and Close while it may take them. */
 export function Actions({ model, id, row }: { model: OpportunitiesModel; id: OpportunityId; row: Row }) {
   const pending = model.data?.sends.entries.some((e) => e.opportunityId === id) ?? false;
-  const keyHere = model.data ? hasKey(model.data.keys, id) : false;
-  const canEdit = row.chain.status === "open" && keyHere && !pending && row.read !== null;
+  // A device that keeps none of its keys can still change it, with a new key (the edit page says so).
+  const canEdit = row.chain.status === "open" && model.data !== null && !pending && row.read !== null;
   const canClose = row.chain.stored === "open" && !pending;
   if (!canEdit && !canClose) return null;
   return (

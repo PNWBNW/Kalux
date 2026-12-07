@@ -36,7 +36,9 @@ import { useAccount } from "../app/session";
 import { walletFor } from "../messages/model";
 
 /** How an action ended. `shown`: the outcome is already on the page, as the opportunity's own entry. */
-export type ActResult = { readonly ok: true; readonly opportunityId: OpportunityId; readonly kept?: boolean } | { readonly ok: false; readonly reason: string; readonly shown?: boolean };
+export type ActResult =
+  | { readonly ok: true; readonly opportunityId: OpportunityId; readonly kept?: boolean }
+  | { readonly ok: false; readonly reason: string; readonly shown?: boolean; readonly after?: number };
 
 export type ClearResult = { readonly ok: true; readonly result: "cleared" | "landed" } | { readonly ok: false; readonly reason: string; readonly after?: number };
 

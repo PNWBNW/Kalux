@@ -44,6 +44,10 @@ response sealed to an older key still opens. The vault keeps at most 16 keys per
 made, and the form says so in place of the tick box. A key made for an edit that is then given up
 stays kept, since Shield may have sent it.
 
+A device that keeps none of the opportunity's keys can still edit it, with a new key: the edit
+page ticks "Make a new response key" and locks it on. Without a new key such an edit is refused
+(`no_key`). Responses sealed to the old key then open only where that key is kept.
+
 The field of work stays as posted: the program's `update` has no field input. To change it, the
 business closes the opportunity and posts a new one.
 
@@ -81,6 +85,22 @@ the chain; when Shield did not say how a try ended it looks for the change on ch
 transaction, and waits 15 minutes (`RESEND_WAIT_MS`) before sending again; Give up deletes what a
 send that never landed made, and keeps it as "given up" when it may still land, until the chain is
 `SETTLED_BLOCKS` (100) past `landBy`.
+
+Giving up an edit or a close works differently from a post, because a given-up edit that still
+landed could overwrite a newer edit, and a given-up close could still close the opportunity for
+good. One surely not sent is taken away at once, leaving the opportunity as the chain has it. One
+Shield may have sent is not given up while it may still land: `discard` refuses with
+`may_still_land` and the block from which it can be given up (`landBy + SETTLED_BLOCKS + 1`), or
+with `unbounded` or `chain_unreadable`, and the entry stays, so no newer change can be made
+meanwhile (`pending`). If it lands it is finished; once the chain is past that block without it, it
+is taken away.
+
+Once an entry is kept, it is the change. If `deliver` refuses its first try (the height could not
+be read, say), the entry is marked failed with that refusal and the call comes back as the entry's
+outcome, not as a refusal of the form. The post form then shows where the entry is in place of
+its button, so a second press never makes a second id and key; Try again sends the kept one. The
+send buttons also do nothing while a send runs in the tab. A transaction id from the port that does
+not read as one is not kept, so the kept sends always read back.
 
 Closing is public and permanent. The keys and the line stay in the vault, so responses that arrive
 before or after the close can still be opened once responding is built.

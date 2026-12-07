@@ -17,6 +17,7 @@ import { ADDRESS_A, ADDRESS_B, PASSPHRASE, memoryVault, scriptedExplorer } from 
 import { ADDRESS_C, fakeChain } from "../messages/test_support";
 import { party } from "../apply/test_support";
 import { opportunitiesPort, opportunitiesRequest } from "./port";
+import { fromDone } from "../components/opportunities/model";
 import {
   type OpportunityDeps,
   POST_WINDOW_BLOCKS,
@@ -563,6 +564,141 @@ describe("closing an opportunity", () => {
     expect(await discard(s.deps, out.opportunityId)).toEqual({ ok: true, kept: false });
     expect((await kept(s.cedar.session)).sends.entries).toEqual([]);
     expect((await onChain(s.opp, out.opportunityId))!.stored).toBe("closed");
+  });
+});
+
+describe("a change Shield may have sent is not given up while it may still land", () => {
+  it("an edit given up while it may land is refused, so it cannot land later over a newer edit", async () => {
+    const s = await setup();
+    const out = await postOpportunity(s.deps, opportunity(), 30);
+    if (!out.ok) throw new Error(out.reason);
+    const id = txId(901);
+    s.opp.failNext(ADDRESS_B, { outcome: { kind: "maybe", detail: "timeout", transactionId: id }, pending: id });
+    const first = await editOpportunity(s.deps, out.opportunityId, opportunity({ title: "Old edit given up" }), 30);
+    expect(first.ok && first.outcome.kind).toBe("maybe");
+    const landBy = (await kept(s.cedar.session)).sends.entries[0]!.landBy!;
+    expect(await discard(s.deps, out.opportunityId)).toEqual({ ok: false, reason: "may_still_land", after: landBy + SETTLED_BLOCKS + 1 });
+    expect((await kept(s.cedar.session)).sends.entries).toMatchObject([{ action: "update", status: "failed", mayHaveLanded: true }]);
+    // A newer edit waits for it: nothing can land in between.
+    expect(await editOpportunity(s.deps, out.opportunityId, opportunity({ title: "Newer edit" }), 30)).toEqual({ ok: false, reason: "pending" });
+    expect(s.opp.mine(id)).toBe("accepted");
+    const found = await deliver(s.deps, out.opportunityId);
+    expect(found.ok && found.outcome).toEqual({ kind: "on_chain" });
+    s.opp.height += 1;
+    const newer = await editOpportunity(s.deps, out.opportunityId, opportunity({ title: "Newer edit" }), 30);
+    expect(newer.ok && newer.outcome).toEqual({ kind: "on_chain" });
+    const o = await onChain(s.opp, out.opportunityId);
+    const read = await (await import("./service")).opportunityOf(o!);
+    expect(read!.title).toBe("Newer edit");
+  });
+
+  it("a close given up while it may land is refused, and the close that lands is finished, not lost", async () => {
+    const s = await setup();
+    const out = await postOpportunity(s.deps, opportunity(), 30);
+    if (!out.ok) throw new Error(out.reason);
+    const id = txId(902);
+    s.opp.failNext(ADDRESS_B, { outcome: { kind: "maybe", detail: "timeout", transactionId: id }, pending: id });
+    const closed = await closeOpportunity(s.deps, out.opportunityId);
+    expect(closed.ok && closed.outcome.kind).toBe("maybe");
+    const r = await discard(s.deps, out.opportunityId);
+    expect(r.ok === false && r.reason).toBe("may_still_land");
+    expect((await kept(s.cedar.session)).sends.entries).toMatchObject([{ action: "close", mayHaveLanded: true }]);
+    expect(s.opp.mine(id)).toBe("accepted");
+    expect((await onChain(s.opp, out.opportunityId))!.stored).toBe("closed");
+    // Now the chain shows it: Give up finishes it, and says nothing was kept as given up.
+    expect(await discard(s.deps, out.opportunityId)).toEqual({ ok: true, kept: false });
+    expect((await kept(s.cedar.session)).sends.entries).toEqual([]);
+  });
+
+  it("is given up once the chain is past its last block and it is not there; refused while the chain cannot be read", async () => {
+    const s = await setup();
+    const out = await postOpportunity(s.deps, opportunity(), 30);
+    if (!out.ok) throw new Error(out.reason);
+    const id = txId(903);
+    s.opp.failNext(ADDRESS_B, { outcome: { kind: "maybe", detail: "timeout", transactionId: id }, pending: id });
+    await editOpportunity(s.deps, out.opportunityId, opportunity({ title: "Never mined" }), 30, { newKey: true });
+    s.opp.failing.add("block/height/latest");
+    expect(await discard(s.deps, out.opportunityId)).toEqual({ ok: false, reason: "chain_unreadable" });
+    s.opp.failing.clear();
+    s.opp.height += POST_WINDOW_BLOCKS + SETTLED_BLOCKS + 1;
+    expect(await discard(s.deps, out.opportunityId)).toEqual({ ok: true, kept: false });
+    const store = await kept(s.cedar.session);
+    expect(store.sends.entries).toEqual([]);
+    // The key the edit made stays kept, with the first.
+    expect(keyCount(store.keys, out.opportunityId)).toBe(2);
+  });
+});
+
+describe("a post kept and then refused before Shield is asked", () => {
+  it("comes back as its kept entry, so the form does not post a second one", async () => {
+    const s = await setup();
+    s.opp.failing.add("block/height/latest");
+    const out = await postOpportunity(s.deps, opportunity(), 30);
+    expect(out.ok && out.outcome).toEqual({ kind: "not_sent", problem: "refused", detail: "chain_unreadable" });
+    if (!out.ok) return;
+    expect(out.entry).toMatchObject({ opportunityId: out.opportunityId, status: "failed", problem: "refused", detail: "chain_unreadable", mayHaveLanded: false });
+    expect(fromDone(out)).toEqual({ ok: false, reason: "refused", shown: true });
+    expect(s.port.shield.calls.execute).toHaveLength(0);
+    let store = await kept(s.cedar.session);
+    expect(Object.keys(store.keys.opportunity)).toEqual([out.opportunityId]);
+    // Try again sends the same id and key, once.
+    s.opp.failing.clear();
+    const again = await deliver(s.deps, out.opportunityId);
+    expect(again.ok && again.outcome).toEqual({ kind: "on_chain" });
+    expect(s.opp.opportunities).toHaveLength(1);
+    expect(s.port.shield.calls.execute).toHaveLength(1);
+    store = await kept(s.cedar.session);
+    expect(store.sends.entries).toEqual([]);
+    expect(Object.keys(store.keys.opportunity)).toEqual([out.opportunityId]);
+  });
+
+  it("the same for an edit and a close: each stays kept, shown, and not refused as the form's", async () => {
+    const s = await setup();
+    const out = await postOpportunity(s.deps, opportunity(), 30);
+    if (!out.ok) throw new Error(out.reason);
+    // The opportunity reads (edit and close read the height for it); the height read after the entry is kept fails.
+    const explorer = s.opp.chain.explorer;
+    const latestHeight: typeof explorer.latestHeight = async (opts) =>
+      (await kept(s.cedar.session)).sends.entries.some((e) => e.status === "waiting") ? { ok: false, reason: "unreachable" } as never : explorer.latestHeight(opts);
+    const deps = { ...s.deps, chain: { ...s.opp.chain, explorer: { ...explorer, latestHeight } } };
+    const edited = await editOpportunity(deps, out.opportunityId, opportunity({ title: "Edited" }), 30);
+    expect(edited.ok && edited.outcome).toMatchObject({ kind: "not_sent", detail: "chain_unreadable" });
+    expect(await editOpportunity(deps, out.opportunityId, opportunity({ title: "Edited" }), 30)).toEqual({ ok: false, reason: "pending" });
+    expect(await discard(deps, out.opportunityId)).toEqual({ ok: true, kept: false });
+    const closed = await closeOpportunity(deps, out.opportunityId);
+    expect(closed.ok && closed.outcome).toMatchObject({ kind: "not_sent", detail: "chain_unreadable" });
+    expect((await kept(s.cedar.session)).sends.entries).toMatchObject([{ action: "close", status: "failed", problem: "refused" }]);
+    expect(s.port.shield.calls.execute).toHaveLength(1);
+  });
+});
+
+describe("a transaction id that does not read as one", () => {
+  it("is not kept, so the kept sends still read and the next change goes", async () => {
+    const s = await setup();
+    s.opp.failNext(ADDRESS_B, { kind: "maybe", detail: "timeout", transactionId: "not an id" });
+    const out = await postOpportunity(s.deps, opportunity(), 30);
+    if (!out.ok) throw new Error(out.reason);
+    const store = await kept(s.cedar.session);
+    expect(store.sends.entries).toMatchObject([{ status: "failed", mayHaveLanded: true, txIds: [], lastTry: { transactionId: null } }]);
+    expect(await discard(s.deps, out.opportunityId)).toEqual({ ok: true, kept: true });
+    expect((await postOpportunity(s.deps, opportunity({ title: "Next" }), 30)).ok).toBe(true);
+  });
+});
+
+describe("editing from a device that keeps none of the opportunity's keys", () => {
+  it("goes with a new key made and kept on that device, and is refused without one", async () => {
+    const s = await setup();
+    const out = await postOpportunity(s.deps, opportunity(), 30);
+    if (!out.ok) throw new Error(out.reason);
+    const other = await party(s.letters, ADDRESS_B, "cedar-roofing", "business", s.opp.lookup, memoryVault());
+    const there = { ...s.deps, session: other.session };
+    expect(await editOpportunity(there, out.opportunityId, opportunity({ title: "From the other device" }), 30)).toEqual({ ok: false, reason: "no_key" });
+    const edited = await editOpportunity(there, out.opportunityId, opportunity({ title: "From the other device" }), 30, { newKey: true });
+    expect(edited.ok && edited.outcome).toEqual({ kind: "on_chain" });
+    const store = await kept(other.session);
+    expect(keyCount(store.keys, out.opportunityId)).toBe(1);
+    const o = await onChain(s.opp, out.opportunityId);
+    expect(Array.from(o!.responseOffer)).toEqual(Array.from(keptOffer(store.keys, out.opportunityId, 0)!));
   });
 });
 

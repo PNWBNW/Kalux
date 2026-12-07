@@ -57,6 +57,7 @@ import {
   type OpportunitiesCall,
   closeOpportunityInputs,
   fieldToPostingId,
+  isTransactionId,
   postOpportunityInputs,
   postingIdToField,
   programTable,
@@ -412,7 +413,7 @@ export async function postOpportunity(deps: OpportunityDeps, opportunity: Opport
     return { store: { keys, opportunities, sends: withSend(store.sends, entry) }, value: null };
   });
   if (!kept.ok) return kept;
-  return deliver(deps, opportunityId, onStage, { checked: true });
+  return firstTry(deps, opportunityId, onStage);
 }
 
 // ---- Editing and closing ---------------------------------------------------------------------------
@@ -494,7 +495,7 @@ export async function editOpportunity(deps: OpportunityDeps, id: OpportunityId, 
     return { store: { ...store, keys, sends: withSend(store.sends, entry) }, value: null };
   });
   if (!kept.ok) return kept;
-  return deliver(deps, id, onStage, { checked: true });
+  return firstTry(deps, id, onStage);
 }
 
 /**
@@ -531,7 +532,7 @@ export async function closeOpportunity(deps: OpportunityDeps, id: OpportunityId,
     return { store: { ...store, sends: withSend(store.sends, entry) }, value: null };
   });
   if (!kept.ok) return kept;
-  return deliver(deps, id, onStage, { checked: true });
+  return firstTry(deps, id, onStage);
 }
 
 // ---- Sending, trying again, giving up ------------------------------------------------------------
@@ -654,6 +655,34 @@ async function stillAllowed(deps: OpportunityDeps, entry: SendEntry): Promise<Op
 type DeliverOptions = { readonly checked?: boolean };
 
 /**
+ * The first try of an entry just kept. Once the entry is kept it is the change: the page shows it
+ * under On their way, with Try again and Give up, and the form is not offered again, so a second
+ * press never makes a second id and key. So a refusal from deliver (the height not read, say) is
+ * written to the entry when no try of it was handed to Shield, and comes back as the entry's
+ * outcome, not as a refusal of the form. Only an entry that is gone (`no_entry`) or a vault that does
+ * not read (`damaged`) comes back as a refusal.
+ */
+async function firstTry(deps: OpportunityDeps, id: OpportunityId, onStage?: (stage: SendStage) => void): Promise<Done> {
+  const done = await deliver(deps, id, onStage, { checked: true });
+  if (done.ok || done.reason === "no_entry" || done.reason === "damaged") return done;
+  const outcome: SendOutcome = { kind: "not_sent", problem: "refused", detail: done.reason };
+  let entry: SendEntry | null = null;
+  try {
+    const marked = await change<SendEntry | null>(deps.session, (store) => {
+      const now = sendFor(store.sends, id);
+      // Another tab may have handed it to Shield meanwhile: then it is left as that tab has it.
+      if (!now || now.status !== "waiting" || handed(now)) return { store, value: now ?? null };
+      const failed: SendEntry = { ...now, status: "failed", problem: "refused", detail: done.reason };
+      return { store: { ...store, sends: withSend(store.sends, failed) }, value: failed };
+    });
+    if (marked.ok) entry = marked.value;
+  } catch {
+    // the entry stays waiting; it is shown under On their way all the same
+  }
+  return { ok: true, opportunityId: id, outcome, entry };
+}
+
+/**
  * Hands an entry's call to the port and records how it ended. A first try comes straight from
  * postOpportunity, editOpportunity or closeOpportunity, which have just read the chain; a later try
  * (Try again) reads it again, and when an earlier try may have landed, first looks for it on chain
@@ -744,7 +773,8 @@ async function record(deps: Pick<OpportunityDeps, "session" | "now">, id: Opport
     if (outcome.kind === "on_chain") return { store: finish(store, now), value: null };
     const problem: OutboxProblem = outcome.kind === "not_sent" ? outcome.problem : "uncertain";
     const detail = outcome.kind === "not_sent" && problem === "refused" && /^[a-z_]{1,40}$/.test(outcome.detail) ? outcome.detail : null;
-    const txId = outcome.kind === "maybe" ? (outcome.transactionId ?? null) : null;
+    // Only an id that reads as one is kept: the collection is read back strictly, and one bad id would make all of it unreadable.
+    const txId = outcome.kind === "maybe" && isTransactionId(outcome.transactionId) ? outcome.transactionId : null;
     const lastTry: LastTry | null = outcome.kind === "maybe" ? { at: deps.now(), transactionId: txId } : null;
     const txIds = now.action === "post" && txId !== null && !now.txIds.includes(txId) && now.txIds.length < MAX_TX_IDS ? [...now.txIds, txId] : now.txIds;
     if (now.status === "given_up") {
@@ -760,12 +790,16 @@ async function record(deps: Pick<OpportunityDeps, "session" | "now">, id: Opport
  * Gives up a change that has not landed. A post that surely was not sent is taken away whole: its
  * keys, its line and its entry. One that may have landed is looked for on chain first: on chain, it
  * is finished; shown never to land, taken away whole too; otherwise kept as given up, with its key
- * and line, and cleared later with `clearGivenUp`. An edit or a close leaves the opportunity as the
- * chain has it; a key an edit made stays kept, with the others. `kept` is true when a post's key and
- * line stay.
+ * and line, and cleared later with `clearGivenUp`. An edit or a close surely not sent is taken away
+ * at once, leaving the opportunity as the chain has it. One that may have been sent is kept until
+ * the chain shows it landed (then it is finished) or never landed (then it is taken away): until
+ * then it is refused (`may_still_land`, with the height from which it can be given up; `unbounded`
+ * with no last block kept; `chain_unreadable`), since a given-up edit could still land over a newer
+ * one and a given-up close could still close the opportunity for good. A key an edit made stays
+ * kept, with the others. `kept` is true when a post's key and line stay.
  */
-export async function discard(deps: OpportunityDeps, id: OpportunityId): Promise<{ ok: true; kept: boolean } | { ok: false; reason: OpportunityRefusal }> {
-  return held(deps, id, async () => {
+export async function discard(deps: OpportunityDeps, id: OpportunityId): Promise<{ ok: true; kept: boolean } | { ok: false; reason: OpportunityRefusal; after?: number }> {
+  return held(deps, id, async (): Promise<{ ok: true; kept: boolean } | { ok: false; reason: OpportunityRefusal; after?: number }> => {
     const first = await loadOpportunityData(deps.session);
     if (!first.ok) return first;
     const entry = sendFor(first.store.sends, id);
@@ -778,12 +812,18 @@ export async function discard(deps: OpportunityDeps, id: OpportunityId): Promise
       const fate = await changeFate(deps, entry);
       on = fate === null ? null : fate.kind === "landed";
       never = fate?.kind === "never";
+      if (entry.action !== "post" && !on && !never) {
+        if (fate === null) return { ok: false, reason: "chain_unreadable" };
+        if (fate.kind === "may_land") return { ok: false, reason: "may_still_land", after: fate.after };
+        return { ok: false, reason: "unbounded" };
+      }
     }
     const done = await change<boolean>(deps.session, (store) => {
       const now = sendFor(store.sends, id);
       if (!now) return { store, value: false };
       if (!sameTry(now, entry)) return { refused: "in_progress" };
       if (on === true) return { store: finish(store, now), value: now.action === "post" };
+      // Here an edit or a close was surely not sent, or the chain shows it never landed.
       if (now.action !== "post") return { store: { ...store, sends: withoutSend(store.sends, id) }, value: false };
       if (!never) return { store: { ...store, sends: withSend(store.sends, { ...now, status: "given_up", mayHaveLanded: true }) }, value: true };
       return { store: withoutPost(store, id), value: false };
