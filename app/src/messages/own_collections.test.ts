@@ -108,7 +108,7 @@ describe("the collections this app keeps beside core's", () => {
     await session.transaction((tx) => {
       for (const [name, value] of Object.entries(values)) tx.write(name, value);
     });
-    const ask = { kind: "mark" as const, name: "cedar-roofing" as Name, domain: "cedar-roofing.com", account: ADDRESS_A, network: "testnet", official: false, at: 1_800_000_000_000 };
+    const ask = { kind: "mark" as const, name: "cedar-roofing" as Name, domain: "cedar-roofing.com", account: ADDRESS_A, network: "testnet" as const, official: false, at: 1_800_000_000_000 };
     expect(await keepAsk(session, ask)).toEqual({ ok: true });
     const mark = fakeMarks().mark("cedar-roofing", { holder: ADDRESS_A, by: ADDRESS_B, checks: 1, domain: "cedar-roofing.com" });
     expect(await keepPending(session, { name: "cedar-roofing" as Name, mark, at: 5 })).toBe(true);
