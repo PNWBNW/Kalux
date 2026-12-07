@@ -38,6 +38,9 @@ import {
   PostOpportunityBody,
   YoursBody,
 } from "./OpportunitiesPages";
+import { Board, BoardFrame, BoardSampleMark, type Opened, SentBody } from "./BoardPages";
+import { RespondModelProvider } from "./respond_model";
+import { type BoardSampleQuery, boardQueryOf, openedOf, sampleRespondModel } from "./sample_responses";
 
 const T0 = Date.UTC(2026, 11, 1, 15, 0, 0);
 const HEIGHT = 5_120_000;
@@ -429,6 +432,63 @@ export function SampleRoute({
           </Suspense>
         )}
       </OpportunitiesFrame>
+    </SampleOpportunities>
+  );
+}
+
+// The board, an opened opportunity and "Your responses" on the sample (sample_responses.ts), for a
+// screenshot run's own pages. The query adds `letters=absent`, `wallet=none` and, on the
+// opportunity view, `open=open|onItsWay|responded|closed`.
+
+function useBoardQuery(): { q: BoardSampleQuery; open: Opened | null; read: boolean } {
+  const [state, setState] = useState<{ q: BoardSampleQuery; open: Opened | null; read: boolean }>({
+    q: { as: "business", absent: false, stage: "idle" },
+    open: null,
+    read: false,
+  });
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search);
+    setState({ q: boardQueryOf(p), open: openedOf(p), read: true });
+  }, []);
+  return state;
+}
+
+/** The sample respond model above its children, read from the screenshot page's query. */
+export function SampleResponding({ children }: { children: ReactNode }) {
+  const { q } = useBoardQuery();
+  return (
+    <RespondModelProvider value={sampleRespondModel(q)}>
+      {children}
+    </RespondModelProvider>
+  );
+}
+
+/** The home with its board, one opportunity opened on it, and "Your responses", on the sample. */
+export function SampleBoardRoute({
+  view,
+}: {
+  view: "home" | "opportunity" | "sent";
+}) {
+  const { q, open, read } = useBoardQuery();
+  const model = sampleRespondModel(q);
+  return (
+    <SampleOpportunities>
+      <RespondModelProvider value={model}>
+        {view === "home" ? (
+          <OpportunitiesFrame>
+            <OpportunitiesHome />
+          </OpportunitiesFrame>
+        ) : view === "sent" ? (
+          <BoardFrame back>
+            <SentBody />
+          </BoardFrame>
+        ) : read ? (
+          <OpportunitiesFrame>
+            <BoardSampleMark model={model} />
+            <Board initialOpen={open} />
+          </OpportunitiesFrame>
+        ) : null}
+      </RespondModelProvider>
     </SampleOpportunities>
   );
 }
