@@ -43,8 +43,9 @@ Four rules, each held by a test in `app/src/components/landing/landing.test.tsx`
    own fee (shown in Shield before it is approved), and that prices are not set yet. Nothing is
    called free: every transaction pays the network.
 3. **Nothing public about a person's activity (rule K-03).** The card shows that an account exists
-   and since when. Reviews are later work, so the page says they are planned and never that they
-   exist.
+   and since when. Reviews, credentials, the business mark and opportunities are built in the app
+   over programs that are not deployed, so every line about one says, in that line, that it is
+   built and will open when the programs are live, and none says that any exists today.
 4. **No word from fishing.** The salmon and the river stand for the visitor's own strength: finding
    the way, going upstream, arriving. The visitor is never the prey. The words the page and its
    metadata may not use are listed in the test.
@@ -117,7 +118,7 @@ Kalux is being built and is not live yet. The listings on this page are samples.
 
 - **Eyebrow:** Looking for work
 - **Heading:** Find meaningful work.
-- **Text:** You will be able to browse jobs from businesses near you: full-time, part-time, seasonal, contract, temporary and apprenticeships. You will build your resume once and choose which facts from it each business sees. When you apply, it will go to that business and no one else.
+- **Text:** You will be able to browse jobs from businesses near you: full-time, part-time, seasonal, contract, temporary and apprenticeships. You will build your resume once and choose which facts from it each business sees. When you apply, it will go to that business and no one else. A business you worked for will be able to vouch for you with a credential, which you will keep and show to whom you choose. Credentials are built and will open when Kalux's programs are live on the Aleo network.
 - **Three points:**
   - Nothing public will show where you applied, or how many people applied. Shield's proving service, which builds each proof for your wallet, will see which posting you applied to, though not what you wrote.
   - Applying will carry no fee from Kalux, only the Aleo network's own fee.
@@ -132,10 +133,12 @@ Kalux is being built and is not live yet. The listings on this page are samples.
 - **Three points** (decision 15: on the board a request is public words with the customer not
   named, though Shield's proving service sees the posting account, and which business answered is
   public; in private, built in the app (#31) and not live, it goes sealed to businesses the
-  customer picks, after a signed first message):
+  customer picks, after a signed first message; reviews, decision 18: only from an account that
+  accepted a job offer from the business, which the business can still do through accounts it
+  controls, so the page never says "real customers"):
   - On the board, your request will be public words that do not name you, though Shield's proving service will see which account posted it. Businesses will answer under the field they list themselves in, and which business answered will be public. One will learn who you are only when you write back.
   - You will also be able to send a request only to the businesses you pick. It will go sealed to each one, and each will hold proof that it came from your account.
-  - Reviews are planned for later, and only from real customers.
+  - You will be able to review a business once for each job offer from it that you accepted. The review will be public and will not name you, though the business, and Shield's proving service while it builds the proof, will be able to tell it was you. Reviews are built and will open when Kalux's programs are live on the Aleo network.
 - **Shown:** a "Sample business listing" and a "Sample request", each marked "Sample".
 - **Link** under the points, a text link to `/directory/`: "Browse the business directory", with
   the line "Anyone can read it, without an account. Listings appear there once the listings
@@ -146,10 +149,12 @@ Kalux is being built and is not live yet. The listings on this page are samples.
 - **Eyebrow:** Running a business
 - **Heading:** Connect with new customers.
 - **Text:** You will be able to list what you do and whether you are taking clients, see requests from customers in your field and answer the ones that fit, and post a job when you need hands.
-- **Three points:**
+- **Four points** (decisions 19 and 20: Opportunities answered with a signed first message, and
+  the mark's label "Domain checked:", never "Verified"):
   - One account will cover hiring and finding customers.
   - Applicants and customer conversations will be yours alone. No one will sell them back to you. When you answer a request on the board, that you answered it will be public.
-  - Business-to-business postings, under Opportunities, are planned for later.
+  - Under Opportunities, businesses will post work for other businesses, and each response will start with a message signed in the responding business's wallet. Opportunities are built and will open when Kalux's programs are live on the Aleo network.
+  - A marker the Kalux admin adds will be able to check that your website or DNS names your account. Once you accept the mark, the words "Domain checked:" and your domain will show beside your business name. Marks are built and will open when Kalux's programs are live on the Aleo network. No marker has been added yet, and there is no address to ask one.
 - **Shown:** the "Sample request list, as a business will see it", marked "Sample". Each row says
   "Customer not shown until they reply". The list holds nothing that looks like a button. One line
   at its foot says what a business will do with a request: A business will be able to answer a request or pass on it.
@@ -175,6 +180,10 @@ Kalux is being built and is not live yet. The listings on this page are samples.
 | Business listings | Your work history and credentials | Who applied to what (nothing public shows it) |
 | That your account exists, and since when | A request you send to businesses you pick | Offers and agreements |
 | A request on the board, without your name | | |
+| Opportunities one business posts for others | | |
+| Reviews of a business, without the writer's name | | |
+| A business's mark, its domain and who checked it | | |
+| That a business vouched for someone, and when, not for whom | | |
 
 - **Under it, "Two locks on your messages":** A message will be sealed to the other person's account on Aleo. Inside that, it will be sealed again with a key only the two of you hold. That key will come from two key exchanges together, P-256 and ML-KEM-768, so reading the message will take breaking both, and ML-KEM-768 is built to hold against quantum computers. The outer lock will be Aleo's own, which is not built to hold against them.
 - **The known limits, stated with it** (`ARCHITECTURE.md` requires the first two on any page that

@@ -271,10 +271,33 @@ describe("honesty (rule K-04)", () => {
     for (const sentence of TRUE_TODAY) expect(checked, sentence).toContain(sentence);
   });
 
-  it("says reviews are planned, never that they exist", () => {
-    const about = words.filter((text) => /review/i.test(text));
-    expect(about.length).toBeGreaterThan(0);
-    for (const text of about) expect(text).toMatch(/planned/);
+  // Reviews, credentials, the business mark and opportunities are built in the app over programs
+  // that are not deployed (PLAN.md, decisions 18 to 20). Every line about one says, in that line,
+  // that it is built and opens only when the programs are live, and none says that any exists today.
+  it("says the four later features are built and open when the programs are live, never that they exist", () => {
+    // Any word for one of the four, singular or plural, the vouching and the label's own words.
+    const later = /\b(reviews?|credentials?|opportunit(y|ies)|marks?|markers?|vouch(es|ed|ing)?|domain checked)\b/i;
+    const opens = `are built and will open when ${copy.SITE.name}'s programs are live on the Aleo network.`;
+    const lists = new Set<string>(copy.PRIVACY.levels.flatMap((level) => [...level.items]));
+    // The headline's "Opportunity" is the word, not the feature.
+    expect(copy.HERO.headline).toBe("Where People and Opportunity Connect.");
+    const exempt = new Set<string>([...lists, copy.HERO.headline]);
+    const about = words.filter((text) => later.test(text) && !exempt.has(text));
+    for (const topic of ["Reviews", "Credentials", "Opportunities", "Marks"]) {
+      expect(about.filter((text) => text.includes(`${topic} ${opens}`)), topic).toHaveLength(1);
+    }
+    for (const text of about) expect(text, text).toContain(opens);
+    // The pattern finds a line by the label's words or by vouching, even without the feature's name.
+    expect(later.test('Once a business accepts, "Domain checked:" and its domain show beside its name.')).toBe(true);
+    expect(later.test("A business you worked for will vouch for you.")).toBe(true);
+    expect(later.test("Post an opportunity for other businesses.")).toBe(true);
+    // The items in the privacy lists sit under the section's own line that it is not live yet.
+    expect(copy.PRIVACY.smallPrint).toMatch(/not live yet/);
+    for (const text of words) {
+      expect(text, text).not.toMatch(/\bverified\b/i);
+      expect(text, text).not.toMatch(/(read|see) (the|their|its) reviews/i);
+      expect(text, text).not.toMatch(/only from real customers/i);
+    }
   });
 
   it("shows on the card that an account exists and since when, and nothing else", () => {

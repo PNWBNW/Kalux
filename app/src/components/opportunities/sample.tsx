@@ -44,6 +44,9 @@ import { type BoardSampleQuery, boardQueryOf, openedOf, sampleRespondModel } fro
 import { ReceivedBody, ReceivedFrame } from "./ReceivedPages";
 import { ReceivedModelProvider } from "./received_model";
 import { receivedQueryOf, sampleReceivedModel } from "./sample_received";
+import { PrivateBody, PrivateFrame } from "./PrivatePages";
+import { PrivateModelProvider } from "./private_model";
+import { SAMPLE_PRIVATE_FORM, SAMPLE_PRIVATE_OPPORTUNITY, privateQueryOf, samplePrivateModel } from "./sample_private";
 
 const T0 = Date.UTC(2026, 11, 1, 15, 0, 0);
 const HEIGHT = 5_120_000;
@@ -515,6 +518,29 @@ export function SampleReceivedRoute() {
           </ReceivedModelProvider>
         ) : null}
       </ReceivedFrame>
+    </SampleOpportunities>
+  );
+}
+
+// "Send an opportunity privately" on the sample (sample_private.ts), for a screenshot run's own
+// pages. The query takes `programs=absent`, `wallet=none`, `empty=1`, `as=worker` and `step=check`
+// (the step that shows what will be sent, with the sample's words filled in).
+
+/** "Send an opportunity privately", with its private opportunities, on the sample. */
+export function SamplePrivateRoute() {
+  const [state, setState] = useState<ReturnType<typeof privateQueryOf> | null>(null);
+  useEffect(() => {
+    setState(privateQueryOf(new URLSearchParams(window.location.search)));
+  }, []);
+  return (
+    <SampleOpportunities>
+      <PrivateFrame>
+        {state ? (
+          <PrivateModelProvider value={samplePrivateModel(state.q)}>
+            <PrivateBody initial={SAMPLE_PRIVATE_FORM} initialChecked={state.check ? SAMPLE_PRIVATE_OPPORTUNITY : null} />
+          </PrivateModelProvider>
+        ) : null}
+      </PrivateFrame>
     </SampleOpportunities>
   );
 }

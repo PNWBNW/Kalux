@@ -11,7 +11,9 @@ opportunities, whose cards open one opportunity in place of the list, with Respo
 `opportunities/sent` is "Your responses" (see [The board](#the-board) and
 [Responding](#responding) below), and `opportunities/responses` is "Responses received", every
 one or one opportunity's (chosen on the page), linked from the home and from "Your opportunities"
-(see [Responses received](#responses-received)).
+(see [Responses received](#responses-received)). `opportunities/private` sends one privately, to
+up to ten businesses through Messages and never on the board (see [Privately](#privately)),
+linked from the home as "Send privately".
 
 | File | What |
 |---|---|
@@ -27,6 +29,9 @@ one or one opportunity's (chosen on the page), linked from the home and from "Yo
 | `responding.ts` | The vault's `opportunity_responding` collection: responses on their way, and the words of those that landed |
 | `received.ts` | Responses received: `receiveResponses` (open, check each sender once, keep the verdict, make the conversation), `checkSender`, `startSentConversations` (the responder's side), `loadReceived`, `responseRows`, `setAsideCounts`; the vault's `opportunity_received` collection |
 | `received.test.ts` | Responses received over the fake programs and the fake letters chain: both sides of the conversation, every set-aside reason, the marks, a name given up after responding, lock and reopen, a second device, a replaced key |
+| `private.ts` | A private opportunity: `sendPrivately` (every refusal, then kept, then each business moved on), `forwardPrivate` (reads new letters, then sends what can go), `giveUpPrivate`, `businessesToPick` (the directory, for the page), `loadPrivate`, `privateOpportunityText` (the words each business reads) and the hello's fixed line |
+| `private_kept.ts` | The vault's `opportunity_private` collection: each private opportunity, its words, and each business's copy (its conversation, where it is, the id of the message that carries the words) |
+| `private.test.ts` | The flow over the fake letters chain: what is in the vault before each call to Shield, every refusal, a copy refused per business, retries that send the same hello and the same message, give up, lock and reopen, the directory pick |
 | `board.test.ts`, `respond.test.ts`, `respond_shield.test.ts` | The board over the fake program; responding over the fake program and the fake letters chain; one response through the wallet's real write path with a private fee |
 
 The program and function names come only from chain's builders (`postOpportunityInputs`,
@@ -241,6 +246,84 @@ opens with the programs in the table and Shield connected to the linked account,
 responses". With the programs absent, as on the real build, it says the responses open when the
 programs are live and reads nothing.
 
+## Privately
+
+A business sends an opportunity to up to ten businesses it picks, typed by name or added from the
+directory (`businessesToPick`: listed, taking clients, in the opportunity's field or any field,
+never this business's own account or name, and leaving out names this app keeps back). It goes
+through Messages only, using the messages folder's exported functions as they are
+(`startConversation`, `sayHello`, `sendMessage`, `deliver`, `giveUp`, `refresh`). Nothing goes on
+the board and the opportunities program is never called. The page is
+`components/opportunities/PrivatePages.tsx`, its words in `private_copy.ts`.
+
+1. The opportunity and the names picked are kept in the vault (`opportunity_private`), each
+   business's copy at "start", before anything is looked up or handed to Shield.
+2. Each name is looked up in the names program and checked (below). Then `startConversation`,
+   which hands back a conversation already kept under that name when there is one. The copy is
+   refused (`name_moved`) unless that conversation's account is the one that holds the name now.
+   The name is looked up and compared again before each later hello or the words are made. Words
+   already made are sealed to that conversation and are only delivered again, never remade.
+3. If the two are not connected, `sayHello` with the fixed line "I have a private opportunity for
+   your business. Its words follow, sealed, once you answer this hello." The hello is signed in
+   Shield from this business's account, with a private fee, and carries nothing of the
+   opportunity. Messages keeps the hello's keys before Shield is asked. If a hello of this
+   business's to that one is already waiting in Messages' outbox and still fits, `sayHello` sends
+   that hello instead, with its own line (one typed in Messages, say); if one is already on chain, no hello
+   goes and the words wait for the answer; if the two are already connected, no hello goes and
+   the words go at once. The page says so under the hello.
+4. Once the business answers (the conversation is connected), `forwardPrivate` sends the words as
+   one text message sealed under the conversation's pair key. The message's id is written into
+   `opportunity_private` inside the messages' own vault transaction (`sendMessage`'s `alongside`),
+   before the outbox entry is written and before Shield is asked.
+
+### Refused before signing
+
+| Refusal | Where |
+|---|---|
+| The letters or names program not in the table (`not_live`) | `privateLive`, first in `sendPrivately` and `forwardPrivate`; the page disables Send and says sending opens when the programs are live. The page's model refuses `closed_page` too, unless Shield is connected to the linked account |
+| A person's account (`not_a_business`) | `sendPrivately`; the page shows no form |
+| Words core does not take (`bad_opportunity`) | `sendPrivately`, through core's `validateOpportunity`; the form checks them first |
+| A name that is not a name (`bad_name`), this business's own name (`own_name`), none picked (`no_businesses`), more than ten (`too_many`) | `sendPrivately`, before anything is kept; the page counts the names as they are typed, each as it is registered and once, as `sendPrivately` does |
+| An attempt id that is not 16 bytes (`bad_id`), or one already kept with other words or names (`changed`) | `sendPrivately`; see Try again and Give up |
+| Too many kept (`full`), the vault not readable (`damaged`) | the vault transaction that keeps the opportunity |
+| Per business, after it is kept: no account holds the name (`not_held`), the account is this one (`own_name`), a person's account (`not_a_business`), a name this app keeps back (`refused_name`), a conversation kept under the name with another account than the one that holds it now (`name_moved`), a conversation blocked in Messages (`blocked`), refused by `startConversation` (`reserved`, `bad_name`) | `checkCopy` and `advance` in `private.ts`; that copy is marked refused and nothing is sent to it. A name that could not be read, or a kept-back name whose exemption could not be read, is marked failed and is looked up again on the next check |
+
+### Kept before Shield is asked
+
+Before the first call: the opportunity, its words and every name picked, in `opportunity_private`.
+Before the hello: the conversation and the hello's keys, in Messages' own collections (the
+conversation's id kept in the copy). Before the words: the message, sealed, in Messages' outbox,
+and its id in the copy, in one transaction. Everything is in the vault, so it survives a lock and a
+reopen (`private.test.ts` locks and unlocks between steps).
+
+### Try again and Give up
+
+As the private request path does. "Check for answers and send" (`forwardPrivate`) reads new
+letters, then moves every copy on: a hello that failed is sent again by `sayHello`, which reuses
+the waiting entry; words that failed or may have landed are delivered again as the same outbox
+entry, never sealed as a second message. A message found in the conversation marks the copy sent.
+
+The page makes one id for each attempt and passes it to `sendPrivately`. If something throws after
+the opportunity is kept (a lookup, the vault locking while Shield asks), Send privately with the
+same words and names uses the same id: nothing new is kept, and the copies already kept move on, so
+the words never go as a second message. Other words or names make a new attempt.
+
+Give up (`giveUpPrivate`) gives up the copy's words waiting in the outbox through Messages' `giveUp`
+and marks the copy given up; one whose words may have landed is kept with "uncertain". The hello
+waiting in that conversation is given up too, but only one this flow made (it carries the fixed
+line) and only when no other private opportunity's copy in that conversation still waits on it; a
+hello typed in Messages is left. A copy already sent cannot be given up. Two tabs sending the same copy are kept apart by Messages' send
+lock; two tabs each keeping a new private opportunity are not stopped.
+
+### What is public, and what is not
+
+Public: a call to the letters program for each hello and each message, with a private fee, so the
+fee names no account. Private: the words (sealed to each business), which businesses were picked,
+that the opportunity exists, and who sent each hello to whom (inside the records). Shield's proving
+service builds each proof, so it sees which account sends each hello and to which account, and the
+hello's line in plain; it sees the words only sealed. The hello is signed, so each business holds
+proof of which account sent it. A business that reads the words can pass them on.
+
 ## The sample
 
 `components/opportunities/sample.tsx` is a fixture for screenshots and page tests: a sample
@@ -248,5 +331,6 @@ business with three opportunities, one failed post and one given up, every page 
 "Sample". `components/opportunities/sample_responses.ts` adds the data of a board of other
 businesses' opportunities and a business's responses, which `sample.tsx` (`SampleBoardRoute`)
 puts on the pages, and `sample_received.ts` the responses received to two of the sample
-business's opportunities and what was set aside (`SampleReceivedRoute`). No route imports any of them. `opportunities_pages.test.tsx`
+business's opportunities and what was set aside (`SampleReceivedRoute`), and `sample_private.ts`
+two private opportunities with copies in every state (`SamplePrivateRoute`). No route imports any of them. `opportunities_pages.test.tsx`
 checks that, and that a built `app/out` holds none of their marks.

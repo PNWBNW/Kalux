@@ -41,6 +41,11 @@ export const LABELS = {
   notFound: "Wrong address",
 } as const;
 
+// The four features built in the app over programs that are not deployed yet (reviews,
+// credentials, the business mark, opportunities) each end on this line, so the visitor
+// reads, beside the feature, that it is built and when it opens.
+const OPENS_LATER = `will open when ${PRODUCT_NAME}'s programs are live on the Aleo network`;
+
 export const STATUS =
   `${PRODUCT_NAME} is being built and is not live yet. The listings on this page are samples.`;
 
@@ -89,7 +94,7 @@ export type Audience = {
 export const WORK: Audience = {
   eyebrow: "Looking for work",
   heading: "Find meaningful work.",
-  text: "You will be able to browse jobs from businesses near you: full-time, part-time, seasonal, contract, temporary and apprenticeships. You will build your resume once and choose which facts from it each business sees. When you apply, it will go to that business and no one else.",
+  text: `You will be able to browse jobs from businesses near you: full-time, part-time, seasonal, contract, temporary and apprenticeships. You will build your resume once and choose which facts from it each business sees. When you apply, it will go to that business and no one else. A business you worked for will be able to vouch for you with a credential, which you will keep and show to whom you choose. Credentials are built and ${OPENS_LATER}.`,
   points: [
     "Nothing public will show where you applied, or how many people applied. Shield's proving service, which builds each proof for your wallet, will see which posting you applied to, though not what you wrote.",
     `Applying will carry no fee from ${PRODUCT_NAME}, only the Aleo network's own fee.`,
@@ -104,7 +109,7 @@ export const CUSTOMERS: Audience = {
   points: [
     "On the board, your request will be public words that do not name you, though Shield's proving service will see which account posted it. Businesses will answer under the field they list themselves in, and which business answered will be public. One will learn who you are only when you write back.",
     "You will also be able to send a request only to the businesses you pick. It will go sealed to each one, and each will hold proof that it came from your account.",
-    "Reviews are planned for later, and only from real customers.",
+    `You will be able to review a business once for each job offer from it that you accepted. The review will be public and will not name you, though the business, and Shield's proving service while it builds the proof, will be able to tell it was you. Reviews are built and ${OPENS_LATER}.`,
   ],
 };
 
@@ -115,7 +120,8 @@ export const BUSINESS: Audience = {
   points: [
     "One account will cover hiring and finding customers.",
     "Applicants and customer conversations will be yours alone. No one will sell them back to you. When you answer a request on the board, that you answered it will be public.",
-    "Business-to-business postings, under Opportunities, are planned for later.",
+    `Under Opportunities, businesses will post work for other businesses, and each response will start with a message signed in the responding business's wallet. Opportunities are built and ${OPENS_LATER}.`,
+    `A marker the ${PRODUCT_NAME} admin adds will be able to check that your website or DNS names your account. Once you accept the mark, the words "Domain checked:" and your domain will show beside your business name. Marks are built and ${OPENS_LATER}. No marker has been added yet, and there is no address to ask one.`,
   ],
 };
 
@@ -138,6 +144,10 @@ export const PRIVACY = {
         "Business listings",
         "That your account exists, and since when",
         "A request on the board, without your name",
+        "Opportunities one business posts for others",
+        "Reviews of a business, without the writer's name",
+        "A business's mark, its domain and who checked it",
+        "That a business vouched for someone, and when, not for whom",
       ],
     },
     {

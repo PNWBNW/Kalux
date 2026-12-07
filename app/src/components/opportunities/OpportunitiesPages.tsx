@@ -19,6 +19,7 @@ import { Actions, CloseConfirm, Done, OpportunityFormView, PendingList, PostButt
 import { OpportunityCard, viewOf } from "./OpportunityCard";
 import { OPPORTUNITIES_PATHS, opportunityIdIn } from "./paths";
 import { RECEIVED } from "./received_copy";
+import { PRIVATE } from "./private_copy";
 
 // The opportunity pages: the home, "Post an opportunity", "Edit the opportunity", "Close the
 // opportunity" and "Your opportunities". Each needs an open account, and the last four a
@@ -101,6 +102,9 @@ export function OpportunitiesHome() {
             </Link>
             <Link href={OPPORTUNITIES_PATHS.received} className={buttonClass("secondary", "medium")}>
               {RECEIVED.homeLink}
+            </Link>
+            <Link href={OPPORTUNITIES_PATHS.private} className={buttonClass("secondary", "medium")}>
+              {PRIVATE.homeLink}
             </Link>
           </div>
           <div className="mt-4">
