@@ -7,6 +7,7 @@ import { Ago } from "../when/When";
 import { endsIn, payText } from "./board";
 import { JOBS } from "./copy";
 import { postingHref } from "./paths";
+import { NameText, RefusedLine, useShownName } from "../names/ChainName";
 
 // One posting on a list: title, business, where, the kind and field of work, pay if shown, and
 // when it was posted (from its block's time once read) and roughly when it closes. The whole card is one link to the posting.
@@ -36,6 +37,7 @@ export function StatusMark({ status }: { status: ChainPosting["status"] }) {
 export function PostingCard({ posting, name, showStatus = false }: { posting: ChainPosting; name: NameCheck; showStatus?: boolean }) {
   const p = posting.posting;
   const pay = payText(p.pay);
+  const shown = useShownName(posting.business, posting.key.poster);
   return (
     <article className="relative flex h-full min-h-60 flex-col rounded-md border border-line bg-surface p-5 text-text transition-colors hover:border-primary has-[a:focus-visible]:border-primary has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-2 has-[a:focus-visible]:outline-ring has-[a:focus-visible]:outline-solid">
       <h3 className="line-clamp-2 text-step-2 font-bold [overflow-wrap:anywhere]">
@@ -43,9 +45,10 @@ export function PostingCard({ posting, name, showStatus = false }: { posting: Ch
           {p.title}
         </Link>
       </h3>
-      <p className="mt-1 truncate text-muted">
-        <bdi>{posting.business}</bdi>
+      <p className={`mt-1 text-muted ${shown.kind === "name" ? "truncate" : "[overflow-wrap:anywhere]"}`}>
+        <NameText shown={shown} />
       </p>
+      <RefusedLine shown={shown} />
       {name !== "held" || showStatus ? (
         <div className="mt-2 flex flex-wrap gap-2">
           {showStatus ? <StatusMark status={posting.status} /> : null}

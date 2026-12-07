@@ -291,6 +291,32 @@ describe("the business's side", () => {
     expect(after.ok && after.report.added).toBe(1);
   });
 
+  it("refuses an applicant whose name reads like a business's, though the names program let it be registered", async () => {
+    // The names program holds only the exact forms on its reserved list, so a direct call can
+    // register these. Each is held by the account that sends the application, so only the name's
+    // own refusal keeps it out.
+    const impostors = ["walmart-jobs", "walmart-hr", "amazon-hiring", "target-careers"];
+    const table = namesTable({
+      "ana-k": { address: ADDRESS_A, kind: "person" },
+      "cedar-roofing": { address: ADDRESS_B, kind: "business" },
+      ...Object.fromEntries(impostors.map((n) => [n, { address: ADDRESS_C, kind: "person" as const }])),
+    });
+    const chain = fakeChain();
+    const cedar = await party(chain, ADDRESS_B, "cedar-roofing", "business", table);
+    const posting = await keepPosting(cedar, "Roofer, full time");
+    for (const n of impostors) {
+      const who = await party(chain, ADDRESS_C, n, "person", table);
+      await apply(who.deps, posting, { note: "", facts: [] });
+    }
+    const got = await receiveApplications(cedar.deps);
+    expect(got.ok && got.report).toMatchObject({ added: 0, refusedNames: impostors.length });
+    // A plain name from the same account still gets in.
+    const ana = await party(chain, ADDRESS_A, "ana-k", "person", table);
+    await apply(ana.deps, posting, { note: "", facts: [] });
+    const after = await receiveApplications(cedar.deps);
+    expect(after.ok && after.report.added).toBe(1);
+  });
+
   it("does nothing for a posting whose hiring key, or its ML-KEM seed, is not on this device", async () => {
     for (const drop of ["hiring", "kemHiring"] as const) {
       const { ana, cedar, posting } = await setup();

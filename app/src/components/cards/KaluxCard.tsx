@@ -23,7 +23,7 @@ export function KaluxCard({ card, tag, className = "" }: { card: CardFace; tag?:
         </div>
         {tag}
       </div>
-      <p className="mt-8 font-display text-step-3 font-extrabold tracking-display">{card.name}</p>
+      <p className="mt-8 font-display text-step-3 font-extrabold tracking-display [overflow-wrap:anywhere]">{card.name}</p>
       <dl className="mt-5 border-t border-line">
         {card.rows.map((row) => (
           <div key={row.term} className="flex items-baseline justify-between gap-4 border-b border-line py-2.5">

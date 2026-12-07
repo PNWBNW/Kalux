@@ -15,6 +15,7 @@ import { Button, buttonClass } from "../ui/Button";
 import { SampleTag, StatusTag } from "../ui/Tag";
 import { MESSAGES, MESSAGES_PATHS, threadHref } from "./copy";
 import { type MessagesModel, useMessages } from "./model";
+import { ChainName, RefusedLine, shownText, useShownName } from "../names/ChainName";
 
 // The messages pages: the list of conversations, a new conversation by name, and one
 // conversation with its hello, its messages, what is on its way and the composer. Every page
@@ -134,7 +135,7 @@ export function ConversationList({ rows }: { rows: readonly ListRow[] }) {
           <Link href={threadHref(row.id)} className="flex min-h-16 items-start gap-4 p-4 hover:bg-sunk focus-visible:bg-sunk sm:p-5">
             <div className="min-w-0 flex-1">
               <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                <span className="font-semibold text-text">{row.name ?? MESSAGES.list.unnamed}</span>
+                <span className="min-w-0 font-semibold text-text [overflow-wrap:anywhere]">{row.name === null ? MESSAGES.list.unnamed : <ChainName name={row.name} account={row.address} />}</span>
                 <span className="text-step--1 text-muted">{rowStatus(row)}</span>
               </p>
               <p className="mt-1 truncate text-step--1 text-muted">{previewText(row)}</p>
@@ -376,7 +377,8 @@ function HelloPanel({ thread, model }: { thread: Thread; model: MessagesModel })
   const [line, setLine] = useState("");
   const [error, setError] = useState<string | null>(null);
   const c = thread.conversation;
-  const name = c.them.name ?? MESSAGES.list.unnamed;
+  const them = useShownName(c.them.name ?? "", c.them.address);
+  const name = c.them.name === null ? MESSAGES.list.unnamed : shownText(them);
   const tooLong = byteLength(cleanLine(line)) > MAX_HELLO_LINE_BYTES;
   const running = model.stage !== "idle";
   const canSend = model.lettersOpen && model.connected && !running && !tooLong;
@@ -489,6 +491,8 @@ export function ThreadView({ id }: { id: LocalId | null }) {
   useEffect(() => {
     if (id && unread > 0) void markRead(id);
   }, [id, unread, markRead]);
+  // The name the conversation is with, through the chain-name check (before any early return).
+  const them = useShownName(thread?.conversation.them.name ?? "", thread?.conversation.them.address ?? null);
 
   if (!model.book && !model.problem) return null;
   if (!thread || !id) {
@@ -508,7 +512,7 @@ export function ThreadView({ id }: { id: LocalId | null }) {
     );
   }
   const c = thread.conversation;
-  const name = c.them.name ?? MESSAGES.list.unnamed;
+  const name = c.them.name === null ? MESSAGES.list.unnamed : shownText(them);
   const blocked = c.hello.status === "blocked";
   return (
     <div className="page py-8 lg:py-12">
@@ -519,7 +523,9 @@ export function ThreadView({ id }: { id: LocalId | null }) {
         </Link>
         <div className="mt-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex min-w-0 flex-wrap items-center gap-3">
-            <StepHeading id="thread-title">{name}</StepHeading>
+            <StepHeading id="thread-title">
+              <span className="[overflow-wrap:anywhere]">{name}</span>
+            </StepHeading>
             {model.sample ? <SampleTag label={MESSAGES.sample} /> : null}
           </div>
           {!blocked ? (
@@ -529,6 +535,7 @@ export function ThreadView({ id }: { id: LocalId | null }) {
             </Button>
           ) : null}
         </div>
+        {c.them.name !== null ? <RefusedLine shown={them} /> : null}
         <p className="mt-2 text-step--1 text-muted">{MESSAGES.hello.status[statusKey(c)]}</p>
         <div className="mt-6">
           <Notices model={model} />

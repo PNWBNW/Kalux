@@ -8,6 +8,7 @@ import { useApplyModel } from "../apply/model";
 import { JOBS } from "../jobs/copy";
 import { StatusMark } from "../jobs/PostingCard";
 import { POST_ENDS } from "./ends_copy";
+import { ChainName } from "../names/ChainName";
 
 // A posting the jobs program's administrator removed. Anyone else sees only that it was removed:
 // no honest app shows its words. The business that posted it sees its own title, what removal
@@ -24,7 +25,7 @@ export function RemovedPosting({ posting }: { posting: ChainPosting }) {
         {posting.posting.title}
       </h1>
       <p className="mt-2 text-step-1 text-muted [overflow-wrap:anywhere]">
-        <bdi>{posting.business}</bdi>
+        <ChainName name={posting.business} account={posting.key.poster} />
       </p>
       <div className="mt-6 max-w-2xl">
         <Banner kind="info" title={POST_ENDS.removed.title}>

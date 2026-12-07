@@ -28,6 +28,7 @@ import { CardFaceView, DirectoryPageFrame, FailureBanner, NotLive, SampleNotice,
 import { DIRECTORY_PATHS, profileHref } from "./paths";
 import { type OneState, useListing, useProfileCard } from "./reads";
 import { SAMPLE_BUILD, useDirectorySource } from "./source";
+import { NameText, RefusedLine, useShownName } from "../names/ChainName";
 
 // One listing, by the account that published it and its id in the address. Anyone can open it.
 // The address is checked before anything is read; a removed listing is never shown. The business's
@@ -102,7 +103,9 @@ export function ListingDetail({ item, height, contact, card }: { item: ReadListi
   const l = item.listing;
   // The name links to a profile only while the account that published the listing holds it there:
   // once it does not, the profile is someone else's, and a link would put these words next to their card.
-  const held = l.businessName === "held";
+  // A name this app keeps back is not shown as a name, and links to no profile by it.
+  const shown = useShownName(l.business, l.key.poster);
+  const held = l.businessName === "held" && shown.kind === "name";
   return (
     <article aria-labelledby="listing-title">
       <div className="flex flex-wrap items-center gap-2">
@@ -120,12 +123,15 @@ export function ListingDetail({ item, height, contact, card }: { item: ReadListi
       <p className="mt-2 text-step-1 text-muted [overflow-wrap:anywhere]">
         {held ? (
           <Link href={profileHref(l.business)} className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">
-            <bdi>{l.business}</bdi>
+            <NameText shown={shown} />
           </Link>
         ) : (
-          <bdi className="font-semibold">{l.business}</bdi>
+          <span className="font-semibold">
+            <NameText shown={shown} />
+          </span>
         )}
       </p>
+      <RefusedLine shown={shown} />
       {l.businessName !== "held" ? (
         <div className="mt-6 max-w-2xl">
           <Banner kind="warning" title={l.businessName === "not_held" ? DIRECTORY.listing.nameNotHeld.title : DIRECTORY.listing.nameUnchecked.title}>
@@ -157,7 +163,9 @@ export function ListingDetail({ item, height, contact, card }: { item: ReadListi
             {DIRECTORY.listing.facts}
           </h2>
           <dl className="mt-4 border-b border-line">
-            <Fact term={DIRECTORY.listing.business}>{l.business}</Fact>
+            <Fact term={DIRECTORY.listing.business}>
+              <NameText shown={shown} />
+            </Fact>
             <Fact term={DIRECTORY.listing.fieldOfWork}>{fieldLabel(l.fieldOfWork)}</Fact>
             <Fact term={DIRECTORY.listing.area} dir="auto">
               {item.text.area}

@@ -11,6 +11,8 @@ export type Preview = { readonly mine: boolean; readonly kind: "text" | "hello" 
 export type ListRow = {
   readonly id: LocalId;
   readonly name: string | null;
+  /** The account the conversation is with, when known: shown in a refused name's place. */
+  readonly address: string | null;
   readonly hello: HelloStatus;
   /** For a hello waiting on one side: whose hello is in. Null otherwise, or when the conversation did not read. */
   readonly requestedBy: "me" | "them" | null;
@@ -43,6 +45,7 @@ export function listRows(book: Book): ListRow[] {
     return {
       id: line.id,
       name: line.them.name,
+      address: line.them.address,
       hello: line.hello,
       requestedBy: c && c.hello.status === "requested" ? c.hello.by : null,
       application: c?.link === "application",

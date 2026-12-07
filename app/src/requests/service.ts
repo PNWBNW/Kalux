@@ -49,6 +49,8 @@ import { packRequestBody, readRequestBody } from "./body";
 import { type Answered, type Kept, MAX_ANSWERED, MAX_MINE, type MyRequest, REQUESTS_COLLECTION, type WriteState, parseKept, withAnswered, withMine, withoutAnswered, withoutMine } from "./kept";
 import type { HoldLock } from "../locks/hold";
 import type { RequestsPort, SendOutcome, SendStage } from "./port";
+import { checkChainNames } from "../account/chain_names";
+import { isRequestId } from "@kalux/chain";
 
 /** Whether the connected wallet can pay a fee privately: "unknown" when that cannot be told before Shield is asked. */
 export type PrivateFeeAbility = "available" | "unavailable" | "unknown";
@@ -484,6 +486,9 @@ async function answersOf(deps: Pick<RequestsDeps, "chain">, m: MyRequest, before
     }
     answers.push(await openOne(m, e.item));
   }
+  // The name each opened answer gives, beside the account that sent it: whether a name this app
+  // keeps back is held by the account it was kept for, before the page shows it (chain_names.ts).
+  await checkChainNames(deps.chain, answers.flatMap((a) => (a.kind === "opened" ? [{ name: a.answer.from, account: a.business }] : [])));
   return { answers, total: page.value.total, next: page.value.next, ok: true };
 }
 
@@ -566,10 +571,22 @@ export async function readFieldPage(deps: Pick<RequestsDeps, "chain" | "session"
   return { ok: true, page: { rows, hidden, total: page.value.total, next: page.value.next, height: height.value } };
 }
 
-/** One request read fresh, with its words, or why not. */
+/**
+ * A request id as the list reads give it: decimal with no leading zero (the one way the chain
+ * package writes a field), below 2^248. Null for any other text, so one request has one id here,
+ * and the ids kept in the vault (answered, mine) are compared with the same text.
+ */
+export function canonicalRequestId(id: string): bigint | null {
+  if (!/^(0|[1-9][0-9]{0,79})$/.test(id)) return null;
+  const n = BigInt(id);
+  return isRequestId(n) ? n : null;
+}
+
+/** One request read fresh, with its words, or why not. The id must be canonical, as the list reads give it. */
 export async function readOneRequest(deps: Pick<RequestsDeps, "chain">, id: string): Promise<{ ok: true; request: ChainRequest; text: RequestText; height: number } | { ok: false; reason: string }> {
-  if (!/^[0-9]{1,80}$/.test(id)) return { ok: false, reason: "bad_id" };
-  const [r, height] = await Promise.all([readRequest(deps.chain, BigInt(id), { fresh: true }), deps.chain.explorer.latestHeight({ fresh: true })]);
+  const n = canonicalRequestId(id);
+  if (n === null) return { ok: false, reason: "bad_id" };
+  const [r, height] = await Promise.all([readRequest(deps.chain, n, { fresh: true }), deps.chain.explorer.latestHeight({ fresh: true })]);
   if (!r.ok) return { ok: false, reason: r.reason === "not_deployed" ? "not_live" : r.reason };
   if (r.value === null) return { ok: false, reason: "no_request" };
   if (!height.ok) return { ok: false, reason: "unreadable" };
@@ -665,8 +682,9 @@ async function retryAnswerHeld(deps: RequestsDeps, id: string, onStage?: (stage:
   if (!before.ok) return before;
   const was = before.kept.answered.find((x) => x.request === id);
   if (!was || was.state === "on_chain" || was.sealed === null) return { ok: false, reason: "no_entry" };
-  if (!/^[0-9]{1,80}$/.test(id)) return { ok: false, reason: "damaged" };
-  const given = await readAnswer(deps.chain, BigInt(id), deps.me.address, { fresh: true });
+  const n = canonicalRequestId(id);
+  if (n === null) return { ok: false, reason: "damaged" };
+  const given = await readAnswer(deps.chain, n, deps.me.address, { fresh: true });
   if (!given.ok) return { ok: false, reason: given.reason === "not_deployed" ? "not_live" : "unreadable" };
   if (given.value !== null) {
     await settleAnswer(deps, id, { state: "on_chain", problem: null, mayHaveLanded: true });

@@ -99,6 +99,8 @@ export class FakeDirectory {
   readonly open = new Map<string, number>();
   readonly settings = new Map<number, bigint>();
   readonly cards = new Map<string, CardEntry>();
+  /** Names the admin kept for one account (`reserved_for`), by name. */
+  readonly keptFor = new Map<string, string>();
   readonly transactions = new Map<string, "accepted" | "rejected">();
   /** Paths answered with this value in place of the state's (a malformed entry). */
   readonly overrides = new Map<string, unknown>();
@@ -287,6 +289,13 @@ export class FakeDirectory {
     if (mapping === "info") {
       const e = this.byKey(key)?.[1];
       return e ? struct({ kind: `${ACCOUNT_KINDS.byKey(e.kind)?.code ?? 0}u8`, field_of_work: `${e.field}u8`, registered_at: `${e.registeredAt}u32` }) : null;
+    }
+    if (mapping === "reserved_for") {
+      for (const [n, account] of this.keptFor) {
+        const k = nameMappingKey(n);
+        if (k.ok && k.value === key) return account;
+      }
+      return null;
     }
     if (mapping === "name_of") {
       const n = this.nameOf(key);

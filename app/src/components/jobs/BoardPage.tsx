@@ -14,6 +14,7 @@ import { ListFoot, PostingGrid, RefreshButton, useMoreFocus } from "./ListParts"
 import { FailureBanner, JobsPage, JobsTabs, NotLive, Reading, SampleNotice } from "./parts";
 import { type ListState, usePostingList } from "./reads";
 import { SAMPLE_BUILD, useJobsSource } from "./source";
+import { CHAIN_NAME } from "../names/copy";
 
 // The job board: every posting on the chain, newest first, a page at a time. Filters sort through
 // what has been read. A posting that cannot be read is a marked gap at its place.
@@ -53,6 +54,7 @@ export function BoardBody({ state, filters, onFilters, showByName, onShowByName,
           {JOBS.board.where(readSoFar(list), list.total)} {JOBS.board.showing(view.shown)}
         </p>
         {view.ended > 0 ? <p className="text-muted">{JOBS.board.ended(view.ended)}</p> : null}
+        {view.keptBack > 0 ? <p className="text-muted">{CHAIN_NAME.hidden.postings(view.keptBack)}</p> : null}
         {noneOpen(list, view, filters) ? <p className="text-muted">{JOBS.board.noneOpen(list.next !== null)}</p> : null}
       </div>
       {view.hiddenByName > 0 || view.shownByName > 0 ? (

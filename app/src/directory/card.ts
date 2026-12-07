@@ -26,6 +26,7 @@ import {
 import type { AccountKind } from "@kalux/core";
 import type { WriteRequest } from "@kalux/wallet";
 import { type Failure, type Outcome, failureOf } from "./directory";
+import { checkChainName } from "../account/chain_names";
 import { type WriteDeps, type WriteOutcome, sendOne, signerCheck } from "./writes";
 
 /** Whether the cards program is in the program table this context reads by. */
@@ -34,15 +35,19 @@ export function cardsLive(context: ChainContext): boolean {
   return table[CARDS_PROGRAM].present;
 }
 
-/** What a card shows, and nothing more: the name, the kind of account and the block it was issued in. */
+/**
+ * What a card shows, and nothing more: the name, the kind of account and the block it was issued in.
+ * `account` is the name's holder: shown in the name's place when the name is one this app keeps back.
+ */
 export type CardFaceData = {
   readonly name: string;
+  readonly account: string;
   readonly kind: AccountKind;
   readonly issuedAt: number;
 };
 
-export function faceOf(name: string, kind: AccountKind, card: Pick<ChainCard, "issuedAt">): CardFaceData {
-  return { name, kind, issuedAt: card.issuedAt };
+export function faceOf(name: string, kind: AccountKind, card: Pick<ChainCard, "issuedAt" | "holder">): CardFaceData {
+  return { name, account: card.holder, kind, issuedAt: card.issuedAt };
 }
 
 /** A card as a profile shows it. Only `shown` draws anything. */
@@ -74,6 +79,9 @@ export async function readProfileCard(chain: ChainContext, name: string, signal?
   if (!card.value.shown) return { kind: "ok", value: { state: "hidden" } };
   if (!info.ok) return failureOf(info);
   if (info.value === null) return { kind: "ok", value: { state: "no_name" } };
+  // A name this app keeps back: whether the account it was kept for holds it, before it is drawn.
+  await checkChainName(chain, name, card.value.holder, options);
+  if (signal?.aborted) return { kind: "aborted" };
   return { kind: "ok", value: { state: "shown", face: faceOf(name, info.value.kind, card.value) } };
 }
 
@@ -96,6 +104,8 @@ export async function readOwnCard(chain: ChainContext, name: string | null, link
   if (!owner.ok || !card.ok || !info.ok) return { kind: "failed", failure: { reason: "unexpected" } };
   if (owner.value !== linked || info.value === null) return { kind: "ok", value: { state: "no_name" } };
   if (card.value === null || card.value.holder !== linked) return { kind: "ok", value: { state: "none", earlier: card.value !== null } };
+  await checkChainName(chain, name, linked, signal ? { signal } : {});
+  if (signal?.aborted) return { kind: "aborted" };
   return { kind: "ok", value: { state: "issued", shown: card.value.shown, face: faceOf(name, info.value.kind, card.value) } };
 }
 

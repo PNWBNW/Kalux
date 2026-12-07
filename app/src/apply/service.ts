@@ -47,10 +47,10 @@ import {
   cleanBlock,
   emptyApplicantList,
   hasApplied,
-  isReservedName,
   localIdFrom,
   makeMessage,
   messageIdFrom,
+  nameRefusal,
   parseMessage,
   postingIdBytes,
   readCollection,
@@ -633,7 +633,9 @@ export async function receiveApplications(deps: ApplyDeps, known: Known = newKno
         continue;
       }
       const name = parsed.value.body.name;
-      if (isReservedName(name) || name === deps.me.name || known.refusedNames.has(name)) {
+      // Refused as setup refuses it (core's nameRefusal): the app's own words, and the names kept
+      // for businesses with their impostor forms, which the names program's exact list does not hold.
+      if (nameRefusal(name) !== null || name === deps.me.name || known.refusedNames.has(name)) {
         o.value.pairKey.fill(0);
         known.parcels.add(key);
         report.refusedNames++;

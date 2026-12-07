@@ -53,6 +53,7 @@ link, with any second action a real button inside it.
 | Rating | Stars with the number and the count: "4.6 (38)". Hidden until there are real reviews |
 | Review | Rating, text, the job it was for, the date, "Verified customer" |
 | Connection request | Who is asking, their card, one line from them; Accept, Decline |
+| Chain name | A name read from the chain, through `useShownName` or `<ChainName>` (`app/src/components/names/`). A name this app keeps back (`reservedMatch`, then the business impostor check) is never shown as a name: the account is shown in its place, under one plain line, "Name not shown: it reads like a name this app keeps back, so the account is shown in its place." Left out of the board, the directory and the private-request picker, counted in one line. A name the admin kept with `reserve_for`, held by that account, shows as a name |
 
 ## Messages and notices
 

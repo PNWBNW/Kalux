@@ -24,6 +24,7 @@ import { RESUME_PATHS } from "../resume/paths";
 import { APPLY } from "./copy";
 import { APPLY_FACTS } from "./facts_copy";
 import { type ApplyModel, type ApplyResult, useApplyModel } from "./model";
+import { NameText, RefusedLine, shownText, useShownName } from "../names/ChainName";
 
 // The application parts of a posting's page and "Your applications": the Apply panel, where one
 // application stands, and the applications a business received on its own posting. Each reads the
@@ -166,6 +167,7 @@ export function ApplyForm({ posting, model, initialNote = "", initialChosen = []
   const me = model.me;
   const kept = model.data?.resume ?? EMPTY_KEPT;
   const target = toApply(posting);
+  const business = useShownName(posting.business, posting.key.poster);
 
   // A choice is of places in one list: when the list changes (another tab edited it), start again,
   // and say so when there were picks to clear.
@@ -206,7 +208,8 @@ export function ApplyForm({ posting, model, initialNote = "", initialChosen = []
 
   return (
     <div>
-      <p className="max-w-text text-muted">{APPLY.panel.to(posting.business)}</p>
+      <p className="max-w-text text-muted [overflow-wrap:anywhere]">{APPLY.panel.to(shownText(business))}</p>
+      <RefusedLine shown={business} />
 
       {!model.lettersOpen ? (
         <div className="mt-4">
@@ -277,7 +280,7 @@ export function ApplyForm({ posting, model, initialNote = "", initialChosen = []
         </h3>
         <dl className="mt-3 border-b border-line">
           <Row term={APPLY.panel.previewTo}>
-            <bdi>{posting.business}</bdi>
+            <NameText shown={business} />
           </Row>
           <Row term={APPLY.panel.previewAccount}>
             <span className="font-mono text-step--1 break-all">{posting.key.poster}</span>
@@ -767,6 +770,17 @@ function SameRoot({ row }: { row: Received }) {
   return null;
 }
 
+/** Where an application went: the business name, or the account in its place with the plain line. */
+function MineAt({ business, poster }: { business: string; poster: string | null }) {
+  const shown = useShownName(business, poster);
+  return (
+    <>
+      {APPLY.mine.at(shownText(shown))}
+      <RefusedLine shown={shown} />
+    </>
+  );
+}
+
 /** "Your applications": every application of this account, with where each stands. */
 export function MyApplications({ model }: { model: ApplyModel | null }) {
   if (model?.me && model.me.kind !== "person") return <EmptyState title={APPLY.mine.notPerson.title} line={APPLY.mine.notPerson.line} />;
@@ -817,7 +831,7 @@ export function MyApplications({ model }: { model: ApplyModel | null }) {
               <p dir="auto" className="mt-3 text-step-1 font-bold [overflow-wrap:anywhere]">
                 {APPLY.mine.job(r.title)}
               </p>
-              <p className="mt-1 text-muted [overflow-wrap:anywhere]">{APPLY.mine.at(r.business)}</p>
+              <p className="mt-1 text-muted [overflow-wrap:anywhere]">{r.business === null ? APPLY.mine.at(null) : <MineAt business={r.business} poster={r.poster} />}</p>
               {r.kind === "pending" && model ? (
                 <div className="mt-3">
                   <PendingControls row={r} model={model} live={false} />

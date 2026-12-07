@@ -15,6 +15,7 @@ import { WHEN } from "../when/copy";
 import { DirectoryPageFrame, DirectoryTabs, FailureBanner, ListFoot, ListingGrid, NotLive, RefreshButton, SampleNotice, fieldLabel, useMoreFocus } from "./parts";
 import { type ListState, useListingList } from "./reads";
 import { SAMPLE_BUILD, useDirectorySource } from "./source";
+import { CHAIN_NAME } from "../names/copy";
 
 // The directory: every listing on the chain, or one field of work's, newest first, a page at a
 // time, read through the listings program's own indexes. A listing that cannot be read is a marked
@@ -56,6 +57,7 @@ export function DirectoryBody({ state, field, showByName, onShowByName, onMore, 
           {DIRECTORY.directory.where(readSoFar(list), list.total)} {DIRECTORY.directory.showing(view.shown)}
         </p>
         {view.withdrawn > 0 ? <p className="text-muted">{DIRECTORY.directory.withdrawn(view.withdrawn)}</p> : null}
+        {view.keptBack > 0 ? <p className="text-muted">{CHAIN_NAME.hidden.listings(view.keptBack)}</p> : null}
         {view.shown === 0 ? <p className="text-muted">{DIRECTORY.directory.noneShown(list.next !== null)}</p> : null}
       </div>
       {view.hiddenByName > 0 || view.shownByName > 0 ? (

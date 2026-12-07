@@ -24,6 +24,7 @@ import { loadBook } from "../messages/service";
 import { type Deps as MessagesDeps, sayHello, sendText, startConversation } from "../messages/service";
 import { type PrivateRequest, type PrivateTo, MAX_PRIVATE, MAX_PRIVATE_TO, REQUESTS_COLLECTION, parseKept, withPrivate } from "./kept";
 import type { RequestsDeps } from "./service";
+import { checkChainNames, trustOf } from "../account/chain_names";
 
 /** The hello's line: it says a request follows, and nothing of what it is. */
 export const PRIVATE_HELLO_LINE = "I have a private request for you. Its words follow, sealed, once you answer this hello.";
@@ -157,18 +158,24 @@ export async function forwardPrivate(deps: Deps, messages: MessagesDeps): Promis
  * only listings still listed, taking clients, and whose name its poster still holds. One bad
  * listing is skipped, never the page. Each name once.
  */
-export async function businessesInField(chain: ChainContext, fieldCode: number, size = 20): Promise<{ ok: true; names: Name[] } | { ok: false; reason: string }> {
+export async function businessesInField(chain: ChainContext, fieldCode: number, size = 20): Promise<{ ok: true; names: Name[]; keptBack: number } | { ok: false; reason: string }> {
   const page = await readFieldListings(chain, fieldCode, { size });
   if (!page.ok) return { ok: false, reason: page.reason === "not_deployed" ? "not_live" : page.reason };
+  const items = page.value.entries.flatMap((e) => (e.kind === "item" ? [e.item] : []));
+  await checkChainNames(chain, items.map((l) => ({ name: l.business, account: l.key.poster })));
   const names: Name[] = [];
-  for (const e of page.value.entries) {
-    if (e.kind !== "item") continue;
-    const l = e.item;
+  const refused = new Set<string>();
+  for (const l of items) {
     if (l.stored !== "listed" || !l.takingClients || l.businessName !== "held") continue;
+    // A name this app keeps back is left out of the list to pick from, as from the directory (D14).
+    if (trustOf(l.business, l.key.poster) === "refused") {
+      refused.add(l.business);
+      continue;
+    }
     const n = normalizeName(l.business);
     if (n.ok && !names.includes(n.value)) names.push(n.value);
   }
-  return { ok: true, names };
+  return { ok: true, names, keptBack: refused.size };
 }
 
 export type { PrivateRequest, PrivateTo };

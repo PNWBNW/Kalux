@@ -9,6 +9,9 @@
 //   expired    left out of the board, counted (from its end height on, exactly)
 //   name       a posting whose business name is no longer held by the account that posted it, or
 //              could not be checked: hidden unless the person asks, counted, and marked when shown
+//   kept back  a posting whose business name reads like a name this app keeps back (the setup
+//              check, ../../account/chain_names.ts), unless the account the admin kept it for holds
+//              it: left out, counted, never shown on the board (D14). Its own page marks it.
 
 import {
   BLOCKS_PER_DAY,
@@ -27,6 +30,7 @@ import {
 } from "@kalux/chain";
 import { type AmountCurrency, type FieldOfWork, type JobKind, PAY_TYPES, type PayRange, type PlaceType, type PostingId, formatAmount, parsePostingId } from "@kalux/core";
 import { CURRENCY } from "./currency_copy";
+import { checkChainName, checkChainNames, trustOf } from "../../account/chain_names";
 
 /** Postings read a page at a time. */
 export const PAGE_SIZE = 12;
@@ -124,6 +128,12 @@ export async function nextPage(context: ChainContext, which: ListKind, list: Pos
   const page = which.kind === "board" ? await readBoardPage(context, options) : await readBusinessPostings(context, which.account, options);
   if (signal?.aborted) return { kind: "aborted" };
   if (!page.ok) return failureOf(page);
+  // Every refused business name on the page: whether the account it was kept for holds it.
+  // A first page (and reading the list again) asks afresh, so an exemption the admin has since
+  // ended with `unreserve` does not outlive it in this tab.
+  const pairs = page.value.entries.flatMap((e) => (e.kind === "item" ? [{ name: e.item.business, account: e.item.key.poster }] : []));
+  await checkChainNames(context, pairs, { ...(signal ? { signal } : {}), fresh: list === null });
+  if (signal?.aborted) return { kind: "aborted" };
   return { kind: "ok", value: addPage(list, page.value, height) };
 }
 
@@ -163,6 +173,8 @@ export type BoardView = {
   readonly hiddenByName: number;
   /** Of those, how many are shown because the person asked. */
   readonly shownByName: number;
+  /** Open postings that fit the filters but carry a business name this app keeps back: never shown here. */
+  readonly keptBack: number;
   /** Closed or expired postings read and left out. */
   readonly ended: number;
   /** Open postings read that the filters leave out. */
@@ -177,6 +189,7 @@ export function boardView(list: PostingList, filters: Filters, showNameNotHeld: 
   let shown = 0;
   let hiddenByName = 0;
   let shownByName = 0;
+  let keptBack = 0;
   let ended = 0;
   let filteredOut = 0;
   let gaps = 0;
@@ -196,6 +209,10 @@ export function boardView(list: PostingList, filters: Filters, showNameNotHeld: 
       filteredOut++;
       continue;
     }
+    if (trustOf(p.business, p.key.poster) === "refused") {
+      keptBack++;
+      continue;
+    }
     if (p.businessName !== "held") {
       if (!showNameNotHeld) {
         hiddenByName++;
@@ -206,11 +223,16 @@ export function boardView(list: PostingList, filters: Filters, showNameNotHeld: 
     shown++;
     rows.push({ kind: "posting", index: e.index, posting: p, name: p.businessName });
   }
-  return { rows, shown, hiddenByName: showNameNotHeld ? 0 : hiddenByName, shownByName, ended, filteredOut, gaps };
+  return { rows, shown, hiddenByName: showNameNotHeld ? 0 : hiddenByName, shownByName, keptBack, ended, filteredOut, gaps };
 }
 
-/** Whether nothing on the board is shown for a reason other than the filters: every posting read so far has ended, was removed or is hidden. */
-export const noneOpen = (list: PostingList, view: BoardView, filters: Filters): boolean => list.total > 0 && view.rows.length === 0 && !isFiltered(filters);
+/**
+ * Whether nothing on the board is shown because every posting read so far has ended or was removed.
+ * Not when an open posting was left out for its name (each of those has its own line), and not
+ * when the filters are on.
+ */
+export const noneOpen = (list: PostingList, view: BoardView, filters: Filters): boolean =>
+  list.total > 0 && view.rows.length === 0 && view.keptBack === 0 && view.hiddenByName === 0 && !isFiltered(filters);
 
 /** The first row read after `before`, the index the last page stopped at: where the person goes after "Load more". Null when none of them is shown. */
 export function firstNewRow(rows: readonly Row[], before: number): Row | null {
@@ -286,5 +308,7 @@ export async function readOne(context: ChainContext, poster: string, id: Posting
   const read = await readPosting(context, poster, id, signal ? { signal } : {});
   if (signal?.aborted) return { kind: "aborted" };
   if (!read.ok) return failureOf(read);
+  if (read.value !== null) await checkChainName(context, read.value.business, read.value.key.poster, signal ? { signal } : {});
+  if (signal?.aborted) return { kind: "aborted" };
   return { kind: "ok", value: read.value };
 }
