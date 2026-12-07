@@ -387,8 +387,10 @@ caller's check (`@kalux/core`'s `opportunity_response` message).
 core of a 2.1 GHz Xeon, 200 runs each, a 1,000-byte note): ten keys on a parcel none of them opens,
 median 21.5 ms (slowest 38.3 ms); ten keys where the tenth opens, 21.9 ms; the first of ten opens,
 2.8 ms; one key, 2.8 ms. So about 2.2 ms a key on that machine: a poster holding the default ten
-keys spends about 22 ms on each hello under its lookup id, and one holding 1,000 (the most open
-opportunities the admin can allow) about 2.2 seconds. Not measured in a browser or on a phone.
+keys spends about 22 ms on each hello under its lookup id, and one holding every key the vault
+keeps (1,000 opportunities, open or closed, with up to 16 keys each: 16,000) about 35 seconds. Not
+measured in a browser or on a phone. `openResponse` tries the keys in the order the caller gives
+and stops at the first that opens the parcel; it does not order them or stop early on its own.
 
 ### Canonical records, Merkle trees and selective disclosure
 
@@ -538,8 +540,9 @@ seal.
   opportunities and anyone who knows the account can compute it; whoever reads the record the
   parcel travels in, or proves it, learns which poster was written to, not which opportunity.
 - **The poster's cost grows with its keys.** Every hello under its lookup id is tried against
-  every response key it holds (about 2.2 ms a key, measured above). Anyone can send one, so a
-  poster can be made to spend that much for each hello someone pays a fee to send.
+  every response key it holds (about 2.2 ms a key, measured above). Every key held counts,
+  closed opportunities' and replaced keys included. Anyone can send one, so a poster can be made
+  to spend that much for each hello someone pays a fee to send.
 - **A root proves when, not whether.** A commitment shows the facts were fixed when the root was
   made, not that any of them is true. The root and the hashes in a proof are the same for everyone
   they are shown to, so two verifiers can tell they saw the same commitment. Use a fresh seed for

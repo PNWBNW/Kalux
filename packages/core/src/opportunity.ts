@@ -33,13 +33,14 @@
 // The text is canonical (one opportunity has one text): each part in its kept
 // form (text.ts) and nothing after the description. The packing is not:
 // another encoder may deflate the same text to other bytes, and they read the
-// same. Up to 1,486 bytes of text always fit stored; longer text, up to 1,747
+// same. Up to 1,487 bytes of text always fit stored; longer text, up to 1,747
 // bytes, fits only when it deflates to 1,488 or fewer, and
 // `packOpportunityBody` says "too_long" when it does not.
 //
 // An opportunity's id is a posting id (ids.ts: 31 bytes, not all zero), the
 // program's `id: field`; ids are per account, so an opportunity is named by its
-// poster's account and its id together.
+// poster's account and its id together. The 31 bytes are the field read
+// little-endian, as chain's postingIdToField and fieldToPostingId.
 // ---------------------------------------------------------------------------
 
 import { pack, unpack, utf8ToText } from "@kalux/crypto";

@@ -53,7 +53,7 @@
 import { type Bytes, concatBytes, isBytes, utf8 } from "./bytes";
 import { type JsonObject, type OpenFailure, ENVELOPE_OVERHEAD, MAX_ENVELOPE_BYTES, openUnder, sealUnder } from "./envelope";
 import { CryptoError, type Result, fail, ok } from "./errors";
-import { HYBRID_ANSWER_BYTES, MAX_HYBRID_BYTES, type HybridFailure, answerOffer, completeOffer, parseAnswer } from "./hybrid";
+import { HYBRID_ANSWER_BYTES, KEM_SEED_BYTES, MAX_HYBRID_BYTES, type HybridFailure, answerOffer, completeOffer, parseAnswer } from "./hybrid";
 import { hkdfAesKey } from "./kdf";
 import { type KeyPair, checkKeyPair, generateKeyPair } from "./keys";
 import { TAGS, taggedHash } from "./tags";
@@ -177,6 +177,7 @@ export async function openResponse(input: {
   if (!Array.isArray(input.keys)) throw new CryptoError("bad_key", "The response keys are a list");
   const keys = input.keys.map((k: HeldResponseKey) => {
     if (typeof k !== "object" || k === null) throw new CryptoError("bad_key", "A response key is an object");
+    if (!isBytes(k.kemSeed) || k.kemSeed.length !== KEM_SEED_BYTES) throw new CryptoError("bad_key", `An ML-KEM seed is ${KEM_SEED_BYTES} bytes`);
     return { opportunityId: checkOpportunityId(k.opportunityId), pair: checkKeyPair(k.pair), kemSeed: k.kemSeed };
   });
   if (keys.length === 0) return fail("no_key");

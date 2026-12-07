@@ -29,7 +29,7 @@ import { PAGE_MESSAGES, receive, startWithHello } from "./conversation";
 import { validateCredentialFacts } from "./credential";
 import { credentialId, credentialOpening, holderFromLock, holderLock, prepareCredential } from "./credential_id";
 import { makeMessage } from "./message";
-import { EMPTY_OPPORTUNITIES, MAX_RECEIVED_RESPONSES, MAX_RESPONSE_KEYS, hasResponded } from "./opportunity_vault";
+import { EMPTY_OPPORTUNITIES, MAX_MY_OPPORTUNITIES, MAX_RECEIVED_RESPONSES, MAX_RESPONSE_KEYS, hasResponded } from "./opportunity_vault";
 import type { Name } from "./names";
 import { type Schema, firstVersion, readWith } from "./schema";
 import { fail, isRecord, ok } from "./result";
@@ -250,6 +250,8 @@ describe("every collection", () => {
     expect(hasResponded({ ...EMPTY_OPPORTUNITIES, markers: [b64(32)] }, b64(32))).toBe(true);
     expect(hasResponded(EMPTY_OPPORTUNITIES, b64(32))).toBe(false);
     expect(MAX_RECEIVED_RESPONSES).toBe(MAX_CONVERSATIONS);
+    // The README states the poster's worst case as 16,000 response keys tried on one hello.
+    expect(MAX_MY_OPPORTUNITIES * MAX_RESPONSE_KEYS).toBe(16_000);
     expect(isHidden({ v: 1, names: ["spam-co" as Name] }, "spam-co" as Name)).toBe(true);
   });
 });

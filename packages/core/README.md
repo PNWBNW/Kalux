@@ -465,6 +465,10 @@ test file.
   2^53 - 1, and an opportunity with a larger one reads as `bad_value`.
 - An opportunity keeps 16 response keys at most. The program lets `update` replace the key any
   number of times; refusing a 17th replacement is the app's.
+- The caps allow 16,000 response keys in all (1,000 opportunities, open or closed, with 16 keys
+  each), and the poster's app tries every key it holds on each hello under its lookup id: about 35
+  seconds at crypto's measured 2.2 ms a key (`../crypto/README.md`, "Trying every key, measured").
+  Nothing here orders the keys or bounds how many are tried on one hello; that is the app's.
 - A responded marker stops an honest app responding twice to one opportunity. Nothing enforces
   it: another app, or this one on a device without the vault copy, can respond again, and the
   poster sees the second response beside the first.
@@ -671,7 +675,8 @@ field of work is `post`'s `field_of_work`, 0 for any field (`opportunityFieldCod
 `parseOpportunityField`). An opportunity is open for 1 to 30 days (`isOpportunityDays`); a
 business holds 10 open while the admin has not set another cap. Its id is a posting id's shape
 (31 bytes, not all zero, the program's `id: field`); ids are per account, so the poster's account
-and the id together name one opportunity.
+and the id together name one opportunity. The 31 bytes are the field read little-endian, as
+chain's `postingIdToField` and `fieldToPostingId`.
 
 A response is an `opportunity_response` message sealed to the opportunity's response key (crypto's
 `sealResponse` and `openResponse`, `../crypto/README.md`, "Responding to an opportunity").

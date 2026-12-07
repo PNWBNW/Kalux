@@ -199,6 +199,9 @@ describe("sealing and opening a response", () => {
     }
     expect(await code(() => openResponse({ poster: POSTER, keys: [{ ...to.key, pair: {} as KeyPair }], parcel }))).toBe("bad_key");
     expect(await code(() => openResponse({ poster: POSTER, keys: [{ ...to.key, kemSeed: new Uint8Array(3) }], parcel }))).toBe("bad_key");
+    // Every key is checked before any is tried, so a bad seed after the key that opens is still refused.
+    expect(await code(() => openResponse({ poster: POSTER, keys: [to.key, { ...to.key, opportunityId: id(3), kemSeed: new Uint8Array(3) }], parcel }))).toBe("bad_key");
+    expect(await code(() => openResponse({ poster: POSTER, keys: [to.key, { ...to.key, opportunityId: id(3), kemSeed: "seed" as never }], parcel }))).toBe("bad_key");
     expect(await code(() => openResponse({ poster: POSTER, keys: "keys" as never, parcel }))).toBe("bad_key");
   });
 
