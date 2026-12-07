@@ -7,9 +7,9 @@
 // page's own chunk all the same: see marks/README.md, Loading.)
 
 import { ChevronDown, CircleHelp, Globe } from "lucide-react";
-import { MARK_ADMIN_KEPT, MARK_COULD_NOT_CHECK, MARK_DOES_NOT_MEAN, MARK_LINE_GONE, MARK_RUN_SECOND, markCheckCommands, markToken } from "@kalux/core";
+import { MARK_ADMIN_KEPT, MARK_CHECKS, MARK_COULD_NOT_CHECK, MARK_DOES_NOT_MEAN, MARK_LINE_GONE, MARK_RUN_SECOND, markCheckCommands, markToken } from "@kalux/core";
 import type { ChainContext } from "@kalux/chain";
-import { shownName } from "../../account/chain_names";
+import { checkChainName, shownName } from "../../account/chain_names";
 import { type AdminKept, type MarkView, readAdminKept, readMarkView } from "../../marks/standing";
 import { SampleTag } from "../ui/Tag";
 import { MARKS } from "./copy";
@@ -24,9 +24,20 @@ export type MarkVariant = "card" | "full" | "profile";
 
 export type MarkState = { readonly view: MarkView; readonly adminKept: AdminKept | null };
 
-/** Everything a label needs, read for one name and the account a page shows beside it. */
+/** A name the page does not show as a name: no mark, no line, nothing read for it. */
+const HIDDEN: MarkState = { view: { kind: "none" }, adminKept: null };
+
+/**
+ * Everything a label needs, read for one name and the account a page shows beside it. A name the
+ * page shows as the account in its place (one of the app's words, or a name kept for a business or
+ * a look-alike of one, not held by the account the admin kept it for) gets nothing: a label never
+ * sits beside a name the page refuses to show (chain_names.ts, the same check the page makes).
+ */
 export async function readMarkState(chain: ChainContext, name: string, account: string, variant: MarkVariant, signal?: AbortSignal): Promise<MarkState | "aborted"> {
   const options = signal ? { signal } : {};
+  const trust = await checkChainName(chain, name, account, options);
+  if (signal?.aborted) return "aborted";
+  if (trust === "refused") return HIDDEN;
   const view = await readMarkView(chain, name, account, options);
   if (view === "aborted") return "aborted";
   if (variant !== "profile" || (view.kind !== "none" && view.kind !== "not_live")) return { view, adminKept: null };
@@ -69,6 +80,9 @@ function Command({ term, text }: { term: string; text: string }) {
 function Panel({ view, name, account }: { view: Extract<MarkView, { kind: "shown" }>; name: string; account: string }) {
   const { mark, domain, sentences } = view.mark;
   const commands = domain === null ? null : markCheckCommands(domain);
+  // Only the commands for what the marker checked: a file-only mark's DNS record never held the line.
+  const file = (mark.checks & MARK_CHECKS.DOMAIN_FILE) !== 0;
+  const dns = (mark.checks & MARK_CHECKS.DOMAIN_DNS) !== 0;
   // The token names the business's name: written out only when this app shows that name.
   const token = shownName(name, account).kind === "name" ? markToken(view.network, name, account) : null;
   return (
@@ -88,24 +102,28 @@ function Panel({ view, name, account }: { view: Extract<MarkView, { kind: "shown
       <p className="mt-4 font-semibold">{MARKS.notMeans}</p>
       <p className="mt-1">{MARK_DOES_NOT_MEAN}</p>
       <p className="mt-4 font-semibold">{MARKS.yourself}</p>
-      {commands === null ? (
+      {commands === null || (!file && !dns) ? (
         <p className="mt-1">{MARKS.noDomain}</p>
       ) : (
         <>
           {token !== null && token.ok ? (
             <>
-              <p className="mt-1">{MARKS.yourselfLine}</p>
+              <p className="mt-1">{MARKS.yourselfLine(file, dns)}</p>
               <pre className="mt-1 rounded-sm bg-sunk p-3 font-mono text-step--1 whitespace-pre-wrap break-all">
                 <code>{token.value}</code>
               </pre>
             </>
           ) : (
-            <p className="mt-1">{MARKS.yourselfLineNoName}</p>
+            <p className="mt-1">{MARKS.yourselfLineNoName(file, dns)}</p>
           )}
-          <Command term={MARKS.fileFirst} text={commands.file} />
-          <Command term={MARKS.fileWww} text={commands.fileWww} />
-          <p className="mt-1 text-muted">{MARK_RUN_SECOND}</p>
-          <Command term={MARKS.dns} text={commands.dns} />
+          {file ? (
+            <>
+              <Command term={MARKS.fileFirst} text={commands.file} />
+              <Command term={MARKS.fileWww} text={commands.fileWww} />
+              <p className="mt-1 text-muted">{MARK_RUN_SECOND}</p>
+            </>
+          ) : null}
+          {dns ? <Command term={MARKS.dns} text={commands.dns} /> : null}
           <p className="mt-3">{MARK_LINE_GONE}</p>
         </>
       )}

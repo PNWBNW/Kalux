@@ -2,9 +2,10 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { NETWORKS, createExplorer } from "@kalux/chain";
 import { MARK_ADMIN_KEPT, MARK_COULD_NOT_CHECK, MARK_DOES_NOT_MEAN, MARK_LINE_GONE, MARK_RUN_SECOND, PRODUCT_NAME } from "@kalux/core";
+import { forgetNameChecks, shownName } from "../../account/chain_names";
 import { memoryVault } from "../../account/test_support";
 import { type AccountContext, AccountContextProvider } from "../app/session";
 import { EM_DASH, FISHING, readable, spoken, strings } from "../copy_rules";
@@ -12,7 +13,7 @@ import * as copy from "./copy";
 import { MARKS } from "./copy";
 import { type MarkState, type MarkVariant, MarkBody, readMarkState } from "./MarkBody";
 import { MarkPanel } from "./MarkPanel";
-import { SAMPLE_EARLIER_HOLDER, SAMPLE_KEPT, SAMPLE_MARKER, SAMPLE_MARK_ACCOUNTS as A, SAMPLE_RETIRED_MARKER, sampleMarksChain } from "./sample_marks";
+import { SAMPLE_EARLIER_HOLDER, SAMPLE_KEPT, SAMPLE_MARKER, SAMPLE_MARK_ACCOUNTS as A, SAMPLE_RETIRED_MARKER, addSampleMark, sampleMarkAnswers, sampleMarksChain, samplePaths } from "./sample_marks";
 
 // The business mark on the pages (business-mark.md, slice M4): the label and its panel as each
 // place draws them, read over the sample marks; the words; and the proof that the sample never
@@ -21,15 +22,21 @@ import { SAMPLE_EARLIER_HOLDER, SAMPLE_KEPT, SAMPLE_MARKER, SAMPLE_MARK_ACCOUNTS
 /** The words a mark's copy never uses (D9): a mark says what was checked, never more. */
 const BANNED = [/\bverif(y|ied|ies|ication)\b/i, /\btrust(ed|worthy)?\b/i, /\bsafe(ty|ly)?\b/i, /\bofficial(ly)?\b/i];
 
-async function stateFor(name: string, account: string, variant: MarkVariant): Promise<MarkState> {
-  const s = await readMarkState(sampleMarksChain(), name, account, variant);
+async function stateFor(name: string, account: string, variant: MarkVariant, chain = sampleMarksChain()): Promise<MarkState> {
+  const s = await readMarkState(chain, name, account, variant);
   if (s === "aborted") throw new Error("aborted");
   return s;
 }
 
-async function drawn(name: string, account: string, variant: MarkVariant = "full"): Promise<string> {
-  return renderToStaticMarkup(<MarkBody state={await stateFor(name, account, variant)} name={name} account={account} variant={variant} sample={false} />);
+async function drawn(name: string, account: string, variant: MarkVariant = "full", chain = sampleMarksChain()): Promise<string> {
+  return renderToStaticMarkup(<MarkBody state={await stateFor(name, account, variant, chain)} name={name} account={account} variant={variant} sample={false} />);
 }
+
+/** The sample chain with one more mark, for `name` held by the cedar account. */
+const chainWith = (name: string, m: { checks: number; domain: string | null; keptFor?: string }, asked?: string[]) =>
+  sampleMarksChain({ answers: addSampleMark(sampleMarkAnswers(), name, { holder: A.cedar, ...m }), ...(asked ? { asked } : {}) });
+
+beforeEach(() => forgetNameChecks());
 
 describe("each place a business is shown, over the sample marks", () => {
   it("a posting, a listing and a profile under the cedar name: the label, and a panel with every part", async () => {
@@ -46,7 +53,8 @@ describe("each place a business is shown, over the sample marks", () => {
       expect(text).toContain("kalux-mark v1 network=testnet name=sample-cedar-roofing account=" + A.cedar);
       expect(text).toContain("curl --proto '=https' -sS -w '\\n%{http_code} %{url_effective} %{redirect_url}\\n' https://sample-cedar-roofing.com/.well-known/kalux.txt");
       expect(text).toContain("https://www.sample-cedar-roofing.com/.well-known/kalux.txt");
-      expect(text).toContain("dig +short TXT _kalux.sample-cedar-roofing.com");
+      // The website check only: no DNS command, since the DNS record never had to hold the line.
+      expect(text).not.toContain("dig +short TXT");
       expect(text).toContain(MARK_RUN_SECOND);
       expect(text).toContain(MARK_LINE_GONE);
       expect(text).not.toContain(MARK_ADMIN_KEPT);
@@ -100,7 +108,52 @@ describe("each place a business is shown, over the sample marks", () => {
     const s = await stateFor("sample-cedar-roofing", A.cedar, "full");
     const text = readable(renderToStaticMarkup(<MarkBody state={s} name="walmart-jobs" account={A.cedar} variant="full" sample={false} />));
     expect(text).not.toContain("walmart-jobs");
-    expect(text).toContain(MARKS.yourselfLineNoName);
+    expect(text).toContain(MARKS.yourselfLineNoName(true, false));
+  });
+
+  it("beside a name the page shows as the account in its place, nothing, and the mark is never read", async () => {
+    for (const [name, domain] of [["paypa1", "paypa1.com"], ["amaz0n", "amaz0n.com"], ["walmart-jobs", "walmart-jobs.com"]] as const) {
+      expect(shownName(name, A.cedar).kind, name).toBe("account");
+      for (const variant of ["card", "full", "profile"] as const) {
+        const asked: string[] = [];
+        expect(await drawn(name, A.cedar, variant, chainWith(name, { checks: 1 | 4, domain }, asked)), `${name} ${variant}`).toBe("");
+        expect(asked, name).not.toContain(samplePaths(name).mark);
+      }
+    }
+  });
+
+  it("a listed name the admin kept for the account, with check 4 and its exact domain, draws the label", async () => {
+    const chain = () => chainWith("paypal", { checks: 1 | 4, domain: "paypal.com", keptFor: A.cedar });
+    const text = readable(await drawn("paypal", A.cedar, "full", chain()));
+    expect(text).toContain("Domain checked: paypal.com");
+    expect(text).toContain("Judged the organisation's own domain");
+    expect(text).toContain("kalux-mark v1 network=testnet name=paypal account=" + A.cedar);
+    expect(shownName("paypal", A.cedar)).toMatchObject({ kind: "name", trust: "kept" });
+    // Not kept for this account: the page shows the account in the name's place, and no label.
+    forgetNameChecks();
+    expect(await drawn("paypal", A.cedar, "full", chainWith("paypal", { checks: 1 | 4, domain: "paypal.com" }))).toBe("");
+    // Kept, but without check 4: the marking rule refuses it.
+    forgetNameChecks();
+    expect(await drawn("paypal", A.cedar, "full", chainWith("paypal", { checks: 1, domain: "paypal.com", keptFor: A.cedar }))).toBe("");
+  });
+
+  it("check it yourself gives only the commands for what was checked", async () => {
+    const panel = async (checks: number) => readable(await drawn("sample-cedar-roofing", A.cedar, "full", chainWith("sample-cedar-roofing", { checks, domain: "sample-cedar-roofing.com" })));
+    const fileOnly = await panel(1);
+    expect(fileOnly).toContain("curl --proto '=https'");
+    expect(fileOnly).toContain(MARK_RUN_SECOND);
+    expect(fileOnly).not.toContain("dig ");
+    expect(fileOnly).not.toContain(MARKS.dns);
+    expect(fileOnly).toContain(MARKS.yourselfLine(true, false));
+    expect(fileOnly).not.toMatch(/DNS record/);
+    const dnsOnly = await panel(2);
+    expect(dnsOnly).toContain("dig +short TXT _kalux.sample-cedar-roofing.com");
+    expect(dnsOnly).not.toContain("curl");
+    expect(dnsOnly).not.toContain(MARK_RUN_SECOND);
+    expect(dnsOnly).toContain(MARKS.yourselfLine(false, true));
+    expect(dnsOnly).not.toMatch(/The file at/);
+    const both = await panel(1 | 2);
+    for (const part of ["curl --proto '=https'", "dig +short TXT", MARK_RUN_SECOND, MARKS.yourselfLine(true, true), MARK_LINE_GONE]) expect(both).toContain(part);
   });
 
   it("the sample build tags every label Sample", async () => {
@@ -144,7 +197,8 @@ describe("the words", () => {
   };
 
   it("never say verified, trusted, safe or official, in this copy or on a drawn mark", async () => {
-    const words = [...strings(copy), MARKS.who(SAMPLE_MARKER), MARKS.heights(1, 2, 3), MARKS.endIgnored(SAMPLE_MARKER, 1, 2)];
+    const lines = [true, false].flatMap((f) => [true, false].flatMap((d) => [MARKS.yourselfLine(f, d), MARKS.yourselfLineNoName(f, d)]));
+    const words = [...strings(copy), MARKS.who(SAMPLE_MARKER), MARKS.heights(1, 2, 3), MARKS.endIgnored(SAMPLE_MARKER, 1, 2), ...lines];
     const page = await all();
     for (const w of [...words, page]) for (const banned of BANNED) expect(banned.test(w), `${banned} in ${w.slice(0, 80)}`).toBe(false);
     expect(page).toContain("Domain checked:");
@@ -223,9 +277,10 @@ describe("the places and the source", () => {
     expect(code(join(src, "components/marks/MarkPanel.tsx"))).toContain('import("./MarkBody")');
   });
 
-  it("the exported site, when built, holds none of the sample", () => {
-    const out = join(appRoot, "out");
-    if (!existsSync(out)) return;
+  // Runs only where the site was built first (pnpm build, then this file): before a build it is
+  // reported as skipped, never as passed.
+  const out = join(appRoot, "out");
+  it.skipIf(!existsSync(out))("the exported site, when built, holds none of the sample", () => {
     const exported = readdirSync(out, { recursive: true }).map(String).filter((n) => /\.(html|js|txt|css)$/.test(n)).map((n) => join(out, n));
     expect(exported.length).toBeGreaterThan(10);
     for (const path of exported) {

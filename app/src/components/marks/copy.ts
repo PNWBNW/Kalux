@@ -6,6 +6,9 @@
 import { PRODUCT_NAME } from "@kalux/core";
 
 const block = (n: number) => n.toLocaleString("en-US");
+/** What the check-it-yourself commands read: only what the marker checked. */
+const where = (file: boolean, dns: boolean): string =>
+  file && dns ? "The file at the domain and its DNS record should each" : file ? "The file at the domain should" : "The domain's DNS record should";
 
 export const MARKS = {
   /** Beside the label, for a screen reader: the label opens its panel. */
@@ -21,8 +24,9 @@ export const MARKS = {
   notMeans: "What it does not mean",
   testnet: "This mark was made on testnet. It means nothing on mainnet, where a business has to be marked again.",
   yourself: "Check it yourself",
-  yourselfLine: "Anyone can run these from their own computer. The file at the domain, or its DNS record, should hold this line:",
-  yourselfLineNoName: "Anyone can run these from their own computer. The file at the domain, or its DNS record, should hold a line naming this account.",
+  /** Names only what the marker checked: the file, the DNS record, or both. */
+  yourselfLine: (file: boolean, dns: boolean) => `Anyone can run ${file ? "these" : "this"} from their own computer. ${where(file, dns)} hold this line:`,
+  yourselfLineNoName: (file: boolean, dns: boolean) => `Anyone can run ${file ? "these" : "this"} from their own computer. ${where(file, dns)} hold a line naming this account.`,
   fileFirst: "The file at the domain:",
   fileWww: "The file at its www address:",
   dns: "The DNS record:",

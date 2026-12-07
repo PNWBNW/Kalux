@@ -8,6 +8,7 @@ import {
   SAMPLE_MARK_HEIGHT as H,
   SAMPLE_RETIRED_FROM,
   SAMPLE_RETIRED_MARKER,
+  addSampleMark,
   markValueText,
   markerPath,
   sampleMarkAnswers,
@@ -15,7 +16,7 @@ import {
   samplePaths,
 } from "../components/marks/sample_marks";
 import { marksLive, namesLive } from "./live";
-import { readAdminKept, readMarkView } from "./standing";
+import { markFitsName, readAdminKept, readMarkView } from "./standing";
 
 // Whether a page shows a mark (business-mark.md, slice M4): chain's rule through readMarkStanding,
 // turned into what a page draws. Over the sample marks: shown, each rule that hides one, each read
@@ -153,6 +154,48 @@ describe("a mark the six rules hide shows nothing", () => {
     expect(await readMarkView(chain, CEDAR, null)).toEqual(none);
     expect(await readMarkView(chain, CEDAR, "aleo1nope")).toEqual(none);
     expect(asked).toEqual([]);
+  });
+});
+
+describe("the marking rule, run again by the viewer (D16): a look-alike shows nothing, even when a marker wrote it", () => {
+  const none = { kind: "none" };
+  const chainWith = (name: string, m: Parameters<typeof addSampleMark>[2]) => sampleMarksChain({ answers: addSampleMark(sampleMarkAnswers(), name, m) });
+
+  it("a look-alike name with its own domain, held by a business and marked by a trusted marker", async () => {
+    for (const [name, domain] of [["paypa1", "paypa1.com"], ["amaz0n", "amaz0n.com"], ["walmart-jobs", "walmart-jobs.com"]] as const) {
+      for (const checks of [1, 2, 1 | 4, 1 | 2 | 4]) expect(await readMarkView(chainWith(name, { holder: A.cedar, checks, domain }), name, A.cedar), `${name} ${checks}`).toEqual(none);
+    }
+  });
+
+  it("a free name with a look-alike domain, and a look-alike name with a free domain", async () => {
+    expect(await readMarkView(withCedar(cedar({ domain: "paypa1.com" })), CEDAR, A.cedar)).toEqual(none);
+    expect(await readMarkView(withCedar(cedar({ domain: "paypal.com", checks: 1 | 4 })), CEDAR, A.cedar)).toEqual(none);
+    expect(await readMarkView(chainWith("paypa1", { holder: A.cedar, checks: 1, domain: "sample-cedar-roofing.com" }), "paypa1", A.cedar)).toEqual(none);
+  });
+
+  it("a mark with no domain is held to the name alone", async () => {
+    expect(await readMarkView(chainWith("paypa1", { holder: A.cedar, checks: 8, domain: null }), "paypa1", A.cedar)).toEqual(none);
+    const v = await readMarkView(withCedar(cedar({ domain: null, checks: 8 })), CEDAR, A.cedar);
+    expect(v).toMatchObject({ kind: "shown", mark: { label: { line: "Found in a business register" } } });
+  });
+
+  it("a listed name kept for its holder shows only with check 4 and an exact domain on its own line", async () => {
+    const kept = (checks: number, domain: string, name = "paypal") => chainWith(name, { holder: A.cedar, checks, domain, keptFor: A.cedar });
+    expect(await readMarkView(kept(1 | 4, "paypal.com"), "paypal", A.cedar)).toMatchObject({ kind: "shown", mark: { label: { line: "Domain checked: paypal.com", second: "Judged the organisation's own domain" } } });
+    expect(await readMarkView(kept(1 | 4, "bofa.com", "bank-of-america"), "bank-of-america", A.cedar)).toMatchObject({ kind: "shown" });
+    expect(await readMarkView(kept(1, "paypal.com"), "paypal", A.cedar)).toEqual(none);
+    expect(await readMarkView(kept(1 | 4, "paypal-help.com"), "paypal", A.cedar)).toEqual(none);
+    expect(await readMarkView(kept(1 | 4, "bofa.com"), "paypal", A.cedar)).toEqual(none);
+  });
+
+  it("markFitsName is core's planMark for a mark with a domain", () => {
+    const shown = (checks: number, domain: string | null) => ({ shown: true, mark: { holder: A.cedar, by: SAMPLE_MARKER, checks }, domain, sentences: [], label: { line: "", second: null }, endIgnored: false }) as unknown as Parameters<typeof markFitsName>[1];
+    expect(markFitsName(CEDAR, shown(1, "sample-cedar-roofing.com"))).toBe(true);
+    expect(markFitsName("paypa1", shown(1, "paypa1.com"))).toBe(false);
+    expect(markFitsName("kalux-official", shown(1, "sample-cedar-roofing.com"))).toBe(false);
+    expect(markFitsName("paypal", shown(1 | 4, "paypal.com"))).toBe(true);
+    expect(markFitsName("paypal", shown(8, null))).toBe(false);
+    expect(markFitsName(CEDAR, shown(8, null))).toBe(true);
   });
 });
 

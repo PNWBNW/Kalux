@@ -13,6 +13,7 @@
 import { useEffect, useState } from "react";
 import type { ComponentType } from "react";
 import { MARK_COULD_NOT_CHECK } from "@kalux/core";
+import { shownName } from "../../account/chain_names";
 import { marksLive, namesLive } from "../../marks/live";
 import type { MarkBody as MarkBodyType, MarkState, MarkVariant } from "./MarkBody";
 import { SAMPLE_BUILD, useMarkChain } from "./source";
@@ -40,6 +41,9 @@ export function MarkPanel({ name, account, variant = "full" }: { name: string; a
     return () => stop.abort();
   }, [live, chain, name, account, variant, key]);
   if (!live || account === null || loaded === null || loaded.key !== key) return null;
+  // Beside a name the page shows as the account in its place, nothing (readMarkState decides it
+  // first; this holds when what this tab knows about the name changed since).
+  if (shownName(name, account).kind !== "name") return null;
   if (loaded.Body === null) return <p className="mt-1 text-step--1 text-muted">{MARK_COULD_NOT_CHECK}</p>;
   const { Body } = loaded;
   return <Body state={loaded.state} name={name} account={account} variant={variant} sample={SAMPLE_BUILD} />;

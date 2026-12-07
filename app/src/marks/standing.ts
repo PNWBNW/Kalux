@@ -8,8 +8,9 @@
 //
 //   not_live  the marks program is not in the table this build reads: nothing is drawn and
 //             nothing is read (the real build today, until the program is deployed)
-//   none      no mark the app shows: none, or one of the six rules hides it. Nothing is drawn:
-//             most honest businesses have no mark, so its absence is never a warning
+//   none      no mark the app shows: none, one of the six rules hides it, or the name and domain
+//             fail the marking rule (markFitsName, below). Nothing is drawn: most honest
+//             businesses have no mark, so its absence is never a warning
 //   failed    a read failed, or the network holds something the program could not have written:
 //             the page says it could not check (core's MARK_COULD_NOT_CHECK), never "no mark"
 //   shown     the label and its panel
@@ -17,6 +18,7 @@
 // A failed read is never remembered: the next page asks again.
 
 import { type ChainContext, type ChainMarker, type MarkShown, isAddress, readMarkStanding, readMarker, readOwnerOf, readReservedFor } from "@kalux/chain";
+import { nameRefusal, planMark } from "@kalux/core";
 import { marksLive, namesLive } from "./live";
 
 export type MarkView =
@@ -31,6 +33,19 @@ export type MarkView =
       /** When a marker's end was ignored (rule 6): who ended it, at which block, and from which block the admin retired that marker. */
       readonly endIgnored: { readonly by: string; readonly at: number; readonly voidFrom: number } | null;
     };
+
+/**
+ * Whether a mark the six rules show also passes the marking rule a marker's page runs before it
+ * writes (core's `planMark`, D16): neither the name nor the domain's first label matches the app's
+ * own words or the business list, unless the official-domain check (4) is set and both are exact
+ * forms on one organisation's line. The program cannot hold the list, so a careless or stolen marker
+ * key could still write a look-alike (`paypa1` with `paypa1.com`); the viewer's app hides it here.
+ * A mark with no domain is held to the name alone, as setup would refuse it (core's `nameRefusal`).
+ */
+export function markFitsName(name: string, shown: MarkShown): boolean {
+  if (shown.domain === null) return nameRefusal(name) === null;
+  return planMark({ name, account: shown.mark.holder, marker: shown.mark.by, domain: shown.domain, checks: shown.mark.checks }).ok;
+}
 
 /** What a read is told: `signal` stops it, `height` judges at a given height (tests). */
 export type MarkReadOptions = { readonly signal?: AbortSignal; readonly height?: number };
@@ -53,7 +68,7 @@ export async function readMarkView(chain: ChainContext | null, name: string, acc
     return { kind: "failed" };
   }
   const standing = r.value;
-  if (!standing.shown) return { kind: "none" };
+  if (!standing.shown || !markFitsName(name, standing)) return { kind: "none" };
   let endIgnored: { by: string; at: number; voidFrom: number } | null = null;
   const m = standing.mark;
   if (standing.endIgnored && m.endedBy !== null) {

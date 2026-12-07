@@ -134,6 +134,24 @@ export function sampleMarkAnswers(): Map<string, string | number> {
   return out;
 }
 
+/**
+ * Adds to `answers` a mark for `name` made by the trusted sample marker and accepted, with the name
+ * held by `holder` as a business, and `reserved_for` naming `keptFor` when given (tests).
+ */
+export function addSampleMark(answers: Map<string, string | number>, name: string, m: { holder: string; checks: number; domain: string | null; keptFor?: string }): Map<string, string | number> {
+  const d = must(packMarkDomain(m.domain));
+  const marked = H - 20 * DAY;
+  const p = samplePaths(name);
+  answers.set(
+    p.mark,
+    markValueText({ holder: m.holder, by: SAMPLE_MARKER, checks: m.checks, domainLength: d.length, domainFields: d.fields, evidence: 2_000_003n, markedAt: marked, expiresAt: marked + 365 * DAY, acceptedAt: marked + DAY, endedAt: 0, endedBy: null }),
+  );
+  answers.set(p.owner, m.holder);
+  answers.set(p.info, infoText);
+  if (m.keptFor !== undefined) answers.set(p.reservedFor, m.keptFor);
+  return answers;
+}
+
 export type SampleMarksOptions = {
   readonly delayMs?: number;
   /** Paths to answer with this status in place of their value (the failing names' mark reads are added). */

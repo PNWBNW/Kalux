@@ -9,7 +9,7 @@ it and the marker's page are later slices (M5, M6).
 | File | What |
 |---|---|
 | `live.ts` | Whether a build's table holds the marks and names programs. Nothing else is loaded or read without them |
-| `standing.ts` | `readMarkView(chain, name, account)`: `not_live`, `none`, `failed` or `shown` (with who ended it when rule 6 ignored an end); `readAdminKept` for the profile's line (D14) |
+| `standing.ts` | `readMarkView(chain, name, account)`: `not_live`, `none`, `failed` or `shown` (with who ended it when rule 6 ignored an end); `markFitsName`, the marking rule run again by the viewer; `readAdminKept` for the profile's line (D14) |
 | `marks.test.ts` | Both over the sample marks: shown, each of the six rules hiding a mark, each read failing, a build without the program |
 | `../components/marks/MarkPanel.tsx` | The one component a page uses: `<MarkPanel name={…} account={…} />`, `variant` `card`, `full` or `profile` |
 | `../components/marks/MarkBody.tsx` | The label and its panel, loaded by MarkPanel with a dynamic import |
@@ -40,6 +40,30 @@ line to look for (written out only when this app shows the name). `card` is the 
 the card is a link. `profile` is `full`, and when no mark shows, the line "The … admin kept this
 name for this account." when `reserved_for` and `owner_of` both name the card's holder (D14), never
 as a label.
+
+## Beside a name the app keeps back
+
+A marker's key can be careless or stolen, and the program cannot hold the business list, so a
+mark could be written for a look-alike (`paypa1` with `paypa1.com`). The viewer's app runs the
+rules again before it draws anything:
+
+- The name. `readMarkState` (MarkBody.tsx) asks `checkChainName` first, the same check the page
+  makes before it shows a name (`account/chain_names.ts`). A name the page shows as the account in
+  its place (one of the app's words, a name kept for a business or a look-alike of one, not held by
+  the account the admin kept it for) gets no label and no line, and its mark is not read. MarkPanel
+  also draws nothing while `shownName` says the page does not show the name.
+- The name and the domain together. `markFitsName` (standing.ts) runs core's `planMark` on the
+  mark as stored: neither the name nor the domain's first label may match the app's words or the
+  business list, unless check 4 is set and both are exact forms on one organisation's line
+  (`paypal` with `paypal.com`, `bank-of-america` with `bofa.com`). A mark with no domain is held to
+  the name alone (`nameRefusal`). A mark that fails shows nothing, as one the six rules hide.
+
+## Check it yourself
+
+The panel gives only the commands for what the marker checked: the two `curl` commands and the
+line about running the second for the website check (1), the `dig` command for the DNS check (2),
+both for both. The line above them names only what was checked, so "if the line is gone" is true
+of every command shown.
 
 ## What is never shown
 
@@ -72,4 +96,6 @@ the DNS check and the judged domain and an end that does not count, one on the c
 whose read fails, one name the admin kept, and one mark for an account that no longer holds its
 name. Nothing in the app imports `sample_source.ts`; the screenshot run copies it over `source.ts`
 in a throwaway copy of the app, and every label there carries the Sample tag. The tests check that
-no shipped file imports the sample and that the exported site holds none of it.
+no shipped file imports the sample. The test that the exported site holds none of it runs only
+where `app/out` exists: CI runs the tests before it builds, so there it is reported as skipped, and
+the import checks are what hold it until a CI step runs that test after the build.
