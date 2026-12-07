@@ -45,6 +45,9 @@ the transaction, which may run more than once.
 only the JobOffer records whose `about` checks against one of the account's conversations (the
 rest are counted and left out), and checks each one against the chain, read fresh:
 
+- `bad_offer`: its `accept_by` is not the last block of a whole day (core's `isAcceptBy`). The
+  program takes any height, but this app only ever sets whole days, so such an offer was not made
+  here; it is refused before anything is kept or signed.
 - `not_this_business`: the offer's sender is not the conversation's account, or that account does
   not hold the conversation's name now (its current key is not the conversation's).
 - `person_account`: the sender is a person's account.
@@ -52,8 +55,12 @@ rest are counted and left out), and checks each one against the chain, read fres
 - An offer with no conversation is never listed; accepting it is refused as `no_offer`.
 
 `acceptOffer` runs the same checks again just before signing, and also refuses `already_accepted`.
+An offer shows as being accepted only while a try of it is with Shield, may have reached the chain,
+or did; an acceptance that surely never reached it (declined in Shield, refused by the wallet,
+Shield failed) leaves the offer open, checked again like any other, with why under it.
 Before Shield is asked it writes an entry to `job_offer_sends` (offer id, conversation, sender,
-`about`, `accept_by`, the last block it may land in). The public `valid_until` is at most 1,200
+`about`, `accept_by`, the last block it may land in). Every vault write here is checked first: a
+working copy that would not read back is refused as `damaged` and nothing is written. The public `valid_until` is at most 1,200
 blocks (about an hour) ahead and never past the deadline. An acceptance the chain refuses, or one
 refused for a passed deadline, shows "This offer can no longer be accepted; do not start work".
 
@@ -63,7 +70,10 @@ the job id exists only after acceptance. The business's `OfferedJob` gets the jo
 
 ## When a send fails
 
-As in `app/src/post`: the entry stays with why it failed. **Try again** reads the chain again,
+As in `app/src/post`: the entry stays with why it failed. An acceptance Shield said is on chain,
+or one the explorer reads a try of as accepted, is marked landed and is never signed again, even
+while Shield's list still shows the offer unspent; it stays kept (and cannot be given up) until its
+ticket is read. **Try again** reads the chain again,
 looks for the offer (an OfferCopy with the same customer, deadline and `about`) or the acceptance
 (its ticket) first, and sends the same inputs, never different ones; the same nonce gives the same
 offer id. **Give up** removes the entry, unless the last try may still land. One send per offer or
@@ -80,7 +90,9 @@ the inputs while it proves.
 
 - Core's `jobs` collection keys a received job by its job id, which exists only after acceptance,
   so an offer on its way to acceptance lives only in `job_offer_sends`.
-- `job_offer_sends` is not yet in `messages/book.ts`'s `OWN_COLLECTIONS`.
+- An acceptance try Shield gave no transaction id for, which landed while Shield's list still shows
+  the offer unspent, is sent again after the wait; the chain refuses the second, and the page then
+  says not to start work for an offer that was accepted. The ticket shows on the next look.
 - No nav entry: the page is reached from the panel's "All job offers" link.
 - Seen only against the fake Shield; the record probe (`packages/wallet/RECORD_PROBE.md`) is still
   to be run.

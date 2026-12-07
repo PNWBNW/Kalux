@@ -4,8 +4,8 @@
 //   offers   one entry for each offer this business handed to Shield and has not yet seen on
 //            chain, by the offer's local reference in core's `jobs` (where its nonce and `about`
 //            are kept, before Shield is asked). The entry says how the last try ended.
-//   accepts  one entry for each acceptance this account handed to Shield and has not yet seen on
-//            chain, by the offer id. It carries what core's `jobs` will keep once the ticket is
+//   accepts  one entry for each acceptance this account handed to Shield whose ticket it has not
+//            yet read, by the offer id ("landed" once the chain is known to have it). It carries what core's `jobs` will keep once the ticket is
 //            read (the conversation, the business account, `about`, the deadline): a received job
 //            is kept there by its job id, which only exists once `accept` has run.
 //
@@ -48,7 +48,8 @@ export type AcceptSend = {
   /** base64url of the offer's 32 bytes of `about`. */
   readonly about: string;
   readonly acceptBy: number;
-  readonly status: Exclude<SendStatus, "given_up">;
+  /** As for an offer, and "landed": Shield, or the explorer, said a try is on chain; its ticket is not read yet. Nothing is signed for it again. */
+  readonly status: Exclude<SendStatus, "given_up"> | "landed";
   readonly problem: OutboxProblem | null;
   readonly mayHaveLanded: boolean;
   readonly lastTry: LastTry | null;
@@ -84,7 +85,7 @@ function isAcceptSend(r: unknown): r is AcceptSend {
     isAddress(r.from) &&
     fromBase64Url(r.about)?.length === 32 &&
     isAcceptBy(r.acceptBy) &&
-    (r.status === "asking" || r.status === "failed") &&
+    (r.status === "asking" || r.status === "failed" || r.status === "landed") &&
     isProblem(r.problem) &&
     typeof r.mayHaveLanded === "boolean" &&
     isTry(r.lastTry) &&

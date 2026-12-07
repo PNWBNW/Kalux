@@ -158,7 +158,16 @@ describe("the panel, a customer", () => {
     expect(t).not.toContain(OFFERS.find.none);
   });
 
-  it.each(["past_accept_by", "not_this_business", "person_account"] as const)("a %s offer: refused, with no Accept", (state) => {
+  it("an open offer whose last acceptance was declined in Shield: why, under the row, and Accept again; never 'on its way'", () => {
+    const o = offer("open");
+    const kept = { offerId: o.offerId, conversationId: connected.id, from: OTHER, about: "AA", acceptBy, status: "failed" as const, problem: "declined" as const, mayHaveLanded: false, lastTry: null, landBy: 2_001_200, txIds: [] };
+    const t = text(render(<JobOfferPanel conversation={connected} />, model({ found: { ...EMPTY_FOUND, offers: [o] }, store: { jobs: { v: 1, offered: [], received: [] }, sends: { v: 1, offers: [], accepts: [kept] } } })));
+    expect(t).toContain(OFFERS.outcome.declined);
+    expect(t).toContain(OFFERS.accept.button);
+    expect(t).not.toContain(OFFERS.accept.lines.accepting);
+  });
+
+  it.each(["past_accept_by", "not_this_business", "person_account", "bad_offer"] as const)("a %s offer: refused, with no Accept", (state) => {
     const t = text(render(<JobOfferPanel conversation={connected} />, model({ found: { ...EMPTY_FOUND, offers: [offer(state)] } })));
     expect(t).toContain(OFFERS.accept.lines[state]);
     expect(t).not.toContain(OFFERS.accept.button);

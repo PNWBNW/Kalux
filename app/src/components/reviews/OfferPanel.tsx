@@ -20,7 +20,7 @@ import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
 import { CheckList } from "../ui/CheckList";
 import { SampleTag, StateTag, StatusTag } from "../ui/Tag";
-import { OFFERS, OFFERS_PATHS, daysLeft, stateLine } from "./copy";
+import { OFFERS, OFFERS_PATHS, daysLeft, outcomeLine, stateLine } from "./copy";
 import { type ActResult, LiveOffers, type OffersModel, useOffers, useOffersIfAny } from "./model";
 
 /**
@@ -238,6 +238,9 @@ function OfferRow({ offer, model }: { offer: FoundOffer; model: OffersModel }) {
         </>
       ) : line ? (
         <p className={`mt-2 max-w-text ${offer.state === "accepted" || offer.state === "accepting" || offer.state === "unchecked" ? "" : "font-semibold text-danger"}`}>{line}</p>
+      ) : null}
+      {kept && kept.status === "failed" && !kept.mayHaveLanded && kept.problem !== null && outcomeLine(kept.problem, "accept") !== line ? (
+        <p className="mt-2 max-w-text text-step--1 text-muted">{outcomeLine(kept.problem, "accept")}</p>
       ) : null}
       {kept && kept.status === "failed" && !kept.mayHaveLanded ? (
         <div className="mt-3">

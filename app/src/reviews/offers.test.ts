@@ -24,7 +24,9 @@ import {
   NOTE_OFFER_SENT,
   type OffersDeps,
   RESEND_WAIT_MS,
+  type Store,
   acceptOffer,
+  change,
   checkOffersSent,
   findOffers,
   giveUpAccept,
@@ -107,7 +109,7 @@ describe("a job offer from the conversation's business", () => {
   it("is sent, found, checked and accepted; both sides keep the job", async () => {
     const t = await offered();
     const call = t.ben.port.sent[0]!;
-    expect(call.function).toBe("offer");
+    expect(call.function).toBe(OFFER_FN);
     expect(call.inputs[0]).toBe(ADDRESS_A);
     // The business keeps the offer, with no send entry left, and a line in the conversation.
     const benStore = await store(t.ben);
@@ -126,7 +128,7 @@ describe("a job offer from the conversation's business", () => {
     const accepted = await acceptOffer(t.ana.offers, offer.offerId);
     expect(accepted).toEqual({ ok: true, offerId: offer.offerId, outcome: { kind: "on_chain" } });
     const acceptCall = t.ana.port.sent[0]!;
-    expect(acceptCall.function).toBe("accept");
+    expect(acceptCall.function).toBe(ACCEPT_FN);
     const validUntil = u32At(acceptCall, 2);
     expect(validUntil).toBeLessThanOrEqual(offer.acceptBy);
     expect(validUntil).toBeLessThanOrEqual(t.fake.height + ACCEPT_WINDOW_BLOCKS);
@@ -285,6 +287,57 @@ describe("refused before signing", () => {
     expect(t.ben.port.sent).toEqual([]);
     expect((await store(t.ben)).jobs.offered).toEqual([]);
   });
+
+  it("an offer whose accept_by is not a whole day: refused as not made by this app, and nothing kept is damaged", async () => {
+    const t = await connected();
+    const b = await loadBook(t.ana.session);
+    if (!b.ok) throw new Error();
+    const key = pairKeyOf(b.book.keys, b.book.conversations.get(t.anaId)!)!;
+    const about = await aboutFor(key, randomBytes(16));
+    // The conversation's own business, one block off a whole day: the program takes any height.
+    const call = (await import("@kalux/chain")).offerInputs({ business: ADDRESS_B, to: ADDRESS_A, nonce: randomBytes(31), acceptBy: acceptByFor(t.fake.height, 14)! - 1, about });
+    if (!call.ok) throw new Error();
+    expect(t.fake.run(ADDRESS_B, call.value)).toBe("accepted");
+    const found = await findOffers(t.ana.offers);
+    expect(found.ok && found.offers.map((o) => o.state)).toEqual(["bad_offer"]);
+    const id = found.ok ? found.offers[0]!.offerId : "";
+    expect(await acceptOffer(t.ana.offers, id)).toEqual({ ok: false, reason: "bad_offer" });
+    expect(t.ana.port.sent).toEqual([]);
+    // What the account keeps still reads, and an honest offer after it is found and accepted.
+    expect(await loadStore(t.ana.session)).not.toBeNull();
+    expect((await sendOffer(t.ben.offers, t.benId, 14)).ok).toBe(true);
+    const again = await findOffers(t.ana.offers);
+    if (!again.ok) throw new Error(again.reason);
+    expect(again.offers.map((o) => o.state).sort()).toEqual(["bad_offer", "open"]);
+    const open = again.offers.find((o) => o.state === "open")!;
+    expect(await acceptOffer(t.ana.offers, open.offerId)).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
+    expect((await store(t.ana)).jobs.received).toHaveLength(1);
+  });
+});
+
+describe("what is kept is checked before it is written", () => {
+  it("a change whose result would not read back is refused as damaged, and nothing is written", async () => {
+    const t = await connected();
+    const writes: string[] = [];
+    const session: OffersDeps["session"] = {
+      transaction: (fn) =>
+        t.ana.session.transaction((tx) =>
+          fn(
+            new Proxy(tx, {
+              get(target, prop, receiver) {
+                if (prop === "write") return (name: string, value: unknown) => (writes.push(name), target.write(name, value));
+                return Reflect.get(target, prop, receiver);
+              },
+            }),
+          ),
+        ),
+    };
+    // An acceptance entry with a deadline that is not a whole day cannot be kept: the vault is left as it was.
+    const r = await change(session, clock, (s: Store) => ({ store: { ...s, sends: { ...s.sends, accepts: [{ offerId: "5", conversationId: t.anaId, from: ADDRESS_B, about: "A".repeat(43), acceptBy: 28_801, status: "asking", problem: null, mayHaveLanded: false, lastTry: null, landBy: null, txIds: [] }] } }, value: null }));
+    expect(r).toEqual({ ok: false, reason: "damaged" });
+    expect(writes).toEqual([]);
+    expect(await loadStore(t.ana.session)).not.toBeNull();
+  });
 });
 
 describe("an acceptance the chain refuses", () => {
@@ -393,6 +446,68 @@ describe("try again and give up", () => {
     expect(s.jobs.received).toHaveLength(1);
     expect(t.ana.port.sent).toHaveLength(1);
   });
+});
+
+describe("an acceptance on chain whose ticket Shield does not list yet", () => {
+  for (const [label, end] of [
+    ["the explorer reads its try as accepted", { outcome: { kind: "maybe", detail: "timeout", transactionId: "set" }, lands: true }],
+    ["Shield said it is on chain", { outcome: { kind: "on_chain" }, lands: true }],
+  ] as const) {
+    it(`is never signed again (${label})`, async () => {
+      const t = await offered();
+      const found = await findOffers(t.ana.offers);
+      if (!found.ok) throw new Error();
+      const id = found.offers[0]!.offerId;
+      // Shield's list stays as it was before the acceptance: the JobOffer unspent, no ticket.
+      const lagged = t.fake.listed(ADDRESS_A);
+      const live = t.ana.port.records;
+      t.ana.port.records = async () => ({ ok: true as const, records: lagged });
+      t.ana.port.ends.push(end as never);
+      const first = await acceptOffer(t.ana.offers, id);
+      expect(first.ok).toBe(true);
+      expect(t.ana.port.sent).toHaveLength(1);
+      clock += RESEND_WAIT_MS;
+      const again = await acceptOffer(t.ana.offers, id);
+      expect(again).toEqual({ ok: true, offerId: id, outcome: { kind: "on_chain" } });
+      expect(t.ana.port.sent).toHaveLength(1);
+      expect((await store(t.ana)).sends.accepts[0]).toMatchObject({ status: "landed", mayHaveLanded: true });
+      const look = await findOffers(t.ana.offers);
+      expect(look.ok && look.offers.map((o) => o.state)).toEqual(["accepting"]);
+      expect(await giveUpAccept(t.ana.offers, id)).toEqual({ ok: false, reason: "already_accepted" });
+      // Once the list is up to date, the job is kept.
+      t.ana.port.records = live;
+      const caught = await findOffers(t.ana.offers);
+      expect(caught.ok && caught.offers).toEqual([]);
+      const s = await store(t.ana);
+      expect(s.sends.accepts).toEqual([]);
+      expect(s.jobs.received).toHaveLength(1);
+      expect(t.ana.port.sent).toHaveLength(1);
+    });
+  }
+});
+
+describe("an acceptance that surely never reached the chain", () => {
+  for (const problem of ["declined", "not_allowed", "refused", "wallet_failed"] as const) {
+    it(`shows the offer open again, with its Accept button (${problem})`, async () => {
+      const t = await offered();
+      const found = await findOffers(t.ana.offers);
+      if (!found.ok) throw new Error();
+      const id = found.offers[0]!.offerId;
+      t.ana.port.ends.push({ outcome: { kind: "not_sent", problem, detail: problem }, lands: false });
+      expect(await acceptOffer(t.ana.offers, id)).toMatchObject({ ok: true, outcome: { kind: "not_sent", problem } });
+      expect((await store(t.ana)).sends.accepts[0]).toMatchObject({ status: "failed", problem, mayHaveLanded: false, lastTry: null });
+      const look = await findOffers(t.ana.offers);
+      expect(look.ok && look.offers.map((o) => o.state)).toEqual(["open"]);
+      // The checks still run on it: a sender that no longer holds the name is refused.
+      t.fake.setName(ADDRESS_B, "another-name", "business");
+      const refused = await findOffers(t.ana.offers);
+      expect(refused.ok && refused.offers.map((o) => o.state)).toEqual(["not_this_business"]);
+      t.fake.setName(ADDRESS_B, "ben-works", "business");
+      expect(await acceptOffer(t.ana.offers, id)).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
+      expect(t.ana.port.sent).toHaveLength(2);
+      expect((await store(t.ana)).jobs.received).toHaveLength(1);
+    });
+  }
 });
 
 describe("through the wallet's real write path and fake Shield", () => {

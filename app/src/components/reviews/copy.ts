@@ -89,6 +89,7 @@ export const OFFERS = {
       open: "Open",
       accepted: "Accepted",
       accepting: "Being accepted",
+      bad_offer: "Not a usable offer",
       not_this_business: "Not from this business",
       person_account: "From a person's account",
       past_accept_by: "Deadline passed",
@@ -97,6 +98,7 @@ export const OFFERS = {
     lines: {
       accepted: "You accepted this job offer. Paying for the work happens in Hewn, not here.",
       accepting: "Your acceptance is on its way. Check again in a few minutes.",
+      bad_offer: "This offer's deadline is not one this app sets, so it cannot be accepted here. Do not start work on it.",
       not_this_business: "This offer does not come from the account that holds this conversation's business name now. Do not start work on it.",
       person_account: "This offer comes from a person's account, which is never reviewed. Do not start work on it.",
       past_accept_by: CANNOT_ACCEPT,
@@ -140,6 +142,7 @@ export const OFFERS = {
     too_many_tries: "This was tried too many times. Give it up, then send a new offer.",
     no_offer: "That offer is not in your records. Nothing was sent.",
     not_this_business: "This offer does not come from this conversation's business. Nothing was sent. Do not start work on it.",
+    bad_offer: "This offer's deadline is not one this app sets, so it cannot be accepted here. Nothing was sent. Do not start work on it.",
     already_accepted: "You accepted this offer already. Nothing more was sent.",
   } satisfies Record<OfferRefusal | AcceptRefusal, string>,
   page: {
