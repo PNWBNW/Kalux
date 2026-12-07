@@ -138,7 +138,7 @@ Kalux is being built and is not live yet. The listings on this page are samples.
   controls, so the page never says "real customers"):
   - On the board, your request will be public words that do not name you, though Shield's proving service will see which account posted it. Businesses will answer under the field they list themselves in, and which business answered will be public. One will learn who you are only when you write back.
   - You will also be able to send a request only to the businesses you pick. It will go sealed to each one, and each will hold proof that it came from your account.
-  - You will be able to review a business once for each job offer from it that you accepted. The review will be public and will not name you, though the business will be able to tell it was you. Reviews are built and will open when Kalux's programs are live on the Aleo network.
+  - You will be able to review a business once for each job offer from it that you accepted. The review will be public and will not name you, though the business, and Shield's proving service while it builds the proof, will be able to tell it was you. Reviews are built and will open when Kalux's programs are live on the Aleo network.
 - **Shown:** a "Sample business listing" and a "Sample request", each marked "Sample".
 - **Link** under the points, a text link to `/directory/`: "Browse the business directory", with
   the line "Anyone can read it, without an account. Listings appear there once the listings
@@ -154,7 +154,7 @@ Kalux is being built and is not live yet. The listings on this page are samples.
   - One account will cover hiring and finding customers.
   - Applicants and customer conversations will be yours alone. No one will sell them back to you. When you answer a request on the board, that you answered it will be public.
   - Under Opportunities, businesses will post work for other businesses, and each response will start with a message signed in the responding business's wallet. Opportunities are built and will open when Kalux's programs are live on the Aleo network.
-  - A marker named by the Kalux admin will be able to check that your website or DNS names your account. Once you accept the mark, the words "Domain checked:" and your domain will show beside your business name. Marks are built and will open when Kalux's programs are live on the Aleo network.
+  - A marker the Kalux admin adds will be able to check that your website or DNS names your account. Once you accept the mark, the words "Domain checked:" and your domain will show beside your business name. Marks are built and will open when Kalux's programs are live on the Aleo network. No marker has been added yet, and there is no address to ask one.
 - **Shown:** the "Sample request list, as a business will see it", marked "Sample". Each row says
   "Customer not shown until they reply". The list holds nothing that looks like a button. One line
   at its foot says what a business will do with a request: A business will be able to answer a request or pass on it.
@@ -183,6 +183,7 @@ Kalux is being built and is not live yet. The listings on this page are samples.
 | Opportunities one business posts for others | | |
 | Reviews of a business, without the writer's name | | |
 | A business's mark, its domain and who checked it | | |
+| That a business vouched for someone, and when, not for whom | | |
 
 - **Under it, "Two locks on your messages":** A message will be sealed to the other person's account on Aleo. Inside that, it will be sealed again with a key only the two of you hold. That key will come from two key exchanges together, P-256 and ML-KEM-768, so reading the message will take breaking both, and ML-KEM-768 is built to hold against quantum computers. The outer lock will be Aleo's own, which is not built to hold against them.
 - **The known limits, stated with it** (`ARCHITECTURE.md` requires the first two on any page that

@@ -109,10 +109,12 @@ that fails says "Could not check for a mark right now", never "no mark".
 
 ## Ending a mark
 
-The program lets the business end its own mark while it stands (`drop_mark`); this app has no page for that yet. A marker ends its own marks, and a
-retired marker's, with `unmark`; only the admin ends another trusted marker's. The admin retires a
-marker with `retire_marker`, from a block at or before now, and every mark and end that marker made
-from that block on stops counting. The chain records only who ended a mark, never why.
+The program lets the business end its own mark at any time unless it already has an end that
+counts (`drop_mark`), whether or not the mark was accepted or has expired; this app has no page for
+that yet. A marker ends its own marks, and a retired marker's, with `unmark`; only the admin ends
+another trusted marker's. The admin retires a marker with `retire_marker`, from a block at or
+before now, and every mark and end that marker made from that block on stops counting. The chain
+records only who ended a mark, never why.
 
 ## What a marker keeps
 

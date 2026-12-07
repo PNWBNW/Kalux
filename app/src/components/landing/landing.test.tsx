@@ -275,14 +275,22 @@ describe("honesty (rule K-04)", () => {
   // that are not deployed (PLAN.md, decisions 18 to 20). Every line about one says, in that line,
   // that it is built and opens only when the programs are live, and none says that any exists today.
   it("says the four later features are built and open when the programs are live, never that they exist", () => {
-    const later = /\b(reviews?|credentials?|opportunities|marks?|marker)\b/i;
+    // Any word for one of the four, singular or plural, the vouching and the label's own words.
+    const later = /\b(reviews?|credentials?|opportunit(y|ies)|marks?|markers?|vouch(es|ed|ing)?|domain checked)\b/i;
     const opens = `are built and will open when ${copy.SITE.name}'s programs are live on the Aleo network.`;
     const lists = new Set<string>(copy.PRIVACY.levels.flatMap((level) => [...level.items]));
-    const about = words.filter((text) => later.test(text) && !lists.has(text));
+    // The headline's "Opportunity" is the word, not the feature.
+    expect(copy.HERO.headline).toBe("Where People and Opportunity Connect.");
+    const exempt = new Set<string>([...lists, copy.HERO.headline]);
+    const about = words.filter((text) => later.test(text) && !exempt.has(text));
     for (const topic of ["Reviews", "Credentials", "Opportunities", "Marks"]) {
       expect(about.filter((text) => text.includes(`${topic} ${opens}`)), topic).toHaveLength(1);
     }
     for (const text of about) expect(text, text).toContain(opens);
+    // The pattern finds a line by the label's words or by vouching, even without the feature's name.
+    expect(later.test('Once a business accepts, "Domain checked:" and its domain show beside its name.')).toBe(true);
+    expect(later.test("A business you worked for will vouch for you.")).toBe(true);
+    expect(later.test("Post an opportunity for other businesses.")).toBe(true);
     // The items in the privacy lists sit under the section's own line that it is not live yet.
     expect(copy.PRIVACY.smallPrint).toMatch(/not live yet/);
     for (const text of words) {

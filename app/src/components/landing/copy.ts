@@ -109,7 +109,7 @@ export const CUSTOMERS: Audience = {
   points: [
     "On the board, your request will be public words that do not name you, though Shield's proving service will see which account posted it. Businesses will answer under the field they list themselves in, and which business answered will be public. One will learn who you are only when you write back.",
     "You will also be able to send a request only to the businesses you pick. It will go sealed to each one, and each will hold proof that it came from your account.",
-    `You will be able to review a business once for each job offer from it that you accepted. The review will be public and will not name you, though the business will be able to tell it was you. Reviews are built and ${OPENS_LATER}.`,
+    `You will be able to review a business once for each job offer from it that you accepted. The review will be public and will not name you, though the business, and Shield's proving service while it builds the proof, will be able to tell it was you. Reviews are built and ${OPENS_LATER}.`,
   ],
 };
 
@@ -121,7 +121,7 @@ export const BUSINESS: Audience = {
     "One account will cover hiring and finding customers.",
     "Applicants and customer conversations will be yours alone. No one will sell them back to you. When you answer a request on the board, that you answered it will be public.",
     `Under Opportunities, businesses will post work for other businesses, and each response will start with a message signed in the responding business's wallet. Opportunities are built and ${OPENS_LATER}.`,
-    `A marker named by the ${PRODUCT_NAME} admin will be able to check that your website or DNS names your account. Once you accept the mark, the words "Domain checked:" and your domain will show beside your business name. Marks are built and ${OPENS_LATER}.`,
+    `A marker the ${PRODUCT_NAME} admin adds will be able to check that your website or DNS names your account. Once you accept the mark, the words "Domain checked:" and your domain will show beside your business name. Marks are built and ${OPENS_LATER}. No marker has been added yet, and there is no address to ask one.`,
   ],
 };
 
@@ -147,6 +147,7 @@ export const PRIVACY = {
         "Opportunities one business posts for others",
         "Reviews of a business, without the writer's name",
         "A business's mark, its domain and who checked it",
+        "That a business vouched for someone, and when, not for whom",
       ],
     },
     {
