@@ -15,6 +15,7 @@ import { DIRECTORY_PATHS } from "./paths";
 import { type OneState, useProfileCard } from "./reads";
 import { SAMPLE_BUILD, useDirectorySource } from "./source";
 import { useShownName } from "../names/ChainName";
+import { MarkPanel } from "../marks/MarkPanel";
 import { CHAIN_NAME } from "../names/copy";
 
 // A profile: an account's card, by its registered name in the address. Anyone can open it. The
@@ -73,6 +74,7 @@ function ProfileAt({ name }: { name: string | null }) {
         <BlockTimesProvider chain={source.chain}>
           <ProfileBody state={source.chain === null ? { phase: "loading" } : state} onRetry={retry} />
         </BlockTimesProvider>
+        <MarkPanel name={name} account={holder} variant="profile" />
       </div>
     </>
   );

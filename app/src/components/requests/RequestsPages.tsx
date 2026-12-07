@@ -18,6 +18,7 @@ import { Chip, SampleTag, StateTag, StatusTag, VisibilityTag } from "../ui/Tag";
 import { REQUESTS, REQUESTS_PATHS, requestHref } from "./copy";
 import { type ActResult, type OneRead, type RequestsModel, useRequests } from "./model";
 import { RefusedLine, shownText, useShownName } from "../names/ChainName";
+import { MarkPanel } from "../marks/MarkPanel";
 import { CHAIN_NAME } from "../names/copy";
 
 // The requests pages: "Requests" (a customer's own requests with their answers, or a business's
@@ -372,6 +373,7 @@ function OpenedAnswerItem({ model, answer: a }: { model: RequestsModel; answer: 
     <>
       <p className="font-semibold [overflow-wrap:anywhere]">{R.mine.answerFrom(shownText(shown))}</p>
       <RefusedLine shown={shown} />
+      <MarkPanel name={a.answer.from} account={a.business} />
       {shown.kind === "name" ? <p className="mt-1 text-step--1 text-muted">{R.mine.nameChecked}</p> : null}
       <p dir="auto" className="mt-3 whitespace-pre-line [overflow-wrap:anywhere]">
         {a.answer.text}
