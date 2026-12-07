@@ -31,7 +31,7 @@ import {
   opportunityKeyText,
   parseValue,
 } from "@kalux/chain";
-import { type AccountKind, type Name } from "@kalux/core";
+import { type AccountKind, FIELDS_OF_WORK, type Name } from "@kalux/core";
 import { type FakeShield, createFakeShield } from "@kalux/wallet";
 import type { NameLookup } from "../messages/incoming";
 import type { OpportunitiesPort, SendOutcome, SendStage } from "./port";
@@ -107,8 +107,16 @@ export type FakeOpportunities = {
   fee: bigint | null;
   /** Paths the explorer answers with a 500 instead. */
   readonly failing: Set<string>;
-  /** Names on the names program: who holds each and its kind. */
-  readonly names: Map<string, { address: string; kind: AccountKind }>;
+  /** Names on the names program: who holds each, its kind and, for a business, its field code (roofing when not given). */
+  readonly names: Map<string, { address: string; kind: AccountKind; field?: number }>;
+  /** The names program's `released`: who released each name last, and at what height. */
+  readonly releases: Map<string, { by: string; height: number }>;
+  /** The names program's `account_kind`, beside the kinds of the names held (an account's kind is for good). */
+  readonly accountKinds: Map<string, AccountKind>;
+  /** The names program's `reserved_for`: a name the admin kept for one account. */
+  readonly keptFor: Map<string, string>;
+  /** Releases a name as the names program does: no owner, `released` names the account. */
+  release(name: string): void;
   /** Every call that landed, in order, with its caller. */
   readonly landed: { caller: string; call: OpportunitiesCall }[];
   /** The port for the account at `address`; its Shield is wallet's fake, asked before anything lands. */
@@ -125,10 +133,16 @@ export type FakeOpportunities = {
   readonly opportunities: readonly Stored[];
 };
 
-export function fakeOpportunities(names: Record<string, { address: string; kind: AccountKind }>): FakeOpportunities {
+/** Roofing's field code, the field a business name has in this fake when none is given. */
+export const ROOFING = FIELDS_OF_WORK.codeOf("roofing");
+
+export function fakeOpportunities(names: Record<string, { address: string; kind: AccountKind; field?: number }>): FakeOpportunities {
   const items: Stored[] = [];
   const open = new Map<string, number>();
-  const nameMap = new Map(Object.entries(names));
+  const nameMap = new Map<string, { address: string; kind: AccountKind; field?: number }>(Object.entries(names));
+  const releases = new Map<string, { by: string; height: number }>();
+  const accountKinds = new Map<string, AccountKind>();
+  const keptFor = new Map<string, string>();
   const failures = new Map<string, Failure[]>();
   const pendingCalls = new Map<string, { caller: string; call: OpportunitiesCall }>();
   const transactions = new Map<string, "accepted" | "rejected">();
@@ -146,7 +160,7 @@ export function fakeOpportunities(names: Record<string, { address: string; kind:
     return null;
   };
   const nameByKey = (key: string): string | null => {
-    for (const n of nameMap.keys()) {
+    for (const n of new Set([...nameMap.keys(), ...releases.keys(), ...keptFor.keys()])) {
       const k = nameMappingKey(n);
       if (k.ok && k.value === key) return n;
     }
@@ -210,9 +224,25 @@ export function fakeOpportunities(names: Record<string, { address: string; kind:
     }
     if (path.startsWith(namesPath)) {
       const [mapping, key] = path.slice(namesPath.length).split("/");
+      if (mapping === "account_kind") {
+        const held = [...nameMap.values()].find((v) => v.address === key);
+        const kind = accountKinds.get(key ?? "") ?? held?.kind;
+        return kind === undefined ? null : kind === "business" ? "1u8" : "2u8";
+      }
       const n = key === undefined ? null : nameByKey(key);
       if (n === null) return null;
-      if (mapping === "owner_of") return nameMap.get(n)!.address;
+      const held = nameMap.get(n);
+      if (mapping === "owner_of") return held ? held.address : null;
+      if (mapping === "info") {
+        if (!held) return null;
+        const field = held.kind === "business" ? (held.field ?? ROOFING) : 0;
+        return `{\n  kind: ${held.kind === "business" ? 1 : 2}u8,\n  field_of_work: ${field}u8,\n  registered_at: 100u32\n}`;
+      }
+      if (mapping === "released") {
+        const r = releases.get(n);
+        return r ? `{\n  by: ${r.by},\n  height: ${r.height}u32\n}` : null;
+      }
+      if (mapping === "reserved_for") return keptFor.get(n) ?? null;
       return null;
     }
     return null;
@@ -312,6 +342,16 @@ export function fakeOpportunities(names: Record<string, { address: string; kind:
     fee: null,
     failing,
     names: nameMap,
+    releases,
+    accountKinds,
+    keptFor,
+    release(n) {
+      const held = nameMap.get(n);
+      if (!held) throw new Error("not held");
+      accountKinds.set(held.address, held.kind);
+      releases.set(n, { by: held.address, height: fake.height });
+      nameMap.delete(n);
+    },
     landed: landedCalls,
     opportunities: items,
     port(address) {

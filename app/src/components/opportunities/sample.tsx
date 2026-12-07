@@ -41,6 +41,9 @@ import {
 import { Board, BoardFrame, BoardSampleMark, type Opened, SentBody } from "./BoardPages";
 import { RespondModelProvider } from "./respond_model";
 import { type BoardSampleQuery, boardQueryOf, openedOf, sampleRespondModel } from "./sample_responses";
+import { ReceivedBody, ReceivedFrame } from "./ReceivedPages";
+import { ReceivedModelProvider } from "./received_model";
+import { receivedQueryOf, sampleReceivedModel } from "./sample_received";
 
 const T0 = Date.UTC(2026, 11, 1, 15, 0, 0);
 const HEIGHT = 5_120_000;
@@ -489,6 +492,29 @@ export function SampleBoardRoute({
           </OpportunitiesFrame>
         ) : null}
       </RespondModelProvider>
+    </SampleOpportunities>
+  );
+}
+
+// "Responses received" on the sample (sample_received.ts), for a screenshot run's own pages. The
+// query takes `programs=absent`, `wallet=none`, `empty=1`, `as=worker`, `one=1` (the first
+// opportunity's responses) and `check=busy|report|failed`.
+
+/** "Responses received", all of them or one opportunity's, on the sample. */
+export function SampleReceivedRoute() {
+  const [state, setState] = useState<ReturnType<typeof receivedQueryOf> | null>(null);
+  useEffect(() => {
+    setState(receivedQueryOf(new URLSearchParams(window.location.search)));
+  }, []);
+  return (
+    <SampleOpportunities>
+      <ReceivedFrame>
+        {state ? (
+          <ReceivedModelProvider value={sampleReceivedModel(state.q)}>
+            <ReceivedBody initial={state.id} />
+          </ReceivedModelProvider>
+        ) : null}
+      </ReceivedFrame>
     </SampleOpportunities>
   );
 }

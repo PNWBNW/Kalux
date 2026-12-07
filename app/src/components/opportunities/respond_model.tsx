@@ -15,6 +15,7 @@ import type { Me } from "../../messages/incoming";
 import { lettersPort } from "../../messages/wallet_port";
 import { ALL, type BoardList, type BoardWhich, boardLive, readBoard } from "../../opportunities/board";
 import { HIDE_LIST } from "../../opportunities/hide_list";
+import { startSentConversations } from "../../opportunities/received";
 import {
   type Delivery,
   type OpportunityToRespond,
@@ -114,6 +115,12 @@ export function LiveResponding({ children }: { children: ReactNode }) {
 
   const reload = useCallback(async () => {
     if (!session) return;
+    try {
+      // A response that landed becomes this side's conversation in Messages; nothing is sent.
+      await startSentConversations({ session });
+    } catch {
+      // Tried again on the next read; the response itself is kept either way.
+    }
     try {
       const read = await loadResponding(session);
       if (read.ok) {
