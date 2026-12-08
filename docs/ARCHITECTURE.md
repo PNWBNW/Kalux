@@ -450,8 +450,9 @@ build server functions whatever `vercel.json` says.
   fails the build on any program id (`kalux_…_vN`) in any output file, any page of the signed-in
   app, any link to a file the build does not hold, and any file the build compiles that reaches
   `@kalux/chain`, `@kalux/wallet` or `components/app/` through its imports, however many files
-  away (relative and `@/` imports are followed; the packages below the chain never import it,
-  which `scripts/check_boundaries.py` enforces).
+  away (relative and `@/` imports are followed; the packages below the chain never import it, by
+  its name or by a relative path, and never load a module by a computed name, which
+  `scripts/check_boundaries.py` enforces).
 - The whole site, once the programs are deployed: `pnpm build` into `app/out`.
 
 **Two content security policies.** After either build, `scripts/stamp_csp.mjs` writes a policy

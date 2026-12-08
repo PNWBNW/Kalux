@@ -78,7 +78,7 @@ describe("what the package depends on", () => {
   it("the import scan sees every way of writing an import", () => {
     const planted = [
       `import { readFileSync } from 'node:fs';`,
-      `import x from "../../chain/src/explorer";`,
+      `import x from "${word("../../", "chain/src/explorer")}";`,
       `import 'side-effect';`,
       `import "other";`,
       `export { a } from './ok';`,

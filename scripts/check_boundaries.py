@@ -2,8 +2,13 @@
 """Fail the build when a package reaches past its layer (CLAUDE.md, rules K-02, K-07, K-08, K-09, K-10).
 
 The layers, lowest first: crypto, then vault and core, then chain, then wallet, then the app.
-  - crypto, vault and core never touch the network: no fetch, XMLHttpRequest or WebSocket.
-  - crypto, vault and core never import chain or wallet; chain never imports wallet.
+  - crypto, vault and core never touch the network: no fetch, XMLHttpRequest, WebSocket,
+    sendBeacon, EventSource, new Image, WebTransport or RTCPeerConnection, and no module imported
+    from a web address (import("https://..."), import "//...").
+  - A package never imports one above it (MAY_NOT_IMPORT): by its @kalux/ name, or by a
+    relative path, which is followed to the package it lands in; no package reaches into the
+    app. from "x", import "x", import("x") and require("x") are read, in any quote; in crypto,
+    vault and core an import() or require() names its module as written, never computed.
   - Only vault opens IndexedDB. localStorage and sessionStorage are used only in the files
     listed in ALLOWED_STORAGE (small display preferences, never account data).
   - Only wallet imports the Shield adapter packages.
@@ -34,14 +39,25 @@ Test files (*.test.ts, *.test.tsx) are read too, except for the network, storage
 rules.
 Standard library only. Run from the repository root: python3 -I scripts/check_boundaries.py
 """
+import posixpath
 import re
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-NETWORK = re.compile(r"\b(?:fetch\s*\(|XMLHttpRequest\b|new\s+WebSocket\b|navigator\.sendBeacon\b)")
-IMPORT = re.compile(r"""(?:from\s+|import\s*\(\s*|require\s*\(\s*)["']([^"']+)["']""")
+NETWORK = re.compile(
+    r"\b(?:fetch\s*\(|XMLHttpRequest\b|new\s+WebSocket\b|navigator\.sendBeacon\b|EventSource\b|new\s+Image\b"
+    r"|WebTransport\b|RTCPeerConnection\b)"
+)
+# A module named in from "x", import "x", import("x") or require("x"), in any of the three quotes.
+IMPORT = re.compile(r"""(?:from\s+|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)["'`]([^"'`]+)["'`]""")
+# A module that is a web address: loading it reaches the network.
+URL_MODULE = re.compile(r"^(?:https?:|wss?:|//)", re.I)
+# import(...) or require(...) in crypto, vault and core must name its module as written, so the
+# rules above can read it. Read on the text with strings blanked, so words in a string are not code.
+LOAD_CALL = re.compile(r"(?<![\w$.])(?:import|require)\s*\(")
+LITERAL_ARGUMENT = re.compile(r"""\s*(?:"[^"\n]*"|'[^'\n]*'|`[^`$\n]*`)\s*[),]""")
 STORAGE = re.compile(r"\b(?:localStorage|sessionStorage)\b")
 INDEXED_DB = re.compile(r"\bindexedDB\b")
 ADAPTER = re.compile(r"^@provablehq/aleo-(?:wallet-|types)")
@@ -463,6 +479,56 @@ LAYER_SELF_TEST = (
         'import { z } from "@kalux/wallet";\nlocalStorage.setItem("a", "b");\nindexedDB.open("x");\n',
         ("reaches the network", "imports @kalux/wallet", "localStorage", "opens IndexedDB"),
     ),
+    # A relative import is followed to the package it lands in, bare and template-quoted ones too.
+    (
+        "packages/crypto/src/sample.ts",
+        'import { read } from "../../chain/src/explorer";\nimport "../../wallet/src/index";\n'
+        "export { v } from '../../vault/src/vault';\nconst a = await import(`../../core/src/index`);\n"
+        'import "@kalux/core";\nimport x from "../../../app/src/page";\nimport y from "../../../../outside/hewn_free";\n',
+        (
+            "imports ../../chain/src/explorer (in packages/chain), which is above its layer",
+            "imports ../../wallet/src/index (in packages/wallet), which is above its layer",
+            "imports ../../vault/src/vault (in packages/vault), which is above its layer",
+            "imports ../../core/src/index (in packages/core), which is above its layer",
+            "imports @kalux/core, which is above its layer",
+            "imports ../../../app/src/page (in app), which is above its layer",
+            "imports ../../../../outside/hewn_free, which leaves the repository",
+        ),
+    ),
+    (
+        "packages/chain/src/programs/sample.ts",
+        'import { put } from "../../../wallet/src/executor";\nimport "../../../vault/src/vault";\n',
+        ("(in packages/wallet), which is above its layer", "(in packages/vault), which is above its layer"),
+    ),
+    # The network, however it is reached.
+    ('packages/vault/src/sample.ts', 'const s = new EventSource("/x");\n', ("reaches the network",)),
+    ('packages/core/src/sample.ts', 'const i = new Image();\ni.src = "/x";\n', ("reaches the network",)),
+    ('packages/crypto/src/sample.ts', 'const m = await import("https://example.org/m.js");\n', ("reaches the network",)),
+    ('packages/crypto/src/sample.ts', "const m = await import(`//example.org/m.js`);\n", ("reaches the network",)),
+    ('packages/core/src/sample.ts', 'import "https://example.org/m.js";\n', ("reaches the network",)),
+    ('packages/core/src/sample.ts', 'const w = new WebTransport("/x");\n', ("reaches the network",)),
+    # A module named by a computed value cannot be followed, so crypto, vault and core never load one.
+    (
+        "packages/vault/src/sample.ts",
+        "const m = await import(where);\nconst n = require(`${base}/x`);\n",
+        ("line 1 loads a module by a computed name", "line 2 loads a module by a computed name"),
+    ),
+)
+
+# Samples the layer rules must pass without a word: imports within a package, or down a layer.
+LAYER_CLEAN_SELF_TEST = (
+    (
+        "packages/crypto/src/sample.ts",
+        'import { a } from "./bytes";\nimport "./side";\nexport { b } from "./hybrid";\n'
+        'import { sha3_256 } from "@noble/hashes/sha3.js";\nconst words = "an Image of the sea, from \"./x\"";\n'
+        'const later = await import("./later");\nconst note = "they require (at least) one";\n',
+    ),
+    (
+        "packages/chain/src/programs/sample.ts",
+        'import { read } from "../explorer";\nimport { toBase64Url } from "@kalux/crypto";\n'
+        'import { CURRENCY } from "../../../core/src/currency";\nimport { x } from "../../../../scripts/deploy/cli";\n',
+    ),
+    ("app/src/sample.ts", 'import { send } from "../../packages/wallet/src/executor";\nimport { y } from "./other";\n'),
 )
 
 
@@ -502,6 +568,9 @@ def self_test(chain: "ChainNames") -> list[str]:
         for piece in pieces:
             if not any(piece in p for p in got_layer):
                 problems.append(f"scripts/check_boundaries.py: the layer rules miss {piece!r} in {rel}: {got_layer or 'nothing found'}")
+    for rel, text in LAYER_CLEAN_SELF_TEST:
+        for p in layer_problems(rel, text, Source(text)):
+            problems.append(f"scripts/check_boundaries.py: the layer rules report a clean sample: {p}")
     return problems
 
 
@@ -515,6 +584,29 @@ def source_files() -> list[str]:
         cwd=ROOT, capture_output=True, check=True,
     )
     return [p for p in out.stdout.decode().split("\0") if p.endswith((".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"))]
+
+
+def landing(rel: str, target: str) -> str | None:
+    """The repository path a relative import in rel lands on, or None when it leaves the repository."""
+    path = posixpath.normpath(posixpath.join(posixpath.dirname(rel), target))
+    return None if path == ".." or path.startswith("../") else path
+
+
+def relative_problems(rel: str, target: str) -> list[str]:
+    """The layer rule for a relative import: what MAY_NOT_IMPORT says of the package it lands in,
+    and no package reaches up into the app. A path that leaves the repository is refused (K-10)."""
+    path = landing(rel, target)
+    if path is None:
+        return [f"{rel}: imports {target}, which leaves the repository (nothing is imported from outside it, K-10)"]
+    m = re.match(r"(packages/[^/]+/|app/)", path)
+    if not m or rel.startswith(m.group(1)):
+        return []
+    lands = m.group(1).rstrip("/")
+    above = rel.startswith("packages/") and lands == "app"
+    for layer, banned in MAY_NOT_IMPORT.items():
+        if rel.startswith(layer) and "@kalux/" + lands.removeprefix("packages/") in banned:
+            above = True
+    return [f"{rel}: imports {target} (in {lands}), which is above its layer"] if above else []
 
 
 def layer_problems(rel: str, text: str, src: Source) -> list[str]:
@@ -535,6 +627,15 @@ def layer_problems(rel: str, text: str, src: Source) -> list[str]:
                 problems.append(f"{rel}: imports {target}, which is above its layer")
         if ADAPTER.match(target) and not rel.startswith("packages/wallet/"):
             problems.append(f"{rel}: imports the wallet adapter ({target}); only packages/wallet may")
+        if target.startswith(("./", "../")):
+            problems.extend(relative_problems(rel, target))
+        if rel.startswith(OFFLINE) and not is_test and URL_MODULE.match(target):
+            problems.append(f"{rel}: reaches the network, importing {target} (crypto, vault and core never do)")
+    if rel.startswith(OFFLINE) and not is_test:
+        for m in LOAD_CALL.finditer(src.masked_text):
+            if not LITERAL_ARGUMENT.match(src.masked_text, m.end()):
+                line = src.line_of(m.start())
+                problems.append(f"{rel}: line {line} loads a module by a computed name, which this check cannot follow")
     if STORAGE.search(code) and rel not in ALLOWED_STORAGE and not is_test:
         problems.append(f"{rel}: uses localStorage or sessionStorage (add it to ALLOWED_STORAGE with what it keeps, or use the vault)")
     if INDEXED_DB.search(code) and not rel.startswith("packages/vault/") and not is_test:
