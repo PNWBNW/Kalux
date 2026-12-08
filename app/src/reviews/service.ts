@@ -18,13 +18,13 @@
 // conversation whose pair key its `about` checks against; one that checks against none is junk and
 // is ignored. A tied offer is checked before it may be accepted: the account it came from is the
 // conversation's (the address, and `name_of[account]` is the key of the conversation's name now),
-// it is a business account on chain (`account_kind`), and its deadline has not passed (with
-// ACCEPT_MARGIN_BLOCKS to spare). An offer whose id already has a ReviewTicket is accepted already.
-// Accepting keeps an entry in `job_offer_sends` first, then sends `accept` with a private fee and a
-// fresh salt, `valid_until` at most ACCEPT_WINDOW_BLOCKS ahead and never past the deadline. Once
-// the ticket is read the job is kept in core's `jobs` by its job id. An unspent ticket with no
-// acceptance entry here (a device restored from a file saved before accepting) is kept too, from
-// the ticket's own job, business and deadline (`restorable`).
+// it is a business account on chain (`account_kind`), and more than ACCEPT_WINDOW_BLOCKS are left
+// before its deadline (beforeBound). An offer whose id already has a ReviewTicket is accepted
+// already. Accepting keeps an entry in `job_offer_sends` first, then sends `accept` with a private
+// fee and a fresh salt, `valid_until` always ACCEPT_WINDOW_BLOCKS past the height read, so below
+// the deadline and never equal to it. Once the ticket is read the job is kept in core's `jobs` by
+// its job id. An unspent ticket with no acceptance entry here (a device restored from a file saved
+// before accepting) is kept too, from the ticket's own job, business and deadline (`restorable`).
 
 import {
   type ChainContext,
@@ -101,14 +101,18 @@ export const JOBS_COLLECTION = "jobs";
  * app's choice: a second copy costs a second fee.
  */
 export const RESEND_WAIT_MS = 15 * 60_000;
-/** How many blocks after the height read an acceptance may land: its `valid_until`, never past the offer's deadline. About an hour. This app's choice. */
+/** How many blocks after the height read an acceptance or a review may land: its `valid_until` is always the height read plus this. About an hour. This app's choice. */
 export const ACCEPT_WINDOW_BLOCKS = 1_200;
 /**
- * How many blocks before an offer's deadline this app stops offering to accept it (and to send it
- * again): about five minutes, room for Shield to prove and send. Past it, the acceptance could be
- * refused on chain after its fee is paid. This app's choice.
+ * Whether an acceptance or a review read at height `h` may still be sent before `bound` (an
+ * offer's deadline for an acceptance, and for sending the offer again; the end of the review
+ * window for a review). Its `valid_until`, `h + ACCEPT_WINDOW_BLOCKS`, must stay below the bound:
+ * a call that named the bound would publish it, and every bound is a whole multiple of a day's
+ * blocks, so it would give the offer's deadline away and could pair a review with its acceptance.
+ * So this app stops offering either about an hour before its bound, and refuses before Shield is
+ * asked. This app's choice.
  */
-export const ACCEPT_MARGIN_BLOCKS = 100;
+export const beforeBound = (h: number, bound: number): boolean => h + ACCEPT_WINDOW_BLOCKS < bound;
 /** How far past the last block a try may land in the chain must be before that try counts as never landed. This app's choice. */
 export const SETTLED_BLOCKS = 100;
 
@@ -447,7 +451,7 @@ export async function retryOffer(deps: OffersDeps, ref: LocalId, onStage?: (stag
     }
     const h = await height(deps.chain);
     if (h === null) return { ok: false, reason: "chain_unreadable" };
-    if (h + ACCEPT_MARGIN_BLOCKS > offered.acceptBy) return { ok: false, reason: "past_accept_by" };
+    if (!beforeBound(h, offered.acceptBy)) return { ok: false, reason: "past_accept_by" };
     const call = offerCallOf(deps, offered);
     if (!call) return { ok: false, reason: "bad_input" };
     const at = deps.now();
@@ -574,7 +578,7 @@ export async function checkOffersSent(deps: OffersDeps): Promise<SentCheck> {
  *   bad_offer         its deadline is not the end of a whole day, so this app did not make it (the program takes any height);
  *   not_this_business the account it came from is not the conversation's, or does not hold the conversation's name now;
  *   person_account    it came from a person's account, which is never reviewed;
- *   past_accept_by    its deadline has passed, or is less than ACCEPT_MARGIN_BLOCKS away;
+ *   past_accept_by    its deadline has passed, or is ACCEPT_WINDOW_BLOCKS away or less (beforeBound);
  *   unchecked         the chain could not be read, so it cannot be accepted now.
  */
 export type OfferState = "open" | "accepted" | "accepting" | "bad_offer" | "not_this_business" | "person_account" | "past_accept_by" | "unchecked";
@@ -698,7 +702,7 @@ export async function findOffers(deps: OffersDeps): Promise<FoundOffers | { read
         const business = await checkBusiness(deps.chain, offer, tie);
         if (business !== null) state = business;
         else if (h === null) state = "unchecked";
-        else if (h + ACCEPT_MARGIN_BLOCKS > offer.acceptBy) state = "past_accept_by";
+        else if (!beforeBound(h, offer.acceptBy)) state = "past_accept_by";
         else state = "open";
       }
       offers.push({ offerId, conversationId: tie.id, account: offer.business, acceptBy: offer.acceptBy, about: toBase64Url(offer.about), state, record: record as unknown as ListedRecord });
@@ -837,7 +841,9 @@ export async function acceptOffer(deps: OffersDeps, offerId: string, onStage?: (
     if (!offer.record || found.height === null) return { ok: false, reason: "chain_unreadable" };
     const salt = fieldBytes(deps.random);
     if (!salt) return { ok: false, reason: "bad_input" };
-    const validUntil = Math.min(found.height + ACCEPT_WINDOW_BLOCKS, offer.acceptBy);
+    // Never the deadline itself: the state above is "open" only while beforeBound holds.
+    if (!beforeBound(found.height, offer.acceptBy)) return { ok: false, reason: "past_accept_by" };
+    const validUntil = found.height + ACCEPT_WINDOW_BLOCKS;
     const call = acceptInputs(offer.record, salt, validUntil);
     if (!call.ok) return { ok: false, reason: call.reason === "past_accept_by" ? "past_accept_by" : "bad_input" };
     const at = deps.now();
@@ -913,7 +919,7 @@ async function recheck(deps: OffersDeps, offer: FoundOffer, h: number | null): P
     const business = await checkBusiness(deps.chain, record.value, tie);
     if (business !== null) return business;
     if (h === null) return "unchecked";
-    return h + ACCEPT_MARGIN_BLOCKS > offer.acceptBy ? "past_accept_by" : "open";
+    return beforeBound(h, offer.acceptBy) ? "open" : "past_accept_by";
   } finally {
     for (const c of conversations) c.pairKey.fill(0);
   }

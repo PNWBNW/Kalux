@@ -61,7 +61,8 @@ rest are counted and left out), and checks each one against the chain, read fres
 - `not_this_business`: the offer's sender is not the conversation's account, or that account does
   not hold the conversation's name now (its current key is not the conversation's).
 - `person_account`: the sender is a person's account.
-- `past_accept_by`: the deadline is passed, or less than 100 blocks away.
+- `past_accept_by`: the deadline is passed, or 1,200 blocks (about an hour) away or less
+  (`beforeBound`). Sending an offer again is refused the same way.
 - An offer with no conversation is never listed; accepting it is refused as `no_offer`.
 
 `acceptOffer` runs the same checks again just before signing, and also refuses `already_accepted`.
@@ -70,8 +71,10 @@ or did; an acceptance that surely never reached it (declined in Shield, refused 
 Shield failed) leaves the offer open, checked again like any other, with why under it.
 Before Shield is asked it writes an entry to `job_offer_sends` (offer id, conversation, sender,
 `about`, `accept_by`, the last block it may land in). Every vault write here is checked first: a
-working copy that would not read back is refused as `damaged` and nothing is written. The public `valid_until` is at most 1,200
-blocks (about an hour) ahead and never past the deadline. An acceptance the chain refuses, or one
+working copy that would not read back is refused as `damaged` and nothing is written. The public `valid_until` is always the
+height read plus 1,200 blocks (about an hour), below the deadline and never equal to it: every
+deadline is a whole multiple of a day's blocks, so naming it would give it away and could pair the
+review with this acceptance. An acceptance the chain refuses, or one
 refused for a passed deadline, shows "This offer can no longer be accepted; do not start work".
 
 The customer's accepted job (`ReceivedJob`) is kept only once the ticket is in its records, since
@@ -126,9 +129,10 @@ problems, `personal_detail`, `too_long`). Then, read fresh, it refuses:
   not among the account's unspent ones (the wallet's `spendableRecords`). A ticket for another
   business or deadline than the kept job's is refused as `bad_input`.
 - `person_account`, `not_a_business`: the job's business account is not a business on chain.
-- `past_window`: fewer than 100 blocks are left before the window closes (core's
-  `reviewOpenUntil`, a year after the offer's deadline). `valid_until` is at most 1,200 blocks
-  ahead and never past the window.
+- `past_window`: 1,200 blocks (about an hour) or fewer are left before the window closes (core's
+  `reviewOpenUntil`, a year after the offer's deadline; `beforeBound`). `valid_until` is always the
+  height read plus 1,200 blocks, so it never names the window's end, from which the offer's
+  deadline could be worked out.
 
 `reviseReview` (once) and `withdrawReview` spend the Authored record the last change gave back
 (the highest revision unspent). They refuse a review that is not written here, not yet seen on
@@ -188,8 +192,10 @@ while it proves. Nothing here reads, keeps or shows who wrote a review.
 ### What is public
 
 For a review: the stars, the tags, the words, the business account it is about, the job id,
-`valid_until`, and the blocks it was written and changed in. Never the customer's account. For a
-reply: its words and its block. Every call pays a private fee; if Shield cannot pay it privately,
+`valid_until`, and the blocks it was written and changed in. Never the customer's account, and
+never the offer's deadline. Before a review is sent, the app asks the public explorer whether the
+job already has one (`reviews` at the job id), so the explorer's operator sees that job id before
+it is public. For a reply: its words and its block. Every call pays a private fee; if Shield cannot pay it privately,
 nothing is sent.
 
 ## Open
