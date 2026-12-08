@@ -208,7 +208,7 @@ describe("the words", () => {
     const page = await all();
     for (const w of [...strings(copy), page]) {
       expect(w.includes(EM_DASH)).toBe(false);
-      for (const f of FISHING) expect(f.test(w), `${f} in ${w.slice(0, 60)}`).toBe(false);
+      for (const f of FISHING) expect(f.test(w.toLowerCase()), `${f} in ${w.slice(0, 60)}`).toBe(false);
     }
     const root = fileURLToPath(new URL(".", import.meta.url));
     for (const file of readdirSync(root).filter((f) => !/test|sample/.test(f))) expect(/\bKalux\b/.test(readFileSync(join(root, file), "utf8")), file).toBe(false);
