@@ -164,12 +164,15 @@ const sameTry = (a: OutboxEntry, b: OutboxEntry) => a.status === b.status && a.p
 async function deliverHeld(deps: Deps, entryId: string, onStage?: (stage: SendStage) => void): Promise<Delivery> {
   const stale = await change<{ stale: boolean; seen: OutboxEntry | null }>(deps.session, async (book) => {
     const entry = book.outbox.entries.find((e) => e.id === entryId);
+    // Its conversation's row will not open: the entry stays, and nothing goes out that could not be recorded.
+    if (entry && book.damaged.includes(entry.conversationId)) return { refused: "damaged" };
     const c = entry ? book.conversations.get(entry.conversationId) : undefined;
     if (!entry || entry.kind !== "hello" || (c && helloFits(c, halfKindOf(entry.sealed)))) return { book, value: { stale: false, seen: entry ?? null } };
     // A hello made for another state (an offer made while the two were strangers, now that their
     // offer waits, or the reverse): it is not sent, and goes. sayHello makes the half that fits.
     return { book: { ...book, outbox: withoutEntry(book.outbox, entry.id) }, value: { stale: true, seen: null } };
   });
+  if (!stale.ok && stale.reason === "damaged") return stale;
   if (stale.ok && stale.value.stale) return { ok: false, reason: "stale_hello" };
   const seen = stale.ok ? stale.value.seen : null;
   const ready = await change<OutboxEntry>(deps.session, async (book) => {

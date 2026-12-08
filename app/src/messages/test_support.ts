@@ -9,6 +9,7 @@
 import { HELLO_FIELDS, type LettersCall, decodeLetterRecord } from "@kalux/chain";
 import type { AccountKind, LocalId, Name } from "@kalux/core";
 import { localIdFrom, parseName } from "@kalux/core";
+import type { AccountRecord, BlobRow, VaultContext, VaultSession } from "@kalux/vault";
 import type { LettersPort, SendOutcome, SendStage } from "./letters";
 import type { Me, NameLookup } from "./incoming";
 
@@ -118,3 +119,30 @@ export const decodes = (text: string): boolean => decodeLetterRecord(text).ok;
 
 /** Three more valid Aleo addresses. */
 export const ADDRESS_C = "aleo1qnr4dkkvkgfqph0vzc3y6z2eu975wnpz2925ntjccd5cfqxtyu8s7pyjh9";
+
+/**
+ * Spoils one collection's stored row, past the vault's own code, the way a damaged disk or an
+ * older copy put back would. The collection is written again with the same value (a new
+ * ciphertext), and the row that changed is the collection's. `"damaged"` then turns one bit of
+ * that ciphertext over, so reading it throws the vault's DAMAGED; `"rolled_back"` puts the
+ * ciphertext from before the write back, so reading it throws ROLLED_BACK. Every other row is
+ * left as it was.
+ */
+export async function spoilCollection(ctx: VaultContext, session: VaultSession, collection: string, how: "damaged" | "rolled_back"): Promise<void> {
+  const value = await session.read(collection);
+  if (value === undefined) throw new Error(`nothing kept in ${collection}`);
+  const before = (await ctx.store.snapshot(session.id)) as { account: AccountRecord; rows: BlobRow[] } | null;
+  await session.write(collection, value);
+  const after = (await ctx.store.snapshot(session.id)) as { account: AccountRecord; rows: BlobRow[] } | null;
+  if (!before || !after) throw new Error("no account");
+  const nonce = (r: BlobRow) => Array.from(r.nonce).join(",");
+  const changed = after.rows.filter((r) => r.row !== "head" && before.rows.find((b) => b.row === r.row && nonce(b) === nonce(r)) === undefined);
+  const row = changed[0];
+  const old = row && before.rows.find((b) => b.row === row.row);
+  if (changed.length !== 1 || !row || !old) throw new Error(`the row of ${collection} was not found`);
+  const data = new Uint8Array(row.data);
+  data[data.length >> 1]! ^= 1;
+  const spoilt: BlobRow = how === "damaged" ? { ...row, data } : old;
+  const stopped = await ctx.store.replaceAccount(after.account, after.rows.map((r) => (r.row === row.row ? spoilt : r)));
+  if (stopped.length > 0) throw new Error("not replaced");
+}

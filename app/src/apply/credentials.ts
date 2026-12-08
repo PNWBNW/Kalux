@@ -27,7 +27,7 @@ import {
 } from "@kalux/core";
 import type { JsonObject } from "@kalux/crypto";
 import type { VaultTransaction } from "@kalux/vault";
-import type { Book } from "../messages/book";
+import { type Book, isUnreadableRow } from "../messages/book";
 import { showHeld } from "../credentials/held";
 import { type ReaderOutcome, checkPresentation, readerOpen } from "../credentials/reader";
 import { CREDENTIALS_COLLECTION } from "../credentials/service";
@@ -49,10 +49,18 @@ export type CredentialPick = { readonly ref: string; readonly chosen: readonly n
 /**
  * The kept credentials in the vault, newest first; an `asked` entry is not one. Null when the
  * collection does not read (core's reader refuses the whole collection when any kept entry's
- * opening does not parse), so the page can say they did not read, never that none is kept.
+ * opening does not parse) or its stored row will not open (the vault's DAMAGED or ROLLED_BACK),
+ * so the page can say they did not read, never that none is kept.
  */
 export async function readKeptToAttach(tx: Pick<VaultTransaction, "read">): Promise<KeptToAttach[] | null> {
-  const raw = await tx.read(CREDENTIALS_COLLECTION);
+  let raw: unknown;
+  try {
+    raw = await tx.read(CREDENTIALS_COLLECTION);
+  } catch (error) {
+    // A row that will not open reads as not read, as a value of the wrong shape does; any other error still throws.
+    if (isUnreadableRow(error)) return null;
+    throw error;
+  }
   if (raw === undefined) return [];
   const r = readCollection(CREDENTIALS_COLLECTION, raw);
   if (!r.ok || r.value.kind !== "credentials") return null;
