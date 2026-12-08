@@ -27,8 +27,7 @@ import {
 } from "@kalux/core";
 import type { JsonObject } from "@kalux/crypto";
 import type { VaultTransaction } from "@kalux/vault";
-import type { Book } from "../messages/book";
-import { isUnreadableRow } from "../messages/book";
+import { type Book, isUnreadableRow } from "../messages/book";
 import { showHeld } from "../credentials/held";
 import { type ReaderOutcome, checkPresentation, readerOpen } from "../credentials/reader";
 import { CREDENTIALS_COLLECTION } from "../credentials/service";

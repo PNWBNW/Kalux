@@ -84,8 +84,7 @@ import {
 import { HELLO_BYTES, type NameCheck, helloInputs } from "@kalux/chain";
 import type { JsonObject } from "@kalux/crypto";
 import type { VaultSession, VaultTransaction } from "@kalux/vault";
-import { type Book, hasRoom, putConversation, readBook, writeBook } from "../messages/book";
-import { isUnreadableRow } from "../messages/book";
+import { type Book, hasRoom, isUnreadableRow, putConversation, readBook, writeBook } from "../messages/book";
 import { gather } from "../messages/incoming";
 import type { Me, NameLookup } from "../messages/incoming";
 import type { LettersPort, SendOutcome, SendStage } from "../messages/letters";

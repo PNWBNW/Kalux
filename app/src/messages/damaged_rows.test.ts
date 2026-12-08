@@ -10,7 +10,7 @@ import { ADDRESS_A, ADDRESS_B, PASSPHRASE, memoryVault } from "../account/test_s
 import { loadApplications } from "../apply/service";
 import { loadReceived } from "../opportunities/received";
 import { readBook } from "./book";
-import { type Deps, loadBook, markRead, startConversation } from "./service";
+import { type Deps, deliver, loadBook, markRead, sayHello, startConversation } from "./service";
 import { ADDRESS_C, type FakeChain, fakeChain, me, namesTable, randomBytes, spoilCollection } from "./test_support";
 
 const NAMES = namesTable({
@@ -88,6 +88,33 @@ describe("a conversation whose row will not open", () => {
     expect(received.ok && received.store.book.damaged).toEqual([benId]);
     expect(received.ok && [...received.store.book.conversations.keys()]).toEqual([coraId]);
   });
+});
+
+describe("an outbox entry of a conversation whose row will not open", () => {
+  for (const how of ["damaged", "rolled_back"] as const) {
+    it(`${how}: a hello that failed is not sent and not thrown away; it stays in the outbox`, async () => {
+      const chain = fakeChain();
+      const ana = await party(chain, ADDRESS_A, "ana-k", "person");
+      const ben = await startConversation(ana.deps, "ben-works");
+      if (!ben.ok) throw new Error(ben.reason);
+      chain.failNext(ADDRESS_A, { kind: "not_sent", problem: "declined", detail: "declined" });
+      const hi = await sayHello(ana.deps, ben.id, "Hello");
+      expect(hi.ok && hi.outcome.kind).toBe("not_sent");
+      const before = await loadBook(ana.session);
+      const entry = before.ok ? before.book.outbox.entries[0] : undefined;
+      if (!entry) throw new Error("no outbox entry");
+      expect([entry.kind, entry.status]).toEqual(["hello", "failed"]);
+      await spoilCollection(ana.ctx, ana.session, conversationCollection(ben.id), how);
+      const records = chain.log.length;
+      const again = await deliver(ana.deps, entry.id);
+      expect(again).toEqual({ ok: false, reason: "damaged" });
+      // Nothing went to the chain, and the entry is still there as it was.
+      expect(chain.log.length).toBe(records);
+      const after = await loadBook(ana.session);
+      expect(after.ok && after.book.damaged).toEqual([ben.id]);
+      expect(after.ok && after.book.outbox.entries).toEqual([entry]);
+    });
+  }
 });
 
 describe("only a row that will not open is contained", () => {
