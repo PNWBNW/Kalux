@@ -133,7 +133,7 @@ export async function issueCard(deps: WriteDeps, me: { name: string | null; link
   if (now.value.state === "no_name") return { state: "refused", reason: "no_name" };
   if (now.value.state === "issued") return { state: "refused", reason: "already_issued" };
   const call = issueCardInputs(shown);
-  if (!call.ok) return { state: "failed", detail: call.reason };
+  if (!call.ok) return { state: "refused", reason: "write_refused" };
   return sendOne<CardRefusal>(deps, request(call.value));
 }
 
@@ -148,7 +148,7 @@ export async function setCardShown(deps: WriteDeps, me: { name: string | null; l
   if (now.value.state === "none") return { state: "refused", reason: "no_card" };
   if (now.value.shown === shown) return { state: "refused", reason: "already_so" };
   const call = setCardShownInputs(shown);
-  if (!call.ok) return { state: "failed", detail: call.reason };
+  if (!call.ok) return { state: "refused", reason: "write_refused" };
   return sendOne<CardRefusal>(deps, request(call.value));
 }
 

@@ -7,7 +7,8 @@
 import { isTransactionId } from "@kalux/chain";
 import { type FakeShield, type ShieldPort, createFakeShield, sendWrite } from "@kalux/wallet";
 import type { FakeDirectory } from "../components/directory/sample_directory";
-import type { WriteDeps } from "./writes";
+import type { VaultSession, VaultTransaction } from "@kalux/vault";
+import type { PublishDeps } from "./publish";
 
 const CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 const GENERATOR = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
@@ -72,8 +73,34 @@ export async function shieldOver(chain: FakeDirectory, address: string, script: 
   return { fake, port, rejected };
 }
 
-/** The write deps a page would hold: the chain context, the wallet's one write path over `port`, and the signer. */
-export function writeDeps(chain: FakeDirectory, port: ShieldPort, signer: string | null): WriteDeps {
+/**
+ * A vault session over a map in memory, enough for the kept publish: a transaction reads, then its
+ * writes are stored together when it returns. Tests that lock and reopen use a real vault instead.
+ */
+export function memorySession(): Pick<VaultSession, "transaction"> & { readonly data: Map<string, unknown> } {
+  const data = new Map<string, unknown>();
+  let queue: Promise<unknown> = Promise.resolve();
+  return {
+    data,
+    transaction<T>(work: (tx: VaultTransaction) => T | Promise<T>): Promise<T> {
+      const run = queue.then(async () => {
+        const writes = new Map<string, unknown>();
+        const value = await work({
+          read: async (name: string) => structuredClone(writes.has(name) ? writes.get(name) : data.get(name)),
+          write: (name: string, v: unknown) => void writes.set(name, structuredClone(v)),
+          list: () => [...new Set([...data.keys(), ...writes.keys()])],
+        } as never);
+        for (const [name, v] of writes) data.set(name, v);
+        return value as T;
+      });
+      queue = run.catch(() => undefined);
+      return run;
+    },
+  };
+}
+
+/** The write deps a page would hold: the chain context, the wallet's one write path over `port`, the signer, and a vault for the kept publish. */
+export function writeDeps(chain: FakeDirectory, port: ShieldPort, signer: string | null, session: Pick<VaultSession, "transaction"> = memorySession()): PublishDeps {
   const context = chain.context();
-  return { chain: context, send: (request) => sendWrite({ port, explorer: context.explorer }, request), signer };
+  return { chain: context, send: (request) => sendWrite({ port, explorer: context.explorer }, request), signer, session, now: () => 1_800_000_000_000 };
 }

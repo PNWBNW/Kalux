@@ -5,8 +5,10 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import type { ChainContext, ListingKey } from "@kalux/chain";
 import { FIELDS_OF_WORK, type ListingField, type Problem } from "@kalux/core";
 import { type ListKind, type ReadListing, type Row, listingIdText, ownRows, readSoFar } from "../../directory/directory";
-import { type ListingDraft, type PublishRoom, draftProblems, publishListing, publishRoom, updateListing, withdrawListing } from "../../directory/publish";
+import { type GiveUpResult, type KeptPublish, type KeptRead, type ListingDraft, type PublishDeps, type PublishRoom, draftProblems, giveUpPublish, loadPublishing, publishListing, publishRoom, retryPublish, updateListing, withdrawListing } from "../../directory/publish";
 import type { WriteOutcome } from "../../directory/writes";
+import { holdLock } from "../../locks/hold";
+import { useAccount } from "../app/session";
 import { PATHS } from "../app/AppShell";
 import { EmptyState } from "../app/EmptyState";
 import { Banner, CheckField, FieldError, TextField } from "../app/Field";
@@ -187,6 +189,78 @@ export function OwnList({ state, onMore, onRetry, onRefresh, onEdit, onWithdraw 
 
 const NO_ROWS: readonly Row[] = [];
 
+/** The words for how the kept listing's last try ended. */
+function keptState(kept: KeptPublish): string {
+  const s = DIRECTORY.kept.states;
+  if (kept.status === "asking") return s.asking;
+  if (kept.problem === "uncertain") return kept.detail === "wallet_error" ? s.walletError : s.uncertain;
+  // The last try surely sent nothing or surely ended, but an earlier one may still land: say both.
+  if (kept.mayLand) return DIRECTORY.kept.earlier[kept.problem ?? "refused"];
+  return kept.problem ? s[kept.problem] : s.refused;
+}
+
+/**
+ * The listing kept before Shield was asked and not yet seen on chain: what it says, how its last
+ * try ended, Try again (the same listing, under the same id) and Give up (only when it surely never
+ * reached the network).
+ */
+export function KeptPanel({ kept, sample = false, busy, blocked, note, onRetry, onGiveUp }: { kept: KeptPublish; sample?: boolean; busy: "retry" | "give_up" | null; blocked: string | null; note: string | null; onRetry: () => void; onGiveUp: () => void }) {
+  const off = busy !== null || blocked !== null;
+  return (
+    <section aria-labelledby="kept-title" className="max-w-2xl rounded-md border border-warning bg-surface p-5 sm:p-6">
+      <h2 id="kept-title" className="flex flex-wrap items-center gap-2 text-step-2 font-bold">
+        {sample ? <SampleTag label={DIRECTORY.sample.tag} /> : null}
+        {DIRECTORY.kept.heading}
+      </h2>
+      <p className="mt-1 max-w-text text-step--1 text-muted">{sample ? DIRECTORY.kept.sampleNote : DIRECTORY.kept.lead}</p>
+      {kept.text ? (
+        <div className="mt-4">
+          <p dir="auto" className="font-semibold [overflow-wrap:anywhere]">
+            {kept.text.headline}
+          </p>
+          <p dir="auto" className="text-step--1 text-muted [overflow-wrap:anywhere]">
+            {kept.text.area} · {kept.takingClients ? DIRECTORY.kept.taking : DIRECTORY.kept.notTaking}
+          </p>
+        </div>
+      ) : (
+        <p className="mt-4 text-step--1 text-muted">{DIRECTORY.kept.unreadable}</p>
+      )}
+      <p className="mt-3 font-medium" role="status" aria-live="polite">
+        {keptState(kept)}
+      </p>
+      {note ? <p className="mt-2 text-step--1 font-medium text-text">{note}</p> : null}
+      <p className="mt-2 max-w-text text-step--1 text-muted">{kept.mayLand ? DIRECTORY.kept.mayLandNote : DIRECTORY.kept.retryNote}</p>
+      {blocked ? <p className="mt-2 text-step--1 font-medium text-text">{blocked}</p> : null}
+      <div className="mt-4 flex flex-wrap gap-3">
+        <Button aria-busy={busy === "retry" ? true : undefined} aria-disabled={off ? true : undefined} disabled={blocked !== null} onClick={() => (off ? undefined : onRetry())}>
+          {busy === "retry" ? DIRECTORY.kept.retrying : DIRECTORY.kept.retry}
+        </Button>
+        {kept.mayLand ? null : (
+          <Button variant="secondary" aria-busy={busy === "give_up" ? true : undefined} aria-disabled={busy !== null ? true : undefined} onClick={() => (busy !== null ? undefined : onGiveUp())}>
+            {busy === "give_up" ? DIRECTORY.kept.givingUp : DIRECTORY.kept.giveUp}
+          </Button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** The kept listing, read from the vault (and the chain, when it may have landed) on opening and after each action. */
+function useKept(deps: PublishDeps | null, version: number): KeptRead | null {
+  const [kept, setKept] = useState<KeptRead | null>(null);
+  useEffect(() => {
+    if (!deps) return;
+    let current = true;
+    void loadPublishing(deps).then((r) => {
+      if (current) setKept(r);
+    });
+    return () => {
+      current = false;
+    };
+  }, [deps, version]);
+  return kept;
+}
+
 /** Why nothing can be signed now, or null: Shield must be connected to the account linked to this one. */
 export function walletBlock(model: Pick<DirectoryModel, "wallet" | "sample">): string | null {
   if (model.wallet === "connected") return null;
@@ -216,6 +290,8 @@ type Editing = { readonly key: ListingKey; readonly field: string } | null;
 function Yours() {
   const model = useDirectoryModel();
   const { source, deps, linked, name, role } = model;
+  const { session } = useAccount();
+  const publishDeps = useMemo<PublishDeps | null>(() => (deps && session ? { ...deps, session, now: () => Date.now(), lock: holdLock(session) } : null), [deps, session]);
   const which: ListKind | null = role === "business" && linked ? { kind: "business", account: linked } : null;
   const list = useListingList(source.chain, which);
   const [version, setVersion] = useState(0);
@@ -226,6 +302,11 @@ function Yours() {
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<{ result: WriteOutcome<string>; done: string } | null>(null);
   const [tried, setTried] = useState(false);
+  const keptRead = useKept(publishDeps, version);
+  const [keptBusy, setKeptBusy] = useState<"retry" | "give_up" | null>(null);
+  const [keptNote, setKeptNote] = useState<string | null>(null);
+  const kept = keptRead?.ok ? keptRead.kept : null;
+  const sampleKept = kept === null && publishDeps === null ? source.sampleKept : null;
   const field = editing?.field ?? (room?.state === "open" ? (FIELDS_OF_WORK.byKey(room.field)?.label ?? null) : null);
   const fieldKey = room?.state === "open" ? room.field : "general-construction";
   const problems = useMemo(() => (tried ? draftProblems(draft, fieldKey) : []), [tried, draft, fieldKey]);
@@ -234,6 +315,8 @@ function Yours() {
   const finish = useCallback(
     (result: WriteOutcome<string>, done: string) => {
       setOutcome({ result, done });
+      // The kept listing is read again after every write: it may have been kept, finished or replaced.
+      setVersion((v) => v + 1);
       if (result.state === "done") {
         setDraft(EMPTY);
         setEditing(null);
@@ -246,6 +329,37 @@ function Yours() {
     [refresh],
   );
 
+  async function retryKept() {
+    if (!publishDeps) return;
+    setKeptBusy("retry");
+    setOutcome(null);
+    setKeptNote(null);
+    try {
+      const result = await retryPublish(publishDeps, linked);
+      finish(result, DIRECTORY.kept.landed);
+    } finally {
+      setKeptBusy(null);
+    }
+  }
+
+  async function giveUpKept() {
+    if (!publishDeps) return;
+    setKeptBusy("give_up");
+    setOutcome(null);
+    setKeptNote(null);
+    try {
+      const result: GiveUpResult = await giveUpPublish(publishDeps);
+      if (result.ok) {
+        setKeptNote(null);
+        setOutcome({ result: { state: "done" }, done: result.landed ? DIRECTORY.kept.landed : DIRECTORY.kept.givenUp });
+        refresh();
+      } else setKeptNote(DIRECTORY.kept.giveUpRefused[result.reason]);
+      setVersion((v) => v + 1);
+    } finally {
+      setKeptBusy(null);
+    }
+  }
+
   /** After Cancel or No, focus goes to the list the person came from, not to the top of the page. */
   function backToList() {
     requestAnimationFrame(() => document.getElementById("own-title")?.focus());
@@ -254,11 +368,13 @@ function Yours() {
   async function submit() {
     setTried(true);
     if (!deps || draftProblems(draft, fieldKey).length > 0) return;
+    if (!editing && !publishDeps) return;
     setBusy(true);
     setOutcome(null);
+    setKeptNote(null);
     try {
       if (editing) finish(await updateListing(deps, linked, editing.key, draft), DIRECTORY.outcome.saved);
-      else finish(await publishListing(deps, { name, linked }, draft, random), DIRECTORY.outcome.published);
+      else if (publishDeps) finish(await publishListing(publishDeps, { name, linked }, draft, random), DIRECTORY.outcome.published);
     } finally {
       setBusy(false);
     }
@@ -297,11 +413,16 @@ function Yours() {
   } else if (room?.state === "not_live" || list.state.phase === "not_live") {
     body = <NotLive />;
   } else {
-    const blocked = walletBlock(model) ?? (room === null ? null : room.state === "refused" && !editing ? (DIRECTORY.refusals[room.reason] ?? null) : null);
+    const pending = !editing && (kept?.mayLand ?? false) ? DIRECTORY.kept.blocked : null;
+    const blocked = walletBlock(model) ?? pending ?? (room === null ? null : room.state === "refused" && !editing ? (DIRECTORY.refusals[room.reason] ?? null) : null);
+    const shownKept = kept ?? sampleKept;
     body = (
       <div className="space-y-8">
         {room?.state === "open" ? <p className="text-step--1 font-semibold">{DIRECTORY.yours.room(room.listed, room.cap)}</p> : null}
         {outcome ? <OutcomeBanner outcome={outcome.result} done={outcome.done} /> : null}
+        {keptRead?.ok && keptRead.landed && !outcome ? <Banner kind="success" title={DIRECTORY.kept.landed} /> : null}
+        {keptRead && !keptRead.ok ? <Banner kind="warning" title={keptRead.reason === "damaged" ? DIRECTORY.kept.damaged : DIRECTORY.refusals.vault} /> : null}
+        {shownKept ? <KeptPanel kept={shownKept} sample={shownKept === sampleKept} busy={keptBusy} blocked={walletBlock(model)} note={keptNote} onRetry={() => void retryKept()} onGiveUp={() => void giveUpKept()} /> : null}
         {withdrawing ? (
           <WithdrawConfirm headline={withdrawing.text.headline} busy={busy} onYes={() => void withdraw(withdrawing)} onNo={() => {
               setWithdrawing(null);

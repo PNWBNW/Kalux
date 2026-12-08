@@ -22,6 +22,7 @@ import { EMPTY_RESPONDING, RESPONDING_COLLECTION, parseResponding } from "../opp
 import { EMPTY_SENDS as EMPTY_OPPORTUNITY_SENDS, SENDS_COLLECTION as OPPORTUNITY_SENDS, parseSends as parseOpportunitySends } from "../opportunities/sending";
 import { EMPTY_SENDS as EMPTY_POSTING_SENDS, SENDS_COLLECTION as POSTING_SENDS, parseSends as parsePostingSends } from "../post/sending";
 import { EMPTY_KEPT, REQUESTS_COLLECTION, parseKept } from "../requests/kept";
+import { EMPTY_LISTING_SENDS, LISTING_SENDS_COLLECTION, parseListingSends } from "../directory/publishing";
 import { EMPTY_SENDS as EMPTY_OFFER_SENDS, SENDS_COLLECTION as OFFER_SENDS, parseSends as parseOfferSends } from "../reviews/kept";
 import { EMPTY_REVIEW_SENDS, REVIEW_SENDS_COLLECTION, parseReviewSends } from "../reviews/review_sends";
 import { APPLYING_COLLECTION } from "../apply/applying";
@@ -77,7 +78,7 @@ describe("the collections this app keeps beside core's", () => {
   });
 
   it("names the later features' collections", () => {
-    for (const name of ["job_offer_sends", "review_sends", "credential_sends", "mark_asks", "mark_accepts", "opportunity_sends", "opportunity_responding"]) expect(own, name).toContain(name);
+    for (const name of ["job_offer_sends", "review_sends", "credential_sends", "mark_asks", "mark_accepts", "opportunity_sends", "opportunity_responding", "listing_sends"]) expect(own, name).toContain(name);
   });
 
   it("writes no collection by a string or a constant the check above does not read", () => {
@@ -132,6 +133,7 @@ describe("the collections this app keeps beside core's", () => {
       [EVIDENCE_COLLECTION]: { v: 1, entries: [] },
       [RECEIVED_COLLECTION]: EMPTY_RECEIVED,
       [PRIVATE_COLLECTION]: EMPTY_PRIVATE,
+      [LISTING_SENDS_COLLECTION]: { v: 1, entry: { id: "7771", poster: ADDRESS_A, business: "cedar-roofing", takingClients: true, body: "AAEC", status: "failed", problem: "uncertain", detail: "wallet_error", mayHaveLanded: true, at: 5 } },
       [LEASES_COLLECTION]: { v: 1, leases: { "kalux-send-sample": { holder: "a".repeat(32), until: 1_800_000_000_000 } } },
     };
     await session.transaction((tx) => {
@@ -172,6 +174,8 @@ describe("the collections this app keeps beside core's", () => {
       expect(parseOpportunitySends(after[OPPORTUNITY_SENDS])).not.toBeNull();
       expect(parseResponding(after[RESPONDING_COLLECTION])).not.toBeNull();
       expect(parseKept(after[REQUESTS_COLLECTION])).not.toBeNull();
+      expect(parseListingSends(after[LISTING_SENDS_COLLECTION])?.entry?.id).toBe("7771");
+      expect(parseListingSends(undefined)).toEqual(EMPTY_LISTING_SENDS);
       expect((await loadAsks(restored))?.asks.map((a) => a.domain)).toEqual(["cedar-roofing.com"]);
       expect(await loadPending(restored)).toEqual({ name: "cedar-roofing", mark, at: 5 });
     }
