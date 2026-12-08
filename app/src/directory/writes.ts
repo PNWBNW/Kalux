@@ -25,15 +25,24 @@ export type WriteOutcome<R extends string> =
   | { readonly state: "not_live" }
   /** Shield was asked and said no, or was not allowed the program. Nothing was sent. */
   | { readonly state: "declined"; readonly detail: string }
-  /** The write path refused it, or the chain rejected it, or Shield failed. */
+  /** The chain rejected it, or Shield reported it failed before it reached the chain. */
   | { readonly state: "failed"; readonly detail: string }
-  /** Sent, and no final answer yet: it may still land. Shown as not done. */
+  /** No final answer: it may still land. Shown as not done. `detail` "wallet_error": Shield failed while asked, and whether anything was sent cannot be told. */
   | { readonly state: "unknown"; readonly detail: string }
   /** In a block and accepted. */
   | { readonly state: "done" };
 
-/** Refusals every write shares: Shield not connected, connected to another account, the chain not readable. */
-export type Before = "no_wallet" | "other_wallet" | "unreadable";
+/**
+ * Why the wallet's write path stopped a write before Shield was asked: the program on the network is
+ * not the pinned edition, or its edition could not be read; Shield is still answering an earlier
+ * write; the page stopped the write before Shield was asked; or the call itself was refused
+ * ("write_refused", for every other reason the write path gives).
+ */
+export type WalletRefusal = "edition_mismatch" | "edition_unreadable" | "busy" | "cancelled" | "write_refused";
+const WALLET_REFUSALS: readonly WalletRefusal[] = ["edition_mismatch", "edition_unreadable", "busy", "cancelled"];
+
+/** Refusals every write shares: Shield not connected, connected to another account, the chain not readable, or the write path stopped it. */
+export type Before = "no_wallet" | "other_wallet" | "unreadable" | WalletRefusal;
 
 /** Whether Shield is connected to the account linked to this one. Writes go only from that account. */
 export function signerCheck(deps: Pick<WriteDeps, "signer">, linked: string | null): Before | null {
@@ -47,7 +56,8 @@ export function outcomeOf<R extends string>(result: WriteResult): WriteOutcome<R
     case "refused":
       if (result.reason === "not_in_table") return { state: "not_live" };
       if (result.reason === "not_connected" || result.reason === "account_changed") return { state: "refused", reason: "no_wallet" };
-      return { state: "failed", detail: result.reason };
+      // The write path stopped it before Shield was asked: nothing was signed or sent.
+      return { state: "refused", reason: WALLET_REFUSALS.includes(result.reason as WalletRefusal) ? (result.reason as WalletRefusal) : "write_refused" };
     case "not_sent":
       return { state: "declined", detail: result.reason };
     case "wallet_error":

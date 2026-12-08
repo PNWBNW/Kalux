@@ -19,7 +19,8 @@ import { BadLink, ContactArea, ListingBody, ListingCardPart, ListingFromAddress 
 import { ProfileBody, ProfileFromAddress } from "./ProfilePage";
 import { at, linkProblems } from "../address/test_support";
 import { SAMPLE_ACCOUNTS, SAMPLE_HEIGHT, SAMPLE_BUSINESS_NAME, sampleDirectory, sampleListingId } from "./sample_directory";
-import { ListingForm, OwnList, WithdrawConfirm } from "./YourListingsPage";
+import { KeptPanel, ListingForm, OwnList, WithdrawConfirm } from "./YourListingsPage";
+import type { KeptPublish } from "../../directory/publish";
 import { failureText } from "./parts";
 import { WHEN } from "../when/copy";
 import { listingHref, profileHref } from "./paths";
@@ -71,6 +72,16 @@ const body = (list: ListingList | null, extra: Partial<Parameters<typeof Directo
 
 const DRAFT = { headline: "", area: "", description: "", takingClients: true };
 const html: Record<string, string> = {};
+const KEPT: KeptPublish = {
+  key: { poster: SAMPLE_ACCOUNTS[0] as string, id: 7_771n },
+  business: SAMPLE_BUSINESS_NAME,
+  takingClients: true,
+  text: { headline: "Sample: gutters", area: "Bend, Oregon", description: "" },
+  status: "failed",
+  problem: "uncertain",
+  detail: "time_limit",
+  mayLand: true,
+};
 let all: ListingList;
 let first: ListingList;
 
@@ -153,6 +164,15 @@ beforeAll(async () => {
       />,
     ),
     withdraw: render(<WithdrawConfirm headline="Sample: roofs" busy={false} onYes={noop} onNo={noop} />),
+    keptUncertain: render(<KeptPanel kept={KEPT} busy={null} blocked={null} note={null} onRetry={noop} onGiveUp={noop} />),
+    keptWalletError: render(<KeptPanel kept={{ ...KEPT, detail: "wallet_error" }} busy={null} blocked={null} note={copy.DIRECTORY.kept.giveUpRefused.may_still_land} onRetry={noop} onGiveUp={noop} />),
+    keptAsking: render(<KeptPanel kept={{ ...KEPT, status: "asking", problem: null, detail: null }} busy="retry" blocked={null} note={null} onRetry={noop} onGiveUp={noop} />),
+    keptDeclined: render(<KeptPanel kept={{ ...KEPT, problem: "declined", detail: "declined", mayLand: false }} busy={null} blocked={copy.DIRECTORY.wallet.none} note={null} onRetry={noop} onGiveUp={noop} />),
+    // An earlier try may still land, and the last try (Try again) stopped before Shield, or Shield did not sign it.
+    keptLastRefused: render(<KeptPanel kept={{ ...KEPT, problem: "refused", detail: "busy" }} busy={null} blocked={null} note={null} onRetry={noop} onGiveUp={noop} />),
+    keptLastDeclined: render(<KeptPanel kept={{ ...KEPT, problem: "declined", detail: "declined" }} busy={null} blocked={null} note={null} onRetry={noop} onGiveUp={noop} />),
+    keptSample: render(<KeptPanel kept={KEPT} sample busy={null} blocked={null} note={null} onRetry={noop} onGiveUp={noop} />),
+    formPending: render(<ListingForm heading={copy.DIRECTORY.form.newHeading} draft={DRAFT} onDraft={noop} field="Roofing" problems={[]} submit={copy.DIRECTORY.form.publish} busyLabel={copy.DIRECTORY.form.publishing} busy={false} blocked={copy.DIRECTORY.kept.blocked} onSubmit={noop} />),
     cardIssued: cardBody(done(ownCard)),
     cardNone: cardBody(done(noCard), copy.DIRECTORY.wallet.none),
     cardNoName: cardBody({ phase: "done", value: { state: "no_name" } }),
@@ -221,7 +241,7 @@ describe("the directory pages' words", () => {
     for (const m of everything.matchAll(/\b(is|are) live\b/g)) expect(everything.slice(Math.max(0, m.index - 60), m.index), m[0]).toMatch(/\bwhen\b|nothing $/);
     // A write is called done only once it is in a block.
     for (const done of [copy.DIRECTORY.outcome.published, copy.DIRECTORY.outcome.saved, copy.DIRECTORY.outcome.withdrawn, copy.DIRECTORY.outcome.issued]) expect(done).toMatch(/in a block/);
-    for (const refusal of Object.values(copy.DIRECTORY.refusals)) expect(refusal).toMatch(/Nothing was signed|nothing was asked of Shield/);
+    for (const refusal of Object.values(copy.DIRECTORY.refusals)) expect(refusal).toMatch(/Nothing was signed|[Nn]othing was asked of Shield/);
   });
 
   it("says before signing that a listing and a card are public and permanent", () => {
@@ -382,6 +402,59 @@ describe("a business's own listings", () => {
   it("asks before withdrawing, and says what stays", () => {
     expect(readable(html.withdraw ?? "")).toContain(copy.DIRECTORY.withdraw.title);
     expect(readable(html.withdraw ?? "")).toContain(copy.DIRECTORY.withdraw.line);
+  });
+});
+
+describe("a listing kept on its way (audit C3)", () => {
+  it("shows what it says, how its last try ended, and Try again", () => {
+    const u = readable(html.keptUncertain ?? "");
+    expect(u).toContain(copy.DIRECTORY.kept.heading);
+    expect(u).toContain("Sample: gutters");
+    expect(u).toContain(copy.DIRECTORY.kept.states.uncertain);
+    expect(u).toContain(copy.DIRECTORY.kept.retry);
+    expect(readable(html.keptWalletError ?? "")).toContain(copy.DIRECTORY.kept.states.walletError);
+    expect(readable(html.keptAsking ?? "")).toContain(copy.DIRECTORY.kept.states.asking);
+    expect(readable(html.keptAsking ?? "")).toContain(copy.DIRECTORY.kept.retrying);
+  });
+
+  it("offers Give up only when it surely never reached the network, and says why not otherwise", () => {
+    for (const page of ["keptUncertain", "keptWalletError", "keptAsking"]) {
+      expect(readable(html[page] ?? ""), page).not.toContain(`${copy.DIRECTORY.kept.giveUp}`);
+      expect(readable(html[page] ?? ""), page).toContain(copy.DIRECTORY.kept.mayLandNote);
+    }
+    expect(readable(html.keptDeclined ?? "")).toContain(copy.DIRECTORY.kept.giveUp);
+    expect(readable(html.keptDeclined ?? "")).toContain(copy.DIRECTORY.kept.states.declined);
+    expect(readable(html.keptWalletError ?? "")).toContain(copy.DIRECTORY.kept.giveUpRefused.may_still_land);
+  });
+
+  it("a last try that sent nothing does not hide an earlier try that may still land", () => {
+    const refused = readable(html.keptLastRefused ?? "");
+    expect(refused).toContain(copy.DIRECTORY.kept.earlier.refused);
+    expect(refused).not.toContain(copy.DIRECTORY.kept.states.refused);
+    expect(refused).toContain(copy.DIRECTORY.kept.mayLandNote);
+    expect(refused).not.toContain(`${copy.DIRECTORY.kept.giveUp}`);
+    const declined = readable(html.keptLastDeclined ?? "");
+    expect(declined).toContain(copy.DIRECTORY.kept.earlier.declined);
+    expect(declined).not.toContain(copy.DIRECTORY.kept.states.declined);
+    for (const words of Object.values(copy.DIRECTORY.kept.earlier)) {
+      expect(words).toMatch(/last try/);
+      expect(words).toMatch(/An earlier try may still land\.$/);
+    }
+  });
+
+  it("Try again is off while Shield is not connected to the linked account, and says why", () => {
+    expect(readable(html.keptDeclined ?? "")).toContain(copy.DIRECTORY.wallet.none);
+    expect(html.keptDeclined).toMatch(/<button[^>]*disabled[^>]*>Try again</);
+  });
+
+  it("the form says why a new publish waits while one may still land", () => {
+    expect(readable(html.formPending ?? "")).toContain(copy.DIRECTORY.kept.blocked);
+    expect(html.formPending).toMatch(/<button[^>]*type="submit"[^>]*disabled/);
+  });
+
+  it("a sample is labelled Sample and says nothing was asked of Shield", () => {
+    expect(readable(html.keptSample ?? "")).toContain("Sample");
+    expect(readable(html.keptSample ?? "")).toContain(copy.DIRECTORY.kept.sampleNote);
   });
 });
 

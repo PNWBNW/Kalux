@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { SAMPLE_ACCOUNTS } from "../components/directory/sample_directory";
 import { cardsLive, issueCard, readProfileCard, setCardShown } from "./card";
 import { publishListing, publishRoom, updateListing, withdrawListing } from "./publish";
+import { memorySession } from "./test_support";
 import { sendOne } from "./writes";
 
 const [ME] = SAMPLE_ACCOUNTS;
@@ -20,7 +21,7 @@ describe("nothing is deployed", () => {
     } });
     const fake = createFakeShield({ address: ME, execute: [{ value: { transactionId: "at1x" } }] });
     await fake.connect("testnet" as never, "DECRYPT_UPON_REQUEST" as never, []);
-    const deps = { chain: { explorer }, send: (r: Parameters<typeof sendWrite>[1]) => sendWrite({ port: fake, explorer }, r), signer: ME };
+    const deps = { chain: { explorer }, send: (r: Parameters<typeof sendWrite>[1]) => sendWrite({ port: fake, explorer }, r), signer: ME, session: memorySession(), now: () => 0 };
     const draft = { headline: "Roof repairs", area: "Bend", description: "", takingClients: true };
     expect(cardsLive(deps.chain)).toBe(false);
     expect(await publishRoom(deps.chain, "sample-cedar-roofing", ME)).toEqual({ state: "not_live" });
