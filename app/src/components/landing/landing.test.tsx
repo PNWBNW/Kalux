@@ -362,6 +362,21 @@ describe("honesty (rule K-04)", () => {
     expect(copy.WORK.points.join(" ")).toMatch(/Shield's proving service.* will see which posting you applied to/);
   });
 
+  // No slice builds or plans interviews or agreements (docs/PRIVACY_MODEL.md: "Interview details
+  // and agreements are not built in Kalux"), so neither the page nor its document promises them.
+  // Job offers are built (app/src/reviews), so they stay.
+  it("promises nothing about interviews or agreements, which nothing builds", () => {
+    const path = fileURLToPath(new URL("../../../../docs/LANDING_PAGE.md", import.meta.url));
+    const document = readFileSync(path, "utf8").toLowerCase();
+    for (const text of [everything, document]) {
+      expect(text).not.toMatch(/\binterviews?\b/);
+      expect(text).not.toMatch(/\bagreements?\b/);
+    }
+    const [, , always] = copy.PRIVACY.levels;
+    expect(always.items).toContain("Job offers");
+    expect(copy.WORK.points).toContain("Offers and messages will be sealed between you and the business.");
+  });
+
   // kalux_requests_v1: the field check sorts answers and keeps nobody out, which business answered
   // is public, and Shield's proving service sees the account that posts.
   it("does not draw a field of work as a gate, and says who can see a request and its answers", () => {

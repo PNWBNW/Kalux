@@ -98,7 +98,7 @@ export const WORK: Audience = {
   points: [
     "Nothing public will show where you applied, or how many people applied. Shield's proving service, which builds each proof for your wallet, will see which posting you applied to, though not what you wrote.",
     `Applying will carry no fee from ${PRODUCT_NAME}, only the Aleo network's own fee.`,
-    "Interviews, offers and messages will be sealed between you and the business.",
+    "Offers and messages will be sealed between you and the business.",
   ],
 };
 
@@ -158,7 +158,7 @@ export const PRIVACY = {
     {
       key: "private",
       title: "Private, always",
-      items: ["Your messages", "Who applied to what (nothing public shows it)", "Offers and agreements"],
+      items: ["Your messages", "Who applied to what (nothing public shows it)", "Job offers"],
     },
   ],
   locks: {

@@ -390,8 +390,9 @@ Decision 20 and the opportunities design: a board where businesses post for othe
 logic is in `app/src/opportunities/`, the pages in `app/src/components/opportunities/`, under one
 nav entry, "Opportunities": the home with the board (`/opportunities/`), post (`/new/`), edit
 (`/edit/`), close (`/close/`), "Your opportunities" (`/yours/`), "Your responses" (`/sent/`) and
-"Responses received" (`/responses/`). The program is `kalux_opportunities_v1`; responses go
-through `kalux_letters_v1`.
+"Responses received" (`/responses/`), and "Send an opportunity privately" (`/private/`). The
+program is `kalux_opportunities_v1`; responses and private opportunities go through
+`kalux_letters_v1`.
 
 - **Posting.** Only an account holding a business name posts, for 1 to 30 days, words of at most
   1,488 bytes packed. Each opportunity gets a fresh hybrid response key; its private halves are
@@ -407,12 +408,19 @@ through `kalux_letters_v1`.
 - **Responses received.** Each hello under the poster's lookup id is opened with every key kept for
   any of its opportunities, its sender checked once against the names program, and the verdict
   kept; an admitted response becomes a connected conversation in Messages.
+- **Sending privately.** A business picks up to ten businesses, by name or from the directory, and
+  the opportunity goes to each through Messages (`private.ts`): kept in the vault first, then a
+  signed hello with a fixed line that says only that an opportunity follows, then the words as one
+  message sealed in each conversation once the business answers. Nothing goes on the board and the
+  opportunities program is not called.
 - **The vault.** Core's `opportunities` (posted; responded, with the responded markers; received)
-  and `keys`; the app's `opportunity_sends`, `opportunity_responding` and `opportunity_received`.
+  and `keys`; the app's `opportunity_sends`, `opportunity_responding`, `opportunity_received` and
+  `opportunity_private`.
 - **Writes.** `post`, `update` and `close` through `port.ts` with a public fee (the opportunity names
-  its poster); a response through the letters port with a private fee.
+  its poster); a response, and each hello and message of a private opportunity, through the letters
+  port with a private fee.
 - **Not deployed.** The board and the pages read and send nothing, and say they open when the
-  programs are live. Sending an opportunity privately to chosen businesses is not on `main` yet.
+  programs are live.
 
 ## Identifiers in the address
 
