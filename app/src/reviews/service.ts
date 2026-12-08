@@ -22,7 +22,9 @@
 // ACCEPT_MARGIN_BLOCKS to spare). An offer whose id already has a ReviewTicket is accepted already.
 // Accepting keeps an entry in `job_offer_sends` first, then sends `accept` with a private fee and a
 // fresh salt, `valid_until` at most ACCEPT_WINDOW_BLOCKS ahead and never past the deadline. Once
-// the ticket is read the job is kept in core's `jobs` by its job id.
+// the ticket is read the job is kept in core's `jobs` by its job id. An unspent ticket with no
+// acceptance entry here (a device restored from a file saved before accepting) is kept too, from
+// the ticket's own job, business and deadline (`restorable`).
 
 import {
   type ChainContext,
@@ -31,6 +33,7 @@ import {
   type ListedRecord,
   NAMES_PROGRAM,
   REVIEWS_PROGRAM,
+  REVIEW_TICKET_RECORD,
   acceptInputs,
   decodeJobAcceptedRecord,
   decodeJobOfferRecord,
@@ -58,6 +61,7 @@ import {
   isAcceptBy,
   isOfferDays,
   localIdFrom,
+  parseJobs,
   readCollection,
 } from "@kalux/core";
 import { fromBase64Url, toBase64Url } from "@kalux/crypto";
@@ -659,7 +663,7 @@ export async function findOffers(deps: OffersDeps): Promise<FoundOffers | { read
       const t = decodeReviewTicketRecord(raw);
       if (t.ok && t.value.owner === deps.me.address && !tickets.has(t.value.offerId.toString())) tickets.set(t.value.offerId.toString(), { job: t.value.job.toString(), business: t.value.business, acceptBy: t.value.acceptBy });
     }
-    await keepTickets(deps, tickets);
+    await keepTickets(deps, tickets, await restorable(deps, read.records, conversations, store));
 
     const h = await height(deps.chain);
     const spendable = spendableRecords(read.records, JOB_OFFER_RECORD, deps.me.address, deps.chain.explorer.network);
@@ -709,8 +713,61 @@ export async function findOffers(deps: OffersDeps): Promise<FoundOffers | { read
   }
 }
 
-/** Keeps the job of every acceptance whose ticket is in: its entry gone, the job in core's `jobs`, a line in the conversation. */
-async function keepTickets(deps: OffersDeps, tickets: ReadonlyMap<string, { job: string; business: string; acceptBy: number }>): Promise<void> {
+/** A received job made from an unspent ticket alone, and the offer id the ticket names. */
+type FromTicket = { readonly offerId: string; readonly job: ReceivedJob };
+
+/**
+ * The jobs of this account's unspent ReviewTickets that are not kept here: what a device restored
+ * from a saved-account file made before accepting needs, since the acceptance entry, and so the
+ * job, was kept only on the device that accepted. The job, the business and accept_by come from
+ * the ticket. Its conversation is the one the accepted offer's `about` checks against, when Shield
+ * still lists that (spent) JobOffer; otherwise the connected conversation with the ticket's
+ * business account, with an `about` made here under that conversation's pair key (the offer's own
+ * is not in the ticket). A ticket whose business has no connected conversation here is not kept:
+ * a received job is always tied to one. Every check and every random draw happens here, before the
+ * vault transaction.
+ */
+async function restorable(deps: OffersDeps, records: readonly unknown[], conversations: readonly Tie[], store: Store): Promise<FromTicket[]> {
+  const out: FromTicket[] = [];
+  const at = deps.now();
+  for (const raw of spendableRecords(records, REVIEW_TICKET_RECORD, deps.me.address, deps.chain.explorer.network)) {
+    const t = decodeReviewTicketRecord(raw);
+    if (!t.ok || t.value.owner !== deps.me.address) continue;
+    const ticket = t.value;
+    const job = ticket.job.toString();
+    const offerId = ticket.offerId.toString();
+    if (store.jobs.received.some((r) => r.job === job) || out.some((x) => x.job.job === job)) continue;
+    let tie: { conversationId: LocalId; about: Uint8Array } | null = null;
+    for (const rawOffer of records) {
+      const o = decodeJobOfferRecord(rawOffer);
+      if (!o.ok || o.value.owner !== deps.me.address || o.value.offerId !== ticket.offerId || o.value.business !== ticket.business || o.value.acceptBy !== ticket.acceptBy) continue;
+      for (const c of conversations) {
+        if (await aboutMatches(c.pairKey, o.value.about)) {
+          tie = { conversationId: c.id, about: o.value.about };
+          break;
+        }
+      }
+      if (tie) break;
+    }
+    if (!tie) {
+      const c = conversations.find((x) => x.address === ticket.business);
+      if (c) tie = { conversationId: c.id, about: await aboutFor(c.pairKey, deps.random(16)) };
+    }
+    if (!tie) continue;
+    const received: ReceivedJob = { job, conversationId: tie.conversationId, business: ticket.business, about: toBase64Url(tie.about), acceptBy: ticket.acceptBy, stage: "accepted", at };
+    // Only a job that reads back as core's: one that would not would lock every later look out.
+    if (!parseJobs({ v: 1, offered: [], received: [received] }).ok) continue;
+    out.push({ offerId, job: received });
+  }
+  return out;
+}
+
+/**
+ * Keeps the job of every acceptance whose ticket is in: its entry gone, the job in core's `jobs`, a
+ * line in the conversation. Then the jobs of unspent tickets with no acceptance entry here
+ * (`restorable`), with no line: the acceptance was made on another device.
+ */
+async function keepTickets(deps: OffersDeps, tickets: ReadonlyMap<string, { job: string; business: string; acceptBy: number }>, fromTickets: readonly FromTicket[] = []): Promise<void> {
   const random16 = deps.random(16);
   const at = deps.now();
   await change<null, never>(deps.session, at, (s) => {
@@ -725,6 +782,11 @@ async function keepTickets(deps: OffersDeps, tickets: ReadonlyMap<string, { job:
         jobs = withReceived(jobs, { job: t.job, conversationId: a.conversationId, business: a.from, about: a.about, acceptBy: a.acceptBy, stage: "accepted", at });
         note ??= { conversationId: a.conversationId, text: NOTE_OFFER_ACCEPTED, random16 };
       }
+    }
+    for (const r of fromTickets) {
+      if (s.sends.accepts.some((a) => a.offerId === r.offerId)) continue;
+      if (jobs.received.some((x) => x.job === r.job.job) || jobs.received.length >= MAX_RECEIVED_JOBS) continue;
+      jobs = withReceived(jobs, r.job);
     }
     const store = jobs === s.jobs && sends === s.sends ? s : { jobs, sends };
     return note ? { store, value: null, note } : { store, value: null };

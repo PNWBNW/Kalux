@@ -514,15 +514,23 @@ describe("credentials and vouched", () => {
     expect(vouchedAfterKept(after, WALLET, e.id)).toEqual(after);
   });
 
-  it("credential_kept before the opening was delivered changes nothing: the seed stays and the entry is not marked kept", () => {
-    // The id is public once the issue lands, so the other account can send this before delivery.
-    for (const stage of ["saved", "issued"]) {
-      const list = listOf({ ...entry(), stage });
-      const e = list.entries[0] as (typeof list.entries)[number];
-      const after = vouchedAfterKept(list, WALLET, e.id);
-      expect(after, stage).toEqual(list);
-      expect(after.entries[0]?.seed, stage).toBe(e.seed);
-      expect(after.entries[0]?.stage, stage).toBe(stage);
-    }
+  it("credential_kept for an entry not seen on chain (saved) changes nothing: the seed stays and the entry is not marked kept", () => {
+    const list = listOf({ ...entry(), stage: "saved" });
+    const e = list.entries[0] as (typeof list.entries)[number];
+    const after = vouchedAfterKept(list, WALLET, e.id);
+    expect(after).toEqual(list);
+    expect(after.entries[0]?.seed).toBe(e.seed);
+    expect(after.entries[0]?.stage).toBe("saved");
+  });
+
+  it("credential_kept for an entry at issued (a device restored from a file saved before the delivery) removes the seed", () => {
+    const list = listOf({ ...entry(), stage: "issued" });
+    const e = list.entries[0] as (typeof list.entries)[number];
+    const after = vouchedAfterKept(list, WALLET, e.id);
+    expect(after.entries[0]).toEqual({ ...e, seed: null, stage: "kept" });
+    expect(vouched(json(after.entries) as never).ok).toBe(true);
+    // Only from the entry's subject, and only for its id.
+    expect(vouchedAfterKept(list, BUSINESS, e.id)).toEqual(list);
+    expect(vouchedAfterKept(list, WALLET, "12345")).toEqual(list);
   });
 });

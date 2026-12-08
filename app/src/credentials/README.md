@@ -62,11 +62,19 @@ Once the chain shows it, `deliverCredential` writes the stage `delivered` and th
 follow, and puts the `credential` message (the name it was issued under, the seed, the 8 records)
 in the outbox, in one vault transaction, before Shield is asked. The seed in it is sealed to the
 request's offer; a request without a usable offer is refused (`bad_offer`), and so is a delivery
-whose request is no longer in the conversation (`no_request`). When it lands it is recorded as
-core's note, never with its seed. `settle` (run when the conversation or the list opens) marks
-issued what the chain now shows, stops following deliveries seen in their conversation, and on each
-`credential_kept` from that worker deletes the seed from `vouched` (core's `vouchedAfterKept`, which
-changes only a delivered entry of that worker and that id).
+whose request is no longer in the conversation (`no_request`), and so is one whose
+`credential_kept` from the worker is already in the conversation (`delivered`): the opening
+arrived, whichever device sent it. When no delivery is followed on this device (a first delivery,
+or a device restored from a file saved before another device delivered), the letters are read
+first, so that check sees a `credential_kept` the worker already sent whichever page asked; if
+they cannot be read, nothing is sent (`unreadable`). On that refusal the seed is deleted at once
+(`settle`). When it lands it is recorded as core's note, never with its seed. `settle` (run when the conversation or the list opens) marks issued what the chain now shows,
+stops following deliveries seen in their conversation, and on each `credential_kept` from that
+worker deletes the seed from `vouched` (core's `vouchedAfterKept`, which changes only an entry of
+that worker and that id at "issued" or "delivered"). "Issued" counts because a device restored from
+a saved-account file made after the issue but before the delivery holds the entry at that stage
+while another device delivered it; the worker's word is what tells it the opening arrived. An
+entry still "saved" (not seen on chain) is not changed by it.
 
 Deleting the list's copy is enough because the message never carried the seed in a form the
 business can open. No letters function leaves the signer unable to read what it sent: `send` gives
@@ -77,9 +85,12 @@ from that pair's private scalar and the ask's secret; the business answers it wi
 pair and seals the seed under the pair key that gives. The message, now longer than one letter,
 goes as one page. After `credential_kept`, nothing the business holds opens the seed: not its list,
 not the message it sent (its outbox, the conversation's own-slot reading), not the conversation's
-key; `credentials.test.ts` shows it. That holds for the vault `settle` runs in: a saved-account
-file made before then, or another device of the business's that has not opened the conversation
-since, still holds the list's copy. Before then the list holds the seed by design, and a business
+key; `credentials.test.ts` shows it. That holds for the vault `settle` runs in. Any other device of
+the business's, including one restored from a saved-account file made at any stage after the
+issue landed, deletes its copy the first time it opens the conversation or the list after reading
+the worker's `credential_kept`, or when it is asked to deliver (which reads the letters first) (the
+two-device tests in `credentials.test.ts`, with a file saved at "issued"). Until then, and in a saved-account file made before then, the list's copy is still
+held. Before then the list holds the seed by design, and a business
 that changes its own app can keep it anyway (work-history.md, section 5).
 
 Stages, in order: `saved` (kept, not on chain), `issued`, `delivered` (written before the opening
@@ -145,6 +156,13 @@ place with the plain line, and the name is quoted only in the look-alike warning
 - A `vouch_request` goes as a page, which gives the signer no record, so the worker's other devices
   do not see the request message itself.
 - Delivery needs the request message still in the conversation, to read its offer.
+- A device restored from a file saved before the delivery may send the opening again until the
+  worker's `credential_kept` is read there. The first device's `credential` message goes as pages,
+  which give the sender no copy, so the restored device cannot see it: it signs and pays for a
+  second send under the same counter, with the seed sealed again to the worker. A worker who read
+  the first drops the second as a duplicate (`credentials.test.ts`). A worker who had read neither
+  before the second landed gets the pages of both under one id, and in the tests' fake chain they
+  do not join, so neither opening is read (messages' own-slot and page limits, `../messages`).
 - The reader's report does not yet use the issuer's card height or its listing as context.
 - Nothing here is live: until `kalux_credentials_v1` is deployed, every write is refused as not live
   before Shield is asked, and nothing is read.
