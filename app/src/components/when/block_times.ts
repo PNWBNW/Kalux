@@ -16,8 +16,14 @@
 //   - A read is wanted by the Ago or card that shows it. When the last one goes (the page is left),
 //     the read is stopped through its AbortSignal, so it frees its place for the next page's
 //     reads, and the height may be asked again later.
+//
+// The pace (seconds a block) is measured once a countdown asks for it: the chain's latest height,
+// then the times of that block and of the block PACE_SPAN before it. A pace outside days.ts's
+// believable range, a time in the future or a read that fails leaves it unknown (the countdown
+// then counts days of 28,800 blocks and says so); it may be asked again after RETRY_MS.
 
 import type { Explorer } from "@kalux/chain";
+import { usablePace } from "./days";
 import { type BlockTimeOf, ESTIMATE } from "./when";
 
 /** How long a height whose read failed waits before it may be asked again. */
@@ -26,6 +32,10 @@ export const RETRY_MS = 60_000;
 export const LATEST_MS = 60_000;
 /** How far past this device's clock a block time may be and still be kept, in seconds (a clock a little behind). */
 export const AHEAD_S = 600;
+/** How many blocks back the pace is measured over: one program day. */
+export const PACE_SPAN = 28_800;
+/** The fewest blocks a pace is measured over, for a chain younger than PACE_SPAN. */
+export const PACE_MIN_SPAN = 1_000;
 
 type Reading = { readonly state: "reading"; readonly controller: AbortController; wanters: number };
 type Entry =
@@ -46,6 +56,10 @@ export type BlockTimes = {
   latestHeight(): number | null;
   /** Reads the latest height unless it was read, or tried, less than LATEST_MS ago. */
   wantLatest(): void;
+  /** The chain's pace in seconds a block, measured over its last PACE_SPAN blocks, or null. */
+  pace(): number | null;
+  /** Measures the pace unless it is measured, being measured, or failed less than RETRY_MS ago. */
+  wantPace(): void;
   /** Called after any answer arrives. Returns the call that stops it. */
   subscribe(listener: () => void): () => void;
   /** Counts each change, for React's useSyncExternalStore. */
@@ -60,6 +74,7 @@ export function createBlockTimes(explorer: Explorer, options: BlockTimesOptions 
   const listeners = new Set<() => void>();
   let changes = 0;
   let latest: { value: number | null; at: number; reading: boolean } = { value: null, at: -Infinity, reading: false };
+  let pace: { value: number | null; at: number; reading: boolean } = { value: null, at: -Infinity, reading: false };
 
   const changed = () => {
     changes++;
@@ -109,6 +124,31 @@ export function createBlockTimes(explorer: Explorer, options: BlockTimesOptions 
     changed();
   }
 
+  /** Seconds a block between the latest block and the one PACE_SPAN before it, or null. */
+  async function measurePace(): Promise<number | null> {
+    const top = await explorer.latestHeight();
+    if (!top.ok) return null;
+    const span = Math.min(PACE_SPAN, top.value - 1);
+    if (span < PACE_MIN_SPAN) return null;
+    const [late, early] = await Promise.all([explorer.blockTime(top.value), explorer.blockTime(top.value - span)]);
+    if (!late.ok || !early.ok || !late.value.present || !early.value.present) return null;
+    if (!possible(late.value.timestamp) || early.value.timestamp >= late.value.timestamp) return null;
+    const value = (late.value.timestamp - early.value.timestamp) / span;
+    return usablePace(value) ? value : null;
+  }
+
+  async function readPace(): Promise<void> {
+    pace = { ...pace, reading: true };
+    let value: number | null;
+    try {
+      value = await measurePace();
+    } catch {
+      value = null;
+    }
+    pace = { value, at: now(), reading: false };
+    changed();
+  }
+
   return {
     timeOf(height) {
       const e = entries.get(height);
@@ -131,6 +171,10 @@ export function createBlockTimes(explorer: Explorer, options: BlockTimesOptions 
     latestHeight: () => latest.value,
     wantLatest() {
       if (!latest.reading && now() - latest.at >= LATEST_MS) void readLatest();
+    },
+    pace: () => pace.value,
+    wantPace() {
+      if (pace.value === null && !pace.reading && now() - pace.at >= RETRY_MS) void readPace();
     },
     subscribe(listener) {
       listeners.add(listener);

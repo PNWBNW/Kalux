@@ -17,6 +17,7 @@ import { Banner, CheckField, SelectField, TextField } from "../app/Field";
 import { StepHeading } from "../app/StepFrame";
 import { Button } from "../ui/Button";
 import { SampleTag } from "../ui/Tag";
+import { useUntil } from "../when/When";
 import { MARKER, RUN_SECOND, adminRefusalLine, keptLine, markerRefusalLine, unmarkRefusalLine } from "./marker_copy";
 import { type ActResult, type MarkerModel, useMarker } from "./marker_model";
 
@@ -352,6 +353,7 @@ function CheckForm({ model }: { model: MarkerModel }) {
 
 export function PlanSummary({ model, plan, onMake }: { model: MarkerModel; plan: PlannedMark; onMake: () => void }) {
   const P = MARKER.plan;
+  const until = useUntil(plan.expiresAt - plan.height);
   const sentences = markCheckSentences(plan.checks, plan.domain) ?? [];
   const me = model.role?.kind === "read" ? model.role.account : null;
   return (
@@ -368,7 +370,7 @@ export function PlanSummary({ model, plan, onMake }: { model: MarkerModel; plan:
         <dt className="text-muted">{P.domain}</dt>
         <dd className="break-all">{plan.domain}</dd>
         <dt className="text-muted">{P.ends}</dt>
-        <dd>{P.endsAt(plan.expiresAt, plan.days)}</dd>
+        <dd>{P.endsAt(plan.expiresAt, plan.days, until)}</dd>
       </dl>
       <h4 className="mt-4 font-semibold">{P.checked}</h4>
       <ul className="mt-2 grid list-disc gap-1 pl-5 text-step--1">

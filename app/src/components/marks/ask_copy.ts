@@ -6,6 +6,7 @@
 import { MARK_DNS_LABEL, MARK_FILE_PATH, PRODUCT_NAME } from "@kalux/core";
 import type { AskRefusal } from "../../marks/ask";
 import type { AcceptRefusal, WouldNotShow } from "../../marks/accept";
+import { DAY_WORDS, realDays } from "../when/days_copy";
 
 const block = (n: number) => n.toLocaleString("en-US");
 
@@ -120,7 +121,7 @@ export const ASK = {
     title: "Your mark",
     heading: "Your mark",
     lead: (product: string) =>
-      `A mark is a line beside your business name, "Domain checked: your domain". It says a marker named by the ${product} admin checked that your website or DNS names your Shield account. It shows only after you accept it, and it ends after at most 400 days.`,
+      `A mark is a line beside your business name, "Domain checked: your domain". It says a marker named by the ${product} admin checked that your website or DNS names your Shield account. It shows only after you accept it, and it ends after at most ${DAY_WORDS.blockDays(400)}, about ${realDays(400)} days at today's pace.`,
     notBusiness: "Marks are for business accounts.",
     notBusinessLine: "A person's name never shows a mark.",
     waitingHeading: "A mark for you",

@@ -16,7 +16,7 @@ import { ACCEPT_WINDOW_BLOCKS } from "../../reviews/service";
 import { EM_DASH, FISHING, readable, spoken } from "../copy_rules";
 import { buildBook } from "../messages/sample";
 import { ProfileReviewsView } from "./ProfileReviews";
-import { REVIEWS, REVIEWS_PATHS, MOVED_MARK, READER_NOTICE, REVIEW_LABEL, REVIEW_LIMITS, WRITER_NOTICE, reviewDaysLeft } from "./review_copy";
+import { REVIEWS, REVIEWS_PATHS, MOVED_MARK, READER_NOTICE, REVIEW_LABEL, REVIEW_LIMITS, WRITER_NOTICE } from "./review_copy";
 import { type ReviewsModel, ReviewsModelProvider, giveUpLine, reviewInput, reviewLine } from "./review_model";
 import { ReviewsPage, replyState, yourState } from "./ReviewsPage";
 import { samplePage } from "./sample";
@@ -65,6 +65,8 @@ const written = (n: number, extra: object = {}) => ({ job: String(n), business: 
 function copyStrings(value: unknown): string[] {
   if (typeof value === "function") {
     const f = value as (...a: unknown[]) => unknown;
+    // A countdown takes an Until, not a number; the words test adds those itself.
+    if (value === REVIEWS.window.left) return [true, false].flatMap((measured) => [f({ measured, words: "about 5 days" })]).filter((s): s is string => typeof s === "string");
     return [f(1), f(2), f(0), f(3, 1)].filter((s): s is string => typeof s === "string");
   }
   if (typeof value === "string") return [value];
@@ -138,7 +140,8 @@ describe("the page, a customer", () => {
     for (const w of REVIEWS.form.what) expect(t).toContain(w);
     expect(t).toContain(WRITER_NOTICE[0]);
     expect(t).toContain(REVIEWS.form.tellFirst);
-    expect(t).toMatch(/About \d+ days left to review this job/);
+    // Rendered without a chain the pace is not read: the days are days of 28,800 blocks, and the line gives the pace measured on testnet.
+    expect(t).toMatch(/About \d+ days of 28,800 blocks left to review this job\. On testnet a block came about every 2\.18 seconds on December 8, 2026, so that is likely less time\./);
     expect(count(html, 'type="radio"')).toBe(5);
     expect(count(html, 'type="checkbox"')).toBe(6);
     expect(html).toContain("<textarea");
@@ -168,10 +171,8 @@ describe("the page, a customer", () => {
     expect(readable(render(<ReviewsPage />, m(closes + 1)))).toContain(REVIEWS.window.closed);
     expect(render(<ReviewsPage />, m(closes + 1))).not.toContain("<textarea");
     const html = render(<ReviewsPage />, m(closes - 1_300));
-    expect(readable(html)).toContain(REVIEWS.window.left(0));
+    expect(readable(html)).toContain("left to review this job");
     expect(html).toContain("<textarea");
-    // The days counted end where this app stops: about an hour before the window closes.
-    expect(reviewDaysLeft(closes, closes - ACCEPT_WINDOW_BLOCKS - 2 * 28_800)).toBe(2);
   });
 
   it("a posted review: its words, revise once and withdraw; once revised, withdraw only", () => {

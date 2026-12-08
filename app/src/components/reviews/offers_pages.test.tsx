@@ -13,7 +13,7 @@ import type { Conversation, LocalId } from "@kalux/core";
 import { EM_DASH, FISHING, readable, spoken, strings } from "../copy_rules";
 import { ACCEPT_WINDOW_BLOCKS, type FoundOffer } from "../../reviews/service";
 import { buildBook } from "../messages/sample";
-import { CANNOT_ACCEPT, OFFERS, OFFERS_PATHS, daysLeft, outcomeLine, stateLine } from "./copy";
+import { CANNOT_ACCEPT, OFFERS, OFFERS_PATHS, outcomeLine, stateLine } from "./copy";
 import { EMPTY_FOUND, type OffersModel, OffersModelProvider, acceptLine, offerLine } from "./model";
 import { JobOfferPanel, OffersPage, sentState } from "./OfferPanel";
 
@@ -56,6 +56,8 @@ const offer = (state: FoundOffer["state"], at: LocalId = connected.id): FoundOff
 function copyStrings(value: unknown): string[] {
   if (typeof value === "function") {
     const f = value as (...a: unknown[]) => unknown;
+    // A countdown takes an Until, not a number.
+    if (value === OFFERS.sent.deadline || value === OFFERS.accept.deadline) return [f({ measured: true, words: "about 5 days" }), f({ measured: false, words: "about 7 days of 28,800 blocks" })].filter((s): s is string => typeof s === "string");
     return [f(1), f(2), f(0)].filter((s): s is string => typeof s === "string");
   }
   if (value && typeof value === "object" && !Array.isArray(value)) return Object.values(value).flatMap(copyStrings);
@@ -79,7 +81,8 @@ describe("the words", () => {
   });
 
   it("carry the offer screen's warning, the money line and the refused acceptance's line exactly", () => {
-    expect(OFFERS.send.warning).toBe("Accepting this lets the account review you for a year, whether or not the job goes ahead.");
+    // The review window is 365 days of 28,800 blocks, about 265 days at the pace measured 2026-12-08, never "a year".
+    expect(OFFERS.send.warning).toBe("Accepting this lets the account review you until 365 days of 28,800 blocks after the deadline, about 265 days at today's pace, whether or not the job goes ahead.");
     expect(OFFERS.money).toMatch(/never moves the money for a job\. Once the offer is accepted, paying for the work happens in Hewn, not here\.$/);
     expect(CANNOT_ACCEPT).toBe("This offer can no longer be accepted; do not start work");
     expect(OFFERS.find.none).toBe("No job offer yet. Ask for one before work starts; without it you cannot review this business.");
@@ -146,9 +149,7 @@ describe("the time to accept (C1)", () => {
   it("ends about an hour before the deadline, and the pages say so", () => {
     expect(OFFERS.accept.what).toContain("You can accept until about an hour before the deadline. After that this app does not send an acceptance.");
     expect(OFFERS.accept.what.join(" ")).toMatch(/Never the offer's deadline/);
-    expect(OFFERS.send.daysLine).toMatch(/accepted until about an hour before it\.$/);
-    expect(daysLeft(acceptBy, acceptBy - ACCEPT_WINDOW_BLOCKS - 2 * 28_800)).toBe(2);
-    expect(daysLeft(acceptBy, acceptBy - 500)).toBe(0);
+    expect(OFFERS.send.daysLine).toMatch(/accepted until about an hour before it\. /);
   });
 
   it("a business's sent offer in its last hour: an acceptance can still arrive, so the deadline is not called passed", () => {
@@ -161,8 +162,10 @@ describe("the time to accept (C1)", () => {
     }
     expect(at(acceptBy + 1)).toContain(OFFERS.sent.deadlinePassed);
     expect(at(acceptBy + 1)).not.toContain(OFFERS.sent.closing);
-    expect(at(acceptBy - 1_300)).toContain(OFFERS.sent.deadline(0));
-    expect(at(acceptBy - 2 * 28_800)).toContain(OFFERS.sent.deadline(2));
+    // Before the last stretch the row counts the time left to accept here (until ACCEPT_WINDOW_BLOCKS before the deadline).
+    expect(at(acceptBy - 1_300)).toContain("left to accept");
+    expect(at(acceptBy - 1_300)).not.toContain(OFFERS.sent.closing);
+    expect(at(acceptBy - 2 * 28_800)).toContain("left to accept");
   });
 });
 

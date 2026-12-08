@@ -12,7 +12,7 @@ import { buttonClass } from "../ui/Button";
 import { ApplyArea } from "../apply/ApplyParts";
 import { RemovedPosting } from "../post/RemovedPosting";
 import { LiveApply } from "../apply/model";
-import { Ago, BlockTimesProvider } from "../when/When";
+import { Ago, BlockTimesProvider, usePace } from "../when/When";
 import { WHEN } from "../when/copy";
 import { useAddress } from "../address/useAddress";
 import { type PostingQuery, endsIn, parsePostingQuery, payText } from "./board";
@@ -48,6 +48,7 @@ export function PostingDetail({ posting, signedIn, applyOpen = false }: { postin
   const p = posting.posting;
   const pay = payText(p.pay);
   const shown = useShownName(posting.business, posting.key.poster);
+  const pace = usePace();
   return (
     <article aria-labelledby="posting-title">
       <div className="flex flex-wrap items-center gap-2">
@@ -123,7 +124,7 @@ export function PostingDetail({ posting, signedIn, applyOpen = false }: { postin
             {posting.updatedAt !== posting.postedAt ? <Fact term={JOBS.posting.updated}>
                 <Ago at={posting.updatedAt} height={posting.height} withDate />
               </Fact> : null}
-            {posting.status === "open" ? <Fact term={JOBS.posting.closes}>{endsIn(posting.expiresAt, posting.height)}</Fact> : null}
+            {posting.status === "open" ? <Fact term={JOBS.posting.closes}>{endsIn(posting.expiresAt, posting.height, pace)}</Fact> : null}
             <Fact term={JOBS.posting.poster}>
               <span className="font-mono text-step--1 break-all">{posting.key.poster}</span>
             </Fact>

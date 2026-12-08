@@ -3,7 +3,7 @@ import Link from "next/link";
 import type { ChainPosting, NameCheck } from "@kalux/chain";
 import { FIELDS_OF_WORK, JOB_KINDS, PLACE_TYPES } from "@kalux/core";
 import { Chip } from "../ui/Tag";
-import { Ago } from "../when/When";
+import { Ago, usePace } from "../when/When";
 import { endsIn, payText } from "./board";
 import { JOBS } from "./copy";
 import { postingHref } from "./paths";
@@ -39,6 +39,7 @@ export function PostingCard({ posting, name, showStatus = false }: { posting: Ch
   const p = posting.posting;
   const pay = payText(p.pay);
   const shown = useShownName(posting.business, posting.key.poster);
+  const pace = usePace();
   return (
     <article className="relative flex h-full min-h-60 flex-col rounded-md border border-line bg-surface p-5 text-text transition-colors hover:border-primary has-[a:focus-visible]:border-primary has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-2 has-[a:focus-visible]:outline-ring has-[a:focus-visible]:outline-solid">
       <h3 className="line-clamp-2 text-step-2 font-bold [overflow-wrap:anywhere]">
@@ -80,7 +81,7 @@ export function PostingCard({ posting, name, showStatus = false }: { posting: Ch
       <p className="mt-auto flex items-start gap-1.5 pt-4 text-step--1 text-muted">
         <Clock aria-hidden="true" size={16} strokeWidth={1.75} className="mt-0.5 shrink-0" />
         <span>
-          <Ago at={posting.postedAt} height={posting.height} render={JOBS.card.posted} /> · {posting.status === "open" ? JOBS.card.closes(endsIn(posting.expiresAt, posting.height)) : JOBS.posting.status[posting.status]}
+          <Ago at={posting.postedAt} height={posting.height} render={JOBS.card.posted} /> · {posting.status === "open" ? JOBS.card.closes(endsIn(posting.expiresAt, posting.height, pace)) : JOBS.posting.status[posting.status]}
         </span>
       </p>
     </article>

@@ -82,8 +82,10 @@ Shared with `packages/chain`.
   zeros. **Chosen here** over a `u128` pair so that every byte string in the programs uses the one
   packing rule.
 - **Heights** are `u32` block heights. Wherever a number of days becomes blocks, a day is 28,800
-  blocks, which assumes a block about every 3 seconds. If blocks come more slowly, a period lasts
-  longer in days, never shorter.
+  blocks, which is 24 hours only at one block every 3 seconds. While blocks come faster, a period
+  runs shorter in 24-hour days: testnet made a block about every 2.18 seconds over the 28,800
+  blocks before 2026-12-08, so a day of blocks was about 17.4 hours, 30 days about 22, and 365
+  days about 265. The length of a day is Joshua's choice before the one deployment (PLAN.md).
 
 ## kalux_names_v1
 
@@ -102,8 +104,8 @@ Rules it holds:
   stolen name is an impersonation tool, so v1 has none.
 - **A released name is held for 365 days** (`RELEASE_HOLD_BLOCKS` = 10,512,000 blocks). Inside
   the hold only the account that released it may register it again; after it, anyone may.
-  **Chosen here**: a year, so people who used to write to that name have time to learn it changed
-  hands before a newcomer can take it.
+  **Chosen here**: 365 days of 28,800 blocks (a year only at 3 s a block; see Heights), so people
+  who used to write to that name have time to learn it changed hands before a newcomer can take it.
 - **`released[key]` survives a later registration.** Each `release` sets it to the releasing
   account and the height, and nothing removes it: a later registration of the name, by the same
   account or another, leaves it in place, and only the next release of the name overwrites it.
@@ -1039,7 +1041,7 @@ account" costs a cheater nothing. What the program builds, and what it does not:
 | The business cannot hold back or cancel a review once its offer is accepted | Yes, with a fresh salt | `accept` mints the `ReviewTicket` to the customer in the same transaction; no function cancels a ticket or an offer (R-12 A). The ticket's job id is computed in `accept` from the offer id and the customer's salt, so an offer that repeats an earlier offer's nonce still gets a job id of its own (`test_later_job_same_nonce`). The customer's app must make the salt at random for each acceptance: the same offer id with the same salt is the same job id, and its second review is refused |
 | The business cannot review itself from its own account | Yes | `offer` refuses `to` equal to the business (the signer) |
 | The business cannot review itself from other accounts | **No** | One other account can accept any number of offers, and its reviews cannot be told apart from different customers' reviews |
-| Some work was done, or money changed hands | **No** | Accepting comes before any work; a stranger who talks the business into an offer can review it for a year whether or not work follows |
+| Some work was done, or money changed hands | **No** | Accepting comes before any work; a stranger who talks the business into an offer can review it for 365 days of 28,800 blocks after the deadline (about 265 days at 2.18 s) whether or not work follows |
 | The customer is not named | Yes, with limits | The customer's account is never an input of on-chain code and never stored; each review sits under its own job id. The business knows it, Shield's proving service sees it while it proves, and timing can point to it (What is public) |
 | One review per job | Yes | `reviews` is keyed by the job id, for good (a withdrawn or removed review keeps its id taken), and the ticket is spent |
 | A person's account is never reviewed | Yes, on chain | `review` requires `account_kind[business]` to be business (R-8 A) |
@@ -2034,8 +2036,10 @@ What the test framework can and cannot do, found by trying it:
   name a posting publishes.
 - **The admin key** can upgrade every program and run the admin's functions (The admin). The
   admin's functions accept only direct calls from it.
-- **Block time**: every day in these programs is 28,800 blocks (one every 3 seconds). Slower
-  blocks make holds and postings last longer in days.
+- **Block time**: every day in these programs is 28,800 blocks (24 hours at one block every 3
+  seconds). Blocks come faster than that today (about 2.18 seconds on testnet, 2026-12-08), so
+  holds, postings, offers, review windows and marks run shorter in 24-hour days: about 17 hours
+  for each day of blocks. Slower blocks would make them longer.
 - **Packed bytes are opaque** to the programs (Encodings).
 - **Letters cannot be moderated, counted or limited** on chain, and nothing on chain is ever
   deleted: a letter, once sent, stays a record for good, readable by whoever holds its owner's
