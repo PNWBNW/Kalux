@@ -37,7 +37,7 @@ Each slice is one pull request (or a few small ones) and ends when its test pass
 | 15 | Job offers and reviews (decision 18) | A business sends a job offer, the customer accepts it and reviews the business once; the review shows on the business's profile without naming the customer. Built (#61, #65) over chain's bindings; waits on deploying `kalux_reviews_v1` and the record probe |
 | 16 | Credentials: work history (decision 20) | A worker asks, the business vouches, and the worker shows chosen facts that a reader checks. Built (#60, #66, #70); waits on deploying `kalux_credentials_v1` |
 | 17 | The business mark (decision 19) | A marker checks a business's domain and marks it, the business accepts, and "Domain checked: <domain>" shows beside its name. Built (#62, #67, #71); waits on deploying `kalux_marks_v1` |
-| 18 | Opportunities (decision 20) | A business posts an opportunity, another responds with a signed first message, and the poster reads the response. Built (#63, #69, #72), and sending one privately to chosen businesses (#75); waits on deploying `kalux_opportunities_v1` |
+| 18 | Opportunities (decision 20) | A business posts an opportunity, another responds with a signed first message, and the poster reads the response. Built (#63, #69, #72), and sending one privately to chosen businesses (#75); waits on deploying `kalux_opportunities_v1` and `kalux_letters_v1` (sending privately waits on `kalux_letters_v1` and `kalux_names_v1`) |
 
 Mainnet comes after the beta.
 
