@@ -100,7 +100,9 @@ describe("the words", () => {
     expect(REVIEWS.form.wordsHint).toMatch(/^Do not name people\./);
     expect(REVIEWS.form.what).toContain("Withdrawing clears the review from what the reviews program shows now, but the chain's history keeps the words for good. So does a revision: the words it replaced stay in the chain's history.");
     // C1: a review never names the end of its window, so no line warns that it may (service.ts beforeBound).
-    expect(REVIEWS.form.what).toContain("You can post a review until about an hour before the time to review this job ends. After that this app does not send one.");
+    expect(REVIEWS.form.what).toContain("You can post a review until about 45 minutes (1,200 blocks) before the time to review this job ends. After that this app does not send one.");
+    expect(REVIEWS.window.closing).toBe("Too late to review this job here: this app stops sending reviews about 45 minutes (1,200 blocks) before the time to review ends.");
+    for (const line of [...REVIEWS.form.what, REVIEWS.window.closing]) expect(line).not.toMatch(/about an hour/);
     expect(REVIEWS.form.what.join(" ")).not.toMatch(/worked out/);
     expect(REVIEWS.withdraw.confirm).toBe(
       "Withdrawing clears the stars, tags and words from what the reviews program shows now and hides the business's reply. The chain's history still keeps them. It cannot be undone, and this job cannot be reviewed again.",
@@ -158,7 +160,7 @@ describe("the page, a customer", () => {
     expect(html).not.toContain("<textarea");
   });
 
-  it("about an hour before the window closes, no form: this app no longer sends a review then (C1)", () => {
+  it("1,200 blocks (about 45 minutes) before the window closes, no form: this app no longer sends a review then (C1)", () => {
     const closes = reviewOpenUntil(OPEN);
     const m = (height: number) => model({ height, store: { ...model().store!, jobs: { v: 1, offered: [], received: [received(1)] } } });
     // In that last hour the window has not ended on chain, so the page says only that this app stops.

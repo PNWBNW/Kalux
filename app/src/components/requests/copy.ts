@@ -10,6 +10,7 @@ import { MAX_PRIVATE_TO } from "../../requests/kept";
 import type { PrivateTo } from "../../requests/kept";
 import { REQUEST_MAX_DAYS } from "@kalux/chain";
 import { fragmentHref } from "../address/fragment";
+import { DAY_WORDS } from "../when/days_copy";
 
 const n = (x: number) => x.toLocaleString("en-US");
 
@@ -139,7 +140,7 @@ export const REQUESTS = {
     description: "Description",
     descriptionHint: `Up to ${n(REQUEST_TEXT_LIMITS.description)} characters.`,
     days: "How long it takes answers",
-    daysHint: `1 to ${n(REQUEST_MAX_DAYS)} days. It ends on its own after that.`,
+    daysHint: `1 to ${n(REQUEST_MAX_DAYS)} days. It ends on its own after that. ${DAY_WORDS.dayHere}`,
     dayCount: (d: number) => (d === 1 ? "1 day" : `${n(d)} days`),
     how: "How to send it",
     onBoard: "On the board",

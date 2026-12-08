@@ -7,9 +7,13 @@
 
 import { REVIEW_TAGS, type ReviewTag } from "@kalux/core";
 import type { OutboxProblem } from "../../messages/outbox";
+import { ACCEPT_WINDOW_BLOCKS } from "../../reviews/service";
 import type { ReviewRefusal } from "../../reviews/writing";
 import type { Until } from "../when/days";
-import { cap, withPace } from "../when/days_copy";
+import { blocksTime, cap, withPace } from "../when/days_copy";
+
+/** The last stretch before the time to review ends in which this app no longer sends a review (service.ts beforeBound), at the measured pace: "about 45 minutes (1,200 blocks)". */
+const LAST_STRETCH = blocksTime(ACCEPT_WINDOW_BLOCKS);
 
 export const REVIEWS_PATHS = { home: "/reviews/" } as const;
 
@@ -70,9 +74,9 @@ export const REVIEWS = {
       landed === 0 && cleared === 0 ? "Nothing new on chain." : [landed > 0 ? `${plural(landed, "change", "changes")} reached the chain.` : "", cleared > 0 ? `${plural(cleared, "given up send", "given up sends")} can no longer land and ${cleared === 1 ? "was" : "were"} forgotten.` : ""].filter(Boolean).join(" "),
   },
   window: {
-    /** At the chain's measured pace, or in days of 28,800 blocks with the pace measured on testnet; until about an hour of blocks before the window closes (service.ts beforeBound). */
+    /** At the chain's measured pace, or in days of 28,800 blocks with the pace measured on testnet; until ACCEPT_WINDOW_BLOCKS before the window closes (service.ts beforeBound). */
     left: (until: Until) => withPace(until, `${cap(until.words)} left to review this job`),
-    closing: "Too late to review this job here: this app stops sending reviews about an hour before the time to review ends.",
+    closing: `Too late to review this job here: this app stops sending reviews ${LAST_STRETCH} before the time to review ends.`,
     closed: "The time to review this job has ended.",
   },
   form: {
@@ -90,7 +94,7 @@ export const REVIEWS = {
       "The fee is paid privately. If Shield cannot pay it privately, nothing is sent.",
       "You can revise it once, and withdraw it. Withdrawing clears it and hides the reply; the chain keeps that a review of this job was withdrawn.",
       "Withdrawing clears the review from what the reviews program shows now, but the chain's history keeps the words for good. So does a revision: the words it replaced stay in the chain's history.",
-      "You can post a review until about an hour before the time to review this job ends. After that this app does not send one.",
+      `You can post a review until ${LAST_STRETCH} before the time to review this job ends. After that this app does not send one.`,
     ],
     button: "Post the review",
     sending: "Posting",

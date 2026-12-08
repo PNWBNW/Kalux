@@ -1130,7 +1130,7 @@ and 86,781 (all measured, `leo synthesize`, 2026-12-06).
   `accept_by + REVIEW_WINDOW` (`review`), and the on-chain code refuses once the height is past
   it, so an acceptance still lands by the deadline and a review inside its window, and neither
   bound is shown. The app names a block a fixed number ahead of the height it reads (1,200, about
-  an hour), as it does for `kalux_jobs_v1`'s `post`, and refuses before Shield is asked once that
+  45 minutes at the pace measured on testnet, 2.18 seconds a block on 2026-12-08), as it does for `kalux_jobs_v1`'s `post`, and refuses before Shield is asked once that
   block would not be below the bound, so it never names the bound. As with `post`, once the chain is past
   `valid_until` a call that has not landed never will, so the page can say "This offer can no
   longer be accepted" for certain.
@@ -2052,7 +2052,8 @@ What the test framework can and cannot do, found by trying it:
 - **A review's height can point to its author.** The review shows the block it was written at;
   someone who knows when a customer hired a business may match them. The offer's deadline and the
   acceptance are not tied to the review by anything public, as long as the app never names a bound
-  as `valid_until` (it refuses about an hour before either bound instead).
+  as `valid_until` (it refuses 1,200 blocks, about 45 minutes at the measured pace, before either
+  bound instead).
 - **A review's two time limits are tested in halves, for want of a second height:** that
   `valid_until` cannot be past the deadline (`accept`) or the end of the window (`review`), in the
   circuit, and that the chain refuses a call past its `valid_until`, with a `valid_until` of 0

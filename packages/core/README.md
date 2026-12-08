@@ -223,7 +223,7 @@ no time; the order is the order this device read them in.
 | `note` | `text`: written by this app for its own person, never sent |
 | `vouch_request` | `kind` (a credential kind), `lock` (the lock of the worker's secret, base64url, 32 bytes; never the secret, and no account: the business's app makes the holder commitment from the lock and the account the conversation is with), `note` |
 | `credential` | `request` (the `vouch_request` it answers), `issuerName`, `seed` (base64url, 32 bytes), `facts` (8 records, base64url); only the outer shape is checked here, `openDelivery` does the rest. The sender records it with `recordCredentialSent`, which keeps a note in its place |
-| `credential_kept` | `id` (decimal text, 1 to 2^248 - 1): the worker kept that credential, so the business's app removes the seed from its `vouched` entry, if that entry is at "delivered" |
+| `credential_kept` | `id` (decimal text, 1 to 2^248 - 1): the worker kept that credential, so the business's app removes the seed from its `vouched` entry, if that entry is at "issued" or "delivered" (one still "saved" is not changed; the id is public once the issue lands) |
 | `opportunity_response` | `poster` (the poster's address text), `opportunityId`, `name` (the responding business's name), `note` (up to 2,000 bytes, may be empty), `listing` (a listing id as decimal text, 1 to 2^248 - 1, or null). Only ever the first message of a conversation, sealed to the opportunity's response key (crypto's `sealResponse`); in a slot it is dropped as `not_expected`. `respondsTo(message, poster, id)` is the poster's check that it names the opportunity whose key opened it |
 
 ## The hello
@@ -387,8 +387,11 @@ reader shown both months.
   secret, the seed and the 8 records, kept in the worker's `credentials`. Whoever holds the seed
   can show any fact. This package keeps the business's seed in one place, its `vouched` entry,
   and `vouchedAfterKept` removes it there when the worker's `credential_kept` arrives for an
-  entry at "delivered" (at any other stage the message changes nothing, since the id is public
-  from the moment the issue lands and the message could come before the opening was sent). The
+  entry at "issued" or "delivered". "Issued" counts because a device restored from a file saved
+  before the delivery holds the entry at that stage while another device delivered it. An entry
+  still "saved" (not seen on chain) is not changed, nor one already kept. The id is public once
+  the issue lands, so the message could come before the opening was sent; that worker then never
+  gets one, which only the worker's own app could cause and only the worker loses. The
   `credential` message the business sent also carries the seed: `recordCredentialSent` records
   it as a note under the same message id, so the seed and the records never reach the
   conversation's collection or its pages. `recordSent` would keep the whole message, so the app

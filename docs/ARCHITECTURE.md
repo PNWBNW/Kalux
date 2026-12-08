@@ -308,7 +308,8 @@ on a business's profile. The program is `kalux_reviews_v1`; its bindings are cha
   conversations. Kalux moves no money: once an offer is accepted, paying for the work happens in
   Hewn.
 - **Accepting.** The customer's app lists the account's JobOffer records through Shield, checks
-  each against the chain (sender, business account, whole-day deadline, at least 100 blocks left)
+  each against the chain (sender, business account, whole-day deadline, more than
+  `ACCEPT_WINDOW_BLOCKS` left: 1,200 blocks, about 45 minutes at the measured pace)
   and accepts one by spending it: the same transaction gives the customer a one-use review ticket.
 - **A review.** One per accepted job, spending the ticket: stars, tags and words, checked by core's
   review rules (no street address, email address or phone number) and fitted to the program's 992

@@ -8,12 +8,14 @@ import { JOBS } from "../jobs/copy";
 import { ASK } from "../marks/ask_copy";
 import { MARKER } from "../marks/marker_copy";
 import { OPPORTUNITIES } from "../opportunities/copy";
+import { NAME_STEP } from "../app/copy";
 import { POST } from "../post/copy";
+import { REQUESTS } from "../requests/copy";
 import { OFFERS } from "../reviews/copy";
 import { REVIEWS } from "../reviews/review_copy";
 import { PACE_SPAN, RETRY_MS, blockTimesFor, createBlockTimes } from "./block_times";
 import { ahead, dayHours, untilWords, usablePace } from "./days";
-import { DAY_WORDS, MEASURED_PACE, realDays, withPace } from "./days_copy";
+import { DAY_WORDS, MEASURED_PACE, blocksTime, realDays, withPace } from "./days_copy";
 import { BlockTimesProvider, useUntil } from "./When";
 import type { Conversation } from "@kalux/core";
 import { readable } from "../copy_rules";
@@ -107,7 +109,7 @@ describe("a length offered in days", () => {
   it("says once that a day here is 28,800 blocks, about 17 hours at today's pace", () => {
     expect(dayHours(MEASURED_PACE.seconds)).toBe(17);
     expect(DAY_WORDS.dayHere).toBe("A day here is 28,800 blocks, about 17 hours at today's pace (a block about every 2.18 seconds on testnet, December 8, 2026), not 24 hours.");
-    for (const hint of [OFFERS.send.daysLine, OPPORTUNITIES.form.daysHint, POST.form.daysHint, MARKER.form.daysHint(400), JOBS.timeNote]) expect(hint).toContain(DAY_WORDS.dayHere);
+    for (const hint of [OFFERS.send.daysLine, OPPORTUNITIES.form.daysHint, POST.form.daysHint, REQUESTS.write.daysHint, MARKER.form.daysHint(400), JOBS.timeNote]) expect(hint).toContain(DAY_WORDS.dayHere);
     expect(realDays(365)).toBe(265);
     expect(realDays(400)).toBe(291);
     expect(OFFERS.send.warning).not.toMatch(/a year/);
@@ -118,6 +120,20 @@ describe("a length offered in days", () => {
     for (const line of kept) expect(line).not.toMatch(/a year/);
     for (const line of kept) expect(line).toContain("365 days of 28,800 blocks");
     expect(MARKER.kept.lead).toContain("about 265 days at today's pace");
+    // A released name is held 365 days of 28,800 blocks (RELEASE_HOLD_BLOCKS), never "a year".
+    expect(NAME_STEP.available.held("acme")).toBe("acme was given up less than 365 days of 28,800 blocks ago, about 265 days at today's pace, and only the account that gave it up may take it back until then.");
+    expect(NAME_STEP.available.held("acme")).not.toMatch(/a year/);
+  });
+
+  it("says the last stretch before a deadline from the measured pace, never \"about an hour\" for 1,200 blocks", () => {
+    // 1,200 blocks at 2.18 seconds is 43.6 minutes.
+    expect(blocksTime(1_200)).toBe("about 45 minutes (1,200 blocks)");
+    expect(blocksTime(1)).toBe("less than 5 minutes (1 block)");
+    expect(blocksTime(1_651)).toBe("about an hour (1,651 blocks)");
+    expect(blocksTime(DAY)).toBe("about 17 hours (28,800 blocks)");
+    for (const line of [OFFERS.send.daysLine, OFFERS.sent.closing, ...OFFERS.accept.what, REVIEWS.window.closing, ...REVIEWS.form.what]) expect(line).not.toMatch(/about an hour/);
+    expect(OFFERS.send.daysLine).toContain(blocksTime(1_200));
+    expect(REVIEWS.window.closing).toContain(blocksTime(1_200));
   });
 
   it("without a pace, say what was measured and when, never that blocks come faster today", () => {
