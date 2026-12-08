@@ -129,7 +129,7 @@ Written and tested, not deployed (`programs/README.md` has each one's contract):
   id and can mark it replaced or withdrawn. Public: the issuing account, its name's key, a status
   and two heights; the person, their account and the words are never inputs.
 - `kalux_marks_v1`: a marker account the admin adds checks a business's domain off chain and
-  signs a mark of up to 400 days of 28,800 blocks (about 295 days at the 2.2 seconds a block
+  signs a mark of up to 400 days of 28,800 blocks (about 293 days at the 2.2 seconds a block
   measured 2026-12-07) on a name key; the holder accepts it on chain, naming the checks, domain
   and evidence it read, before the app shows it ("Domain checked: <domain>", decision 19).
 - `kalux_opportunities_v1`: the business-to-business board. A business posts under its business
@@ -389,8 +389,8 @@ the pages in `app/src/components/marks/`. The program is `kalux_marks_v1`, with 
 Decision 20 and the opportunities design: a board where businesses post for other businesses. The
 logic is in `app/src/opportunities/`, the pages in `app/src/components/opportunities/`, under one
 nav entry, "Opportunities": the home with the board (`/opportunities/`), post (`/new/`), edit
-(`/edit/`), close (`/close/`), "Your opportunities" (`/yours/`), "Your responses" (`/sent/`) and
-"Responses received" (`/responses/`), and "Send an opportunity privately" (`/private/`). The
+(`/edit/`), close (`/close/`), "Your opportunities" (`/yours/`), "Your responses" (`/sent/`),
+"Responses received" (`/responses/`) and "Send an opportunity privately" (`/private/`). The
 program is `kalux_opportunities_v1`; responses and private opportunities go through
 `kalux_letters_v1`.
 
@@ -410,9 +410,10 @@ program is `kalux_opportunities_v1`; responses and private opportunities go thro
   kept; an admitted response becomes a connected conversation in Messages.
 - **Sending privately.** A business picks up to ten businesses, by name or from the directory, and
   the opportunity goes to each through Messages (`private.ts`): kept in the vault first, then a
-  signed hello with a fixed line that says only that an opportunity follows, then the words as one
-  message sealed in each conversation once the business answers. Nothing goes on the board and the
-  opportunities program is not called.
+  signed hello with a fixed line that says only that an opportunity follows (if a hello the
+  business wrote in Messages is still waiting to that business, that hello goes instead, with its
+  own line), then the words as one message sealed in each conversation once the business
+  answers. Nothing goes on the board and the opportunities program is not called.
 - **The vault.** Core's `opportunities` (posted; responded, with the responded markers; received)
   and `keys`; the app's `opportunity_sends`, `opportunity_responding`, `opportunity_received` and
   `opportunity_private`.
