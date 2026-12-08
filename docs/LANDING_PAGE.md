@@ -122,7 +122,7 @@ Kalux is being built and is not live yet. The listings on this page are samples.
 - **Three points:**
   - Nothing public will show where you applied, or how many people applied. Shield's proving service, which builds each proof for your wallet, will see which posting you applied to, though not what you wrote.
   - Applying will carry no fee from Kalux, only the Aleo network's own fee.
-  - Interviews, offers and messages will be sealed between you and the business.
+  - Offers and messages will be sealed between you and the business.
 - **Shown:** three sample job cards, each marked "Sample", in a list called "Sample job postings".
 
 ## 5. For customers
@@ -178,7 +178,7 @@ Kalux is being built and is not live yet. The listings on this page are samples.
 |---|---|---|
 | Job postings | Your resume | Your messages |
 | Business listings | Your work history and credentials | Who applied to what (nothing public shows it) |
-| That your account exists, and since when | A request you send to businesses you pick | Offers and agreements |
+| That your account exists, and since when | A request you send to businesses you pick | Job offers |
 | A request on the board, without your name | | |
 | Opportunities one business posts for others | | |
 | Reviews of a business, without the writer's name | | |
