@@ -7,7 +7,7 @@
 import { isTransactionId } from "@kalux/chain";
 import { type FakeShield, type ShieldPort, createFakeShield, sendWrite } from "@kalux/wallet";
 import type { FakeDirectory } from "../components/directory/sample_directory";
-import type { VaultSession } from "@kalux/vault";
+import type { VaultSession, VaultTransaction } from "@kalux/vault";
 import type { PublishDeps } from "./publish";
 
 const CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
@@ -82,7 +82,7 @@ export function memorySession(): Pick<VaultSession, "transaction"> & { readonly 
   let queue: Promise<unknown> = Promise.resolve();
   return {
     data,
-    transaction<T>(work: Parameters<VaultSession["transaction"]>[0]): Promise<T> {
+    transaction<T>(work: (tx: VaultTransaction) => T | Promise<T>): Promise<T> {
       const run = queue.then(async () => {
         const writes = new Map<string, unknown>();
         const value = await work({

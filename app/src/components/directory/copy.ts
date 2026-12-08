@@ -216,7 +216,7 @@ export const DIRECTORY = {
     busy: "Nothing was asked of Shield: it has not answered an earlier request from this app yet. Answer or close that one first.",
     cancelled: "Nothing was asked of Shield: the request was stopped before it reached Shield.",
     write_refused: "Nothing was asked of Shield: this app could not build the request. Nothing was signed or sent.",
-    publish_pending: "A listing you asked Shield to publish may still land. Try it again or give it up above before publishing another. Nothing was signed.",
+    publish_pending: "A listing you asked Shield to publish may still land. Try it again above, or wait for it, before publishing another. Nothing was signed.",
     in_progress: "This listing is being sent or given up in another tab or window. Nothing was signed here.",
     nothing_kept: "There is no listing waiting to be sent again. Nothing was signed.",
     kept_for_other: "The listing waiting to be sent was kept for another Shield account. Nothing was signed.",
@@ -257,7 +257,7 @@ export const DIRECTORY = {
     givingUp: "Giving up",
     retryNote: "Try again reads the network first: if the listing is already there, nothing is signed. If an earlier try lands later, the network refuses this copy, and its fee is still paid.",
     mayLandNote: "It cannot be given up while it may still land: the program does not let a listing name the last block it may land in, so nothing can show that it never will. Try again, and withdraw it from your list once it is there if you do not want it.",
-    blocked: "A listing you asked Shield to publish may still land. Try it again or give it up above before publishing another.",
+    blocked: "A listing you asked Shield to publish may still land. Try it again above, or wait for it, before publishing another.",
     landed: "Published. The network holds the listing you were waiting on, and your list shows it.",
     givenUp: "Given up. Nothing of it was on the network.",
     giveUpRefused: {

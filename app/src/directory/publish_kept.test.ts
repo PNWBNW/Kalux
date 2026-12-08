@@ -6,7 +6,7 @@
 // error says whether anything was sent cannot be told.
 
 import type { WriteRequest, WriteResult } from "@kalux/wallet";
-import { createAccount, unlockAccount } from "@kalux/vault";
+import { type VaultTransaction, createAccount, unlockAccount } from "@kalux/vault";
 import { describe, expect, it, vi } from "vitest";
 import { PASSPHRASE, memoryVault } from "../account/test_support";
 import type { HoldLock } from "../locks/hold";
@@ -275,7 +275,7 @@ describe("two tabs and a lock", () => {
     const racing = {
       ...deps,
       session: {
-        transaction: <T,>(work: Parameters<typeof session.transaction>[0]) => {
+        transaction: <T,>(work: (tx: VaultTransaction) => T | Promise<T>) => {
           reads++;
           if (reads === 2) {
             const raw = session.data.get(LISTING_SENDS_COLLECTION) as { v: 1; entry: Record<string, unknown> };
