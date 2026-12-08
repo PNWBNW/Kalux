@@ -15,6 +15,7 @@ for resume facts in `facts_copy.ts` and for credentials in `credentials_copy.ts`
 | `apply.test.ts` | The logic over the fake chain and the fake wallet |
 | `facts.test.ts` | Applying with 0, 1 and many resume facts over the fake chain: the business checks them, the same root links two applications, a changed disclosure shows as failed, the room is refused before sealing, lock and reopen |
 | `credentials.test.ts` | Applying with credentials over the fake chain and a scripted explorer: checked against the sender, set apart when bound to another account or none, a fifth refused, too long refused with what to drop, the room equal to the draft, lock and reopen, credentials that do not read, one credential sent twice |
+| `damaged_rows.test.ts` | The page data with one row that will not open (the resume, the credentials, an applicant list, a conversation; DAMAGED and ROLLED_BACK): the rest still reads, and any other error still throws |
 | `facts_shield.test.ts` | Facts and credentials through the wallet's real write path and fake Shield, with the letters program put in chain's table for that test only |
 
 ## How it works
