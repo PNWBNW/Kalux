@@ -1,13 +1,13 @@
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="brand/logo/kalux-logo-dark.svg">
-  <img src="brand/logo/kalux-logo.svg" alt="Kalux: Work, Trade, Connect" width="320">
+  <img src="brand/logo/kalux-logo.svg" alt="Kalux: Work, Hire, Connect" width="320">
 </picture>
 </p>
 
 <h1 align="center">Kalux</h1>
 
-<p align="center"><strong>Work · Trade · Connect</strong><br>
+<p align="center"><strong>Work · Hire · Connect</strong><br>
 A marketplace on Aleo where people and businesses find each other: work, customers and services.
 Private by default, public on purpose.</p>
 
