@@ -21,7 +21,7 @@ import {
 } from "@kalux/core";
 import { NETWORKS, createExplorer, programTable } from "@kalux/chain";
 import { fromBase64Url, toBase64Url } from "@kalux/crypto";
-import { type VaultContext, type VaultSession, createAccount, unlockAccount } from "@kalux/vault";
+import { MemoryStore, type VaultContext, type VaultSession, createAccount, exportAccount, importAccount, unlockAccount, vaultContext } from "@kalux/vault";
 import { ADDRESS_A, ADDRESS_B, PASSPHRASE, memoryVault } from "../account/test_support";
 import { type Deps, giveUp as giveUpMessage, loadBook, refresh, sayHello, startConversation } from "../messages/service";
 import { type FakeChain, fakeChain, me, namesTable, randomBytes } from "../messages/test_support";
@@ -450,6 +450,135 @@ describe("delivering, keeping and settling", () => {
     expect(opened && toBase64Url(opened)).toBe(seedText);
     // Without the ask's secret, Ana's key alone does not open it.
     expect(await openSeed(anaKeys, w.anaId, new Uint8Array(32), lock.value, message.body.sealedSeed)).toBeNull();
+  });
+
+  /** Ben saves his account file once the issue landed, before any delivery; a second device opens it. */
+  async function restoredAtIssued(w: World, ref: LocalId) {
+    const file = await exportAccount(w.ben.ctx, w.ben.session);
+    return async () => {
+      const other = vaultContext({ store: new MemoryStore() });
+      const opened = await importAccount(other, { file, username: "ben-works", role: "business", passphrase: PASSPHRASE });
+      if (!opened.ok) throw new Error(opened.reason);
+      const there: Party = { ctx: other, session: opened.session, deps: { ...w.ben.deps, session: opened.session } };
+      const b2 = credDeps(there, w.creds, w.benPort);
+      expect((await entryOf(b2, ref))?.stage).toBe("issued");
+      return { there, b2 };
+    };
+  }
+
+  it("on a device restored from a file saved at issued, the worker's credential_kept clears the seed and the opening is never sent again", { timeout: T }, async () => {
+    const w = await connected();
+    const request = await asked(w);
+    const v = await vouched(w, request);
+    expect((await entryOf(w.b, v.ref))?.stage).toBe("issued");
+    const seedText = (await entryOf(w.b, v.ref))!.seed!;
+    const restore = await restoredAtIssued(w, v.ref);
+
+    // The first device delivers; Ana keeps it and says so.
+    expect((await deliverCredential(w.b, v.ref)).ok).toBe(true);
+    expect((await refresh(w.ana.deps)).ok).toBe(true);
+    const got = await arrivals(w.a, w.anaId);
+    expect((await keepCredential(w.a, w.anaId, got.ok ? got.arrivals[0]!.messageId : "")).ok).toBe(true);
+
+    // A second device of Ben's, from the file. Nothing has read the letters there yet (the list
+    // page reads no letters of its own): settle runs on the file's book, and the row still shows
+    // the seed held and nothing delivered.
+    const { there, b2 } = await restore();
+    expect((await entryOf(b2, v.ref))?.seed).toBe(seedText);
+    expect((await settle(b2)).ok).toBe(true);
+    const stale = await readVouched(b2);
+    expect(stale.ok && stale.rows.map((r) => [r.entry.stage, r.delivery, r.entry.seed !== null])).toEqual([["issued", "none", true]]);
+
+    // Delivering reads the letters first and refuses before anything goes in the outbox or to
+    // Shield; the seed is deleted from this device in the same step.
+    const sentBefore = w.chain.log.length;
+    expect(await deliverCredential(b2, v.ref)).toEqual({ ok: false, reason: "delivered" });
+    expect(w.chain.log.length).toBe(sentBefore);
+    expect((await bookOf(there)).outbox.entries).toEqual([]);
+    const kept = (await bookOf(there)).conversations.get(w.benId)!.messages.filter((m) => !m.mine && m.message.kind === "credential_kept");
+    expect(kept).toHaveLength(1);
+    const after = await entryOf(b2, v.ref);
+    expect([after?.stage, after?.seed]).toEqual(["kept", null]);
+    for (const name of await there.session.list()) {
+      const value = await there.session.read(name).catch(async () => there.session.readBytes(name));
+      expect(value instanceof Uint8Array ? "" : JSON.stringify(value), name).not.toContain(seedText);
+    }
+    expect(await deliverCredential(b2, v.ref)).toEqual({ ok: false, reason: "no_seed" });
+    expect(w.chain.log.length).toBe(sentBefore);
+    const rows = await readVouched(b2);
+    expect(rows.ok && rows.rows.map((r) => [r.entry.stage, r.delivery])).toEqual([["kept", "landed"]]);
+    // Ana still holds one opening.
+    const anaC = (await bookOf(w.ana)).conversations.get(w.anaId)!;
+    expect(anaC.messages.filter((m) => !m.mine && m.message.kind === "credential")).toHaveLength(1);
+  });
+
+  it("on that restored device, settle alone also clears the seed once the letters were read", { timeout: T }, async () => {
+    const w = await connected();
+    const request = await asked(w);
+    const v = await vouched(w, request);
+    const restore = await restoredAtIssued(w, v.ref);
+    expect((await deliverCredential(w.b, v.ref)).ok).toBe(true);
+    expect((await refresh(w.ana.deps)).ok).toBe(true);
+    const got = await arrivals(w.a, w.anaId);
+    expect((await keepCredential(w.a, w.anaId, got.ok ? got.arrivals[0]!.messageId : "")).ok).toBe(true);
+    const { there, b2 } = await restore();
+    expect((await refresh(there.deps)).ok).toBe(true);
+    const s = await settle(b2);
+    expect(s.ok && s.settled.kept).toBe(1);
+    const after = await entryOf(b2, v.ref);
+    expect([after?.stage, after?.seed]).toEqual(["kept", null]);
+  });
+
+  it("refuses to deliver, sending nothing, when the letters cannot be read first", { timeout: T }, async () => {
+    const w = await connected();
+    const request = await asked(w);
+    const v = await vouched(w, request);
+    const blind: Deps = { ...w.ben.deps, letters: { ...w.ben.deps.letters, records: async () => ({ ok: false as const, reason: "unreadable" }) } };
+    const b = { ...w.b, messages: blind };
+    const sentBefore = w.chain.log.length;
+    expect(await deliverCredential(b, v.ref)).toEqual({ ok: false, reason: "unreadable" });
+    expect(w.chain.log.length).toBe(sentBefore);
+    expect((await bookOf(w.ben)).outbox.entries).toEqual([]);
+    expect((await entryOf(w.b, v.ref))?.stage).toBe("issued");
+  });
+
+  it("a device restored from a file saved before the delivery may send the opening again until the worker's credential_kept is read there", { timeout: T }, async () => {
+    // The limit app/src/credentials/README.md states: the restored device cannot see the first
+    // device's `credential` message (it goes as pages, which give the sender no copy), so it
+    // signs and sends a second one under the same counter. Ana, who read the first, drops the
+    // second; once her credential_kept is read, both devices delete the seed.
+    const w = await connected();
+    const request = await asked(w);
+    const v = await vouched(w, request);
+    const restore = await restoredAtIssued(w, v.ref);
+    expect((await deliverCredential(w.b, v.ref)).ok).toBe(true);
+    expect((await refresh(w.ana.deps)).ok).toBe(true);
+    const { b2 } = await restore();
+    const sentBefore = w.chain.log.length;
+    expect((await deliverCredential(b2, v.ref)).ok).toBe(true);
+    expect(w.chain.log.length).toBeGreaterThan(sentBefore);
+    expect((await refresh(w.ana.deps)).ok).toBe(true);
+    const got = await arrivals(w.a, w.anaId);
+    expect(got.ok && got.arrivals.length).toBe(1);
+    expect((await keepCredential(w.a, w.anaId, got.ok ? got.arrivals[0]!.messageId : "")).ok).toBe(true);
+    for (const d of [w.b, b2]) {
+      expect((await refresh(d.messages)).ok).toBe(true);
+      expect((await settle(d)).ok).toBe(true);
+      const e = await entryOf(d, v.ref);
+      expect([e?.stage, e?.seed]).toEqual(["kept", null]);
+    }
+  });
+
+  it("a credential_kept naming an entry still saved (not seen on chain) changes nothing", { timeout: T }, async () => {
+    const w = await connected();
+    const request = await asked(w);
+    w.creds.failNext(ADDRESS_B, { kind: "not_sent", problem: "declined", detail: "declined" });
+    const v = await vouch(w.b, w.benId, request, ROOFER);
+    if (!v.ok) throw new Error(v.reason);
+    const before = await entryOf(w.b, v.ref);
+    expect(before?.stage).toBe("saved");
+    expect((await settle(w.b)).ok).toBe(true);
+    expect(await entryOf(w.b, v.ref)).toEqual(before);
   });
 });
 

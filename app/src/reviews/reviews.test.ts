@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { REVIEWS_PROGRAM, REVIEW_WINDOW, nameKey } from "@kalux/chain";
 import { type AccountKind, readCollection } from "@kalux/core";
-import { type VaultSession, createAccount } from "@kalux/vault";
+import { MemoryStore, type VaultSession, createAccount, exportAccount, importAccount, vaultContext } from "@kalux/vault";
 import { createFakeShield, readRecords, sendWrite } from "@kalux/wallet";
 import { ADDRESS_A, ADDRESS_B, PASSPHRASE, memoryVault } from "../account/test_support";
 import { transactionId } from "../directory/test_support";
@@ -17,7 +17,7 @@ import { ADDRESS_C, type FakeChain, fakeChain, me, namesTable, randomBytes } fro
 import { reviewsPort } from "./port";
 import { REVIEWS_PAGE_SIZE, readAccountReviews, readProfileReviews, summarize } from "./profile";
 import { REVIEW_SENDS_COLLECTION, parseReviewSends } from "./review_sends";
-import { type OffersDeps, RESEND_WAIT_MS, acceptOffer, findOffers, sendOffer } from "./service";
+import { type OffersDeps, RESEND_WAIT_MS, acceptOffer, findOffers, loadStore, sendOffer } from "./service";
 import { CLEARED_TEXT, type FakeReviews, REPLY_FN, REVIEW_FN, REVISE_FN, WITHDRAW_FN, fakeReviews, idOf, namesText, reviewsText } from "./test_support";
 import { REVIEWS_COLLECTION, checkReviews, giveUpReply, giveUpReview, loadReviewStore, replyToReview, retryReply, retryReview, reviseReview, withdrawReview, writeReview } from "./writing";
 
@@ -461,6 +461,94 @@ describe("when a send fails", () => {
       expect(parseReviewSends(await tx.read(REVIEW_SENDS_COLLECTION))).not.toBeNull();
     });
     expect(parseReviewSends({ v: 1, authored: [{ job: "1", change: "revise", status: "failed", problem: null, mayHaveLanded: false, lastTry: null, landBy: null, txIds: [], prior: null }], replies: [] })).toBeNull();
+  });
+});
+
+describe("a device restored from a file saved before accepting", () => {
+  /** Ben offers, Ana saves her account file, then accepts on her first device. The file and her context. */
+  async function savedBeforeAccepting() {
+    const letters = fakeChain();
+    const fake = fakeReviews();
+    fake.setName(ADDRESS_A, "ana-k", "person");
+    fake.setName(ADDRESS_B, "ben-works", "business");
+    const ctx = memoryVault();
+    const made = await createAccount(ctx, { username: "ana-k", role: "worker", passphrase: PASSPHRASE });
+    if (!made.ok) throw new Error(made.reason);
+    const anaDeps: Deps = { session: made.session, me: me(ADDRESS_A, "ana-k", "person"), letters: letters.port(ADDRESS_A), lookup: NAMES, now: tick, random: randomBytes, refused: new Set() };
+    const anaPort = fake.port(ADDRESS_A);
+    const ana: Party = { session: made.session, deps: anaDeps, offers: { session: made.session, chain: { explorer: fake.explorer }, port: anaPort, me: anaDeps.me, now: () => clock, random: randomBytes }, port: anaPort };
+    const ben = await party(letters, fake, ADDRESS_B, "ben-works", "business");
+    const started = await startConversation(ana.deps, "ben-works");
+    if (!started.ok) throw new Error(started.reason);
+    expect((await sayHello(ana.deps, started.id, "Hello")).ok).toBe(true);
+    expect((await refresh(ben.deps)).ok).toBe(true);
+    const benBook = await loadBook(ben.session);
+    if (!benBook.ok) throw new Error();
+    expect((await sayHello(ben.deps, benBook.book.index.entries[0]!.id, "Hi")).ok).toBe(true);
+    expect((await refresh(ana.deps)).ok).toBe(true);
+    expect(await sendOffer(ben.offers, benBook.book.index.entries[0]!.id, 14)).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
+    const found = await findOffers(ana.offers);
+    const open = found.ok ? found.offers.find((o) => o.state === "open") : undefined;
+    if (!open) throw new Error("no open offer");
+    const file = await exportAccount(ctx, ana.session);
+    expect(await acceptOffer(ana.offers, open.offerId)).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
+    const job = (await kept(ana)).jobs.received[0]!.job;
+    const other = vaultContext({ store: new MemoryStore() });
+    const opened = await importAccount(other, { file, username: "ana-k", role: "worker", passphrase: PASSPHRASE });
+    if (!opened.ok) throw new Error(opened.reason);
+    return { fake, ana, anaId: started.id, open, job, restored: opened.session };
+  }
+
+  it("keeps the job from the unspent ticket, tied to its conversation by the spent offer, and writes the review", async () => {
+    const t = await savedBeforeAccepting();
+    const port = t.fake.port(ADDRESS_A);
+    const there: OffersDeps = { ...t.ana.offers, session: t.restored, port };
+    // The file holds no acceptance and no job.
+    const before = await kept({ ...t.ana, session: t.restored });
+    expect(before.jobs.received).toEqual([]);
+    expect((await loadStore(t.restored))?.sends.accepts).toEqual([]);
+    expect(await writeReview(there, t.job, GOOD)).toEqual({ ok: false, reason: "no_job" });
+    // Opening the offers keeps the job from the ticket Shield lists.
+    const found = await findOffers(there);
+    expect(found.ok).toBe(true);
+    const received = (await kept({ ...t.ana, session: t.restored })).jobs.received;
+    expect(received).toEqual([expect.objectContaining({ job: t.job, conversationId: t.anaId, business: ADDRESS_B, acceptBy: t.open.acceptBy, about: t.open.about, stage: "accepted" })]);
+    // Nothing was signed to keep it, and the review goes from this device.
+    expect(port.sent).toEqual([]);
+    expect(await writeReview(there, t.job, GOOD)).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
+    expect(t.fake.reviews.get(t.job)).toMatchObject({ business: ADDRESS_B, stars: 4 });
+    // Once the ticket is spent, opening the offers again keeps nothing more.
+    expect((await findOffers(there)).ok).toBe(true);
+    expect((await kept({ ...t.ana, session: t.restored })).jobs.received).toHaveLength(1);
+  });
+
+  it("with the spent offer not listed, ties the job to the conversation with the business's account", async () => {
+    const t = await savedBeforeAccepting();
+    const port = t.fake.port(ADDRESS_A);
+    const records = async () => {
+      const r = await port.records();
+      return r.ok ? { ...r, records: r.records.filter((x) => (x as { recordName: string }).recordName !== "JobOffer") } : r;
+    };
+    const there: OffersDeps = { ...t.ana.offers, session: t.restored, port: { ...port, records } };
+    expect((await findOffers(there)).ok).toBe(true);
+    const received = (await kept({ ...t.ana, session: t.restored })).jobs.received;
+    expect(received).toEqual([expect.objectContaining({ job: t.job, conversationId: t.anaId, business: ADDRESS_B, acceptBy: t.open.acceptBy, stage: "accepted" })]);
+    expect(await writeReview(there, t.job, GOOD)).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
+  });
+
+  it("keeps nothing from a ticket whose business has no conversation here", async () => {
+    const t = await savedBeforeAccepting();
+    const port = t.fake.port(ADDRESS_A);
+    const records = async () => {
+      const r = await port.records();
+      return r.ok ? { ...r, records: r.records.filter((x) => (x as { recordName: string }).recordName !== "JobOffer") } : r;
+    };
+    // A restored vault with no conversation: a fresh account standing in for it.
+    const empty = await createAccount(memoryVault(), { username: "ana-k", role: "worker", passphrase: PASSPHRASE });
+    if (!empty.ok) throw new Error(empty.reason);
+    const there: OffersDeps = { ...t.ana.offers, session: empty.session, port: { ...port, records } };
+    expect((await findOffers(there)).ok).toBe(true);
+    expect((await kept({ ...t.ana, session: empty.session })).jobs.received).toEqual([]);
   });
 });
 

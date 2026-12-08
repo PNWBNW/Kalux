@@ -78,6 +78,18 @@ The customer's accepted job (`ReceivedJob`) is kept only once the ticket is in i
 the job id exists only after acceptance. The business's `OfferedJob` gets the job id when
 `checkOffersSent` finds the JobAccepted record.
 
+A device restored from a saved-account file made before accepting has no entry in
+`job_offer_sends` for that acceptance, and the JobOffer is spent, so it is not listed. `findOffers`
+still keeps the job, from every unspent ReviewTicket of this account whose job is not kept and
+that has no acceptance entry (`restorable`): the job, the business and `accept_by` come from the
+ticket. The conversation is the one the accepted offer's `about` checks against when Shield still
+lists that spent JobOffer; otherwise the connected conversation with the ticket's business account,
+with an `about` made on this device under that conversation's pair key (the ticket does not carry
+the offer's). Nothing is signed for it and no line is added to the conversation. A ticket whose
+business has no connected conversation on this device is not kept, since core's `ReceivedJob`
+always names one; the review can then be written from a device that has the conversation. A spent
+ticket (its review written) is never kept this way.
+
 ## When a send fails
 
 As in `app/src/post`: the entry stays with why it failed. An acceptance Shield said is on chain,
@@ -194,5 +206,8 @@ nothing is sent.
 - `/reviews/` is linked from each door's Your side too, and from the "Review this job" links
   beside accepted offers.
 - The page offers no "Tell the business first" step of its own: it links to the conversation.
+- A device restored from a file saved before accepting keeps the job from its ticket only once it
+  holds a connected conversation with that business (core's `ReceivedJob` names one); until then
+  the review can be written only from a device that has it.
 - A business reads the reviews of its own account a page at a time on `/reviews/`; a revision of a
   review it replied to shows the reply form again for the new version.

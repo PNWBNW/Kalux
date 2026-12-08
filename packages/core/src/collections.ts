@@ -601,17 +601,20 @@ export const canVouch = (vouched: Vouched): boolean => vouched.entries.length < 
 
 /**
  * The list after the worker's `credential_kept` for `id` arrives from `subject`: that entry, and
- * only that one, loses its seed and is marked kept. It must be delivered: the id is public from
- * the moment the issue lands, so the message can come before the opening was ever sent, and an
- * entry marked kept then could never be delivered. An id this list does not hold for that
- * subject, or an entry at any other stage, changes nothing. This removes the seed from `vouched`
- * only; the sent `credential` message never held it in the conversation when it was recorded
- * with `recordCredentialSent`.
+ * only that one, loses its seed and is marked kept. It must be on chain, "issued" or "delivered".
+ * "Issued" counts because a device restored from a saved-account file made before the delivery
+ * holds the entry at that stage while another device delivered it: the worker's word is what tells
+ * this device the opening arrived. The id is public from the moment the issue lands, so a worker
+ * could send the message before any opening was sent; that worker then never gets one, which only
+ * the worker's own app could cause and only the worker loses. An entry still "saved" (not seen on
+ * chain), an id this list does not hold for that subject, or one already kept, changes nothing.
+ * This removes the seed from `vouched` only; the sent `credential` message never held it in the
+ * conversation when it was recorded with `recordCredentialSent`.
  */
 export function vouchedAfterKept(vouched: Vouched, subject: string, id: string): Vouched {
   return {
     v: 1,
-    entries: vouched.entries.map((e) => (e.id === id && e.subject === subject && e.stage === "delivered" ? { ...e, seed: null, stage: "kept" as const } : e)),
+    entries: vouched.entries.map((e) => (e.id === id && e.subject === subject && (e.stage === "issued" || e.stage === "delivered") ? { ...e, seed: null, stage: "kept" as const } : e)),
   };
 }
 
