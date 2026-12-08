@@ -206,5 +206,8 @@ nothing is sent.
 - `/reviews/` is linked from each door's Your side too, and from the "Review this job" links
   beside accepted offers.
 - The page offers no "Tell the business first" step of its own: it links to the conversation.
+- A device restored from a file saved before accepting keeps the job from its ticket only once it
+  holds a connected conversation with that business (core's `ReceivedJob` names one); until then
+  the review can be written only from a device that has it.
 - A business reads the reviews of its own account a page at a time on `/reviews/`; a revision of a
   review it replied to shows the reply form again for the new version.

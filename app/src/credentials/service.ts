@@ -81,7 +81,7 @@ import { equalBytes, fromBase64Url, toBase64Url } from "@kalux/crypto";
 import type { VaultSession, VaultTransaction } from "@kalux/vault";
 import type { HoldLock } from "../locks/hold";
 import { type Book, readBook } from "../messages/book";
-import { type Delivery as MessageDelivery, type Deps as MessagesDeps, loadBook, sendMessage } from "../messages/service";
+import { type Delivery as MessageDelivery, type Deps as MessagesDeps, loadBook, refresh, sendMessage } from "../messages/service";
 import type { CredentialsPort, SendOutcome, SendStage } from "./port";
 import { askOffer, openSeed, sealSeed } from "./seed_seal";
 import { type CredentialSend, MAX_DELIVERIES, MAX_SENDS, type Sends, SENDS_COLLECTION, deliveryOf, parseSends, sendOf, withDelivery, withSend, withoutDelivery, withoutSend } from "./sends";
@@ -622,7 +622,10 @@ function keptSaidIn(book: Book, entry: VouchedEntry): boolean {
  * transaction that puts the message in the outbox, before Shield is asked, so a `credential_kept`
  * that arrives always finds the entry delivered. Sent once; again only when the first was lost
  * (given up without landing), and never once the worker's `credential_kept` for the id is in the
- * conversation.
+ * conversation: when no delivery is followed on this device, the letters are read first. A device
+ * restored from a file saved before another device delivered cannot see that delivery itself (the
+ * reading of this side's own slots does not bring a `credential` back), so until the worker's
+ * `credential_kept` arrives it may send the opening a second time.
  */
 export async function deliverCredential(deps: CredentialsDeps, ref: LocalId, onStage?: (stage: SendStage) => void): Promise<Delivered> {
   return held(deps, ref, () => deliverHeld(deps, ref, onStage), { ok: false, reason: "in_progress" });
@@ -635,11 +638,22 @@ async function deliverHeld(deps: CredentialsDeps, ref: LocalId, onStage?: (stage
   const entry = store.vouched.entries.find((e) => e.ref === ref);
   if (!entry || entry.issuer !== deps.messages.me.address || !isAddress(entry.issuer) || !isAddress(entry.subject)) return { ok: false, reason: "no_entry" };
   if (entry.seed === null) return { ok: false, reason: "no_seed" };
+  // No delivery has been followed on this device: a first delivery, or a device restored from a
+  // file saved before another device delivered. The letters are read first, so a credential_kept
+  // the worker already sent is in the book before the check below, whichever page asked.
+  if (entry.stage !== "delivered" && deliveryOf(store.sends, ref) === undefined) {
+    const read = await refresh(deps.messages);
+    if (!read.ok) return { ok: false, reason: "unreadable" };
+  }
   const book = await loadBook(deps.messages.session);
   if (!book.ok) return { ok: false, reason: "damaged" };
   // The worker already said it kept this id: the opening arrived (from this device or another,
-  // such as one this vault was not restored from), so it is never sealed and sent again.
-  if (keptSaidIn(book.book, entry)) return { ok: false, reason: "delivered" };
+  // such as one this vault was not restored from), so it is never sealed and sent again, and the
+  // seed is deleted here now (settle) rather than when the list is next opened.
+  if (keptSaidIn(book.book, entry)) {
+    await settle(deps);
+    return { ok: false, reason: "delivered" };
+  }
   const where = deliveryState(store.sends, book.book, entry);
   if (where === "on_its_way") return { ok: false, reason: "on_its_way" };
   if (entry.stage === "delivered" && where === "landed") return { ok: false, reason: "delivered" };
