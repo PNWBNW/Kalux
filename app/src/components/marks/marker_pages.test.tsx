@@ -398,7 +398,7 @@ describe("the words", () => {
   it("follow the voice: no em dash, no word from fishing", () => {
     for (const w of allLines()) {
       expect(w.includes(EM_DASH), w).toBe(false);
-      for (const f of FISHING) expect(f.test(w), `${f} in ${w.slice(0, 60)}`).toBe(false);
+      for (const f of FISHING) expect(f.test(w.toLowerCase()), `${f} in ${w.slice(0, 60)}`).toBe(false);
     }
   });
 

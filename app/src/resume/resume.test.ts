@@ -1,5 +1,5 @@
 import { MAX_FACT_SEEDS, type ResumeFact, checkResumeDisclosure, emptyKeys, localIdFrom, readCollection } from "@kalux/core";
-import { toBase64Url } from "@kalux/crypto";
+import { fromBase64Url, toBase64Url } from "@kalux/crypto";
 import { createAccount, unlockAccount } from "@kalux/vault";
 import { describe, expect, it } from "vitest";
 import { PASSPHRASE, memoryVault } from "../account/test_support";
@@ -100,7 +100,16 @@ describe("keeping a resume", () => {
     if (!shown.ok) throw new Error(shown.reason);
     const checked = checkResumeDisclosure(shown.value.text);
     expect(checked.ok && checked.value.shown.map((s) => s.fact)).toEqual([SKILL, { ...JOB, fields: { ...JOB.fields, place: "", to: "", summary: "" } }]);
-    expect(shown.value.text).not.toContain("555");
+    // The text holds random salts and paths, so a short run of digits can turn up in it by chance:
+    // the phone fact is looked for in the facts the text carries, read back as words.
+    const parsed = JSON.parse(shown.value.text) as { facts: { fact: string }[] };
+    // Nothing else in the text can carry it: the shape is pinned, so a new key would fail here.
+    expect(Object.keys(parsed).sort()).toEqual(["facts", "format", "places", "root", "v"]);
+    for (const f of parsed.facts) expect(Object.keys(f).sort()).toEqual(["fact", "path", "place", "salt"]);
+    const carried = parsed.facts.map((f) => new TextDecoder().decode(fromBase64Url(f.fact) ?? new Uint8Array(0)));
+    expect(carried).toHaveLength(2);
+    expect(carried.some((f) => f.includes("Roof repair"))).toBe(true);
+    expect(carried.some((f) => f.includes("555"))).toBe(false);
     expect(shown.value.text).not.toContain(toBase64Url(new TextEncoder().encode("555 0100")));
   });
 

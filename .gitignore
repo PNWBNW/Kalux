@@ -14,6 +14,7 @@ out-landing/
 *.tsbuildinfo
 next-env.d.ts
 coverage/
+__pycache__/
 
 # Claude Code local settings (never commit)
 .claude/settings.local.json
