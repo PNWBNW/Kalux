@@ -10,7 +10,7 @@ import Link from "next/link";
 import { type ReactNode, useId, useState } from "react";
 import { type Conversation, DEFAULT_OFFER_DAYS, type LocalId, OFFER_DAYS, type OfferDays, type OfferedJob } from "@kalux/core";
 import type { OfferSend } from "../../reviews/kept";
-import type { FoundOffer } from "../../reviews/service";
+import { type FoundOffer, beforeBound } from "../../reviews/service";
 import { EmptyState } from "../app/EmptyState";
 import { Banner, RadioGroup } from "../app/Field";
 import { useAccountIfAny } from "../app/session";
@@ -112,7 +112,7 @@ function SentRow({ o, model }: { o: OfferedJob; model: OffersModel }) {
   const send = model.store?.sends.offers.find((s) => s.ref === o.ref) ?? null;
   const state = sentState(o, send);
   const busy = model.stage !== "idle";
-  const left = model.height === null ? null : o.acceptBy > model.height ? OFFERS.sent.deadline(daysLeft(o.acceptBy, model.height)) : OFFERS.sent.deadlinePassed;
+  const left = model.height === null ? null : beforeBound(model.height, o.acceptBy) ? OFFERS.sent.deadline(daysLeft(o.acceptBy, model.height)) : OFFERS.sent.deadlinePassed;
   return (
     <li className="rounded-md border border-line p-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -217,7 +217,7 @@ function OfferRow({ offer, model }: { offer: FoundOffer; model: OffersModel }) {
   const [result, setResult] = useState<ActResult | null>(null);
   const busy = model.stage !== "idle";
   const line = stateLine(offer.state);
-  const left = model.height !== null && offer.acceptBy > model.height ? OFFERS.accept.deadline(daysLeft(offer.acceptBy, model.height)) : null;
+  const left = model.height !== null && beforeBound(model.height, offer.acceptBy) ? OFFERS.accept.deadline(daysLeft(offer.acceptBy, model.height)) : null;
   const kept = model.store?.sends.accepts.find((a) => a.offerId === offer.offerId) ?? null;
   return (
     <li className="rounded-md border border-line p-4">

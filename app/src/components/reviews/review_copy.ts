@@ -7,6 +7,7 @@
 
 import { JOB_DAY_BLOCKS, REVIEW_TAGS, type ReviewTag } from "@kalux/core";
 import type { OutboxProblem } from "../../messages/outbox";
+import { ACCEPT_WINDOW_BLOCKS } from "../../reviews/service";
 import type { ReviewRefusal } from "../../reviews/writing";
 
 export const REVIEWS_PATHS = { home: "/reviews/" } as const;
@@ -31,8 +32,8 @@ export const WRITER_NOTICE = [
 export const READER_NOTICE =
   "Each review shows the block it was written in, so someone who knows when a customer hired this business may work out who wrote it. Shield's proving service sees the writer's account while it proves.";
 
-/** About how many days from now the window to review closes, at about one block every 3 seconds. */
-export const reviewDaysLeft = (closes: number, height: number): number => Math.max(0, Math.round((closes - height) / JOB_DAY_BLOCKS));
+/** About how many days are left to write a review, at about one block every 3 seconds: until about an hour before the window closes, when this app stops sending one (service.ts beforeBound). */
+export const reviewDaysLeft = (closes: number, height: number): number => Math.max(0, Math.round((closes - ACCEPT_WINDOW_BLOCKS - height) / JOB_DAY_BLOCKS));
 
 /** A tag's words, from core's list. */
 export const tagLabel = (t: ReviewTag): string => REVIEW_TAGS.entries.find((e) => e.key === t)?.label ?? t;
@@ -89,7 +90,7 @@ export const REVIEWS = {
       "The fee is paid privately. If Shield cannot pay it privately, nothing is sent.",
       "You can revise it once, and withdraw it. Withdrawing clears it and hides the reply; the chain keeps that a review of this job was withdrawn.",
       "Withdrawing clears the review from what the reviews program shows now, but the chain's history keeps the words for good. So does a revision: the words it replaced stay in the chain's history.",
-      "If you post in about the last hour before the time to review this job ends, the review also shows the block that time ends at, from which the job offer's deadline can be worked out.",
+      "You can post a review until about an hour before the time to review this job ends. After that this app does not send one.",
     ],
     button: "Post the review",
     sending: "Posting",

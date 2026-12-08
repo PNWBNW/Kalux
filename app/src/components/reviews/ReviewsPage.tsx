@@ -14,7 +14,7 @@ import { REVIEW_TAGS, type ReceivedJob, type ReviewField, type ReviewTag, type W
 import type { ReviewsPageRead, ShownReview } from "../../reviews/profile";
 import { summarize } from "../../reviews/profile";
 import type { AuthorSend, ReplySend } from "../../reviews/review_sends";
-import { ACCEPT_MARGIN_BLOCKS } from "../../reviews/service";
+import { beforeBound } from "../../reviews/service";
 import { EmptyState } from "../app/EmptyState";
 import { Banner, CheckField, FieldError, RadioGroup } from "../app/Field";
 import { threadHref } from "../messages/copy";
@@ -284,7 +284,7 @@ function PartyName({ model, job }: { model: ReviewsModel; job: ReceivedJob }) {
 function JobReview({ job, model }: { job: ReceivedJob; model: ReviewsModel }) {
   const written = model.store?.reviews.written.find((w) => w.job === job.job) ?? null;
   const closes = reviewOpenUntil(job.acceptBy);
-  const open = model.height === null || model.height + ACCEPT_MARGIN_BLOCKS <= closes;
+  const open = model.height === null || beforeBound(model.height, closes);
   return (
     <li>
       <Card>

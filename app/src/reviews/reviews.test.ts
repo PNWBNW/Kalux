@@ -17,7 +17,7 @@ import { ADDRESS_C, type FakeChain, fakeChain, me, namesTable, randomBytes } fro
 import { reviewsPort } from "./port";
 import { REVIEWS_PAGE_SIZE, readAccountReviews, readProfileReviews, summarize } from "./profile";
 import { REVIEW_SENDS_COLLECTION, parseReviewSends } from "./review_sends";
-import { type OffersDeps, RESEND_WAIT_MS, acceptOffer, findOffers, sendOffer } from "./service";
+import { ACCEPT_WINDOW_BLOCKS, type OffersDeps, RESEND_WAIT_MS, acceptOffer, findOffers, sendOffer } from "./service";
 import { CLEARED_TEXT, type FakeReviews, REPLY_FN, REVIEW_FN, REVISE_FN, WITHDRAW_FN, fakeReviews, idOf, namesText, reviewsText } from "./test_support";
 import { REVIEWS_COLLECTION, checkReviews, giveUpReply, giveUpReview, loadReviewStore, replyToReview, retryReply, retryReview, reviseReview, withdrawReview, writeReview } from "./writing";
 
@@ -186,12 +186,21 @@ describe("writing a review", () => {
     expect(t.ana.port.sent.filter((c) => c.function === REVIEW_FN)).toEqual([]);
   });
 
-  it("names the last block it may land in a little ahead, never past the window", async () => {
+  it("never names the end of the window: valid_until is always the height read plus the window, below it", async () => {
     const t = await accepted();
     const acceptBy = (await kept(t.ana)).jobs.received[0]!.acceptBy;
-    t.fake.height = acceptBy + REVIEW_WINDOW - 500;
+    const closes = acceptBy + REVIEW_WINDOW;
+    for (const h of [closes - 500, closes - ACCEPT_WINDOW_BLOCKS]) {
+      t.fake.height = h;
+      expect(await writeReview(t.ana.offers, t.job, GOOD)).toEqual({ ok: false, reason: "past_window" });
+    }
+    expect(t.ana.port.sent.filter((c) => c.function === REVIEW_FN)).toEqual([]);
+    t.fake.height = closes - 1_300;
     expect(await writeReview(t.ana.offers, t.job, GOOD)).toMatchObject({ ok: true });
-    expect(t.ana.port.sent.at(-1)!.inputs[4]).toBe(`${acceptBy + REVIEW_WINDOW}u32`);
+    const call = t.ana.port.sent.at(-1)!;
+    expect(call.function).toBe(REVIEW_FN);
+    expect(call.inputs[4]).toBe(`${closes - 1_300 + ACCEPT_WINDOW_BLOCKS}u32`);
+    expect(call.inputs[4]).not.toBe(`${closes}u32`);
   });
 
   it("is refused while the programs are not in the table", async () => {

@@ -11,11 +11,12 @@ import { fileURLToPath } from "node:url";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { acceptByFor } from "@kalux/core";
+import { acceptByFor, reviewOpenUntil } from "@kalux/core";
+import { ACCEPT_WINDOW_BLOCKS } from "../../reviews/service";
 import { EM_DASH, FISHING, readable, spoken } from "../copy_rules";
 import { buildBook } from "../messages/sample";
 import { ProfileReviewsView } from "./ProfileReviews";
-import { REVIEWS, REVIEWS_PATHS, MOVED_MARK, READER_NOTICE, REVIEW_LABEL, REVIEW_LIMITS, WRITER_NOTICE } from "./review_copy";
+import { REVIEWS, REVIEWS_PATHS, MOVED_MARK, READER_NOTICE, REVIEW_LABEL, REVIEW_LIMITS, WRITER_NOTICE, reviewDaysLeft } from "./review_copy";
 import { type ReviewsModel, ReviewsModelProvider, giveUpLine, reviewInput, reviewLine } from "./review_model";
 import { ReviewsPage, replyState, yourState } from "./ReviewsPage";
 import { samplePage } from "./sample";
@@ -96,7 +97,9 @@ describe("the words", () => {
   it("say before posting what stays in the chain's history, and what the writer and the business must leave out (K-04)", () => {
     expect(REVIEWS.form.wordsHint).toMatch(/^Do not name people\./);
     expect(REVIEWS.form.what).toContain("Withdrawing clears the review from what the reviews program shows now, but the chain's history keeps the words for good. So does a revision: the words it replaced stay in the chain's history.");
-    expect(REVIEWS.form.what.join(" ")).toMatch(/last hour before the time to review this job ends.*deadline can be worked out/);
+    // C1: a review never names the end of its window, so no line warns that it may (service.ts beforeBound).
+    expect(REVIEWS.form.what).toContain("You can post a review until about an hour before the time to review this job ends. After that this app does not send one.");
+    expect(REVIEWS.form.what.join(" ")).not.toMatch(/worked out/);
     expect(REVIEWS.withdraw.confirm).toBe(
       "Withdrawing clears the stars, tags and words from what the reviews program shows now and hides the business's reply. The chain's history still keeps them. It cannot be undone, and this job cannot be reviewed again.",
     );
@@ -150,6 +153,21 @@ describe("the page, a customer", () => {
     const html = render(<ReviewsPage />, m);
     expect(readable(html)).toContain(REVIEWS.window.closed);
     expect(html).not.toContain("<textarea");
+  });
+
+  it("about an hour before the window closes, no form: this app no longer sends a review then (C1)", () => {
+    const closes = reviewOpenUntil(OPEN);
+    const m = (height: number) => model({ height, store: { ...model().store!, jobs: { v: 1, offered: [], received: [received(1)] } } });
+    for (const h of [closes - 500, closes - ACCEPT_WINDOW_BLOCKS]) {
+      const html = render(<ReviewsPage />, m(h));
+      expect(readable(html)).toContain(REVIEWS.window.closed);
+      expect(html).not.toContain("<textarea");
+    }
+    const html = render(<ReviewsPage />, m(closes - 1_300));
+    expect(readable(html)).toContain(REVIEWS.window.left(0));
+    expect(html).toContain("<textarea");
+    // The days counted end where this app stops: about an hour before the window closes.
+    expect(reviewDaysLeft(closes, closes - ACCEPT_WINDOW_BLOCKS - 2 * 28_800)).toBe(2);
   });
 
   it("a posted review: its words, revise once and withdraw; once revised, withdraw only", () => {

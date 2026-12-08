@@ -1127,9 +1127,9 @@ and 86,781 (all measured, `leo synthesize`, 2026-12-06).
   height the customer's app names. The circuit holds it to the deadline (`accept`) or to
   `accept_by + REVIEW_WINDOW` (`review`), and the on-chain code refuses once the height is past
   it, so an acceptance still lands by the deadline and a review inside its window, and neither
-  bound is shown. The app should name a block a fixed number ahead of the height it reads, as it
-  does for `kalux_jobs_v1`'s `post`; when the bound is nearer than that it has to name the bound
-  itself, which then shows in that one transaction. As with `post`, once the chain is past
+  bound is shown. The app names a block a fixed number ahead of the height it reads (1,200, about
+  an hour), as it does for `kalux_jobs_v1`'s `post`, and refuses before Shield is asked once that
+  block would not be below the bound, so it never names the bound. As with `post`, once the chain is past
   `valid_until` a call that has not landed never will, so the page can say "This offer can no
   longer be accepted" for certain.
 - **The same nonce twice to the same customer** gives the same offer id twice. Both offers can be
@@ -1560,8 +1560,8 @@ Nothing counts anything: no number of marks per marker or per business (K-03).
 | A review: business account, heights, revision, status, stars, tags, words | `reviews`, `texts`, `review`'s and `revise`'s public inputs | Everything in it. Withdrawal and removal clear the mappings; the chain's history keeps the words | Everyone |
 | The business's reply | `replies`, `reply`'s inputs | Its words, until the review is withdrawn or removed | Everyone |
 | How many reviews a business account has, in what order | `business_count`, `business_at` | A lower bound on how many reviewed jobs it had, and when. A business account only, never a person's (R-6 A); no count of offers or accepted jobs anywhere | Everyone |
-| The last block an acceptance or a review may land in (`valid_until`) | `accept`'s one on-chain argument; the first of `review`'s | What the customer's app named: a block a little after the one the call landed in, which is public anyway. Only when the app had to name the bound itself (the deadline, or the end of the review window) does it show that bound | Everyone |
-| The offer's deadline (`accept_by`) | Nowhere on chain: a private member of the offer, its copy and the ticket | Nothing from the chain, so a review cannot be paired with its acceptance by it | The two parties, and Shield's proving service while it proves |
+| The last block an acceptance or a review may land in (`valid_until`) | `accept`'s one on-chain argument; the first of `review`'s | What the customer's app named: always 1,200 blocks after the height it read, a little after the one the call landed in, which is public anyway. The app refuses before Shield is asked once that block would not be below the bound (the deadline, or the end of the review window), so it never names the bound | Everyone |
+| The offer's deadline (`accept_by`) | Nowhere on chain: a private member of the offer, its copy and the ticket | Nothing from the chain, since the app never names it as a `valid_until`, so a review cannot be paired with its acceptance by it | The two parties, and Shield's proving service while it proves |
 | That an `offer` or `accept` happened | The function name | Not who sent it or to whom, when the fee is private | Everyone |
 | The customer's account | Nowhere on chain: the records' owners are encrypted; the offer id is a hash with a secret nonce and is never public; the job id is a hash of it with the customer's salt | Nothing from the chain | The business (it made the offer) and Shield's proving service while it proves. Someone who knows when the customer hired the business may match the review's height |
 | That two reviews share a customer | Nowhere | Nothing from the chain | The business and Shield's proving service |
@@ -2047,7 +2047,8 @@ What the test framework can and cannot do, found by trying it:
   business"; it says nothing of work done or money paid.
 - **A review's height can point to its author.** The review shows the block it was written at;
   someone who knows when a customer hired a business may match them. The offer's deadline and the
-  acceptance are not tied to the review by anything public.
+  acceptance are not tied to the review by anything public, as long as the app never names a bound
+  as `valid_until` (it refuses about an hour before either bound instead).
 - **A review's two time limits are tested in halves, for want of a second height:** that
   `valid_until` cannot be past the deadline (`accept`) or the end of the window (`review`), in the
   circuit, and that the chain refuses a call past its `valid_until`, with a `valid_until` of 0

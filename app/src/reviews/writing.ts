@@ -83,7 +83,7 @@ import {
   withoutAuthorSend,
   withoutReplySend,
 } from "./review_sends";
-import { ACCEPT_MARGIN_BLOCKS, ACCEPT_WINDOW_BLOCKS, JOBS_COLLECTION, type OffersDeps, RESEND_WAIT_MS, SETTLED_BLOCKS, anyAccepted, held, height, offersOpen, tryState } from "./service";
+import { ACCEPT_WINDOW_BLOCKS, JOBS_COLLECTION, type OffersDeps, RESEND_WAIT_MS, SETTLED_BLOCKS, anyAccepted, beforeBound, held, height, offersOpen, tryState } from "./service";
 
 export const REVIEWS_COLLECTION = "reviews";
 
@@ -122,7 +122,7 @@ export type ReviewRefusal =
   | "person_account"
   /** The account the job was with is not a business on chain. */
   | "not_a_business"
-  /** Less than ACCEPT_MARGIN_BLOCKS are left before the review window closes, or it has closed. */
+  /** ACCEPT_WINDOW_BLOCKS or fewer are left before the review window closes (beforeBound), or it has closed. */
   | "past_window"
   /** A reply: the review is not about this account. */
   | "not_yours"
@@ -352,8 +352,9 @@ async function writeCall(deps: ReviewsDeps, job: string, words: { stars: number;
   if (kind.value === "person") return { ok: false, reason: "person_account" };
   if (kind.value !== "business") return { ok: false, reason: "not_a_business" };
   const closes = reviewOpenUntil(ticket.value.acceptBy);
-  if (h + ACCEPT_MARGIN_BLOCKS > closes) return { ok: false, reason: "past_window" };
-  const validUntil = Math.min(h + ACCEPT_WINDOW_BLOCKS, closes);
+  // Never the end of the window itself, which would give the offer's deadline away.
+  if (!beforeBound(h, closes)) return { ok: false, reason: "past_window" };
+  const validUntil = h + ACCEPT_WINDOW_BLOCKS;
   const call = reviewInputs(ticket.record, { stars: words.stars, tags: words.tags, words: words.packed, validUntil });
   if (!call.ok) return { ok: false, reason: call.reason === "past_review_window" ? "past_window" : "bad_input" };
   return { ok: true, call: call.value, business: ticket.value.business, acceptBy: ticket.value.acceptBy, validUntil };
