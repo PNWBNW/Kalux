@@ -21,9 +21,10 @@ Private by default, public on purpose.</p>
 </p>
 
 > **Status: being built. Nothing is deployed on the Aleo network.** The ten Leo programs are
-> written and tested, and none is deployed. The app runs, and on the real build every write stops
-> before Shield is asked to sign it, so no account can be used for real yet. Nothing here is
-> legal, financial or employment advice.
+> written and tested, and none is deployed. The app runs locally (see
+> [Running it locally](#running-it-locally)), and on the real build every write stops before
+> Shield is asked to sign it, so no account can be used for real yet. Nothing here is legal,
+> financial or employment advice.
 
 ---
 
@@ -37,16 +38,20 @@ each other. What is different is where everything lives:
   in the browser (IndexedDB). The username and passphrase are never sent anywhere. Plaintext
   exists only in the browser session.
 - **The Shield wallet is the way in.** Creating an account needs Shield. Every on-chain write is
-  signed in Shield, which shows what is being signed. Kalux holds no key and takes no pasted
-  private key. Reading the job board and the business directory needs no account.
+  signed in Shield, which shows what is being signed. Kalux holds no Aleo account key and takes
+  no pasted private key. Reading the job board and the business directory needs no account.
 - **Private by default, public on purpose.** People have to be able to find each other, so job
-  postings, business listings, opportunities and requests on the board are public. Messages,
+  postings, business listings, opportunities, requests on the board, each account's card, reviews
+  and business marks are public, and so is whether an account is a business or a person, which
+  business answered a request, and that a business issued a credential (never to whom). Messages,
   who applied to what, and job offers are private. A resume and credentials are selective: their
   owner picks which facts to show, and to whom. `docs/PRIVACY_MODEL.md` has every item and its
   level.
-- **Names are not a public directory.** The names program keeps only a hash of each name in
-  public. Anyone who knows or guesses a name can look it up, and short or common names can be
-  found by hashing guesses; `docs/ARCHITECTURE.md` says how fast.
+- **Every account has a name, but names are not a public list.** People find each other by a
+  registered name rather than a wallet address. The names program keeps only a hash of each name
+  in public. Anyone who knows or guesses a name can look it up, and short or common names can be
+  found by hashing guesses; `docs/ARCHITECTURE.md` says how fast. A business's name is public
+  wherever it posts, lists or is marked.
 - **Kalux never moves money for a job** (decision 17 in `PLAN.md`). Once a job offer is
   accepted, paying for the work happens in Hewn. No Kalux program or page has a payment path.
 - **It stands alone.** Kalux is the sibling of [Hewn](https://github.com/PNWBNW/hewn), the
@@ -56,8 +61,9 @@ each other. What is different is where everything lives:
 
 ## A tour of the app
 
-The first question the app asks is which of three people you are. Each door opens onto the other
-side of your pairing: you see what you came to find.
+The first question the app asks is which of three people you are, and each choice (a "door")
+shows you who you came to find: a worker sees jobs, a customer sees businesses, and a business
+sees customers' requests and the applications to its jobs.
 
 | Door | You are | You see | You can make |
 |---|---|---|---|
@@ -80,9 +86,9 @@ your name. Signed in, the top bar holds **Discover**, **Jobs**, **Directory**, *
 | **Job offers** | `/offers/` | Offers sent and received in your conversations, and the jobs you accepted |
 | **Profile** | `/account/` | Your username, name, linked Shield account and field of work; **Save a copy of this account** (a `.kalux` file, still encrypted); the recovery key; staying logged in |
 | **A profile and its card** | `/profile/`, `/card/` | A name's public profile: its card, and for a business its reviews and mark. The card shows that the account exists and since when, and counts nothing |
-| **Log in** | `/login/` | Open an account already on this device |
+| **Log in** | `/login/` | Open an account on this device, open a saved `.kalux` file, or set a new passphrase with the recovery key |
 
-### A person looking for work, or for a business
+### A worker or a customer
 
 | Page | Where | What it's for |
 |---|---|---|
@@ -100,10 +106,10 @@ your name. Signed in, the top bar holds **Discover**, **Jobs**, **Directory**, *
 |---|---|---|
 | **Post a job** | `/jobs/new/` | A public posting, with **How it reads on the board** and **What is public** shown before anything is sent. **Your postings** (`/jobs/yours/`) lists them, with edit, close and **Applications received** |
 | **Your listings** | `/directory/yours/` | The business's listings in the directory |
-| **Requests in your field** | `/requests/` | Customers' requests on the board; **Answer this request** seals the answer to that request's own key |
+| **Requests in your field** | `/requests/` | Customers' requests on the board; **Answer this request** seals the answer to that request's own key. Which business answered, and when, is public |
 | **Opportunities** | `/opportunities/` | Work to subcontract, supplies, partnerships and referrals, posted for other businesses. **Post an opportunity**, **Your opportunities**, **Your responses**, **Responses received**, and **Send an opportunity privately** to up to ten businesses |
 | **Vouch for someone** | `/credentials/vouch/` | Answer a person's request for a credential. **Credentials you vouched** lists them, to replace or withdraw |
-| **Your mark** | `/mark/` | Ask for the label "Domain checked: <domain>" beside your name. **Ask for your name** (`/mark/name/`) asks for a name kept for a well-known business |
+| **Your mark** | `/mark/` | Ask for the label "Domain checked: &lt;domain&gt;" beside your name. **Ask for your name** (`/mark/name/`) asks for a name kept for a well-known business |
 | **Check a business** | `/mark/check/` | The marker's page, open only to a marker account the admin added |
 
 Every page above is built and tested, against a fake chain and a fake Shield where it reads or
@@ -116,16 +122,18 @@ on the programs.
  The person's device                                  Aleo (programs not deployed yet)
 ┌───────────────────────────────────────┐            ┌───────────────────────────────┐
 │  Kalux (static web app, in browser)   │            │  Ten Leo programs, kalux_*:   │
-│                                       │  signed in │  names, letters, jobs,        │
-│  Encrypted vault (IndexedDB)          │  Shield    │  listings, requests, cards,   │
-│   account · conversations · drafts ·  ┼───────────▶│  opportunities, marks,        │
+│                                       │            │  names, letters, jobs,        │
+│  Encrypted vault (IndexedDB)          │            │  listings, requests, cards,   │
+│   account · conversations · drafts ·  │            │  opportunities, marks,        │
 │   keys · resume · credentials         │            │  credentials, reviews         │
 │                                       │            │                               │
 │  Reads public state ──────────────────┼◀───────────┤  Public: what is public on    │
 │   through the Aleo explorer           │   reads    │  purpose, plus hashes,        │
-│                                       │            │  commitments and heights.     │
-│  Shield reads the account's records ◀─┼────────────┤  Private records: letters,    │
-│   (letters, offers, review tickets)   │            │  offers, review tickets       │
+├───────────────────────────────────────┤            │  commitments and heights.     │
+│  Shield wallet (its own app)          │  signs     │                               │
+│   signs every write ──────────────────┼───────────▶│  Private records: letters,    │
+│   reads the account's records ◀───────┼────────────┤  offers, review tickets       │
+│   (letters, offers, review tickets)   │            │                               │
 └───────────────────────────────────────┘            └───────────────────────────────┘
 ```
 
@@ -134,7 +142,8 @@ on the programs.
   a lost passphrase without one loses the account. "Stay logged in" is off unless ticked, and
   keeps the key on the device for at most 24 hours. `packages/vault/README.md` has the scheme.
 - **The wallet.** Shield is the only wallet. Every write goes through one function in
-  `packages/wallet`, which first checks each program's pinned edition against the explorer.
+  `packages/wallet`, which first checks against the explorer that each program on chain is still
+  the exact version Kalux was built for (its pinned edition).
   Shield proves through Provable's service by default, and that service sees a call's private
   inputs (`packages/wallet/README.md`).
 - **Sealed conversations.** A message is a private Aleo record (Aleo's lock) holding bytes sealed
@@ -142,28 +151,33 @@ on the programs.
   hybrid exchange, P-256 and ML-KEM-768 together, so reading a message takes breaking both. The
   first message, the hello, is signed in Shield, and the letters program writes the signing
   account into it, so nobody can start a conversation under someone else's name. Known limits:
-  the conversation key does not rotate yet, the outer lock is not post-quantum, and nothing on
-  chain is ever deleted.
+  the hello and its answer (both names, the public key halves and an optional line of up to 300
+  bytes) carry only Aleo's lock, and Shield's proving service sees them in plain; the
+  conversation key does not rotate yet, the outer lock is not post-quantum, and nothing on chain
+  is ever deleted.
 - **Applications** are sealed to the posting's own hybrid hiring key, whose private halves are
   written to the business's vault before Shield is asked. Nothing public says who applied.
 - **The job board, the directory and the opportunities board are public on purpose.** A posting
-  names its business. A request on the board names no customer: its id is a hash of a secret the
-  customer's vault keeps, and it goes with a private fee only.
+  names its business. A request on the board names no customer (the business that answers one
+  is named): its id is a hash of a secret the customer's vault keeps, and its network fee is paid
+  privately, so no public payment names the customer.
 - **Reviews come from accepted job offers.** Accepting an offer the business signed gives the
-  customer a one-use review ticket in the same transaction. One review per job, revised once and
-  withdrawn; the business replies once to each version. The reviewer is never named on chain.
+  customer a one-use review ticket in the same transaction. One review per job, which may be
+  revised once and withdrawn; the business replies once to each version. The reviewer is never
+  named on chain, though the business that made the offer knows who it is.
   Kalux cannot tell a real customer from a second account of the business, and the profile says so.
 - **Credentials.** A business vouches only in answer to a person's request. On chain is an entry
   naming the issuer, a status and two heights, never the person or the words. The person shows
   chosen facts, and a reader checks them against the root and the chain.
-- **"Domain checked: <domain>".** A marker account the admin adds checks a business's domain off
-  chain and signs a mark of up to 400 days. The label shows only after the business accepts the
+- **"Domain checked: &lt;domain&gt;".** A marker account the admin adds checks a business's
+  domain off chain and signs a mark of up to 400 days of 28,800 blocks (about 295 days at today's
+  block time). The label shows only after the business accepts the
   mark on chain, and never says "Verified". The rules are in `docs/MARKING_POLICY.md`.
 - **Opportunities.** A business posts with a hybrid response key. Another business responds with
   one signed, sealed hello, so the opportunities program holds and counts no responses.
 - **Names kept for well-known businesses.** The admin will reserve them before registration
-  opens, so nobody can register them exactly. `docs/RESERVED_NAMES.md` says what the list covers and how
-  a business gets its name.
+  opens, so nobody can register them exactly. `docs/RESERVED_NAMES.md` says what the list
+  covers and how a business gets its name.
 
 ## Finding your way around
 
@@ -176,9 +190,11 @@ on the programs.
 | [`packages/chain`](packages/chain/README.md) | Explorer reads, the program table per network, and the bindings for each program |
 | [`packages/wallet`](packages/wallet/README.md) | Shield, and the one path every write is signed through |
 | [`programs/`](programs/README.md) | The ten Leo programs, each with tests that include inputs that must fail. The README is the contract the chain package is written from |
-| [`docs/`](docs/README.md) | The [product](docs/PRODUCT.md), the [architecture](docs/ARCHITECTURE.md), the [privacy model](docs/PRIVACY_MODEL.md), the [marking policy](docs/MARKING_POLICY.md), the [reserved names](docs/RESERVED_NAMES.md), the [landing page](docs/LANDING_PAGE.md), the [components](docs/COMPONENTS.md), and reading notes on [how Hewn does it](docs/HEWN_CONCEPTS.md) |
+| [`docs/`](docs/README.md) | The [product](docs/PRODUCT.md), the [architecture](docs/ARCHITECTURE.md), the [privacy model](docs/PRIVACY_MODEL.md), the [marking policy](docs/MARKING_POLICY.md), the [reserved names](docs/RESERVED_NAMES.md), the [landing page](docs/LANDING_PAGE.md), the [components](docs/COMPONENTS.md), and reading notes on [how Hewn does it](docs/HEWN_CONCEPTS.md) and the detailed notes in [`docs/hewn-dive/`](docs/hewn-dive/) |
 | [`brand/`](brand/README.md) | The logo and icons, and which version goes where |
 | [`scripts/`](scripts) | The checks CI runs (secrets, layer boundaries, hosting, the site in a browser) and, in `scripts/deploy`, the reserved-names batch file and its checker |
+| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | What CI runs: checks, typecheck, tests, build, audit, the site in a browser, Leo tests and sizes |
+| [`vercel.json`](vercel.json) | The static host's settings: the landing-only build goes up first, at kalux.hewnaccounting.com, before any program is deployed |
 | [`PLAN.md`](PLAN.md) | The only place that says what is being worked on, what is next, what waits on Joshua, and the decisions |
 | [`DESIGN.md`](DESIGN.md) | Colour, type, spacing and shape |
 | [`CLAUDE.md`](CLAUDE.md) | The project's rules, K-01 to K-13 |
@@ -191,20 +207,26 @@ written out only in `packages/chain`'s tables (K-09).
 
 ## Running it locally
 
-You need Node 22 (what CI uses) and pnpm 10.28.0 (the `packageManager` in `package.json`).
+You need Node 22 (what CI uses), pnpm 10.28.0 (the `packageManager` in `package.json`) and
+Python 3 for the checks.
 
 ```bash
 pnpm install --frozen-lockfile
 pnpm check        # no keys in the tree, and every package in its layer
 pnpm typecheck    # every package and the app
 pnpm test         # every package's tests and the app's (vitest)
+pnpm exec vitest run --dir scripts   # the hosting scripts' tests
 pnpm build        # the whole site as static files, in app/out
 pnpm dev          # the app with Next.js's dev server
 node scripts/build_landing.mjs   # the landing-only site, in app/out-landing
+node scripts/stamp_csp.mjs app/out   # stamp the content security policy before hosting
 ```
 
 The app needs no settings. `NEXT_PUBLIC_KALUX_NETWORK` picks `testnet` (the default) or `mainnet`.
 Since no program is deployed, the program table is empty on both, and the pages say what waits.
+To see the pages filled in, the browser tests build a throwaway copy of the app with each
+`app/src/components/*/sample_source.ts` copied over its `source.ts`; every page then says it is a
+sample.
 Never commit a `.env` file or any key (K-05; `scripts/check_secrets.py` runs in CI).
 
 The Leo tests need Leo 4.4.6, the version CI downloads and checks against a pinned SHA-256:
@@ -238,7 +260,7 @@ never depend on Hewn.
 Where the name comes from stays off the page until it has been reviewed with language and
 cultural representatives (decision 8).
 
-## License
+## Licence
 
 Copyright (C) 2026 Joshua Daniel Day. All rights reserved.
 
@@ -248,9 +270,11 @@ itself a licence. In short:
 
 - You may read and study the source; build and run it, unchanged, on your own devices, to
   evaluate it, to check that the Kalux service is built from it and does what it says, or to
-  research its security; and report and publish what you find, with short excerpts.
-- You may not copy, share, sell or redistribute it, change it or build on it, run it as your own
-  site, app, product or service, or use it to build something that does what Kalux does.
+  research its security (with private changes for that research only, shared with no one and
+  deleted after); and report and publish what you find, with short excerpts.
+- You may not copy, share, sell or redistribute it, change it or build on it (beyond those
+  private research changes), run it as your own site, app, product or service or to operate
+  your own business, or use it to build something that does what Kalux does.
 
 Using the published Kalux service needs no permission under the licence. Rights beyond it are
 granted only by a written licence agreement signed by Joshua Daniel Day (hewnsupport@gmail.com).
