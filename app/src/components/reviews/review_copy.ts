@@ -70,7 +70,7 @@ export const REVIEWS = {
       landed === 0 && cleared === 0 ? "Nothing new on chain." : [landed > 0 ? `${plural(landed, "change", "changes")} reached the chain.` : "", cleared > 0 ? `${plural(cleared, "given up send", "given up sends")} can no longer land and ${cleared === 1 ? "was" : "were"} forgotten.` : ""].filter(Boolean).join(" "),
   },
   window: {
-    /** At the chain's measured pace, or in days of 28,800 blocks saying blocks come faster today. */
+    /** At the chain's measured pace, or in days of 28,800 blocks with the pace measured on testnet. */
     left: (until: Until) => withPace(until, `${cap(until.words)} left to review this job`),
     closed: "The time to review this job has ended.",
   },

@@ -320,8 +320,8 @@ describe("words for pay and time", () => {
     // When it closes comes from the chain's measured pace; 28,800 blocks are never taken for 24 hours.
     expect(endsIn(HEIGHT + 5 * day, HEIGHT, 2.18)).toBe("in about 4 days");
     expect(endsIn(HEIGHT + 5 * day, HEIGHT, 3)).toBe("in about 5 days");
-    // Without a pace it counts days of 28,800 blocks, and says blocks come faster today.
-    expect(endsIn(HEIGHT + 5 * day, HEIGHT, null)).toBe("in about 5 days of 28,800 blocks. Blocks come faster than one every 3 seconds today, so that is less time.");
+    // Without a pace it counts days of 28,800 blocks, and gives the pace measured on testnet.
+    expect(endsIn(HEIGHT + 5 * day, HEIGHT, null)).toBe("in about 5 days of 28,800 blocks. On testnet a block came about every 2.18 seconds on December 8, 2026, so that is likely less time.");
     expect(endsIn(HEIGHT, HEIGHT, 2.18)).toBe("ended");
     expect(endsIn(HEIGHT, HEIGHT, null)).toBe("ended");
   });

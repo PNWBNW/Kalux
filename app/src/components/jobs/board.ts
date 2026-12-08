@@ -283,8 +283,8 @@ export const ago = (at: number, height: number): string => (at >= height ? "just
 
 /**
  * When a posting (or an opportunity) ends, seen from `height`: at the chain's measured pace when
- * it is known (`pace`, seconds a block), or else in days of 28,800 blocks, saying blocks come
- * faster today. Never 28,800 blocks taken for 24 hours.
+ * it is known (`pace`, seconds a block), or else in days of 28,800 blocks, with the pace measured
+ * on testnet (days_copy.ts). Never 28,800 blocks taken for 24 hours.
  */
 export function endsIn(expiresAt: number, height: number, pace: number | null): string {
   if (expiresAt <= height) return "ended";

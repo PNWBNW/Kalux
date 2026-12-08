@@ -2,15 +2,15 @@
 // offer, to review a job, until a posting or an opportunity closes, until a mark ends).
 //
 // The programs count a day as 28,800 blocks, which is 24 hours only at one block every 3 seconds.
-// Blocks come faster than that (testnet made one about every 2.2 seconds on 2026-12-08), so a
+// Blocks come faster than that (testnet made one about every 2.18 seconds on 2026-12-08), so a
 // program's "day" is about 17 hours today. A countdown therefore never divides by 28,800 and calls
 // the result days:
 //
 //   measured   the pace the chain kept over its last 28,800 blocks, read from two blocks' own
 //              times (block_times.ts). "about 5 days", "about 17 hours".
 //   block days the pace could not be read. The words count days of 28,800 blocks and say so
-//              ("about 7 days of 28,800 blocks"); the page adds that blocks come faster today
-//              (days_copy.ts).
+//              ("about 7 days of 28,800 blocks"); the page adds the pace measured on testnet and
+//              that this is likely less time (days_copy.ts).
 //
 // Pure: the pace is given.
 

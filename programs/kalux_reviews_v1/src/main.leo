@@ -64,7 +64,7 @@ const WITHDRAWN: u8 = 2u8;   // a review withdrawn by its author; a reply hidden
 const REMOVED: u8 = 3u8;     // removed by the admin
 
 // A review can be written up to 365 days of 28,800 blocks after the offer's deadline: 24-hour days
-// only at one block every 3 s; at testnet's 2.2 s (2026-12-08) the window runs about 265 days.
+// only at one block every 3 s; at testnet's 2.18 s (2026-12-08) the window runs about 265 days.
 const REVIEW_WINDOW: u32 = 10_512_000u32;  // 365 x 28,800
 // The latest deadline an offer may carry, so that `accept_by + REVIEW_WINDOW` cannot overflow.
 const MAX_ACCEPT_BY: u32 = 4_284_455_295u32;  // 4,294,967,295 - REVIEW_WINDOW

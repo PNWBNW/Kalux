@@ -137,8 +137,8 @@ describe("the page, a customer", () => {
     for (const w of REVIEWS.form.what) expect(t).toContain(w);
     expect(t).toContain(WRITER_NOTICE[0]);
     expect(t).toContain(REVIEWS.form.tellFirst);
-    // Rendered without a chain the pace is not read: the days are days of 28,800 blocks, and the line says blocks come faster.
-    expect(t).toMatch(/About \d+ days of 28,800 blocks left to review this job\. Blocks come faster than one every 3 seconds today, so that is less time\./);
+    // Rendered without a chain the pace is not read: the days are days of 28,800 blocks, and the line gives the pace measured on testnet.
+    expect(t).toMatch(/About \d+ days of 28,800 blocks left to review this job\. On testnet a block came about every 2\.18 seconds on December 8, 2026, so that is likely less time\./);
     expect(count(html, 'type="radio"')).toBe(5);
     expect(count(html, 'type="checkbox"')).toBe(6);
     expect(html).toContain("<textarea");

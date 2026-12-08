@@ -221,7 +221,7 @@ export const OPPORTUNITIES = {
     full: "This account holds as many opportunities as it can keep. Nothing was sent.",
     bad_opportunity: "Something in the opportunity does not check. Nothing was sent.",
     body_too_long: "Packed, the text is too long. Shorten the description.",
-    bad_days: `Choose from 1 to 30 days of ${DAY_WORDS.blocks} blocks.`,
+    bad_days: "Choose from 1 to 30 days.",
     pending: "A change to this opportunity is already on its way. Finish it or give it up first.",
     in_progress: "Another tab or window is working on this opportunity. Nothing was done here; try again in a moment.",
     no_opportunity: "There is no such opportunity from this business on the network.",

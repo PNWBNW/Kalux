@@ -278,7 +278,9 @@ describe("the board's states", () => {
     expect(all).toContain(copy.JOBS.card.noPay);
     expect(all).toContain("Carpentry");
     expect(all).toContain("Apprenticeship");
-    expect(all).toContain("Posted less than an hour ago · Closes in about 30 days");
+    // The sample board has no chain here, so its pace is not read: the whole line, so that a bare "about 30 days" fails.
+    expect(all).toContain("Posted less than an hour ago · Closes in about 30 days of 28,800 blocks. On testnet a block came about every 2.18 seconds on December 8, 2026, so that is likely less time.");
+    expect(all).not.toMatch(/Closes in about 30 days(?! of 28,800 blocks)/);
     // Each card is one link to its posting, by poster and id.
     // (Outside the built site the link drops the folder's trailing slash; the export keeps it.)
     expect(html.boardAll).toMatch(new RegExp(`href="/jobs/posting/?#poster=${SAMPLE_ACCOUNTS[0]}&amp;id=${sampleId(SAMPLE_POSTINGS.length)}"`));

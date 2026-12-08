@@ -1,9 +1,9 @@
 // The words every page uses for a program's "day" and for a countdown whose pace was not read.
 //
-// Rules (days.test.ts holds them): a length offered in days says once that a day here is 28,800
+// Rules (days.test.tsx holds them): a length offered in days says once that a day here is 28,800
 // blocks and about how long that is at the pace measured on testnet; a countdown either comes from
-// the pace read from the chain or says it is counted in days of 28,800 blocks and that blocks come
-// faster today. No em dash; no word from fishing.
+// the pace read from the chain or says it is counted in days of 28,800 blocks, gives the pace
+// measured on testnet and when, and says that is likely less time. No em dash; no word from fishing.
 
 import { BLOCKS_PER_DAY } from "@kalux/chain";
 import { type Until, dayHours } from "./days";
@@ -17,9 +17,12 @@ export const DAY_WORDS = {
   /** The blocks in a program day, as written: "28,800". */
   blocks: BLOCKS,
   /** Said once wherever a page offers a length in days. */
-  dayHere: `A day here is ${BLOCKS} blocks, about ${dayHours(MEASURED_PACE.seconds)} hours at today's pace (a block about every ${MEASURED_PACE.seconds.toFixed(1)} seconds on testnet, ${MEASURED_PACE.on}), not 24 hours.`,
-  /** After a countdown counted in days of 28,800 blocks, because the pace could not be read. */
-  faster: "Blocks come faster than one every 3 seconds today, so that is less time.",
+  dayHere: `A day here is ${BLOCKS} blocks, about ${dayHours(MEASURED_PACE.seconds)} hours at today's pace (a block about every ${MEASURED_PACE.seconds} seconds on testnet, ${MEASURED_PACE.on}), not 24 hours.`,
+  /**
+   * After a countdown counted in days of 28,800 blocks, because the pace could not be read (or was
+   * not believed). The page does not know the pace then, so it says only what was measured, and when.
+   */
+  faster: `On testnet a block came about every ${MEASURED_PACE.seconds} seconds on ${MEASURED_PACE.on}, so that is likely less time.`,
   /** A number of program days, exactly: "7 days of 28,800 blocks". */
   blockDays: (days: number) => (days === 1 ? `1 day of ${BLOCKS} blocks` : `${days.toLocaleString("en-US")} days of ${BLOCKS} blocks`),
 } as const;
@@ -30,5 +33,5 @@ export const realDays = (days: number): number => Math.round((days * BLOCKS_PER_
 /** The first letter in capitals. */
 export const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** A countdown sentence, with the line that blocks come faster today when its pace was not read. */
+/** A countdown sentence, with the line giving the measured pace when its own pace was not read. */
 export const withPace = (until: Until, sentence: string): string => (until.measured ? sentence : `${sentence}. ${DAY_WORDS.faster}`);

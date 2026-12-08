@@ -46,7 +46,7 @@ const KIND_BUSINESS: u8 = 1u8;
 const KIND_PERSON: u8 = 2u8;
 
 // 28,800 blocks a day is 24 hours at one block every 3 seconds. The hold is 365 such days; blocks
-// come faster today (about 2.2 s on testnet, 2026-12-08), so it runs shorter, about 265 days.
+// come faster today (about 2.18 s on testnet, 2026-12-08), so it runs shorter, about 265 days.
 const BLOCKS_PER_DAY: u32 = 28_800u32;
 const RELEASE_HOLD_BLOCKS: u32 = 365u32 * BLOCKS_PER_DAY;
 

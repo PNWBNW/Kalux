@@ -7,7 +7,7 @@ import { MARK_DOES_NOT_MEAN, MARK_RUN_SECOND, type MarkChecksFailure, type MarkR
 import type { AdminRefusal } from "../../marks/marker_admin";
 import type { KeptState, MarkerRefusal, UnmarkRefusal, WriteOutcome } from "../../marks/marker";
 import type { Until } from "../when/days";
-import { DAY_WORDS } from "../when/days_copy";
+import { DAY_WORDS, realDays } from "../when/days_copy";
 
 const block = (n: number) => n.toLocaleString("en-US");
 const short = (a: string) => (a.length > 20 ? `${a.slice(0, 10)}...${a.slice(-6)}` : a);
@@ -97,7 +97,7 @@ export const MARKER = {
     account: "Account",
     domain: "Domain",
     ends: "Ends",
-    /** The mark's length in days of 28,800 blocks, and how long that is at the chain's measured pace, or that blocks come faster today. */
+    /** The mark's length in days of 28,800 blocks, and how long that is at the chain's measured pace, or the pace measured on testnet. */
     endsAt: (h: number, days: number, until: Until) =>
       until.measured ? `At block ${block(h)}, ${DAY_WORDS.blockDays(days)} from now: ${until.words} at today's pace` : `At block ${block(h)}, ${DAY_WORDS.blockDays(days)} from now. ${DAY_WORDS.faster}`,
     checked: "What the mark will say was checked",
@@ -126,7 +126,7 @@ export const MARKER = {
   /** The records kept on this device. */
   kept: {
     heading: "Your records",
-    lead: "Each mark you made from this account on this device, with its record. A record stays while its mark may still land or stands, and for a year after the mark ends, runs out or is replaced. A record whose mark never landed stays for a day after Shield was asked, and one kept with nothing signed can go at any time.",
+    lead: `Each mark you made from this account on this device, with its record. A record stays while its mark may still land or stands, and for ${DAY_WORDS.blockDays(365)} (about ${realDays(365)} days at today's pace) after the mark ends, runs out or is replaced. A record whose mark never landed stays for a day after Shield was asked, and one kept with nothing signed can go at any time.`,
     none: "No record is kept on this device.",
     reading: "Reading.",
     damaged: "Your records could not be read on this device, so nothing was changed.",
@@ -138,7 +138,7 @@ export const MARKER = {
       awaiting: "Kept, and nothing signed. The mark can be made from this record once the admin keeps the name for the account.",
       noMarkYet: (until: string) => `No mark on this name carries this record yet. Shield was asked for it, and it may still land, so the record stays until ${until}.`,
       noMark: "No mark on this name carries this record. Shield was asked more than a day ago, so you may remove it. If that mark still landed later, its record would be gone.",
-      replaced: (until: number) => `Another mark is on this name now. This record stays until block ${block(until)}, a year after its mark could have ended.`,
+      replaced: (until: number) => `Another mark is on this name now. This record stays until block ${block(until)}, ${DAY_WORDS.blockDays(365)} after its mark could have ended.`,
       waiting: (ends: number) => `Waiting for the business to accept it. It ends at block ${block(ends)}.`,
       accepted: (ends: number) => `Accepted. It shows beside the business's name until block ${block(ends)}.`,
       endedHolder: "The business ended this mark.",
@@ -153,8 +153,8 @@ export const MARKER = {
     makePublic: "Making a mark is a public transaction from your Shield account, with a public network fee. The mark carries a commitment to this record.",
     removed: "Removed from this device.",
     notRemoved: "Nothing was removed. The record could not be found, or your records could not be read.",
-    notRemovedKept: "Nothing was removed: its mark may still land, still stands, or ended less than a year ago.",
-    keepFor: "Its mark may still land, still stands, or ended less than a year ago, so it stays.",
+    notRemovedKept: `Nothing was removed: its mark may still land, still stands, or ended less than ${DAY_WORDS.blockDays(365)} ago.`,
+    keepFor: `Its mark may still land, still stands, or ended less than ${DAY_WORDS.blockDays(365)} ago, so it stays.`,
   },
 
   /** Ending a mark by its name. */

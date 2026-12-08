@@ -15,6 +15,18 @@ import { PACE_SPAN, RETRY_MS, blockTimesFor, createBlockTimes } from "./block_ti
 import { ahead, dayHours, untilWords, usablePace } from "./days";
 import { DAY_WORDS, MEASURED_PACE, realDays, withPace } from "./days_copy";
 import { BlockTimesProvider, useUntil } from "./When";
+import type { Conversation } from "@kalux/core";
+import { readable } from "../copy_rules";
+import { buildBook } from "../messages/sample";
+import { PostingCard } from "../jobs/PostingCard";
+import { PostingDetail } from "../jobs/PostingPage";
+import { readOne } from "../jobs/board";
+import { SAMPLE_POSTINGS, sampleChain as sampleBoard } from "../jobs/sample_board";
+import { OpportunityCard, viewOf } from "../opportunities/OpportunityCard";
+import { SAMPLE_IDS, sampleModel as sampleOpportunities } from "../opportunities/sample";
+import { JobOfferPanel } from "../reviews/OfferPanel";
+import { EMPTY_FOUND, type OffersModel, OffersModelProvider } from "../reviews/model";
+import type { FoundOffer } from "../../reviews/service";
 
 // A program "day" is 28,800 blocks: 24 hours only at one block every 3 seconds. Testnet made one
 // about every 2.18 seconds over the day before 2026-12-08, so every countdown that divided by
@@ -76,17 +88,17 @@ describe("a countdown at the measured pace", () => {
     expect(usablePace(2.18)).toBe(true);
   });
 
-  it("every countdown sentence adds that blocks come faster when the pace was not read", () => {
+  it("every countdown sentence gives the pace measured on testnet when its own pace was not read", () => {
     const measured = untilWords(7 * DAY, 2.18);
     const blockDays = untilWords(7 * DAY, null);
     expect(OFFERS.sent.deadline(measured)).toBe("About 5 days left to accept");
-    expect(OFFERS.accept.deadline(blockDays)).toBe("About 7 days of 28,800 blocks left to accept. Blocks come faster than one every 3 seconds today, so that is less time.");
+    expect(OFFERS.accept.deadline(blockDays)).toBe("About 7 days of 28,800 blocks left to accept. On testnet a block came about every 2.18 seconds on December 8, 2026, so that is likely less time.");
     expect(REVIEWS.window.left(untilWords(365 * DAY, 2.18))).toBe("About 265 days left to review this job");
-    expect(REVIEWS.window.left(untilWords(365 * DAY, null))).toContain("365 days of 28,800 blocks left to review this job. Blocks come faster");
+    expect(REVIEWS.window.left(untilWords(365 * DAY, null))).toContain("365 days of 28,800 blocks left to review this job. On testnet a block came about every 2.18 seconds");
     expect(JOBS.card.closes(endsIn(1_000 + 30 * DAY, 1_000, 2.18))).toBe("Closes in about 22 days");
-    expect(endsIn(1_000 + 30 * DAY, 1_000, null)).toContain("of 28,800 blocks. Blocks come faster");
+    expect(endsIn(1_000 + 30 * DAY, 1_000, null)).toContain("of 28,800 blocks. On testnet a block came about every 2.18 seconds");
     expect(MARKER.plan.endsAt(9, 365, untilWords(365 * DAY, 2.18))).toBe("At block 9, 365 days of 28,800 blocks from now: about 265 days at today's pace");
-    expect(MARKER.plan.endsAt(9, 1, untilWords(DAY, null))).toBe("At block 9, 1 day of 28,800 blocks from now. Blocks come faster than one every 3 seconds today, so that is less time.");
+    expect(MARKER.plan.endsAt(9, 1, untilWords(DAY, null))).toBe("At block 9, 1 day of 28,800 blocks from now. On testnet a block came about every 2.18 seconds on December 8, 2026, so that is likely less time.");
     expect(withPace(measured, "x")).toBe("x");
   });
 });
@@ -94,13 +106,29 @@ describe("a countdown at the measured pace", () => {
 describe("a length offered in days", () => {
   it("says once that a day here is 28,800 blocks, about 17 hours at today's pace", () => {
     expect(dayHours(MEASURED_PACE.seconds)).toBe(17);
-    expect(DAY_WORDS.dayHere).toBe("A day here is 28,800 blocks, about 17 hours at today's pace (a block about every 2.2 seconds on testnet, December 8, 2026), not 24 hours.");
+    expect(DAY_WORDS.dayHere).toBe("A day here is 28,800 blocks, about 17 hours at today's pace (a block about every 2.18 seconds on testnet, December 8, 2026), not 24 hours.");
     for (const hint of [OFFERS.send.daysLine, OPPORTUNITIES.form.daysHint, POST.form.daysHint, MARKER.form.daysHint(400), JOBS.timeNote]) expect(hint).toContain(DAY_WORDS.dayHere);
     expect(realDays(365)).toBe(265);
     expect(realDays(400)).toBe(291);
     expect(OFFERS.send.warning).not.toMatch(/a year/);
     expect(OFFERS.send.warning).toContain("365 days of 28,800 blocks");
     expect(ASK.mine.lead("this app")).toContain("400 days of 28,800 blocks, about 291 days at today's pace");
+    // A mark's record is kept 365 days of blocks after it ends (EVIDENCE_KEEP_BLOCKS), never "a year".
+    const kept = [MARKER.kept.lead, MARKER.kept.state.replaced(9), MARKER.kept.notRemovedKept, MARKER.kept.keepFor];
+    for (const line of kept) expect(line).not.toMatch(/a year/);
+    for (const line of kept) expect(line).toContain("365 days of 28,800 blocks");
+    expect(MARKER.kept.lead).toContain("about 265 days at today's pace");
+  });
+
+  it("without a pace, say what was measured and when, never that blocks come faster today", () => {
+    // Shown exactly when the page could not read or believe the pace (a stalled chain, an explorer down).
+    expect(DAY_WORDS.faster).toBe("On testnet a block came about every 2.18 seconds on December 8, 2026, so that is likely less time.");
+    expect(DAY_WORDS.faster).toContain(String(MEASURED_PACE.seconds));
+    expect(DAY_WORDS.faster).toContain(MEASURED_PACE.on);
+    expect(DAY_WORDS.faster).not.toMatch(/today/);
+    // The day sentence gives the measured pace as it is, so its hours (17) follow from it (28,800 x 2.18 s is 17.4 hours).
+    expect(DAY_WORDS.dayHere).toContain(`${MEASURED_PACE.seconds} seconds`);
+    expect(Math.round((DAY * MEASURED_PACE.seconds) / 3_600)).toBe(17);
   });
 
   it("follow the voice rules: no em dash, nothing from fishing", () => {
@@ -168,7 +196,7 @@ describe("the pace a page reads", () => {
     const explorer = paceExplorer(2.18);
     const chain = { explorer } as unknown as ChainContext;
     const page = () => renderToStaticMarkup(<BlockTimesProvider chain={chain}><Left blocks={7 * DAY} /></BlockTimesProvider>);
-    expect(page()).toContain("About 7 days of 28,800 blocks left to accept. Blocks come faster");
+    expect(page()).toContain("About 7 days of 28,800 blocks left to accept. On testnet a block came about every 2.18 seconds");
     blockTimesFor(explorer).wantPace();
     await settle();
     expect(page()).toContain("About 5 days left to accept");
@@ -187,6 +215,98 @@ describe("the pace a page reads", () => {
     expect(renderToStaticMarkup(<AccountContextProvider value={withChain}><Left /></AccountContextProvider>)).toContain("About 265 days left to review this job");
     // The sample pages give an account with no chain: the countdown counts days of 28,800 blocks.
     const noChain = {} as unknown as AccountContext;
-    expect(renderToStaticMarkup(<AccountContextProvider value={noChain}><Left /></AccountContextProvider>)).toContain("365 days of 28,800 blocks left to review this job. Blocks come faster");
+    expect(renderToStaticMarkup(<AccountContextProvider value={noChain}><Left /></AccountContextProvider>)).toContain("365 days of 28,800 blocks left to review this job. On testnet a block came about every 2.18 seconds");
+  });
+});
+
+describe("the pages that show a countdown use the measured pace", () => {
+  // If a page went back to dividing by 28,800 (or to a fixed 3 s a block), it would say "About 7
+  // days left to accept" and "Closes in about 30 days" here. At 2.18 s a block they are 5 and 22.
+  const HEIGHT = 2_000_000;
+  async function paced(seconds = 2.18) {
+    const explorer = paceExplorer(seconds);
+    blockTimesFor(explorer).wantPace();
+    await settle();
+    expect(blockTimesFor(explorer).pace()).toBeCloseTo(seconds, 2);
+    return { explorer } as unknown as ChainContext;
+  }
+  const book = buildBook();
+  const conversation = [...book.conversations.values()].find((c) => c.hello.status === "connected") as Conversation;
+  const OTHER = "aleo1lqmly7ez2k48ajf5hs92ulphaqr05qm4n8qwzj8v0yprmasgpqgsez59gg";
+  const nope = async () => ({ ok: false, line: "x" });
+  const offers = (over: Partial<OffersModel>): OffersModel => ({
+    sample: false,
+    live: true,
+    kind: "person",
+    connected: true,
+    otherWallet: false,
+    stage: "idle",
+    store: { jobs: { v: 1, offered: [], received: [] }, sends: { v: 1, offers: [], accepts: [] } },
+    problem: null,
+    height: HEIGHT,
+    found: EMPTY_FOUND,
+    checking: false,
+    parties: [{ name: conversation.them.name, account: conversation.them.address, id: conversation.id }],
+    send: nope,
+    retry: nope,
+    giveUp: nope,
+    checkSent: nope,
+    find: async () => {},
+    accept: nope,
+    giveUpAccept: nope,
+    ...over,
+  });
+  const panel = (chain: ChainContext | null, m: OffersModel) =>
+    readable(
+      renderToStaticMarkup(
+        <BlockTimesProvider chain={chain}>
+          <OffersModelProvider value={m}>
+            <JobOfferPanel conversation={conversation} />
+          </OffersModelProvider>
+        </BlockTimesProvider>,
+      ),
+    );
+
+  it("an offer a business sent: about 5 days left to accept, not 7", async () => {
+    const offered = [{ conversationId: conversation.id, customer: OTHER, nonce: "AQ", about: "AQ", days: 7, acceptBy: HEIGHT + 7 * DAY, job: null, accepted: false, at: 1, ref: "0".repeat(31) + "1" }] as never[];
+    const m = offers({ kind: "business", store: { jobs: { v: 1, offered, received: [] }, sends: { v: 1, offers: [], accepts: [] } } });
+    const t = panel(await paced(), m);
+    expect(t).toContain("About 5 days left to accept");
+    expect(t).not.toContain("About 7 days left to accept");
+    expect(t).not.toContain("of 28,800 blocks left to accept");
+    // The same row without a pace counts days of 28,800 blocks, and says so.
+    expect(panel(null, m)).toContain(`About 7 days of 28,800 blocks left to accept. ${DAY_WORDS.faster}`);
+  });
+
+  it("an offer a customer found: about 5 days left to accept, not 7", async () => {
+    const found: FoundOffer = { offerId: "71", conversationId: conversation.id, account: OTHER, acceptBy: HEIGHT + 7 * DAY, about: "AA", state: "open", record: null };
+    const t = panel(await paced(), offers({ found: { ...EMPTY_FOUND, offers: [found] } }));
+    expect(t).toContain("About 5 days left to accept");
+    expect(t).not.toContain("About 7 days left to accept");
+  });
+
+  it("a posting's card and its page: closes in about 22 days, not 30", async () => {
+    const board = await sampleBoard();
+    const one = await readOne(board, SAMPLE_POSTINGS[0]!.poster, SAMPLE_POSTINGS[0]!.id);
+    if (one.kind !== "ok" || one.value === null) throw new Error("no posting");
+    const posting = { ...one.value, status: "open" as const, height: HEIGHT, expiresAt: HEIGHT + 30 * DAY };
+    const chain = await paced();
+    for (const node of [<PostingCard key="card" posting={posting} name="held" />, <PostingDetail key="page" posting={posting} signedIn={false} />]) {
+      const t = readable(renderToStaticMarkup(<BlockTimesProvider chain={chain}>{node}</BlockTimesProvider>));
+      expect(t).toMatch(/about 22 days/);
+      expect(t).not.toMatch(/about 30 days/);
+    }
+    const card = readable(renderToStaticMarkup(<BlockTimesProvider chain={chain}><PostingCard posting={posting} name="held" /></BlockTimesProvider>));
+    expect(card).toContain(JOBS.card.closes("in about 22 days"));
+  });
+
+  it("an opportunity's card: closes in about 22 days, not 30", async () => {
+    const own = await sampleOpportunities({ as: "business", absent: false, stage: "idle" }).readOwn(SAMPLE_IDS.open);
+    const view = own.ok && own.row ? viewOf(own.row) : null;
+    if (!view) throw new Error("no opportunity");
+    const card = { ...view, status: "open" as const, height: HEIGHT, expiresAt: HEIGHT + 30 * DAY };
+    const t = readable(renderToStaticMarkup(<BlockTimesProvider chain={await paced()}><OpportunityCard view={card} /></BlockTimesProvider>));
+    expect(t).toContain(OPPORTUNITIES.card.closes("in about 22 days"));
+    expect(t).not.toMatch(/about 30 days/);
   });
 });

@@ -11,7 +11,7 @@ import { DAY_WORDS, cap, realDays, withPace } from "../when/days_copy";
 
 export const OFFERS_PATHS = { home: "/offers/" } as const;
 
-/** How long is left to accept: at the chain's measured pace, or in days of 28,800 blocks saying blocks come faster today. */
+/** How long is left to accept: at the chain's measured pace, or in days of 28,800 blocks with the pace measured on testnet. */
 const leftToAccept = (until: Until): string => withPace(until, `${cap(until.words)} left to accept`);
 
 /** The line shown when an acceptance was refused on chain, or can no longer be sent. Exactly as written. */

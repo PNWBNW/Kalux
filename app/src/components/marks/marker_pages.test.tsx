@@ -172,9 +172,9 @@ describe("the form and the summary", () => {
     for (const shown of [MARKER.plan.heading, NAME, ADDRESS_A, DOMAIN, MARKER.plan.publicTitle, MARKER.plan.privateTitle, ...MARKER.plan.publicLines, ...MARKER.plan.privateLines, MARKER.plan.doesNotMean, MARKER.plan.make])
       expect(text).toContain(shown);
     expect(text).toContain("checked that the website cedar-roofing.com names this account.");
-    // Rendered without a chain, the pace is not read: the length is in days of 28,800 blocks and says blocks come faster.
+    // Rendered without a chain, the pace is not read: the length is in days of 28,800 blocks and gives the pace measured on testnet.
     expect(text).toContain(MARKER.plan.endsAt(6_000_000 + 365 * DAY, 365, untilWords(365 * DAY, null)));
-    expect(text).toContain("365 days of 28,800 blocks from now. Blocks come faster");
+    expect(text).toContain("365 days of 28,800 blocks from now. On testnet a block came about every 2.18 seconds");
     expect(text).not.toContain(MARKER.plan.connect);
     const off = renderToStaticMarkup(<PlanSummary model={{ ...m, connected: false }} plan={p.plan} onMake={() => undefined} />);
     expect(readable(off)).toContain(MARKER.plan.connect);
