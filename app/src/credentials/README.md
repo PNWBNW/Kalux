@@ -62,11 +62,16 @@ Once the chain shows it, `deliverCredential` writes the stage `delivered` and th
 follow, and puts the `credential` message (the name it was issued under, the seed, the 8 records)
 in the outbox, in one vault transaction, before Shield is asked. The seed in it is sealed to the
 request's offer; a request without a usable offer is refused (`bad_offer`), and so is a delivery
-whose request is no longer in the conversation (`no_request`). When it lands it is recorded as
-core's note, never with its seed. `settle` (run when the conversation or the list opens) marks
-issued what the chain now shows, stops following deliveries seen in their conversation, and on each
-`credential_kept` from that worker deletes the seed from `vouched` (core's `vouchedAfterKept`, which
-changes only a delivered entry of that worker and that id).
+whose request is no longer in the conversation (`no_request`), and so is one whose
+`credential_kept` from the worker is already in the conversation (`delivered`): the opening
+arrived, whichever device sent it. When it lands it is recorded as core's note, never with its
+seed. `settle` (run when the conversation or the list opens) marks issued what the chain now shows,
+stops following deliveries seen in their conversation, and on each `credential_kept` from that
+worker deletes the seed from `vouched` (core's `vouchedAfterKept`, which changes only an entry of
+that worker and that id at "issued" or "delivered"). "Issued" counts because a device restored from
+a saved-account file made after the issue but before the delivery holds the entry at that stage
+while another device delivered it; the worker's word is what tells it the opening arrived. An
+entry still "saved" (not seen on chain) is not changed by it.
 
 Deleting the list's copy is enough because the message never carried the seed in a form the
 business can open. No letters function leaves the signer unable to read what it sent: `send` gives
@@ -77,9 +82,12 @@ from that pair's private scalar and the ask's secret; the business answers it wi
 pair and seals the seed under the pair key that gives. The message, now longer than one letter,
 goes as one page. After `credential_kept`, nothing the business holds opens the seed: not its list,
 not the message it sent (its outbox, the conversation's own-slot reading), not the conversation's
-key; `credentials.test.ts` shows it. That holds for the vault `settle` runs in: a saved-account
-file made before then, or another device of the business's that has not opened the conversation
-since, still holds the list's copy. Before then the list holds the seed by design, and a business
+key; `credentials.test.ts` shows it. That holds for the vault `settle` runs in. Any other device of
+the business's, including one restored from a saved-account file made at any stage after the
+issue landed, deletes its copy the first time it opens the conversation or the list after reading
+the worker's `credential_kept` (the two-device test in `credentials.test.ts`, with a file saved at
+"issued"). Until then, and in a saved-account file made before then, the list's copy is still
+held. Before then the list holds the seed by design, and a business
 that changes its own app can keep it anyway (work-history.md, section 5).
 
 Stages, in order: `saved` (kept, not on chain), `issued`, `delivered` (written before the opening

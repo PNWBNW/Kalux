@@ -78,6 +78,18 @@ The customer's accepted job (`ReceivedJob`) is kept only once the ticket is in i
 the job id exists only after acceptance. The business's `OfferedJob` gets the job id when
 `checkOffersSent` finds the JobAccepted record.
 
+A device restored from a saved-account file made before accepting has no entry in
+`job_offer_sends` for that acceptance, and the JobOffer is spent, so it is not listed. `findOffers`
+still keeps the job, from every unspent ReviewTicket of this account whose job is not kept and
+that has no acceptance entry (`restorable`): the job, the business and `accept_by` come from the
+ticket. The conversation is the one the accepted offer's `about` checks against when Shield still
+lists that spent JobOffer; otherwise the connected conversation with the ticket's business account,
+with an `about` made on this device under that conversation's pair key (the ticket does not carry
+the offer's). Nothing is signed for it and no line is added to the conversation. A ticket whose
+business has no connected conversation on this device is not kept, since core's `ReceivedJob`
+always names one; the review can then be written from a device that has the conversation. A spent
+ticket (its review written) is never kept this way.
+
 ## When a send fails
 
 As in `app/src/post`: the entry stays with why it failed. An acceptance Shield said is on chain,

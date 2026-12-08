@@ -608,13 +608,21 @@ export function deliveryState(sends: Sends, book: Book, entry: VouchedEntry): "n
   return "lost";
 }
 
+/** Whether the entry's conversation holds a `credential_kept` for its id from its subject. */
+function keptSaidIn(book: Book, entry: VouchedEntry): boolean {
+  const c = book.conversations.get(entry.conversationId);
+  if (!c || c.them.address !== entry.subject) return false;
+  return c.messages.some((m) => !m.mine && m.message.kind === "credential_kept" && (m.message as Message<"credential_kept">).body.id === entry.id);
+}
+
 /**
  * Sends the worker the opening's parts they do not have (the name it was issued under, the seed
  * and the 8 records) as a `credential` message answering their request. The entry must be on
  * chain. The stage "delivered", and the message id to follow, are written in the same vault
  * transaction that puts the message in the outbox, before Shield is asked, so a `credential_kept`
  * that arrives always finds the entry delivered. Sent once; again only when the first was lost
- * (given up without landing).
+ * (given up without landing), and never once the worker's `credential_kept` for the id is in the
+ * conversation.
  */
 export async function deliverCredential(deps: CredentialsDeps, ref: LocalId, onStage?: (stage: SendStage) => void): Promise<Delivered> {
   return held(deps, ref, () => deliverHeld(deps, ref, onStage), { ok: false, reason: "in_progress" });
@@ -629,6 +637,9 @@ async function deliverHeld(deps: CredentialsDeps, ref: LocalId, onStage?: (stage
   if (entry.seed === null) return { ok: false, reason: "no_seed" };
   const book = await loadBook(deps.messages.session);
   if (!book.ok) return { ok: false, reason: "damaged" };
+  // The worker already said it kept this id: the opening arrived (from this device or another,
+  // such as one this vault was not restored from), so it is never sealed and sent again.
+  if (keptSaidIn(book.book, entry)) return { ok: false, reason: "delivered" };
   const where = deliveryState(store.sends, book.book, entry);
   if (where === "on_its_way") return { ok: false, reason: "on_its_way" };
   if (entry.stage === "delivered" && where === "landed") return { ok: false, reason: "delivered" };
@@ -668,8 +679,9 @@ export type Settled = { readonly issued: number; readonly delivered: number; rea
 /**
  * After the letters were read: entries the chain now shows are marked issued, deliveries seen in
  * their conversation stop being followed, and every `credential_kept` the worker sent removes
- * that entry's seed (core's `vouchedAfterKept`, which takes only a delivered entry of that worker
- * and id). Never sends anything.
+ * that entry's seed (core's `vouchedAfterKept`, which takes only an entry of that worker and id
+ * that is on chain, "issued" or "delivered": a device restored from a file saved before the
+ * delivery holds it at "issued"). Never sends anything.
  */
 export async function settle(deps: CredentialsDeps): Promise<{ ok: true; settled: Settled } | { ok: false; reason: string }> {
   const store = await loadStore(deps);
