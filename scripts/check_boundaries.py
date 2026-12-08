@@ -2,12 +2,15 @@
 """Fail the build when a package reaches past its layer (CLAUDE.md, rules K-02, K-07, K-08, K-09, K-10).
 
 The layers, lowest first: crypto, then vault and core, then chain, then wallet, then the app.
-  - crypto, vault and core never touch the network: no fetch, XMLHttpRequest, WebSocket,
-    sendBeacon, EventSource, new Image, WebTransport or RTCPeerConnection, and no module imported
-    from a web address (import("https://..."), import "//...").
+  - crypto, vault and core never touch the network: no fetch or fetchLater (called or only
+    named), XMLHttpRequest, WebSocket, sendBeacon, EventSource, new Image, new Audio, new Worker,
+    new SharedWorker, WebTransport or RTCPeerConnection, and no module imported from a web
+    address (import("https://..."), import "//..."). This reads words, not values: a global
+    reached through an alias or a computed key is not seen.
   - A package never imports one above it (MAY_NOT_IMPORT): by its @kalux/ name, or by a
     relative path, which is followed to the package it lands in; no package reaches into the
-    app. from "x", import "x", import("x") and require("x") are read, in any quote; in crypto,
+    app. from "x", import "x", import("x") and require("x") are read, in any quote, with or
+    without a space before the quote; in crypto,
     vault and core an import() or require() names its module as written, never computed.
   - Only vault opens IndexedDB. localStorage and sessionStorage are used only in the files
     listed in ALLOWED_STORAGE (small display preferences, never account data).
@@ -48,10 +51,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 NETWORK = re.compile(
     r"\b(?:fetch\s*\(|XMLHttpRequest\b|new\s+WebSocket\b|navigator\.sendBeacon\b|EventSource\b|new\s+Image\b"
-    r"|WebTransport\b|RTCPeerConnection\b)"
+    r"|WebTransport\b|RTCPeerConnection\b|new\s+(?:Audio|Worker|SharedWorker)\b|fetchLater\s*\()"
 )
-# A module named in from "x", import "x", import("x") or require("x"), in any of the three quotes.
-IMPORT = re.compile(r"""(?:from\s+|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)["'`]([^"'`]+)["'`]""")
+# fetch named at all, not only called (const get = fetch): read on the text with strings blanked,
+# so the word in a string (the passphrase word list) is not code.
+BARE_FETCH = re.compile(r"\bfetch(?:Later)?\b")
+# A module named in from "x", import "x", import("x") or require("x"), in any of the three quotes,
+# with or without a space before it (import{a}from"x" is valid TypeScript).
+IMPORT = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s*)["'`]([^"'`]+)["'`]""")
 # A module that is a web address: loading it reaches the network.
 URL_MODULE = re.compile(r"^(?:https?:|wss?:|//)", re.I)
 # import(...) or require(...) in crypto, vault and core must name its module as written, so the
@@ -507,6 +514,20 @@ LAYER_SELF_TEST = (
     ('packages/crypto/src/sample.ts', "const m = await import(`//example.org/m.js`);\n", ("reaches the network",)),
     ('packages/core/src/sample.ts', 'import "https://example.org/m.js";\n', ("reaches the network",)),
     ('packages/core/src/sample.ts', 'const w = new WebTransport("/x");\n', ("reaches the network",)),
+    ('packages/core/src/sample.ts', 'const get = fetch;\nget("/x");\n', ("reaches the network",)),
+    ('packages/vault/src/sample.ts', 'new Audio("/x").play();\n', ("reaches the network",)),
+    ('packages/vault/src/sample.ts', 'const w = new Worker(new URL("./w.js", import.meta.url));\n', ("reaches the network",)),
+    ('packages/crypto/src/sample.ts', 'fetchLater("/x");\n', ("reaches the network",)),
+    # No space before the quote: still an import.
+    (
+        "packages/crypto/src/sample.ts",
+        'import{a}from"../../chain/src/x";\nimport"../../wallet/src/i";\nimport"https://example.org/m.js";\n',
+        (
+            "imports ../../chain/src/x (in packages/chain), which is above its layer",
+            "imports ../../wallet/src/i (in packages/wallet), which is above its layer",
+            "reaches the network, importing https://example.org/m.js",
+        ),
+    ),
     # A module named by a computed value cannot be followed, so crypto, vault and core never load one.
     (
         "packages/vault/src/sample.ts",
@@ -529,6 +550,8 @@ LAYER_CLEAN_SELF_TEST = (
         'import { CURRENCY } from "../../../core/src/currency";\nimport { x } from "../../../../scripts/deploy/cli";\n',
     ),
     ("app/src/sample.ts", 'import { send } from "../../packages/wallet/src/executor";\nimport { y } from "./other";\n'),
+    # The word in a string is not a call (the vault's passphrase word list holds it).
+    ("packages/vault/src/sample.ts", 'export const WORDS = "fee feed fetch fever".split(" ");\n'),
 )
 
 
@@ -617,7 +640,7 @@ def layer_problems(rel: str, text: str, src: Source) -> list[str]:
     # either reading sees as code is checked.
     legacy = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(("//", "*", "/*")))
     code = src.code_text + "\n" + legacy
-    if rel.startswith(OFFLINE) and not is_test and NETWORK.search(code):
+    if rel.startswith(OFFLINE) and not is_test and (NETWORK.search(code) or BARE_FETCH.search(src.masked_text)):
         problems.append(f"{rel}: reaches the network (crypto, vault and core never do)")
     for target in dict.fromkeys(IMPORT.findall(code)):
         if target.startswith("@pnw/") or "/pnw/" in target or "/hewn/" in target:

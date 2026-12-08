@@ -19,10 +19,14 @@ const tests = all.filter(isTest);
 /** Builds a word from pieces, so this file does not hold the words it looks for. */
 const word = (...pieces: string[]) => pieces.join("");
 
-/** Every module a text imports or re-exports from, in either quote style, and bare side-effect imports and calls. */
+/**
+ * Every module a text imports or re-exports from, in any quote, with or without a space before the
+ * quote, and bare side-effect imports and calls. The first two are read only where a statement
+ * starts (a line's start or after a ";"), so a string such as "does not import" is not read as one.
+ */
 function importsOf(text: string): string[] {
-  const from = [...text.matchAll(/\bfrom\s+["']([^"']+)["']/g)].map((m) => m[1] as string);
-  const bare = [...text.matchAll(/\bimport\s+["']([^"']+)["']/g)].map((m) => m[1] as string);
+  const from = [...text.matchAll(/(?:^|;)\s*(?:import|export)\b[^;"'`]*?\bfrom\s*["'`]([^"'`]+)["'`]/gm)].map((m) => m[1] as string);
+  const bare = [...text.matchAll(/(?:^|;)\s*import\s*["'`]([^"'`]+)["'`]/gm)].map((m) => m[1] as string);
   const called = [...text.matchAll(/\b(?:import|require)\s*\(\s*["'`]([^"'`]+)["'`]/g)].map((m) => m[1] as string);
   return [...from, ...bare, ...called];
 }
@@ -32,6 +36,8 @@ const LIBRARIES = ["@noble/hashes", "@noble/post-quantum"];
 const LIBRARY_MODULE = /^@noble\/(hashes|post-quantum)\/[a-z0-9-]+\.js$/;
 /** Dynamic loading of any kind, and Node's own modules: none of it in shipped code. */
 const LOADING = /\bimport\s*\(|\brequire\s*\(|["'`]node:/;
+/** globalThis named other than as globalThis.crypto. */
+const ALIASED_GLOBAL = /\bglobalThis\b(?!\.crypto\b)/;
 
 describe("the files", () => {
   it("are all in src, with nothing hidden in a folder", () => {
@@ -84,8 +90,26 @@ describe("what the package depends on", () => {
       `export { a } from './ok';`,
       "const m = await import(`https://example.org/m.js`);",
       `const r = require("zlib");`,
+      `import{a}from"${word("../../", "wallet/src/index")}";`,
+      `import"${word("../../", "vault/src/vault")}";import"https://example.org/n.js";`,
+      `import {\n  b,\n  c,\n} from "${word("../../", "core/src/index")}";`,
+      "export*from`./tick`;",
+      `throw new Error("That key does not import");`,
     ].join("\n");
-    expect(importsOf(planted)).toEqual(["node:fs", "../../chain/src/explorer", "./ok", "side-effect", "other", "https://example.org/m.js", "zlib"]);
+    expect(importsOf(planted)).toEqual([
+      "node:fs",
+      "../../chain/src/explorer",
+      "./ok",
+      "../../wallet/src/index",
+      "../../core/src/index",
+      "./tick",
+      "side-effect",
+      "other",
+      "../../vault/src/vault",
+      "https://example.org/n.js",
+      "https://example.org/m.js",
+      "zlib",
+    ]);
     expect(planted).toMatch(LOADING);
     expect("../../chain/src/explorer").not.toMatch(/^\.\/[a-z0-9_]+$/);
     expect("@noble/curves/p256.js").not.toMatch(LIBRARY_MODULE);
@@ -115,6 +139,7 @@ describe("no network, no storage and no page", () => {
     [word("WebTrans", "port"), new RegExp(word("WebTrans", "port"))],
     [word("RTCPeer", "Connection"), new RegExp(word("RTCPeer", "Connection"))],
     ["eval", /\beval\s*\(|new\s+Function\s*\(/],
+    ["a media or worker load", new RegExp(`\\bnew\\s+(?:${word("Au", "dio")}|${word("Wor", "ker")}|${word("Shared", "Worker")})\\b|\\b${word("create", "Element")}\\b`)],
   ];
 
   it("in any shipped file, comments included", () => {
@@ -140,6 +165,10 @@ describe("no network, no storage and no page", () => {
       `${word("local", "Storage")}.getItem("a");`,
       `${word("indexed", "DB")}.open("x");`,
       `const m = await import("${word("https", "://")}example.org/m.js");`,
+      `new ${word("Au", "dio")}("/x").play();`,
+      `const w = new ${word("Wor", "ker")}("./w.js");`,
+      `const s = new ${word("Shared", "Worker")}("./w.js");`,
+      `const a = document.${word("create", "Element")}("a");`,
     ];
     for (const line of planted) expect(banned.some(([, pattern]) => pattern.test(line)), line).toBe(true);
   });
@@ -149,6 +178,10 @@ describe("no network, no storage and no page", () => {
     for (const name of shipped) for (const m of read(join(SRC, name)).matchAll(/\b(?:globalThis|window|self|navigator|document)\s*(?:\.\s*[A-Za-z]+|\[)/g)) seen.add(m[0].replace(/\s+/g, ""));
     expect([...seen]).toEqual(["globalThis.crypto"]);
     for (const name of shipped) expect(read(join(SRC, name)).match(/\b(?:window|navigator|document|location|self)\b(?!-)/)?.[0], name).toBeUndefined();
+    // globalThis itself only as globalThis.crypto: an alias (const g = globalThis) would hide what it reaches.
+    for (const name of shipped) expect(read(join(SRC, name)).match(ALIASED_GLOBAL)?.[0], name).toBeUndefined();
+    expect("const g = globalThis as unknown as Record<string, unknown>;").toMatch(ALIASED_GLOBAL);
+    expect("const { subtle } = globalThis.crypto;").not.toMatch(ALIASED_GLOBAL);
   });
 });
 

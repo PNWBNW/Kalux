@@ -102,7 +102,11 @@ describe("keeping a resume", () => {
     expect(checked.ok && checked.value.shown.map((s) => s.fact)).toEqual([SKILL, { ...JOB, fields: { ...JOB.fields, place: "", to: "", summary: "" } }]);
     // The text holds random salts and paths, so a short run of digits can turn up in it by chance:
     // the phone fact is looked for in the facts the text carries, read back as words.
-    const carried = (JSON.parse(shown.value.text) as { facts: { fact: string }[] }).facts.map((f) => new TextDecoder().decode(fromBase64Url(f.fact) ?? new Uint8Array(0)));
+    const parsed = JSON.parse(shown.value.text) as { facts: { fact: string }[] };
+    // Nothing else in the text can carry it: the shape is pinned, so a new key would fail here.
+    expect(Object.keys(parsed).sort()).toEqual(["facts", "format", "places", "root", "v"]);
+    for (const f of parsed.facts) expect(Object.keys(f).sort()).toEqual(["fact", "path", "place", "salt"]);
+    const carried = parsed.facts.map((f) => new TextDecoder().decode(fromBase64Url(f.fact) ?? new Uint8Array(0)));
     expect(carried).toHaveLength(2);
     expect(carried.some((f) => f.includes("Roof repair"))).toBe(true);
     expect(carried.some((f) => f.includes("555"))).toBe(false);
