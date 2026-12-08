@@ -5,12 +5,12 @@
 
 import { JOB_DAY_BLOCKS, OFFER_DAYS, type OfferDays, PRODUCT_NAME } from "@kalux/core";
 import type { OutboxProblem } from "../../messages/outbox";
-import type { AcceptRefusal, OfferRefusal, OfferState } from "../../reviews/service";
+import { ACCEPT_WINDOW_BLOCKS, type AcceptRefusal, type OfferRefusal, type OfferState } from "../../reviews/service";
 
 export const OFFERS_PATHS = { home: "/offers/" } as const;
 
-/** About how many days from now a deadline is, at about one block every 3 seconds. */
-export const daysLeft = (acceptBy: number, height: number): number => Math.max(0, Math.round((acceptBy - height) / JOB_DAY_BLOCKS));
+/** About how many days are left to accept an offer, at about one block every 3 seconds: until about an hour before its deadline, when this app stops accepting (service.ts beforeBound). */
+export const daysLeft = (acceptBy: number, height: number): number => Math.max(0, Math.round((acceptBy - ACCEPT_WINDOW_BLOCKS - height) / JOB_DAY_BLOCKS));
 
 /** The line shown when an acceptance was refused on chain, or can no longer be sent. Exactly as written. */
 export const CANNOT_ACCEPT = "This offer can no longer be accepted; do not start work";
@@ -38,7 +38,7 @@ export const OFFERS = {
     warning: "Accepting this lets the account review you for a year, whether or not the job goes ahead.",
     daysLegend: "How long they have to accept",
     days: Object.fromEntries(OFFER_DAYS.map((d) => [d, `${d} days`])) as Record<OfferDays, string>,
-    daysLine: "The deadline is the end of a whole day, so it says little about when the offer was made.",
+    daysLine: "The deadline is the end of a whole day, so it says little about when the offer was made. The offer can be accepted until about an hour before it.",
     whatTitle: "What is sent",
     what: [
       "To the other account, privately: the deadline and a code that ties the offer to this conversation. Only the two of you can read them.",
@@ -60,6 +60,7 @@ export const OFFERS = {
       accepted: "Accepted",
     },
     deadline: (days: number) => (days === 1 ? "About 1 day left to accept" : `About ${days} days left to accept`),
+    closing: "Less than an hour to the deadline. An acceptance already sent can still arrive until then.",
     deadlinePassed: "The deadline has passed",
     retry: "Try again",
     giveUp: "Give up",
@@ -79,7 +80,8 @@ export const OFFERS = {
     deadline: (days: number) => (days === 1 ? "About 1 day left to accept" : `About ${days} days left to accept`),
     whatTitle: "What is sent",
     what: [
-      "Public: the last block your acceptance can be added in, at most about an hour from now. Not your account, not the business.",
+      "Public: the last block your acceptance can be added in, about an hour from now. Never the offer's deadline, not your account, not the business.",
+      "You can accept until about an hour before the deadline. After that this app does not send an acceptance.",
       "Shield's proving service sees the offer while it proves, so it can tell this account accepted an offer from that business.",
       "The fee is paid privately. If Shield cannot pay it privately, nothing is sent.",
     ],
@@ -92,7 +94,7 @@ export const OFFERS = {
       bad_offer: "Not a usable offer",
       not_this_business: "Not from this business",
       person_account: "From a person's account",
-      past_accept_by: "Deadline passed",
+      past_accept_by: "Too late to accept here",
       unchecked: "Not checked",
     } satisfies Record<OfferState, string>,
     lines: {

@@ -11,9 +11,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { Conversation, LocalId } from "@kalux/core";
 import { EM_DASH, FISHING, readable, spoken, strings } from "../copy_rules";
-import type { FoundOffer } from "../../reviews/service";
+import { ACCEPT_WINDOW_BLOCKS, type FoundOffer } from "../../reviews/service";
 import { buildBook } from "../messages/sample";
-import { CANNOT_ACCEPT, OFFERS, OFFERS_PATHS, outcomeLine, stateLine } from "./copy";
+import { CANNOT_ACCEPT, OFFERS, OFFERS_PATHS, daysLeft, outcomeLine, stateLine } from "./copy";
 import { EMPTY_FOUND, type OffersModel, OffersModelProvider, acceptLine, offerLine } from "./model";
 import { JobOfferPanel, OffersPage, sentState } from "./OfferPanel";
 
@@ -142,6 +142,30 @@ describe("the panel, a business", () => {
   });
 });
 
+describe("the time to accept (C1)", () => {
+  it("ends about an hour before the deadline, and the pages say so", () => {
+    expect(OFFERS.accept.what).toContain("You can accept until about an hour before the deadline. After that this app does not send an acceptance.");
+    expect(OFFERS.accept.what.join(" ")).toMatch(/Never the offer's deadline/);
+    expect(OFFERS.send.daysLine).toMatch(/accepted until about an hour before it\.$/);
+    expect(daysLeft(acceptBy, acceptBy - ACCEPT_WINDOW_BLOCKS - 2 * 28_800)).toBe(2);
+    expect(daysLeft(acceptBy, acceptBy - 500)).toBe(0);
+  });
+
+  it("a business's sent offer in its last hour: an acceptance can still arrive, so the deadline is not called passed", () => {
+    const base = { conversationId: connected.id, customer: OTHER, nonce: "AQ", about: "AQ", days: 14 as const, acceptBy, job: null, accepted: false, at: 1, ref: "0".repeat(31) + "2" };
+    const at = (height: number) => text(render(<JobOfferPanel conversation={connected} />, model({ kind: "business", height, store: { jobs: { v: 1, offered: [base] as never[], received: [] }, sends: { v: 1, offers: [], accepts: [] } } })));
+    for (const h of [acceptBy - 500, acceptBy - ACCEPT_WINDOW_BLOCKS, acceptBy]) {
+      expect(at(h)).toContain(OFFERS.sent.closing);
+      expect(at(h)).not.toContain(OFFERS.sent.deadlinePassed);
+      expect(at(h)).not.toContain("left to accept");
+    }
+    expect(at(acceptBy + 1)).toContain(OFFERS.sent.deadlinePassed);
+    expect(at(acceptBy + 1)).not.toContain(OFFERS.sent.closing);
+    expect(at(acceptBy - 1_300)).toContain(OFFERS.sent.deadline(0));
+    expect(at(acceptBy - 2 * 28_800)).toContain(OFFERS.sent.deadline(2));
+  });
+});
+
 describe("the panel, a customer", () => {
   it("with no offer: says to ask for one, and offers to check", () => {
     const t = text(render(<JobOfferPanel conversation={connected} />, model()));
@@ -165,6 +189,14 @@ describe("the panel, a customer", () => {
     expect(t).toContain(OFFERS.outcome.declined);
     expect(t).toContain(OFFERS.accept.button);
     expect(t).not.toContain(OFFERS.accept.lines.accepting);
+  });
+
+  it("an offer in its last hour, which this app no longer accepts, is not called past its deadline", () => {
+    const t = text(render(<JobOfferPanel conversation={connected} />, model({ height: acceptBy - 500, found: { ...EMPTY_FOUND, offers: [offer("past_accept_by")] } })));
+    expect(t).toContain(OFFERS.accept.states.past_accept_by);
+    expect(t).toContain(CANNOT_ACCEPT);
+    expect(t.toLowerCase()).not.toContain("deadline passed");
+    expect(t).not.toContain(OFFERS.accept.button);
   });
 
   it.each(["past_accept_by", "not_this_business", "person_account", "bad_offer"] as const)("a %s offer: refused, with no Accept", (state) => {

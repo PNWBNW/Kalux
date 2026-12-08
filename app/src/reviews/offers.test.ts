@@ -18,7 +18,6 @@ import { transactionId } from "../directory/test_support";
 import { aboutFor } from "./about";
 import { reviewsPort } from "./port";
 import {
-  ACCEPT_MARGIN_BLOCKS,
   ACCEPT_WINDOW_BLOCKS,
   NOTE_OFFER_ACCEPTED,
   NOTE_OFFER_SENT,
@@ -243,16 +242,40 @@ describe("refused before signing", () => {
   it("an offer whose accept_by has passed, or is too close", async () => {
     const t = await offered(7);
     const acceptBy = (await store(t.ben)).jobs.offered[0]!.acceptBy;
-    for (const h of [acceptBy - ACCEPT_MARGIN_BLOCKS + 1, acceptBy, acceptBy + 1, acceptBy + 50_000]) {
+    for (const h of [acceptBy - 500, acceptBy - ACCEPT_WINDOW_BLOCKS, acceptBy, acceptBy + 1, acceptBy + 50_000]) {
       t.fake.height = h;
       const found = await findOffers(t.ana.offers);
       expect(found.ok && found.offers.map((o) => o.state)).toEqual(["past_accept_by"]);
       expect(await acceptOffer(t.ana.offers, found.ok ? found.offers[0]!.offerId : "")).toEqual({ ok: false, reason: "past_accept_by" });
     }
     expect(t.ana.port.sent).toEqual([]);
-    t.fake.height = acceptBy - ACCEPT_MARGIN_BLOCKS;
+    t.fake.height = acceptBy - ACCEPT_WINDOW_BLOCKS - 1;
     const found = await findOffers(t.ana.offers);
     expect(found.ok && found.offers.map((o) => o.state)).toEqual(["open"]);
+  });
+
+  it("never names the offer's deadline: valid_until is always the height read plus the window, below the deadline", async () => {
+    const t = await offered(7);
+    const acceptBy = (await store(t.ben)).jobs.offered[0]!.acceptBy;
+    t.fake.height = acceptBy - 1_300;
+    const found = await findOffers(t.ana.offers);
+    expect(found.ok && found.offers.map((o) => o.state)).toEqual(["open"]);
+    expect(await acceptOffer(t.ana.offers, found.ok ? found.offers[0]!.offerId : "")).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
+    const call = t.ana.port.sent.at(-1)!;
+    expect(call.function).toBe(ACCEPT_FN);
+    expect(u32At(call, 2)).toBe(acceptBy - 1_300 + ACCEPT_WINDOW_BLOCKS);
+    expect(u32At(call, 2)).toBe(acceptBy - 100);
+    expect(u32At(call, 2) % JOB_DAY_BLOCKS).not.toBe(0);
+  });
+
+  it("a business does not send an offer again once it could no longer be accepted", async () => {
+    const t = await connected();
+    t.ben.port.ends.push({ outcome: { kind: "not_sent", problem: "declined", detail: "declined" }, lands: false });
+    expect(await sendOffer(t.ben.offers, t.benId, 7)).toMatchObject({ ok: true, outcome: { kind: "not_sent" } });
+    const offered0 = (await store(t.ben)).jobs.offered[0]!;
+    t.fake.height = offered0.acceptBy - 500;
+    expect(await retryOffer(t.ben.offers, offered0.ref)).toEqual({ ok: false, reason: "past_accept_by" });
+    expect(t.ben.port.sent.filter((c) => c.function === OFFER_FN)).toHaveLength(1);
   });
 
   it("an offer with no conversation: ignored as junk, and none can be sent outside one", async () => {
