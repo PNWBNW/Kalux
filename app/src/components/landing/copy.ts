@@ -14,7 +14,7 @@ import { PRODUCT_NAME, PRODUCT_TAGLINE, PRODUCT_URL } from "@kalux/core";
 
 export const SITE = {
   name: PRODUCT_NAME,
-  title: `${PRODUCT_NAME}: work, trade, connect`,
+  title: `${PRODUCT_NAME}: work, hire, connect`,
   description:
     `Find work, find a business, or find customers. ${PRODUCT_NAME} is a private-by-default marketplace being built on Aleo.`,
   url: PRODUCT_URL,

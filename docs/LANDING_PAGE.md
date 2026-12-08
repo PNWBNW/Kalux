@@ -20,7 +20,7 @@ together: a test reads this document and fails when a string in `copy.ts` is not
 
 ## Page details
 
-- **Title:** Kalux: work, trade, connect
+- **Title:** Kalux: work, hire, connect
 - **Description:** Find work, find a business, or find customers. Kalux is a private-by-default marketplace being built on Aleo.
 - **Address:** https://kalux.hewnaccounting.com, an origin of its own. Nothing is served there yet.
 - **Sharing image:** the app icon, described as "The Kalux logo on evergreen".
@@ -92,7 +92,7 @@ top bar.
 
 ## 2. Hero
 
-- **Eyebrow:** Work · Trade · Connect
+- **Eyebrow:** Work · Hire · Connect
 - **Headline:** Where People and Opportunity Connect.
 - **Support:** Kalux is being built as a marketplace for work and trade between real people and businesses, private by default. Your applications and messages will be sealed, nobody will sell your data, and no company server will hold it.
 - **Three doors**, as large buttons of equal weight, in a list called "Which one are you?":
@@ -251,7 +251,7 @@ contact address. It ends by saying so.
 
 ## 13. Footer (evergreen)
 
-Its top edge is the page's one river curve. Logo, the tagline "Work · Trade · Connect", the page's
+Its top edge is the page's one river curve. Logo, the tagline "Work · Hire · Connect", the page's
 links under "On this page", a link to Hewn ("Visit Hewn") under "Elsewhere", the line
 "Built in the Pacific Northwest." and the status line from section 3 again.
 

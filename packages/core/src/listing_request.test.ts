@@ -65,7 +65,7 @@ describe("validateRequest", () => {
 describe("the product's one name", () => {
   it("is written once, here", () => {
     expect(PRODUCT_NAME).toBe("Kalux");
-    expect(PRODUCT_TAGLINE).toBe("Work · Trade · Connect");
+    expect(PRODUCT_TAGLINE).toBe("Work · Hire · Connect");
     expect(PRODUCT_URL).toBe("https://kalux.hewnaccounting.com");
     expect(PRODUCT).toEqual({ name: PRODUCT_NAME, tagline: PRODUCT_TAGLINE, url: PRODUCT_URL });
     expect(new URL(PRODUCT_URL).origin).toBe(PRODUCT_URL);
