@@ -7,6 +7,11 @@
 
 import { MIN_NAME_LENGTH, MAX_NAME_LENGTH, PRODUCT_NAME } from "@kalux/core";
 import { MAX_USERNAME_LENGTH, MIN_NEW_PASSPHRASE, MIN_USERNAME_LENGTH, type Role } from "@kalux/vault";
+import { BLOCKS_PER_DAY, RELEASE_HOLD_BLOCKS } from "@kalux/chain";
+import { DAY_WORDS, realDays } from "../when/days_copy";
+
+/** The program days a released name is held for the account that gave it up (365 of 28,800 blocks). */
+const HOLD_DAYS = RELEASE_HOLD_BLOCKS / BLOCKS_PER_DAY;
 
 export const APP = {
   title: (page: string) => `${page} | ${PRODUCT_NAME}`,
@@ -172,7 +177,7 @@ export const NAME_STEP = {
     yours: (name: string) => `${name} is already yours.`,
     taken: (name: string) => `${name} is taken.`,
     reserved: (name: string) => `${name} is reserved.`,
-    held: (name: string) => `${name} was given up less than a year ago, and only the account that gave it up may take it back until then.`,
+    held: (name: string) => `${name} was given up less than ${DAY_WORDS.blockDays(HOLD_DAYS)} ago, about ${realDays(HOLD_DAYS)} days at today's pace, and only the account that gave it up may take it back until then.`,
     unreadable: "The Aleo explorer could not be read just now. Try again in a moment.",
   },
   register: (name: string) => `Register ${name}`,

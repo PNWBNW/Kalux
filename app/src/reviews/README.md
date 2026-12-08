@@ -18,6 +18,7 @@ The pages are in `components/reviews`: the panel in each conversation (`OfferPan
 | File | What |
 |---|---|
 | `service.ts` | `sendOffer`, `retryOffer`, `giveUpOffer`, `checkOffersSent` for the business; `findOffers`, `acceptOffer`, `giveUpAccept` for the customer; every refusal (`OfferRefusal`, `AcceptRefusal`) |
+| `window.ts` | `ACCEPT_WINDOW_BLOCKS` (1,200) and `beforeBound`: the last stretch before a deadline in which this app sends nothing. No imports, so the pages' words load without the service; `service.ts` re-exports both |
 | `port.ts` | The one door to the chain: an offer or an acceptance made into the wallet's write request, always with a private fee |
 | `about.ts` | The `about` code that ties an offer to its conversation: 16 random bytes and the first 16 bytes of an HMAC-SHA256 of them under the conversation's pair key (`KALUX::JOB_ABOUT::v1`) |
 | `kept.ts` | The vault's `job_offer_sends` collection: one entry per offer or acceptance on its way, its stage, why it failed and the transaction ids Shield gave |
@@ -27,6 +28,7 @@ The pages are in `components/reviews`: the panel in each conversation (`OfferPan
 | `test_support.ts` | A scripted chain that runs the program's offer, accept, review, revise, withdraw and reply checks, and a port over it, for the tests |
 | `offers.test.ts` | Send, find, accept; whole-day deadlines; the vault before Shield; every refusal; retry and give-up; the real write path through the fake Shield |
 | `reviews.test.ts` | Write, revise, withdraw, reply; core's word rules; the vault before Shield; every refusal; retry and give-up for each; the profile's reads and average; the real write path through the fake Shield |
+| `window.test.ts` | `window.ts` imports nothing, `service.ts` hands on the same values, and the pages' words take them from `window.ts` |
 | `fee_rule.test.ts` | Reads this folder's and the pages' sources and fails on any public fee |
 
 ## Sending an offer
@@ -61,7 +63,8 @@ rest are counted and left out), and checks each one against the chain, read fres
 - `not_this_business`: the offer's sender is not the conversation's account, or that account does
   not hold the conversation's name now (its current key is not the conversation's).
 - `person_account`: the sender is a person's account.
-- `past_accept_by`: the deadline is passed, or 1,200 blocks (about an hour) away or less
+- `past_accept_by`: the deadline is passed, or 1,200 blocks (about 45 minutes at the pace measured
+  on testnet, `MEASURED_PACE` in `../components/when/days_copy.ts`) away or less
   (`beforeBound`). Sending an offer again is refused the same way.
 - An offer with no conversation is never listed; accepting it is refused as `no_offer`.
 
@@ -72,7 +75,7 @@ Shield failed) leaves the offer open, checked again like any other, with why und
 Before Shield is asked it writes an entry to `job_offer_sends` (offer id, conversation, sender,
 `about`, `accept_by`, the last block it may land in). Every vault write here is checked first: a
 working copy that would not read back is refused as `damaged` and nothing is written. The public `valid_until` is always the
-height read plus 1,200 blocks (about an hour), below the deadline and never equal to it: every
+height read plus 1,200 blocks (about 45 minutes at the measured pace), below the deadline and never equal to it: every
 deadline is a whole multiple of a day's blocks, so naming it would give it away and could pair the
 review with this acceptance. An acceptance the chain refuses, or one
 refused for a passed deadline, shows "This offer can no longer be accepted; do not start work".
@@ -129,8 +132,9 @@ problems, `personal_detail`, `too_long`). Then, read fresh, it refuses:
   not among the account's unspent ones (the wallet's `spendableRecords`). A ticket for another
   business or deadline than the kept job's is refused as `bad_input`.
 - `person_account`, `not_a_business`: the job's business account is not a business on chain.
-- `past_window`: 1,200 blocks (about an hour) or fewer are left before the window closes (core's
-  `reviewOpenUntil`, a year after the offer's deadline; `beforeBound`). `valid_until` is always the
+- `past_window`: 1,200 blocks (about 45 minutes at the measured pace) or fewer are left before the
+  window closes (core's `reviewOpenUntil`, 365 days of 28,800 blocks after the offer's deadline,
+  about 265 days at the measured pace; `beforeBound`). `valid_until` is always the
   height read plus 1,200 blocks, so it never names the window's end, from which the offer's
   deadline could be worked out.
 

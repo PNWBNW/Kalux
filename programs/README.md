@@ -409,9 +409,10 @@ mapping settings:       u8           => u64      // OPEN_CAP (unset: 25), POSTIN
   the network keeps it, and a post's fee is public with nothing spent that a second transaction
   could use up, so without a bound an app that lost Shield's answer could never know a post would
   not still land. With it, once the chain is past `valid_until` and the posting is not there,
-  that post never landed and never will. The app sets it about an hour of blocks after the
-  height it reads before asking Shield (`app/src/post/README.md`). `update` and `close` take no
-  bound: nothing kept in the vault depends on whether they land.
+  that post never landed and never will. The app sets it 1,200 blocks (an hour at 3 seconds a
+  block, about 45 minutes at the pace measured on testnet) after the height it reads before
+  asking Shield (`app/src/post/README.md`). `update` and `close` take no bound: nothing kept in
+  the vault depends on whether they land.
 - **Expiry**: `expires_at = height + days x 28,800`, so at most 30 days ahead. `update` sets it
   again from the height of the update, so a business keeps a posting up by updating it before it
   expires. An expired posting keeps status open until its owner closes it, and it **counts
@@ -762,8 +763,9 @@ mapping settings:       u8             => u64             // OPEN_CAP (unset: 10
   and an older response key, the one case `update` exists to end (a key that leaked); an old
   `close` could close for good an opportunity its poster decided to keep. With the bound, once
   the chain is past `valid_until` that call never lands. Until then it still can, in any order
-  with a newer one: the app sets `valid_until` about an hour of blocks ahead, sends no second
-  change to an opportunity while an earlier one may still land, and reads the chain's key after
+  with a newer one: the app sets `valid_until` 1,200 blocks (an hour at 3 seconds a block, about
+  45 minutes at the pace measured on testnet) ahead, sends no second change to an opportunity
+  while an earlier one may still land, and reads the chain's key after
   `valid_until` before it tells anyone which key is current. Found in review on a local devnode
   (2026-12-06) with the text before the bound: a kept `update` landed 21 blocks after a newer one
   and replaced its key. The bound itself is tested only at its far sides (0, 3 and the highest
@@ -1130,7 +1132,7 @@ and 86,781 (all measured, `leo synthesize`, 2026-12-06).
   `accept_by + REVIEW_WINDOW` (`review`), and the on-chain code refuses once the height is past
   it, so an acceptance still lands by the deadline and a review inside its window, and neither
   bound is shown. The app names a block a fixed number ahead of the height it reads (1,200, about
-  an hour), as it does for `kalux_jobs_v1`'s `post`, and refuses before Shield is asked once that
+  45 minutes at the pace measured on testnet, 2.18 seconds a block on 2026-12-08), as it does for `kalux_jobs_v1`'s `post`, and refuses before Shield is asked once that
   block would not be below the bound, so it never names the bound. As with `post`, once the chain is past
   `valid_until` a call that has not landed never will, so the page can say "This offer can no
   longer be accepted" for certain.
@@ -2052,7 +2054,8 @@ What the test framework can and cannot do, found by trying it:
 - **A review's height can point to its author.** The review shows the block it was written at;
   someone who knows when a customer hired a business may match them. The offer's deadline and the
   acceptance are not tied to the review by anything public, as long as the app never names a bound
-  as `valid_until` (it refuses about an hour before either bound instead).
+  as `valid_until` (it refuses 1,200 blocks, about 45 minutes at the measured pace, before either
+  bound instead).
 - **A review's two time limits are tested in halves, for want of a second height:** that
   `valid_until` cannot be past the deadline (`accept`) or the end of the window (`review`), in the
   circuit, and that the chain refuses a call past its `valid_until`, with a `valid_until` of 0

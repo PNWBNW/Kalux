@@ -30,6 +30,22 @@ export const DAY_WORDS = {
 /** How many 24-hour days `days` program days come to at the measured pace, rounded. */
 export const realDays = (days: number): number => Math.round((days * BLOCKS_PER_DAY * MEASURED_PACE.seconds) / 86_400);
 
+/**
+ * How long `blocks` blocks take at the measured pace, with the count: "about 45 minutes (1,200
+ * blocks)" for the last stretch before a deadline in which this app no longer sends an acceptance
+ * or a review. Under an hour, rounded to 5 minutes; from an hour, to the hour. Never "about an
+ * hour" for 1,200 blocks: at the measured pace 1,200 blocks is 43.6 minutes, said as about 45
+ * (rounded to 5 minutes).
+ */
+export function blocksTime(blocks: number): string {
+  const minutes = (blocks * MEASURED_PACE.seconds) / 60;
+  const count = `${blocks.toLocaleString("en-US")} ${blocks === 1 ? "block" : "blocks"}`;
+  if (minutes < 2.5) return `less than 5 minutes (${count})`;
+  if (minutes < 57.5) return `about ${Math.round(minutes / 5) * 5} minutes (${count})`;
+  const hours = Math.round(minutes / 60);
+  return `about ${hours === 1 ? "an hour" : `${hours.toLocaleString("en-US")} hours`} (${count})`;
+}
+
 /** The first letter in capitals. */
 export const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 

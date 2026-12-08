@@ -146,13 +146,17 @@ describe("the panel, a business", () => {
 });
 
 describe("the time to accept (C1)", () => {
-  it("ends about an hour before the deadline, and the pages say so", () => {
-    expect(OFFERS.accept.what).toContain("You can accept until about an hour before the deadline. After that this app does not send an acceptance.");
-    expect(OFFERS.accept.what.join(" ")).toMatch(/Never the offer's deadline/);
-    expect(OFFERS.send.daysLine).toMatch(/accepted until about an hour before it\. /);
+  it("ends 1,200 blocks before the deadline, about 45 minutes at the measured pace, and the pages say so", () => {
+    expect(ACCEPT_WINDOW_BLOCKS).toBe(1_200);
+    expect(OFFERS.accept.what).toContain("You can accept until about 45 minutes (1,200 blocks) before the deadline. After that this app does not send an acceptance.");
+    expect(OFFERS.accept.what).toContain("Public: the last block your acceptance can be added in, about 45 minutes (1,200 blocks) from now. Never the offer's deadline, not your account, not the business.");
+    expect(OFFERS.send.daysLine).toMatch(/accepted until about 45 minutes \(1,200 blocks\) before it\. /);
+    expect(OFFERS.sent.closing).toBe("About 45 minutes (1,200 blocks) or less to the deadline. An acceptance already sent can still arrive until then.");
+    // Never "about an hour": at the measured pace 1,200 blocks is 43.6 minutes, said as about 45 (rounded to 5 minutes).
+    for (const line of [...OFFERS.accept.what, OFFERS.send.daysLine, OFFERS.sent.closing]) expect(line).not.toMatch(/an hour/);
   });
 
-  it("a business's sent offer in its last hour: an acceptance can still arrive, so the deadline is not called passed", () => {
+  it("a business's sent offer in its last stretch: an acceptance can still arrive, so the deadline is not called passed", () => {
     const base = { conversationId: connected.id, customer: OTHER, nonce: "AQ", about: "AQ", days: 14 as const, acceptBy, job: null, accepted: false, at: 1, ref: "0".repeat(31) + "2" };
     const at = (height: number) => text(render(<JobOfferPanel conversation={connected} />, model({ kind: "business", height, store: { jobs: { v: 1, offered: [base] as never[], received: [] }, sends: { v: 1, offers: [], accepts: [] } } })));
     for (const h of [acceptBy - 500, acceptBy - ACCEPT_WINDOW_BLOCKS, acceptBy]) {
@@ -194,7 +198,7 @@ describe("the panel, a customer", () => {
     expect(t).not.toContain(OFFERS.accept.lines.accepting);
   });
 
-  it("an offer in its last hour, which this app no longer accepts, is not called past its deadline", () => {
+  it("an offer in its last stretch (1,200 blocks), which this app no longer accepts, is not called past its deadline", () => {
     const t = text(render(<JobOfferPanel conversation={connected} />, model({ height: acceptBy - 500, found: { ...EMPTY_FOUND, offers: [offer("past_accept_by")] } })));
     expect(t).toContain(OFFERS.accept.states.past_accept_by);
     expect(t).toContain(CANNOT_ACCEPT);

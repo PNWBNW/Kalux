@@ -217,8 +217,9 @@ businesses: [`docs/MARKING_POLICY.md`](../../../docs/MARKING_POLICY.md).
   another standing marker's mark only by the admin.
 - **The records** (`readKept`, `removeKept`): each kept record with what its mark is now. A record
   can be removed: at any time when nothing was signed with it; when no mark carries it, once
-  `MARK_SEND_HOLD_MS` has passed since Shield was asked; when its mark ended or ran out, a year
-  (`EVIDENCE_KEEP_BLOCKS`) after; when another mark replaced it, a year after it could have ended
+  `MARK_SEND_HOLD_MS` has passed since Shield was asked; when its mark ended or ran out, 365 days of
+  28,800 blocks (`EVIDENCE_KEEP_BLOCKS`, about 265 days at the 2.18 seconds a block measured on
+  testnet on 2026-12-08) after; when another mark replaced it, the same 365 days after it could have ended
   (the replacing mark's height plus the record's days, since a replaced mark was made before the
   one that replaced it), and not within the hold. `removeKept` reads the chain again and removes
   only what those rules allow.

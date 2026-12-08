@@ -57,7 +57,9 @@ What may still land: an entry **asking**, or one with `mayHaveLanded`.
   read from the chain: there, it is finished (withdraw it from the list if it is not wanted); not
   there, Give up is refused (`may_still_land`) and the entry kept, since nothing can show it never
   will. Only a `valid_until` input on `publish` (as `kalux_jobs_v1` has) would let such an entry be
-  shown never to land and be given up; `kalux_listings_v1` is not changed here.
+  shown never to land and be given up; `kalux_listings_v1` is not changed here. Whether `publish`
+  should take `valid_until` (a Leo change before the one deployment) waits on Joshua (`PLAN.md`,
+  Waiting on Joshua); until then Give up stays refused for it.
 - **On opening**, "Your listings" reads the chain for a kept entry that may have landed and finishes
   it when the listing is there.
 - Every publish, Try again and Give up holds one lock across tabs (`kalux-listing-publish`,
