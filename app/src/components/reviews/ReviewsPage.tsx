@@ -296,7 +296,7 @@ function JobReview({ job, model }: { job: ReceivedJob; model: ReviewsModel }) {
             {REVIEWS.page.open}
           </Link>
         </div>
-        {written === null && model.height !== null ? <p className="mt-1 text-step--1 text-muted">{open ? REVIEWS.window.left(reviewDaysLeft(closes, model.height)) : REVIEWS.window.closed}</p> : null}
+        {written === null && model.height !== null ? <p className="mt-1 text-step--1 text-muted">{open ? REVIEWS.window.left(reviewDaysLeft(closes, model.height)) : model.height <= closes ? REVIEWS.window.closing : REVIEWS.window.closed}</p> : null}
         {written !== null ? (
           <YourReview written={written} model={model} />
         ) : open ? (

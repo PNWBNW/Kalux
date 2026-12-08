@@ -60,7 +60,8 @@ export const OFFERS = {
       accepted: "Accepted",
     },
     deadline: (days: number) => (days === 1 ? "About 1 day left to accept" : `About ${days} days left to accept`),
-    deadlinePassed: "The time to accept has ended",
+    closing: "Less than an hour to the deadline. An acceptance already sent can still arrive until then.",
+    deadlinePassed: "The deadline has passed",
     retry: "Try again",
     giveUp: "Give up",
     check: "Check for acceptances",
@@ -93,7 +94,7 @@ export const OFFERS = {
       bad_offer: "Not a usable offer",
       not_this_business: "Not from this business",
       person_account: "From a person's account",
-      past_accept_by: "Deadline passed",
+      past_accept_by: "Too late to accept here",
       unchecked: "Not checked",
     } satisfies Record<OfferState, string>,
     lines: {

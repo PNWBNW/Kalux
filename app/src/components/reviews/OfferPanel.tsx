@@ -112,7 +112,16 @@ function SentRow({ o, model }: { o: OfferedJob; model: OffersModel }) {
   const send = model.store?.sends.offers.find((s) => s.ref === o.ref) ?? null;
   const state = sentState(o, send);
   const busy = model.stage !== "idle";
-  const left = model.height === null ? null : beforeBound(model.height, o.acceptBy) ? OFFERS.sent.deadline(daysLeft(o.acceptBy, model.height)) : OFFERS.sent.deadlinePassed;
+  // Three cases: days left while this app still accepts; the last hour, when an acceptance already
+  // sent (or one from another app) can still land; and after the deadline, when none can.
+  const left =
+    model.height === null
+      ? null
+      : beforeBound(model.height, o.acceptBy)
+        ? OFFERS.sent.deadline(daysLeft(o.acceptBy, model.height))
+        : model.height <= o.acceptBy
+          ? OFFERS.sent.closing
+          : OFFERS.sent.deadlinePassed;
   return (
     <li className="rounded-md border border-line p-4">
       <div className="flex flex-wrap items-center gap-2">

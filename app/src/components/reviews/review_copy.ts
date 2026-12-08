@@ -73,6 +73,7 @@ export const REVIEWS = {
   },
   window: {
     left: (days: number) => (days === 1 ? "About 1 day left to review this job" : `About ${days} days left to review this job`),
+    closing: "Too late to review this job here: this app stops sending reviews about an hour before the time to review ends.",
     closed: "The time to review this job has ended.",
   },
   form: {

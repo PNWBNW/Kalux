@@ -158,11 +158,15 @@ describe("the page, a customer", () => {
   it("about an hour before the window closes, no form: this app no longer sends a review then (C1)", () => {
     const closes = reviewOpenUntil(OPEN);
     const m = (height: number) => model({ height, store: { ...model().store!, jobs: { v: 1, offered: [], received: [received(1)] } } });
-    for (const h of [closes - 500, closes - ACCEPT_WINDOW_BLOCKS]) {
+    // In that last hour the window has not ended on chain, so the page says only that this app stops.
+    for (const h of [closes - 500, closes - ACCEPT_WINDOW_BLOCKS, closes]) {
       const html = render(<ReviewsPage />, m(h));
-      expect(readable(html)).toContain(REVIEWS.window.closed);
+      expect(readable(html)).toContain(REVIEWS.window.closing);
+      expect(readable(html)).not.toContain(REVIEWS.window.closed);
       expect(html).not.toContain("<textarea");
     }
+    expect(readable(render(<ReviewsPage />, m(closes + 1)))).toContain(REVIEWS.window.closed);
+    expect(render(<ReviewsPage />, m(closes + 1))).not.toContain("<textarea");
     const html = render(<ReviewsPage />, m(closes - 1_300));
     expect(readable(html)).toContain(REVIEWS.window.left(0));
     expect(html).toContain("<textarea");
