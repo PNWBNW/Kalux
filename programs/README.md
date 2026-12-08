@@ -82,8 +82,10 @@ Shared with `packages/chain`.
   zeros. **Chosen here** over a `u128` pair so that every byte string in the programs uses the one
   packing rule.
 - **Heights** are `u32` block heights. Wherever a number of days becomes blocks, a day is 28,800
-  blocks, which assumes a block about every 3 seconds. If blocks come more slowly, a period lasts
-  longer in days, never shorter.
+  blocks, which is 24 hours only at one block every 3 seconds. While blocks come faster, a period
+  runs shorter in 24-hour days: testnet made a block about every 2.18 seconds over the 28,800
+  blocks before 2026-12-08, so a day of blocks was about 17.4 hours, 30 days about 22, and 365
+  days about 265. The length of a day is Joshua's choice before the one deployment (PLAN.md).
 
 ## kalux_names_v1
 
@@ -2034,8 +2036,10 @@ What the test framework can and cannot do, found by trying it:
   name a posting publishes.
 - **The admin key** can upgrade every program and run the admin's functions (The admin). The
   admin's functions accept only direct calls from it.
-- **Block time**: every day in these programs is 28,800 blocks (one every 3 seconds). Slower
-  blocks make holds and postings last longer in days.
+- **Block time**: every day in these programs is 28,800 blocks (24 hours at one block every 3
+  seconds). Blocks come faster than that today (about 2.2 seconds on testnet, 2026-12-08), so
+  holds, postings, offers, review windows and marks run shorter in 24-hour days: about 17 hours
+  for each day of blocks. Slower blocks would make them longer.
 - **Packed bytes are opaque** to the programs (Encodings).
 - **Letters cannot be moderated, counted or limited** on chain, and nothing on chain is ever
   deleted: a letter, once sent, stays a record for good, readable by whoever holds its owner's

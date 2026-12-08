@@ -317,8 +317,13 @@ describe("words for pay and time", () => {
     expect(roughly(3 * day + 100)).toBe("about 3 days");
     expect(ago(HEIGHT - 2 * day, HEIGHT)).toBe("about 2 days ago");
     expect(ago(HEIGHT, HEIGHT)).toBe("just now");
-    expect(endsIn(HEIGHT + 5 * day, HEIGHT)).toBe("in about 5 days");
-    expect(endsIn(HEIGHT, HEIGHT)).toBe("ended");
+    // When it closes comes from the chain's measured pace; 28,800 blocks are never taken for 24 hours.
+    expect(endsIn(HEIGHT + 5 * day, HEIGHT, 2.18)).toBe("in about 4 days");
+    expect(endsIn(HEIGHT + 5 * day, HEIGHT, 3)).toBe("in about 5 days");
+    // Without a pace it counts days of 28,800 blocks, and says blocks come faster today.
+    expect(endsIn(HEIGHT + 5 * day, HEIGHT, null)).toBe("in about 5 days of 28,800 blocks. Blocks come faster than one every 3 seconds today, so that is less time.");
+    expect(endsIn(HEIGHT, HEIGHT, 2.18)).toBe("ended");
+    expect(endsIn(HEIGHT, HEIGHT, null)).toBe("ended");
   });
 });
 

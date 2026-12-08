@@ -56,6 +56,8 @@ const offer = (state: FoundOffer["state"], at: LocalId = connected.id): FoundOff
 function copyStrings(value: unknown): string[] {
   if (typeof value === "function") {
     const f = value as (...a: unknown[]) => unknown;
+    // A countdown takes an Until, not a number.
+    if (value === OFFERS.sent.deadline || value === OFFERS.accept.deadline) return [f({ measured: true, words: "about 5 days" }), f({ measured: false, words: "about 7 days of 28,800 blocks" })].filter((s): s is string => typeof s === "string");
     return [f(1), f(2), f(0)].filter((s): s is string => typeof s === "string");
   }
   if (value && typeof value === "object" && !Array.isArray(value)) return Object.values(value).flatMap(copyStrings);
@@ -79,7 +81,8 @@ describe("the words", () => {
   });
 
   it("carry the offer screen's warning, the money line and the refused acceptance's line exactly", () => {
-    expect(OFFERS.send.warning).toBe("Accepting this lets the account review you for a year, whether or not the job goes ahead.");
+    // The review window is 365 days of 28,800 blocks, about 265 days at the pace measured 2026-12-08, never "a year".
+    expect(OFFERS.send.warning).toBe("Accepting this lets the account review you until 365 days of 28,800 blocks after the deadline, about 265 days at today's pace, whether or not the job goes ahead.");
     expect(OFFERS.money).toMatch(/never moves the money for a job\. Once the offer is accepted, paying for the work happens in Hewn, not here\.$/);
     expect(CANNOT_ACCEPT).toBe("This offer can no longer be accepted; do not start work");
     expect(OFFERS.find.none).toBe("No job offer yet. Ask for one before work starts; without it you cannot review this business.");

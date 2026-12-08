@@ -5,9 +5,11 @@
 // here names who wrote a review, and no line claims more than the program does: a review shows
 // that its writer accepted a job offer from the business, nothing more.
 
-import { JOB_DAY_BLOCKS, REVIEW_TAGS, type ReviewTag } from "@kalux/core";
+import { REVIEW_TAGS, type ReviewTag } from "@kalux/core";
 import type { OutboxProblem } from "../../messages/outbox";
 import type { ReviewRefusal } from "../../reviews/writing";
+import type { Until } from "../when/days";
+import { cap, withPace } from "../when/days_copy";
 
 export const REVIEWS_PATHS = { home: "/reviews/" } as const;
 
@@ -30,9 +32,6 @@ export const WRITER_NOTICE = [
 /** The same notice as a reader of a profile sees it. */
 export const READER_NOTICE =
   "Each review shows the block it was written in, so someone who knows when a customer hired this business may work out who wrote it. Shield's proving service sees the writer's account while it proves.";
-
-/** About how many days from now the window to review closes, at about one block every 3 seconds. */
-export const reviewDaysLeft = (closes: number, height: number): number => Math.max(0, Math.round((closes - height) / JOB_DAY_BLOCKS));
 
 /** A tag's words, from core's list. */
 export const tagLabel = (t: ReviewTag): string => REVIEW_TAGS.entries.find((e) => e.key === t)?.label ?? t;
@@ -71,7 +70,8 @@ export const REVIEWS = {
       landed === 0 && cleared === 0 ? "Nothing new on chain." : [landed > 0 ? `${plural(landed, "change", "changes")} reached the chain.` : "", cleared > 0 ? `${plural(cleared, "given up send", "given up sends")} can no longer land and ${cleared === 1 ? "was" : "were"} forgotten.` : ""].filter(Boolean).join(" "),
   },
   window: {
-    left: (days: number) => (days === 1 ? "About 1 day left to review this job" : `About ${days} days left to review this job`),
+    /** At the chain's measured pace, or in days of 28,800 blocks saying blocks come faster today. */
+    left: (until: Until) => withPace(until, `${cap(until.words)} left to review this job`),
     closed: "The time to review this job has ended.",
   },
   form: {

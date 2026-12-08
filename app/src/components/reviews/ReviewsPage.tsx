@@ -26,7 +26,8 @@ import { Chip, SampleTag, StateTag, StatusTag } from "../ui/Tag";
 import { OFFERS_PATHS } from "./copy";
 import type { ReviewAct, ReviewForm, ReviewsModel } from "./review_model";
 import { useReviews } from "./review_model";
-import { REVIEWS, REVIEW_LIMITS, WRITER_NOTICE, reviewDaysLeft } from "./review_copy";
+import { REVIEWS, REVIEW_LIMITS, WRITER_NOTICE } from "./review_copy";
+import { useUntil } from "../when/When";
 import { ActLine, GapView, LINK, ShownReviewView, Stars, TEXTAREA, TagChips, Words } from "./review_parts";
 
 const problemOf = (r: ReviewAct | null, field: ReviewField): string | null => r?.problems?.find((p) => p.field === field)?.message ?? null;
@@ -285,6 +286,7 @@ function JobReview({ job, model }: { job: ReceivedJob; model: ReviewsModel }) {
   const written = model.store?.reviews.written.find((w) => w.job === job.job) ?? null;
   const closes = reviewOpenUntil(job.acceptBy);
   const open = model.height === null || model.height + ACCEPT_MARGIN_BLOCKS <= closes;
+  const left = useUntil(model.height === null ? 0 : closes - model.height);
   return (
     <li>
       <Card>
@@ -296,7 +298,7 @@ function JobReview({ job, model }: { job: ReceivedJob; model: ReviewsModel }) {
             {REVIEWS.page.open}
           </Link>
         </div>
-        {written === null && model.height !== null ? <p className="mt-1 text-step--1 text-muted">{open ? REVIEWS.window.left(reviewDaysLeft(closes, model.height)) : REVIEWS.window.closed}</p> : null}
+        {written === null && model.height !== null ? <p className="mt-1 text-step--1 text-muted">{open ? REVIEWS.window.left(left) : REVIEWS.window.closed}</p> : null}
         {written !== null ? (
           <YourReview written={written} model={model} />
         ) : open ? (

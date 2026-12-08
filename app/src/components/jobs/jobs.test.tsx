@@ -188,7 +188,7 @@ describe("the jobs pages' words", () => {
   });
 
   it("says every rough time is rough, and how it was worked out", () => {
-    expect(copy.JOBS.timeNote).toContain("3 seconds a block");
+    expect(copy.JOBS.timeNote).toContain("not 24 hours");
     expect(copy.JOBS.timeNote).toContain("28,800");
     expect(WHEN.note).toContain("3 seconds a block");
     // The board and a posting read block times; a business's own postings still count from heights.

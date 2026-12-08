@@ -17,6 +17,7 @@ import * as markerCopy from "./marker_copy";
 import { MARKER, adminRefusalLine, keptLine, markerRefusalLine, outcomeLine, ruleLine, unmarkRefusalLine } from "./marker_copy";
 import { type MarkerModel, MarkerProvider, markLine } from "./marker_model";
 import { MARKS_PATHS } from "./paths";
+import { untilWords } from "../when/days";
 
 // "Check a business" (business-mark.md, slice M6), drawn over the app's own logic on a fake marks
 // program: who sees what, the summary before a mark is signed, every refusal's words, and the
@@ -171,7 +172,9 @@ describe("the form and the summary", () => {
     for (const shown of [MARKER.plan.heading, NAME, ADDRESS_A, DOMAIN, MARKER.plan.publicTitle, MARKER.plan.privateTitle, ...MARKER.plan.publicLines, ...MARKER.plan.privateLines, MARKER.plan.doesNotMean, MARKER.plan.make])
       expect(text).toContain(shown);
     expect(text).toContain("checked that the website cedar-roofing.com names this account.");
-    expect(text).toContain(MARKER.plan.endsAt(6_000_000 + 365 * DAY, 365));
+    // Rendered without a chain, the pace is not read: the length is in days of 28,800 blocks and says blocks come faster.
+    expect(text).toContain(MARKER.plan.endsAt(6_000_000 + 365 * DAY, 365, untilWords(365 * DAY, null)));
+    expect(text).toContain("365 days of 28,800 blocks from now. Blocks come faster");
     expect(text).not.toContain(MARKER.plan.connect);
     const off = renderToStaticMarkup(<PlanSummary model={{ ...m, connected: false }} plan={p.plan} onMake={() => undefined} />);
     expect(readable(off)).toContain(MARKER.plan.connect);
@@ -370,7 +373,8 @@ function allLines(): string[] {
     M.form.resolver(1),
     M.form.resolverText(1),
     M.form.daysHint(400),
-    M.plan.endsAt(9, 9),
+    M.plan.endsAt(9, 9, untilWords(9 * DAY, null)),
+    M.plan.endsAt(9, 9, untilWords(9 * DAY, 2.18)),
     M.plan.replaces(ADDRESS_A, true),
     M.plan.replaces(ADDRESS_A, false),
     M.kept.made(NAME, DOMAIN),

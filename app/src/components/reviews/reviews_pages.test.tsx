@@ -64,6 +64,8 @@ const written = (n: number, extra: object = {}) => ({ job: String(n), business: 
 function copyStrings(value: unknown): string[] {
   if (typeof value === "function") {
     const f = value as (...a: unknown[]) => unknown;
+    // A countdown takes an Until, not a number; the words test adds those itself.
+    if (value === REVIEWS.window.left) return [true, false].flatMap((measured) => [f({ measured, words: "about 5 days" })]).filter((s): s is string => typeof s === "string");
     return [f(1), f(2), f(0), f(3, 1)].filter((s): s is string => typeof s === "string");
   }
   if (typeof value === "string") return [value];
@@ -135,7 +137,8 @@ describe("the page, a customer", () => {
     for (const w of REVIEWS.form.what) expect(t).toContain(w);
     expect(t).toContain(WRITER_NOTICE[0]);
     expect(t).toContain(REVIEWS.form.tellFirst);
-    expect(t).toMatch(/About \d+ days left to review this job/);
+    // Rendered without a chain the pace is not read: the days are days of 28,800 blocks, and the line says blocks come faster.
+    expect(t).toMatch(/About \d+ days of 28,800 blocks left to review this job\. Blocks come faster than one every 3 seconds today, so that is less time\./);
     expect(count(html, 'type="radio"')).toBe(5);
     expect(count(html, 'type="checkbox"')).toBe(6);
     expect(html).toContain("<textarea");

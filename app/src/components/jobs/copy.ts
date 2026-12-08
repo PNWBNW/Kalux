@@ -6,8 +6,7 @@
 // product's name comes from @kalux/core.
 
 import { PRODUCT_NAME } from "@kalux/core";
-import { BLOCKS_PER_DAY } from "@kalux/chain";
-import { SECONDS_PER_BLOCK } from "./board";
+import { DAY_WORDS } from "../when/days_copy";
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n.toLocaleString("en-US")} ${many}`);
 
@@ -25,7 +24,7 @@ export const JOBS = {
   beingBuilt: "Being built",
   retry: "Try again",
   unchecked: "Each posting is written by the business that posted it. This app does not check what it says.",
-  timeNote: `Times are worked out from block heights, at about ${SECONDS_PER_BLOCK} seconds a block (${BLOCKS_PER_DAY.toLocaleString("en-US")} blocks a day), so they are close, not exact.`,
+  timeNote: `Times are worked out from block heights, so they are close, not exact. ${DAY_WORDS.dayHere} When a posting closes comes from the pace the chain kept over its last ${DAY_WORDS.blocks} blocks once that is read, and is counted in days of ${DAY_WORDS.blocks} blocks until then.`,
   sample: {
     tag: "Sample",
     title: "Sample board",

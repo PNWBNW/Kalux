@@ -12,6 +12,7 @@ import type { OutboxProblem } from "../../messages/outbox";
 import { type OpportunityRefusal, RESEND_WAIT_MS, SETTLED_BLOCKS } from "../../opportunities/service";
 import type { SendAction } from "../../opportunities/sending";
 import { OPPORTUNITIES_PATHS } from "./paths";
+import { DAY_WORDS } from "../when/days_copy";
 
 export { OPPORTUNITIES_PATHS };
 
@@ -85,7 +86,7 @@ export const OPPORTUNITIES = {
     valueMinHint: "Leave it empty to show only the highest.",
     valueMax: "Highest value, in dollars",
     days: "Days it stays open",
-    daysHint: "From 1 to 30, counted from the block the opportunity is written in. You can close it sooner.",
+    daysHint: `From 1 to 30, counted from the block the opportunity is written in. You can close it sooner. ${DAY_WORDS.dayHere}`,
     daysOption: (d: number) => (d === 1 ? "1 day" : `${d} days`),
     fit: (bytes: number) => `Packed, the text takes ${n(bytes)} of the ${n(BODY_BYTES)} bytes an opportunity can hold.`,
     tooLong: `Packed, the text is over the ${n(BODY_BYTES)} bytes an opportunity can hold. Shorten the description.`,
@@ -220,7 +221,7 @@ export const OPPORTUNITIES = {
     full: "This account holds as many opportunities as it can keep. Nothing was sent.",
     bad_opportunity: "Something in the opportunity does not check. Nothing was sent.",
     body_too_long: "Packed, the text is too long. Shorten the description.",
-    bad_days: "Choose from 1 to 30 days.",
+    bad_days: `Choose from 1 to 30 days of ${DAY_WORDS.blocks} blocks.`,
     pending: "A change to this opportunity is already on its way. Finish it or give it up first.",
     in_progress: "Another tab or window is working on this opportunity. Nothing was done here; try again in a moment.",
     no_opportunity: "There is no such opportunity from this business on the network.",

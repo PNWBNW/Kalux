@@ -1,7 +1,7 @@
 "use client";
 
 // The job offer panel in a conversation, and the "Job offers" page. A business sends an offer from
-// a connected conversation, with the warning that accepting lets the account review it for a year
+// a connected conversation, with the warning that accepting lets the account review it for 365 days of 28,800 blocks
 // and the line that this app never moves the job's money; a customer checks for offers, sees each
 // one's checks, and accepts an open one. Every action goes through the offers model (model.tsx).
 
@@ -20,7 +20,8 @@ import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
 import { CheckList } from "../ui/CheckList";
 import { SampleTag, StateTag, StatusTag } from "../ui/Tag";
-import { OFFERS, OFFERS_PATHS, daysLeft, outcomeLine, stateLine } from "./copy";
+import { OFFERS, OFFERS_PATHS, outcomeLine, stateLine } from "./copy";
+import { useUntil } from "../when/When";
 import { REVIEWS, REVIEWS_PATHS } from "./review_copy";
 import { type ActResult, LiveOffers, type OffersModel, useOffers, useOffersIfAny } from "./model";
 
@@ -112,7 +113,8 @@ function SentRow({ o, model }: { o: OfferedJob; model: OffersModel }) {
   const send = model.store?.sends.offers.find((s) => s.ref === o.ref) ?? null;
   const state = sentState(o, send);
   const busy = model.stage !== "idle";
-  const left = model.height === null ? null : o.acceptBy > model.height ? OFFERS.sent.deadline(daysLeft(o.acceptBy, model.height)) : OFFERS.sent.deadlinePassed;
+  const until = useUntil(model.height === null ? 0 : o.acceptBy - model.height);
+  const left = model.height === null ? null : o.acceptBy > model.height ? OFFERS.sent.deadline(until) : OFFERS.sent.deadlinePassed;
   return (
     <li className="rounded-md border border-line p-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -217,7 +219,8 @@ function OfferRow({ offer, model }: { offer: FoundOffer; model: OffersModel }) {
   const [result, setResult] = useState<ActResult | null>(null);
   const busy = model.stage !== "idle";
   const line = stateLine(offer.state);
-  const left = model.height !== null && offer.acceptBy > model.height ? OFFERS.accept.deadline(daysLeft(offer.acceptBy, model.height)) : null;
+  const until = useUntil(model.height === null ? 0 : offer.acceptBy - model.height);
+  const left = model.height !== null && offer.acceptBy > model.height ? OFFERS.accept.deadline(until) : null;
   const kept = model.store?.sends.accepts.find((a) => a.offerId === offer.offerId) ?? null;
   return (
     <li className="rounded-md border border-line p-4">

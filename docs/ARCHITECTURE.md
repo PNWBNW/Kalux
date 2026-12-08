@@ -129,8 +129,8 @@ Written and tested, not deployed (`programs/README.md` has each one's contract):
   id and can mark it replaced or withdrawn. Public: the issuing account, its name's key, a status
   and two heights; the person, their account and the words are never inputs.
 - `kalux_marks_v1`: a marker account the admin adds checks a business's domain off chain and
-  signs a mark of up to 400 days of 28,800 blocks (about 295 days at the 2.2 seconds a block
-  measured 2026-12-07) on a name key; the holder accepts it on chain, naming the checks, domain
+  signs a mark of up to 400 days of 28,800 blocks (about 290 days at the 2.15 to 2.2 seconds a
+  block measured 2026-12-07 and 2026-12-08) on a name key; the holder accepts it on chain, naming the checks, domain
   and evidence it read, before the app shows it ("Domain checked: <domain>", decision 19).
 - `kalux_opportunities_v1`: the business-to-business board. A business posts under its business
   name with a hybrid response key; responses are signed hellos through `kalux_letters_v1`, so the

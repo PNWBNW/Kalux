@@ -63,8 +63,9 @@ const SHOWN: u8 = 1u8;
 const WITHDRAWN: u8 = 2u8;   // a review withdrawn by its author; a reply hidden with its review
 const REMOVED: u8 = 3u8;     // removed by the admin
 
-// A review can be written up to a year of blocks after the offer's deadline (28,800 a day, one
-// block about every 3 seconds; slower blocks make the window longer in days, never shorter).
+// A review can be written up to 365 days of blocks after the offer's deadline (28,800 a day, which
+// is 24 hours only at one block every 3 seconds; while blocks come faster, as on testnet at about
+// 2.2 seconds on 2026-12-08, the window is shorter: about 265 24-hour days).
 const REVIEW_WINDOW: u32 = 10_512_000u32;  // 365 x 28,800
 // The latest deadline an offer may carry, so that `accept_by + REVIEW_WINDOW` cannot overflow.
 const MAX_ACCEPT_BY: u32 = 4_284_455_295u32;  // 4,294,967,295 - REVIEW_WINDOW

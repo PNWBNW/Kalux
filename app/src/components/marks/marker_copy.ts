@@ -6,6 +6,8 @@
 import { MARK_DOES_NOT_MEAN, MARK_RUN_SECOND, type MarkChecksFailure, type MarkRefusal, type MarkTokenFailure, PRODUCT_NAME } from "@kalux/core";
 import type { AdminRefusal } from "../../marks/marker_admin";
 import type { KeptState, MarkerRefusal, UnmarkRefusal, WriteOutcome } from "../../marks/marker";
+import type { Until } from "../when/days";
+import { DAY_WORDS } from "../when/days_copy";
 
 const block = (n: number) => n.toLocaleString("en-US");
 const short = (a: string) => (a.length > 20 ? `${a.slice(0, 10)}...${a.slice(-6)}` : a);
@@ -80,7 +82,7 @@ export const MARKER = {
     notes: "Notes",
     notesHint: "Anything else you want to keep with the record. It is never public.",
     days: "Days until the mark ends",
-    daysHint: (max: number) => `From 1 to ${max}. The business accepts it before it shows.`,
+    daysHint: (max: number) => `From 1 to ${max}. The business accepts it before it shows. ${DAY_WORDS.dayHere}`,
     renew: "Renew my mark on this name",
     renewHint: "Your own mark on this name still stands. A renewal replaces it, and the business must accept it again before it shows.",
     check: "Check against the rules",
@@ -95,7 +97,9 @@ export const MARKER = {
     account: "Account",
     domain: "Domain",
     ends: "Ends",
-    endsAt: (h: number, days: number) => `At block ${block(h)}, ${days} days from now`,
+    /** The mark's length in days of 28,800 blocks, and how long that is at the chain's measured pace, or that blocks come faster today. */
+    endsAt: (h: number, days: number, until: Until) =>
+      until.measured ? `At block ${block(h)}, ${DAY_WORDS.blockDays(days)} from now: ${until.words} at today's pace` : `At block ${block(h)}, ${DAY_WORDS.blockDays(days)} from now. ${DAY_WORDS.faster}`,
     checked: "What the mark will say was checked",
     replaces: (by: string, mine: boolean) =>
       mine ? "It replaces your own earlier mark on this name." : `It replaces the mark ${short(by)} made, which no longer counts or which you may write over as the admin.`,
