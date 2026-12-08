@@ -168,6 +168,9 @@ beforeAll(async () => {
     keptWalletError: render(<KeptPanel kept={{ ...KEPT, detail: "wallet_error" }} busy={null} blocked={null} note={copy.DIRECTORY.kept.giveUpRefused.may_still_land} onRetry={noop} onGiveUp={noop} />),
     keptAsking: render(<KeptPanel kept={{ ...KEPT, status: "asking", problem: null, detail: null }} busy="retry" blocked={null} note={null} onRetry={noop} onGiveUp={noop} />),
     keptDeclined: render(<KeptPanel kept={{ ...KEPT, problem: "declined", detail: "declined", mayLand: false }} busy={null} blocked={copy.DIRECTORY.wallet.none} note={null} onRetry={noop} onGiveUp={noop} />),
+    // An earlier try may still land, and the last try (Try again) stopped before Shield, or Shield did not sign it.
+    keptLastRefused: render(<KeptPanel kept={{ ...KEPT, problem: "refused", detail: "busy" }} busy={null} blocked={null} note={null} onRetry={noop} onGiveUp={noop} />),
+    keptLastDeclined: render(<KeptPanel kept={{ ...KEPT, problem: "declined", detail: "declined" }} busy={null} blocked={null} note={null} onRetry={noop} onGiveUp={noop} />),
     keptSample: render(<KeptPanel kept={KEPT} sample busy={null} blocked={null} note={null} onRetry={noop} onGiveUp={noop} />),
     formPending: render(<ListingForm heading={copy.DIRECTORY.form.newHeading} draft={DRAFT} onDraft={noop} field="Roofing" problems={[]} submit={copy.DIRECTORY.form.publish} busyLabel={copy.DIRECTORY.form.publishing} busy={false} blocked={copy.DIRECTORY.kept.blocked} onSubmit={noop} />),
     cardIssued: cardBody(done(ownCard)),
@@ -422,6 +425,21 @@ describe("a listing kept on its way (audit C3)", () => {
     expect(readable(html.keptDeclined ?? "")).toContain(copy.DIRECTORY.kept.giveUp);
     expect(readable(html.keptDeclined ?? "")).toContain(copy.DIRECTORY.kept.states.declined);
     expect(readable(html.keptWalletError ?? "")).toContain(copy.DIRECTORY.kept.giveUpRefused.may_still_land);
+  });
+
+  it("a last try that sent nothing does not hide an earlier try that may still land", () => {
+    const refused = readable(html.keptLastRefused ?? "");
+    expect(refused).toContain(copy.DIRECTORY.kept.earlier.refused);
+    expect(refused).not.toContain(copy.DIRECTORY.kept.states.refused);
+    expect(refused).toContain(copy.DIRECTORY.kept.mayLandNote);
+    expect(refused).not.toContain(`${copy.DIRECTORY.kept.giveUp}`);
+    const declined = readable(html.keptLastDeclined ?? "");
+    expect(declined).toContain(copy.DIRECTORY.kept.earlier.declined);
+    expect(declined).not.toContain(copy.DIRECTORY.kept.states.declined);
+    for (const words of Object.values(copy.DIRECTORY.kept.earlier)) {
+      expect(words).toMatch(/last try/);
+      expect(words).toMatch(/An earlier try may still land\.$/);
+    }
   });
 
   it("Try again is off while Shield is not connected to the linked account, and says why", () => {

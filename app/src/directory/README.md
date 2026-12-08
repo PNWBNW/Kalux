@@ -36,16 +36,22 @@ any later time. So a publish is kept before Shield is asked:
    network is replaced.
 3. Shield is asked. In a block and accepted: the entry is dropped (the chain is the record). Any
    other end: the entry stays, **failed**, with how (declined, not allowed, refused before Shield,
-   rejected, Shield failed, or uncertain); an uncertain end sets `mayHaveLanded`, never cleared. If
+   rejected, Shield failed, or uncertain); an uncertain end sets `mayHaveLanded`, never cleared, and
+   becomes the entry's `lastTry` (when the end was recorded, and Shield's transaction id when it gave
+   one). A later try that surely sent nothing or surely ended leaves `lastTry` as it was. If
    the vault cannot record the end (the account was locked while Shield asked), the entry stays
    **asking**.
 
 What may still land: an entry **asking**, or one with `mayHaveLanded`.
 
 - **Try again** reads `readListing(poster, id)` fresh first. Found: finished, nothing is signed.
-  Not found: the publish checks run again (fee setting, the name, the cap), then the entry is
+  Not found, and it may still land: `lastTry` (and an entry left asking, from when it was marked)
+  is looked up with the post slice's `tryState`. Its transaction id read accepted: finished, nothing
+  is signed. Not in a block and less than `RESEND_WAIT_MS` (15 minutes) since it: refused
+  (`still_pending`) before Shield is asked, as posts and opportunities do. Read rejected, or the
+  wait is over: the publish checks run again (fee setting, the name, the cap), then the entry is
   marked asking (refused as `in_progress` if another tab changed it since it was read) and the
-  same call goes again under the same id. If an earlier copy lands later, the program refuses the
+  same call goes again under the same id. If an earlier copy lands after the wait, the program refuses the
   other one (`the caller already used the id`); a refused copy's fee is still paid.
 - **Give up** forgets an entry that surely never reached the network. One that may still land is
   read from the chain: there, it is finished (withdraw it from the list if it is not wanted); not

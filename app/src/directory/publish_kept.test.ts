@@ -13,9 +13,9 @@ import type { HoldLock } from "../locks/hold";
 import { FakeDirectory, SAMPLE_ACCOUNTS } from "../components/directory/sample_directory";
 import { DIRECTORY } from "../components/directory/copy";
 import { nextPage } from "./directory";
-import { type ListingDraft, PUBLISH_LOCK, giveUpPublish, loadKeptEntry, loadPublishing, publishListing, retryPublish } from "./publish";
+import { type ListingDraft, PUBLISH_LOCK, RESEND_WAIT_MS, giveUpPublish, loadKeptEntry, loadPublishing, publishListing, retryPublish } from "./publish";
 import { EMPTY_LISTING_SENDS, LISTING_SENDS_COLLECTION, parseListingSends } from "./publishing";
-import { memorySession, shieldOver, writeDeps } from "./test_support";
+import { memorySession, shieldOver, transactionId, writeDeps } from "./test_support";
 import { outcomeOf } from "./writes";
 
 // The pins are the SHA-256 of each program's stand-in text below ("program <id>;" and a newline).
@@ -62,6 +62,14 @@ async function listed(chain: FakeDirectory): Promise<number> {
   if (r.kind !== "ok") throw new Error(`read failed: ${r.kind}`);
   return r.value.total;
 }
+
+/** The same deps, `ms` later by their clock. */
+const later = <D extends { now: () => number }>(deps: D, ms: number = RESEND_WAIT_MS): D => {
+  const t = deps.now() + ms;
+  return { ...deps, now: () => t };
+};
+/** A transaction id the explorer reads, other than any the fake Shield gives. */
+const TX = transactionId(200);
 
 const WALLET_ERROR = { outcome: "wallet_error", message: "Shield stopped", checked: [] } as unknown as WriteResult;
 const TIMED_OUT = { outcome: "unknown", handle: "h", transactionId: null, why: "time_limit", checked: [] } as unknown as WriteResult;
@@ -128,18 +136,105 @@ describe("a publish whose end is not known (C3)", () => {
     expect(await listed(chain)).toBe(2);
   });
 
-  it("Try again of one that did not land sends the same id, and it lands once", async () => {
+  it("Try again of one that did not land waits while it may be on its way, then sends the same id, and it lands once", async () => {
     const chain = world();
-    const { port } = await shieldOver(chain, ME);
+    const { port, fake } = await shieldOver(chain, ME);
     const { deps, sent } = losing(writeDeps(chain, port, ME), [{ land: false, answer: TIMED_OUT }]);
     await publishListing(deps, ME_, DRAFT, random);
-    const again = await retryPublish(deps, ME);
+    const kept = await loadKeptEntry(deps.session);
+    expect(kept.ok && kept.entry?.lastTry).toEqual({ at: deps.now(), transactionId: null });
+    // Right after the uncertain end, and up to RESEND_WAIT_MS after it, nothing is asked of Shield.
+    const calls = fake.calls.execute.length;
+    expect(await retryPublish(deps, ME)).toEqual({ state: "refused", reason: "still_pending" });
+    expect(await retryPublish(later(deps, RESEND_WAIT_MS - 1), ME)).toEqual({ state: "refused", reason: "still_pending" });
+    expect(fake.calls.execute.length).toBe(calls);
+    expect(sent).toHaveLength(1);
+    const again = await retryPublish(later(deps), ME);
     expect(again.state).toBe("done");
     expect(sent.map((s) => s.id)).toEqual([sent[0]?.id, sent[0]?.id]);
     // The retry was marked asking, and still may-have-landed, before Shield was asked.
     expect(parseListingSends(sent[1]?.keptThen)?.entry).toMatchObject({ status: "asking", mayHaveLanded: true });
     expect(await listed(chain)).toBe(1);
     expect(await loadPublishing(deps)).toEqual({ ok: true, kept: null });
+  });
+
+  it("keeps Shield's transaction id: one the explorer shows rejected is sent again at once, under the same id", async () => {
+    const chain = world();
+    const { port } = await shieldOver(chain, ME);
+    const { deps, sent } = losing(writeDeps(chain, port, ME), [{ land: false, answer: { ...TIMED_OUT, transactionId: TX } as WriteResult }]);
+    await publishListing(deps, ME_, DRAFT, random);
+    const kept = await loadKeptEntry(deps.session);
+    expect(kept.ok && kept.entry?.lastTry).toEqual({ at: deps.now(), transactionId: TX });
+    // Still unknown to the explorer: it may be on its way.
+    expect(await retryPublish(deps, ME)).toEqual({ state: "refused", reason: "still_pending" });
+    chain.transactions.set(TX, "rejected");
+    expect((await retryPublish(deps, ME)).state).toBe("done");
+    expect(sent.map((s) => s.id)).toEqual([sent[0]?.id, sent[0]?.id]);
+    expect(await listed(chain)).toBe(1);
+  });
+
+  it("one the explorer shows accepted is finished, and nothing is signed", async () => {
+    const chain = world();
+    const { port, fake } = await shieldOver(chain, ME);
+    const { deps } = losing(writeDeps(chain, port, ME), [{ land: false, answer: { ...TIMED_OUT, transactionId: TX } as WriteResult }]);
+    const out = await publishListing(deps, ME_, DRAFT, random);
+    expect(out.state).toBe("unknown");
+    chain.transactions.set(TX, "accepted");
+    const calls = fake.calls.execute.length;
+    expect((await retryPublish(deps, ME)).state).toBe("done");
+    expect(fake.calls.execute.length).toBe(calls);
+    expect(await loadKeptEntry(deps.session)).toEqual({ ok: true, entry: null });
+  });
+
+  it("an explorer that cannot be read refuses Try again before Shield is asked", async () => {
+    const chain = world();
+    const { port, fake } = await shieldOver(chain, ME);
+    const { deps } = losing(writeDeps(chain, port, ME), [{ land: false, answer: { ...TIMED_OUT, transactionId: TX } as WriteResult }]);
+    await publishListing(deps, ME_, DRAFT, random);
+    chain.statuses.set(`transaction/confirmed/${TX}`, 500);
+    const calls = fake.calls.execute.length;
+    expect(await retryPublish(later(deps), ME)).toEqual({ state: "refused", reason: "unreadable" });
+    expect(fake.calls.execute.length).toBe(calls);
+  });
+
+  it("a later try that sent nothing keeps the earlier try's wait, and the entry may still land", async () => {
+    const chain = world();
+    const { port } = await shieldOver(chain, ME);
+    const BUSY = { outcome: "refused", reason: "busy", checked: [] } as unknown as WriteResult;
+    const { deps, sent } = losing(writeDeps(chain, port, ME), [
+      { land: false, answer: TIMED_OUT },
+      { land: false, answer: BUSY },
+    ]);
+    await publishListing(deps, ME_, DRAFT, random);
+    const t0 = deps.now();
+    // The wait is over; the second try is refused by the write path before Shield is asked.
+    expect(await retryPublish(later(deps), ME)).toEqual({ state: "refused", reason: "busy" });
+    const kept = await loadKeptEntry(deps.session);
+    expect(kept.ok && kept.entry).toMatchObject({ status: "failed", problem: "refused", detail: "busy", mayHaveLanded: true, lastTry: { at: t0, transactionId: null } });
+    const read = await loadPublishing(deps);
+    expect(read.ok && read.kept).toMatchObject({ problem: "refused", mayLand: true });
+    expect(await giveUpPublish(deps)).toEqual({ ok: false, reason: "may_still_land" });
+    // Measured from the earlier try, not the refused one.
+    expect(await retryPublish(deps, ME)).toEqual({ state: "refused", reason: "still_pending" });
+    expect((await retryPublish(later(deps), ME)).state).toBe("done");
+    expect(sent.map((s) => s.id)).toEqual([sent[0]?.id, sent[0]?.id, sent[0]?.id]);
+    expect(await listed(chain)).toBe(1);
+  });
+
+  it("an entry left asking (the page went away while Shield asked) waits from when it was marked", async () => {
+    const chain = world();
+    const { port, fake } = await shieldOver(chain, ME);
+    const deps = writeDeps(chain, port, ME);
+    void publishListing({ ...deps, send: () => new Promise<WriteResult>(() => undefined) }, ME_, DRAFT, random);
+    await vi.waitFor(async () => {
+      const k = await loadKeptEntry(deps.session);
+      expect(k.ok && k.entry?.status).toBe("asking");
+    });
+    const calls = fake.calls.execute.length;
+    expect(await retryPublish(deps, ME)).toEqual({ state: "refused", reason: "still_pending" });
+    expect(fake.calls.execute.length).toBe(calls);
+    expect((await retryPublish(later(deps), ME)).state).toBe("done");
+    expect(await listed(chain)).toBe(1);
   });
 
   it("a copy of an id already on chain is refused by the program: an earlier try landing late adds nothing", async () => {
@@ -154,7 +249,7 @@ describe("a publish whose end is not known (C3)", () => {
       return deps.send(r);
     } };
     await publishListing(holding, ME_, DRAFT, random);
-    expect((await retryPublish(holding, ME)).state).toBe("done");
+    expect((await retryPublish(later(holding), ME)).state).toBe("done");
     const lateResult = await base.send(late as unknown as WriteRequest);
     expect(lateResult.outcome).toBe("rejected");
     expect(rejected).toEqual(["id_used"]);
@@ -273,7 +368,7 @@ describe("two tabs and a lock", () => {
     const session = deps.session as ReturnType<typeof memorySession>;
     let reads = 0;
     const racing = {
-      ...deps,
+      ...later(deps),
       session: {
         transaction: <T,>(work: (tx: VaultTransaction) => T | Promise<T>) => {
           reads++;
@@ -306,7 +401,8 @@ describe("a lock and reopen", () => {
     const read = await loadPublishing(reopened);
     expect(read.ok && read.kept?.mayLand).toBe(true);
     expect(await publishListing(reopened, ME_, DRAFT, random)).toEqual({ state: "refused", reason: "publish_pending" });
-    expect((await retryPublish(reopened, ME)).state).toBe("done");
+    expect(await retryPublish(reopened, ME)).toEqual({ state: "refused", reason: "still_pending" });
+    expect((await retryPublish(later(reopened), ME)).state).toBe("done");
     expect(sent.map((s) => s.id)).toEqual([sent[0]?.id, sent[0]?.id]);
     expect(await listed(chain)).toBe(1);
   });
@@ -356,6 +452,13 @@ describe("the kept collection", () => {
       expect(parseListingSends({ v: 1, entry: bad })).toBeNull();
     }
     expect(parseListingSends({ v: 2, entry: null })).toBeNull();
+    // The last try reads back, a damaged one is refused, and an entry kept before it existed reads with none.
+    expect(parseListingSends({ v: 1, entry: { ...raw.entry, lastTry: { at: 5, transactionId: TX } } })?.entry?.lastTry).toEqual({ at: 5, transactionId: TX });
+    for (const lastTry of [{ at: -1, transactionId: null }, { at: 5, transactionId: "at1x" }, { at: 5 }, { at: 5, transactionId: null, x: 1 }, 7]) {
+      expect(parseListingSends({ v: 1, entry: { ...raw.entry, lastTry } }), JSON.stringify(lastTry)).toBeNull();
+    }
+    const { lastTry: _dropped, ...older } = raw.entry;
+    expect(parseListingSends({ v: 1, entry: older })?.entry?.lastTry).toBeNull();
     // A damaged collection refuses a publish before Shield is asked.
     (deps.session as ReturnType<typeof memorySession>).data.set(LISTING_SENDS_COLLECTION, { v: 1, entry: { id: "x" } });
     expect(await publishListing(deps, ME_, DRAFT, random)).toEqual({ state: "refused", reason: "vault" });

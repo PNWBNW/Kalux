@@ -194,6 +194,8 @@ function keptState(kept: KeptPublish): string {
   const s = DIRECTORY.kept.states;
   if (kept.status === "asking") return s.asking;
   if (kept.problem === "uncertain") return kept.detail === "wallet_error" ? s.walletError : s.uncertain;
+  // The last try surely sent nothing or surely ended, but an earlier one may still land: say both.
+  if (kept.mayLand) return DIRECTORY.kept.earlier[kept.problem ?? "refused"];
   return kept.problem ? s[kept.problem] : s.refused;
 }
 

@@ -10,10 +10,11 @@
 //
 // One entry at a time: a new publish is refused while the kept one may still land.
 
-import { LISTING_BODY_BYTES, isAddress, isListingId } from "@kalux/chain";
+import { LISTING_BODY_BYTES, isAddress, isListingId, isTransactionId } from "@kalux/chain";
 import { type Name, isName } from "@kalux/core";
 import { fromBase64Url } from "@kalux/crypto";
 import type { OutboxProblem } from "../messages/outbox";
+import type { LastTry } from "../post/sending";
 
 export const LISTING_SENDS_COLLECTION = "listing_sends";
 
@@ -39,6 +40,13 @@ export type ListingSend = {
   readonly detail: string | null;
   /** Set once a try may have reached the chain, and never cleared. */
   readonly mayHaveLanded: boolean;
+  /**
+   * The latest try that ended with no final answer: when that end was recorded, and the transaction
+   * id Shield gave for it, when it gave one. Kept through later tries that surely sent nothing or
+   * surely ended, and replaced by a later try with no final answer. Try again looks it up, and sends
+   * nothing again while it may still be on its way (publish.ts, `still_pending`).
+   */
+  readonly lastTry: LastTry | null;
   /** When it was kept, by this device's clock. */
   readonly at: number;
 };
@@ -49,12 +57,15 @@ export const EMPTY_LISTING_SENDS: ListingSends = { v: 1, entry: null };
 
 const STATUSES: readonly ListingSendStatus[] = ["asking", "failed"];
 const PROBLEMS: readonly OutboxProblem[] = ["declined", "not_allowed", "refused", "rejected", "wallet_failed", "uncertain"];
-const KEYS = "at,body,business,detail,id,mayHaveLanded,poster,problem,status,takingClients";
+const KEYS = "at,body,business,detail,id,lastTry,mayHaveLanded,poster,problem,status,takingClients";
+/** An entry kept before `lastTry` existed reads with none. */
+const KEYS_BEFORE_LAST_TRY = "at,body,business,detail,id,mayHaveLanded,poster,problem,status,takingClients";
 const DECIMAL = /^[1-9][0-9]{0,79}$/;
 const DETAIL = /^[a-z_]{1,40}$/;
 const isRecordOf = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const keysAre = (r: Record<string, unknown>, keys: string) => Object.keys(r).sort().join(",") === keys;
 const isWhole = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+const isLastTry = (v: unknown): v is LastTry => isRecordOf(v) && keysAre(v, "at,transactionId") && isWhole(v.at) && (v.transactionId === null || isTransactionId(v.transactionId));
 
 /** The id of a kept entry, or null when it is not a listing id. */
 export function keptListingId(text: string): bigint | null {
@@ -70,7 +81,9 @@ export function keptBody(text: string): Uint8Array | null {
 }
 
 function parseEntry(raw: unknown): ListingSend | null {
-  if (!isRecordOf(raw) || !keysAre(raw, KEYS)) return null;
+  if (!isRecordOf(raw) || !(keysAre(raw, KEYS) || keysAre(raw, KEYS_BEFORE_LAST_TRY))) return null;
+  const lastTry = raw.lastTry === undefined ? null : raw.lastTry;
+  if (!(lastTry === null || isLastTry(lastTry))) return null;
   if (typeof raw.id !== "string" || keptListingId(raw.id) === null) return null;
   if (!isAddress(raw.poster) || !isName(raw.business) || typeof raw.takingClients !== "boolean") return null;
   if (typeof raw.body !== "string" || keptBody(raw.body) === null) return null;
@@ -90,6 +103,7 @@ function parseEntry(raw: unknown): ListingSend | null {
     problem: raw.problem as OutboxProblem | null,
     detail: raw.detail as string | null,
     mayHaveLanded: raw.mayHaveLanded,
+    lastTry: lastTry === null ? null : { at: lastTry.at, transactionId: lastTry.transactionId },
     at: raw.at,
   };
 }

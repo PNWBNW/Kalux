@@ -7,6 +7,10 @@
 // time worked out from block heights is an estimate, never a date; no em dash; no word from fishing. The product's name comes from @kalux/core.
 
 import { PRODUCT_NAME } from "@kalux/core";
+import { RESEND_WAIT_MS } from "../../post/service";
+
+/** How long Try again waits on a try that may still be on its way before it sends the listing again. */
+const WAIT_MINUTES = Math.round(RESEND_WAIT_MS / 60_000);
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n.toLocaleString("en-US")} ${many}`);
 
@@ -218,6 +222,7 @@ export const DIRECTORY = {
     write_refused: "Nothing was asked of Shield: this app could not build the request. Nothing was signed or sent.",
     publish_pending: "A listing you asked Shield to publish may still land. Try it again above, or wait for it, before publishing another. Nothing was signed.",
     in_progress: "This listing is being sent or given up in another tab or window. Nothing was signed here.",
+    still_pending: `Shield may still be sending an earlier try, and the network does not hold the listing yet. Nothing was signed. Try again looks for it first; ${WAIT_MINUTES} minutes after that try it can send the listing again.`,
     nothing_kept: "There is no listing waiting to be sent again. Nothing was signed.",
     kept_for_other: "The listing waiting to be sent was kept for another Shield account. Nothing was signed.",
     vault: "This account's saved data could not be read or written just now, so nothing was asked of Shield.",
@@ -248,6 +253,14 @@ export const DIRECTORY = {
       wallet_failed: "Shield said it failed before it reached the network. The listing is not in the directory.",
       refused: "It stopped before Shield was asked. Nothing was signed or sent.",
     },
+    /** How the last try ended when an earlier try may still land: the last try's words alone would say less is on its way than may be. */
+    earlier: {
+      declined: "Shield did not sign the last try, so that try sent nothing. An earlier try may still land.",
+      not_allowed: "Shield was not allowed this program for the last try, so that try sent nothing. An earlier try may still land.",
+      rejected: "The network did not take the last try, and its fee was still paid. An earlier try may still land.",
+      wallet_failed: "Shield said the last try failed before it reached the network. An earlier try may still land.",
+      refused: "The last try stopped before Shield was asked, so that try signed and sent nothing. An earlier try may still land.",
+    },
     taking: "Taking clients",
     notTaking: "Not taking clients now",
     unreadable: "Its words could not be read back on this device.",
@@ -256,7 +269,7 @@ export const DIRECTORY = {
     giveUp: "Give up",
     givingUp: "Giving up",
     retryNote: "Try again reads the network first: if the listing is already there, nothing is signed. If an earlier try lands later, the network refuses this copy, and its fee is still paid.",
-    mayLandNote: "It cannot be given up while it may still land: the program does not let a listing name the last block it may land in, so nothing can show that it never will. Try again, and withdraw it from your list once it is there if you do not want it.",
+    mayLandNote: `Try again reads the network first, and sends nothing again while an earlier try may still be on its way, until ${WAIT_MINUTES} minutes after that try. If an earlier try lands later than that, the network refuses the new copy, and its fee is still paid. It cannot be given up while it may still land: the program does not let a listing name the last block it may land in, so nothing can show that it never will. Withdraw it from your list once it is there if you do not want it.`,
     blocked: "A listing you asked Shield to publish may still land. Try it again above, or wait for it, before publishing another.",
     landed: "Published. The network holds the listing you were waiting on, and your list shows it.",
     givenUp: "Given up. Nothing of it was on the network.",

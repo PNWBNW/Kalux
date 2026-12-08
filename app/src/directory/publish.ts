@@ -13,14 +13,18 @@
 // fail. A listing is public, and the chain is its record once it lands. Until then a publish is kept
 // in the vault (publishing.ts, "listing_sends"): its id and packed body are written, marked
 // "asking", before Shield is asked, so Try again sends that same id (after reading the chain for
-// it) and never a second listing under a new id. A new publish is refused while the kept one may
-// still land. Edits and withdrawals keep nothing: they name a listing that is already on chain, and
+// it) and never a second listing under a new id. A try that ended with no final answer is kept as
+// the last try, with Shield's transaction id when it gave one: Try again looks that transaction up,
+// and sends nothing again (`still_pending`) while it may still be on its way, until RESEND_WAIT_MS
+// after it, as posts and opportunities do. A new publish is refused while the kept one may still
+// land. Edits and withdrawals keep nothing: they name a listing that is already on chain, and
 // a second copy of one changes nothing the first did not.
 
 import {
   type ChainContext,
   type ListingKey,
   isListingId,
+  isTransactionId,
   publishListingInputs,
   readListing,
   readListingOpenCount,
@@ -33,13 +37,17 @@ import {
 import { FIELDS_OF_WORK, type FieldOfWork, type ListingBody, type ListingField, type Problem, validateListing } from "@kalux/core";
 import { toBase64Url } from "@kalux/crypto";
 import type { VaultSession, VaultTransaction } from "@kalux/vault";
-import type { WriteRequest } from "@kalux/wallet";
+import type { WriteRequest, WriteResult } from "@kalux/wallet";
 import type { HoldLock } from "../locks/hold";
 import type { OutboxProblem } from "../messages/outbox";
+import { RESEND_WAIT_MS, tryState } from "../post/service";
+import type { LastTry } from "../post/sending";
 import { listingsLive } from "./directory";
 import { packListingText, readListingText } from "./listing_text";
 import { type ListingSend, type ListingSends, LISTING_SENDS_COLLECTION, keptBody, keptListingId, mayStillLand, parseListingSends } from "./publishing";
-import { type WriteDeps, type WriteOutcome, sendOne, signerCheck } from "./writes";
+import { type WriteDeps, type WriteOutcome, outcomeOf, sendOne, signerCheck } from "./writes";
+
+export { RESEND_WAIT_MS };
 
 export type ListingDraft = { readonly headline: string; readonly area: string; readonly description: string; readonly takingClients: boolean };
 
@@ -55,6 +63,8 @@ export type PublishRefusal =
   | "publish_pending"
   /** Another tab is sending or giving up the kept listing now. */
   | "in_progress"
+  /** An earlier try may still be on its way to a block: nothing is sent again until RESEND_WAIT_MS after it. */
+  | "still_pending"
   /** Nothing is kept to send again. */
   | "nothing_kept"
   /** The kept listing was kept for another Shield account. */
@@ -160,7 +170,8 @@ async function held<T>(deps: Pick<PublishDeps, "lock">, run: () => Promise<T>): 
   return h.held ? h.value : { state: "refused", reason: "in_progress" };
 }
 
-const same = (a: ListingSend, b: ListingSend): boolean => a.id === b.id && a.status === b.status && a.mayHaveLanded === b.mayHaveLanded && a.at === b.at;
+const sameTry = (a: LastTry | null, b: LastTry | null): boolean => (a === null ? b === null : b !== null && a.at === b.at && a.transactionId === b.transactionId);
+const same = (a: ListingSend, b: ListingSend): boolean => a.id === b.id && a.status === b.status && a.mayHaveLanded === b.mayHaveLanded && a.at === b.at && sameTry(a.lastTry, b.lastTry);
 
 /** How a try ended, for the kept entry. */
 function endOf(out: WriteOutcome<string>): { problem: OutboxProblem; detail: string | null; maybe: boolean } {
@@ -177,23 +188,37 @@ function endOf(out: WriteOutcome<string>): { problem: OutboxProblem; detail: str
   }
 }
 
-/** Records how a try ended: a listing on chain needs no entry; any other end keeps it, with why. */
-async function record(deps: PublishDeps, sent: ListingSend, out: WriteOutcome<string>): Promise<void> {
+/**
+ * Records how a try ended: a listing on chain needs no entry; any other end keeps it, with why. A try
+ * with no final answer becomes the last try, with the transaction id Shield gave (`txId`); a try that
+ * surely sent nothing or surely ended leaves the earlier last try as it was, since that one may still
+ * be on its way.
+ */
+async function record(deps: PublishDeps, sent: ListingSend, out: WriteOutcome<string>, txId: string | null): Promise<void> {
   await change(deps.session, (now) => {
     if (now === null || now.id !== sent.id) return { entry: now, value: null };
     if (out.state === "done") return { entry: null, value: null };
     const end = endOf(out);
     const detail = end.detail !== null && /^[a-z_]{1,40}$/.test(end.detail) ? end.detail : null;
-    return { entry: { ...now, status: "failed", problem: end.problem, detail, mayHaveLanded: now.mayHaveLanded || end.maybe }, value: null };
+    const lastTry = end.maybe ? { at: deps.now(), transactionId: txId } : now.lastTry;
+    return { entry: { ...now, status: "failed", problem: end.problem, detail, mayHaveLanded: now.mayHaveLanded || end.maybe, lastTry }, value: null };
   });
 }
 
 /** Sends the kept entry's call, already marked "asking", and records how it ended. */
 async function sendKept(deps: PublishDeps, entry: ListingSend, call: { program: WriteRequest["program"]; function: string; inputs: readonly string[] }): Promise<PublishResult> {
-  const out = await sendOne<PublishRefusal>(deps, request(call));
+  let result: WriteResult | null = null;
+  try {
+    result = await deps.send(request(call));
+  } catch {
+    // no answer at all: it may still land
+  }
+  const out: WriteOutcome<PublishRefusal> = result === null ? { state: "unknown", detail: "unexpected" } : outcomeOf<PublishRefusal>(result);
+  // The transaction id, when Shield gave one, so Try again can look it up before signing again.
+  const txId = result !== null && result.outcome === "unknown" && isTransactionId(result.transactionId) ? result.transactionId : null;
   // If the vault cannot record it (the account was locked while Shield asked), the entry stays
   // "asking" and is read from the chain the next time the page opens.
-  await record(deps, entry, out);
+  await record(deps, entry, out, txId);
   const key = { poster: entry.poster, id: keptListingId(entry.id) as bigint };
   return out.state === "done" ? { ...out, key } : out;
 }
@@ -232,6 +257,7 @@ async function publishHeld(deps: PublishDeps, me: { name: string | null; linked:
     problem: null,
     detail: null,
     mayHaveLanded: false,
+    lastTry: null,
     at: deps.now(),
   };
   // Kept before Shield is asked. An entry that surely never reached the chain is replaced; one that
@@ -321,7 +347,16 @@ async function retryHeld(deps: PublishDeps, linked: string | null): Promise<Publ
   const key = { poster: was.poster, id };
   const there = await readListing(deps.chain, was.poster, id, { fresh: true });
   if (!there.ok) return there.reason === "not_deployed" ? { state: "not_live" } : { state: "refused", reason: "unreadable" };
-  if (there.value !== null) {
+  // Not on chain yet. A try that may still be on its way is looked up by its transaction id when
+  // Shield gave one: accepted, it is finished; while it may still reach a block, nothing is signed.
+  let accepted = there.value !== null;
+  if (!accepted && mayStillLand(was)) {
+    const way = await earlierTries(deps, was);
+    if (way === null) return { state: "refused", reason: "unreadable" };
+    if (way === "on_its_way") return { state: "refused", reason: "still_pending" };
+    accepted = way === "accepted";
+  }
+  if (accepted) {
     await change(deps.session, (now) => (now !== null && now.id === was.id ? { entry: null, value: null } : { entry: now, value: null }));
     return { state: "done", key };
   }
@@ -339,6 +374,33 @@ async function retryHeld(deps: PublishDeps, linked: string | null): Promise<Publ
   });
   if (!ready.ok) return { state: "refused", reason: ready.reason };
   return sendKept(deps, ready.value, call.value);
+}
+
+/**
+ * The tries of a kept entry that may still be on their way: its last try with no final answer, and
+ * a try marked "asking" whose end was never recorded (or, for an entry kept before the last try was,
+ * one that may have landed), counted from when the entry was marked.
+ */
+function triesOf(e: ListingSend): readonly LastTry[] {
+  const tries: LastTry[] = e.lastTry ? [e.lastTry] : [];
+  if (e.status === "asking" || (e.mayHaveLanded && e.lastTry === null)) tries.push({ at: e.at, transactionId: null });
+  return tries;
+}
+
+/**
+ * Where the earlier tries stand: "accepted" when the explorer shows one accepted; "on_its_way" when
+ * one may still reach a block (not in a block, and less than RESEND_WAIT_MS since it); "over"
+ * otherwise. Null when the explorer could not be read.
+ */
+async function earlierTries(deps: Pick<PublishDeps, "chain" | "now">, e: ListingSend): Promise<"accepted" | "on_its_way" | "over" | null> {
+  let onItsWay = false;
+  for (const t of triesOf(e)) {
+    const state = await tryState(deps, t);
+    if (state === null) return null;
+    if (state === "accepted") return "accepted";
+    if (state === "on_its_way") onItsWay = true;
+  }
+  return onItsWay ? "on_its_way" : "over";
 }
 
 export type GiveUpResult =
