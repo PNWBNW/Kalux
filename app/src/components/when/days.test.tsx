@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BLOCKS_PER_DAY, type ChainContext, type FetchLike, NETWORKS, createExplorer } from "@kalux/chain";
+import { type AccountContext, AccountContextProvider } from "../app/session";
 import { EM_DASH, FISHING, strings } from "../copy_rules";
 import { endsIn } from "../jobs/board";
 import { JOBS } from "../jobs/copy";
@@ -173,5 +174,19 @@ describe("the pace a page reads", () => {
     expect(page()).toContain("About 5 days left to accept");
     // With no chain at all (a test, a sample without one): days of 28,800 blocks, saying so.
     expect(renderToStaticMarkup(<Left blocks={7 * DAY} />)).toContain("of 28,800 blocks");
+  });
+
+  it("without a provider it reads through the open account's chain, and an account with none still draws", async () => {
+    function Left() {
+      return <p>{REVIEWS.window.left(useUntil(365 * DAY))}</p>;
+    }
+    const explorer = paceExplorer(2.18);
+    blockTimesFor(explorer).wantPace();
+    await settle();
+    const withChain = { chain: { explorer } } as unknown as AccountContext;
+    expect(renderToStaticMarkup(<AccountContextProvider value={withChain}><Left /></AccountContextProvider>)).toContain("About 265 days left to review this job");
+    // The sample pages give an account with no chain: the countdown counts days of 28,800 blocks.
+    const noChain = {} as unknown as AccountContext;
+    expect(renderToStaticMarkup(<AccountContextProvider value={noChain}><Left /></AccountContextProvider>)).toContain("365 days of 28,800 blocks left to review this job. Blocks come faster");
   });
 });

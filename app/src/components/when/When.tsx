@@ -75,7 +75,9 @@ export function useCardSince(issuedAt: number): { readonly words: string | null;
 export function usePace(): number | null {
   const provided = useContext(BlockTimesContext);
   const account = useAccountIfAny();
-  const store = provided ?? (account ? blockTimesFor(account.chain.explorer) : null);
+  // A sample's account may carry no chain: its countdowns count days of 28,800 blocks.
+  const explorer = account?.chain?.explorer;
+  const store = provided ?? (explorer ? blockTimesFor(explorer) : null);
   useSyncExternalStore(store ? store.subscribe : noSubscribe, store ? store.version : zero, zero);
   useEffect(() => store?.wantPace(), [store]);
   return store ? store.pace() : null;
