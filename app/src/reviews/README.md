@@ -18,6 +18,7 @@ The pages are in `components/reviews`: the panel in each conversation (`OfferPan
 | File | What |
 |---|---|
 | `service.ts` | `sendOffer`, `retryOffer`, `giveUpOffer`, `checkOffersSent` for the business; `findOffers`, `acceptOffer`, `giveUpAccept` for the customer; every refusal (`OfferRefusal`, `AcceptRefusal`) |
+| `window.ts` | `ACCEPT_WINDOW_BLOCKS` (1,200) and `beforeBound`: the last stretch before a deadline in which this app sends nothing. No imports, so the pages' words load without the service; `service.ts` re-exports both |
 | `port.ts` | The one door to the chain: an offer or an acceptance made into the wallet's write request, always with a private fee |
 | `about.ts` | The `about` code that ties an offer to its conversation: 16 random bytes and the first 16 bytes of an HMAC-SHA256 of them under the conversation's pair key (`KALUX::JOB_ABOUT::v1`) |
 | `kept.ts` | The vault's `job_offer_sends` collection: one entry per offer or acceptance on its way, its stage, why it failed and the transaction ids Shield gave |
@@ -27,6 +28,7 @@ The pages are in `components/reviews`: the panel in each conversation (`OfferPan
 | `test_support.ts` | A scripted chain that runs the program's offer, accept, review, revise, withdraw and reply checks, and a port over it, for the tests |
 | `offers.test.ts` | Send, find, accept; whole-day deadlines; the vault before Shield; every refusal; retry and give-up; the real write path through the fake Shield |
 | `reviews.test.ts` | Write, revise, withdraw, reply; core's word rules; the vault before Shield; every refusal; retry and give-up for each; the profile's reads and average; the real write path through the fake Shield |
+| `window.test.ts` | `window.ts` imports nothing, `service.ts` hands on the same values, and the pages' words take them from `window.ts` |
 | `fee_rule.test.ts` | Reads this folder's and the pages' sources and fails on any public fee |
 
 ## Sending an offer

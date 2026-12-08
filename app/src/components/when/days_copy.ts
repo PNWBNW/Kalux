@@ -34,7 +34,8 @@ export const realDays = (days: number): number => Math.round((days * BLOCKS_PER_
  * How long `blocks` blocks take at the measured pace, with the count: "about 45 minutes (1,200
  * blocks)" for the last stretch before a deadline in which this app no longer sends an acceptance
  * or a review. Under an hour, rounded to 5 minutes; from an hour, to the hour. Never "about an
- * hour" for 1,200 blocks: at the measured pace that is about 44 minutes.
+ * hour" for 1,200 blocks: at the measured pace 1,200 blocks is 43.6 minutes, said as about 45
+ * (rounded to 5 minutes).
  */
 export function blocksTime(blocks: number): string {
   const minutes = (blocks * MEASURED_PACE.seconds) / 60;

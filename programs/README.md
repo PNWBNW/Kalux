@@ -409,9 +409,10 @@ mapping settings:       u8           => u64      // OPEN_CAP (unset: 25), POSTIN
   the network keeps it, and a post's fee is public with nothing spent that a second transaction
   could use up, so without a bound an app that lost Shield's answer could never know a post would
   not still land. With it, once the chain is past `valid_until` and the posting is not there,
-  that post never landed and never will. The app sets it about an hour of blocks after the
-  height it reads before asking Shield (`app/src/post/README.md`). `update` and `close` take no
-  bound: nothing kept in the vault depends on whether they land.
+  that post never landed and never will. The app sets it 1,200 blocks (an hour at 3 seconds a
+  block, about 45 minutes at the pace measured on testnet) after the height it reads before
+  asking Shield (`app/src/post/README.md`). `update` and `close` take no bound: nothing kept in
+  the vault depends on whether they land.
 - **Expiry**: `expires_at = height + days x 28,800`, so at most 30 days ahead. `update` sets it
   again from the height of the update, so a business keeps a posting up by updating it before it
   expires. An expired posting keeps status open until its owner closes it, and it **counts
@@ -762,8 +763,9 @@ mapping settings:       u8             => u64             // OPEN_CAP (unset: 10
   and an older response key, the one case `update` exists to end (a key that leaked); an old
   `close` could close for good an opportunity its poster decided to keep. With the bound, once
   the chain is past `valid_until` that call never lands. Until then it still can, in any order
-  with a newer one: the app sets `valid_until` about an hour of blocks ahead, sends no second
-  change to an opportunity while an earlier one may still land, and reads the chain's key after
+  with a newer one: the app sets `valid_until` 1,200 blocks (an hour at 3 seconds a block, about
+  45 minutes at the pace measured on testnet) ahead, sends no second change to an opportunity
+  while an earlier one may still land, and reads the chain's key after
   `valid_until` before it tells anyone which key is current. Found in review on a local devnode
   (2026-12-06) with the text before the bound: a kept `update` landed 21 blocks after a newer one
   and replaced its key. The bound itself is tested only at its far sides (0, 3 and the highest

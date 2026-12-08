@@ -7,12 +7,12 @@
 
 import { REVIEW_TAGS, type ReviewTag } from "@kalux/core";
 import type { OutboxProblem } from "../../messages/outbox";
-import { ACCEPT_WINDOW_BLOCKS } from "../../reviews/service";
+import { ACCEPT_WINDOW_BLOCKS } from "../../reviews/window";
 import type { ReviewRefusal } from "../../reviews/writing";
 import type { Until } from "../when/days";
 import { blocksTime, cap, withPace } from "../when/days_copy";
 
-/** The last stretch before the time to review ends in which this app no longer sends a review (service.ts beforeBound), at the measured pace: "about 45 minutes (1,200 blocks)". */
+/** The last stretch before the time to review ends in which this app no longer sends a review (window.ts beforeBound), at the measured pace: "about 45 minutes (1,200 blocks)". */
 const LAST_STRETCH = blocksTime(ACCEPT_WINDOW_BLOCKS);
 
 export const REVIEWS_PATHS = { home: "/reviews/" } as const;
@@ -74,7 +74,7 @@ export const REVIEWS = {
       landed === 0 && cleared === 0 ? "Nothing new on chain." : [landed > 0 ? `${plural(landed, "change", "changes")} reached the chain.` : "", cleared > 0 ? `${plural(cleared, "given up send", "given up sends")} can no longer land and ${cleared === 1 ? "was" : "were"} forgotten.` : ""].filter(Boolean).join(" "),
   },
   window: {
-    /** At the chain's measured pace, or in days of 28,800 blocks with the pace measured on testnet; until ACCEPT_WINDOW_BLOCKS before the window closes (service.ts beforeBound). */
+    /** At the chain's measured pace, or in days of 28,800 blocks with the pace measured on testnet; until ACCEPT_WINDOW_BLOCKS before the window closes (window.ts beforeBound). */
     left: (until: Until) => withPace(until, `${cap(until.words)} left to review this job`),
     closing: `Too late to review this job here: this app stops sending reviews ${LAST_STRETCH} before the time to review ends.`,
     closed: "The time to review this job has ended.",

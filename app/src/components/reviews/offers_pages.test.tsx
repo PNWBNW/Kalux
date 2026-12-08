@@ -152,7 +152,7 @@ describe("the time to accept (C1)", () => {
     expect(OFFERS.accept.what).toContain("Public: the last block your acceptance can be added in, about 45 minutes (1,200 blocks) from now. Never the offer's deadline, not your account, not the business.");
     expect(OFFERS.send.daysLine).toMatch(/accepted until about 45 minutes \(1,200 blocks\) before it\. /);
     expect(OFFERS.sent.closing).toBe("About 45 minutes (1,200 blocks) or less to the deadline. An acceptance already sent can still arrive until then.");
-    // Never "about an hour": at the measured pace 1,200 blocks is about 44 minutes.
+    // Never "about an hour": at the measured pace 1,200 blocks is 43.6 minutes, said as about 45 (rounded to 5 minutes).
     for (const line of [...OFFERS.accept.what, OFFERS.send.daysLine, OFFERS.sent.closing]) expect(line).not.toMatch(/an hour/);
   });
 
@@ -198,7 +198,7 @@ describe("the panel, a customer", () => {
     expect(t).not.toContain(OFFERS.accept.lines.accepting);
   });
 
-  it("an offer in its last hour, which this app no longer accepts, is not called past its deadline", () => {
+  it("an offer in its last stretch (1,200 blocks), which this app no longer accepts, is not called past its deadline", () => {
     const t = text(render(<JobOfferPanel conversation={connected} />, model({ height: acceptBy - 500, found: { ...EMPTY_FOUND, offers: [offer("past_accept_by")] } })));
     expect(t).toContain(OFFERS.accept.states.past_accept_by);
     expect(t).toContain(CANNOT_ACCEPT);

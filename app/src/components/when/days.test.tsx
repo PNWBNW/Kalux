@@ -126,7 +126,7 @@ describe("a length offered in days", () => {
   });
 
   it("says the last stretch before a deadline from the measured pace, never \"about an hour\" for 1,200 blocks", () => {
-    // 1,200 blocks at 2.18 seconds is 43.6 minutes.
+    // 1,200 blocks at 2.18 seconds is 43.6 minutes, said as about 45 (rounded to 5 minutes).
     expect(blocksTime(1_200)).toBe("about 45 minutes (1,200 blocks)");
     expect(blocksTime(1)).toBe("less than 5 minutes (1 block)");
     expect(blocksTime(1_651)).toBe("about an hour (1,651 blocks)");

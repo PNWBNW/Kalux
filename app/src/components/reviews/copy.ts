@@ -5,16 +5,17 @@
 
 import { OFFER_DAYS, type OfferDays, PRODUCT_NAME } from "@kalux/core";
 import type { OutboxProblem } from "../../messages/outbox";
-import { ACCEPT_WINDOW_BLOCKS, type AcceptRefusal, type OfferRefusal, type OfferState } from "../../reviews/service";
+import type { AcceptRefusal, OfferRefusal, OfferState } from "../../reviews/service";
+import { ACCEPT_WINDOW_BLOCKS } from "../../reviews/window";
 import type { Until } from "../when/days";
 import { DAY_WORDS, blocksTime, cap, realDays, withPace } from "../when/days_copy";
 
-/** The last stretch before an offer's deadline in which this app no longer sends an acceptance (service.ts beforeBound), at the measured pace: "about 45 minutes (1,200 blocks)". */
+/** The last stretch before an offer's deadline in which this app no longer sends an acceptance (window.ts beforeBound), at the measured pace: "about 45 minutes (1,200 blocks)". */
 const LAST_STRETCH = blocksTime(ACCEPT_WINDOW_BLOCKS);
 
 export const OFFERS_PATHS = { home: "/offers/" } as const;
 
-/** How long is left to accept here (until ACCEPT_WINDOW_BLOCKS before the deadline, service.ts beforeBound): at the chain's measured pace, or in days of 28,800 blocks with the pace measured on testnet. */
+/** How long is left to accept here (until ACCEPT_WINDOW_BLOCKS before the deadline, window.ts beforeBound): at the chain's measured pace, or in days of 28,800 blocks with the pace measured on testnet. */
 const leftToAccept = (until: Until): string => withPace(until, `${cap(until.words)} left to accept`);
 
 /** The line shown when an acceptance was refused on chain, or can no longer be sent. Exactly as written. */
