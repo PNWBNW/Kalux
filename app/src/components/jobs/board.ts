@@ -30,6 +30,8 @@ import {
 } from "@kalux/chain";
 import { type AmountCurrency, type FieldOfWork, type JobKind, PAY_TYPES, type PayRange, type PlaceType, type PostingId, formatAmount, parsePostingId } from "@kalux/core";
 import { CURRENCY } from "./currency_copy";
+import { untilWords } from "../when/days";
+import { withPace } from "../when/days_copy";
 import { checkChainName, checkChainNames, trustOf } from "../../account/chain_names";
 
 /** Postings read a page at a time. */
@@ -279,8 +281,16 @@ export function roughly(blocks: number): string {
 /** How long ago a height was, seen from `height`. */
 export const ago = (at: number, height: number): string => (at >= height ? "just now" : `${roughly(height - at)} ago`);
 
-/** When a posting ends, seen from `height`. */
-export const endsIn = (expiresAt: number, height: number): string => (expiresAt <= height ? "ended" : `in ${roughly(expiresAt - height)}`);
+/**
+ * When a posting (or an opportunity) ends, seen from `height`: at the chain's measured pace when
+ * it is known (`pace`, seconds a block), or else in days of 28,800 blocks, with the pace measured
+ * on testnet (days_copy.ts). Never 28,800 blocks taken for 24 hours.
+ */
+export function endsIn(expiresAt: number, height: number, pace: number | null): string {
+  if (expiresAt <= height) return "ended";
+  const until = untilWords(expiresAt - height, pace);
+  return withPace(until, `in ${until.words}`);
+}
 
 // One posting's address
 

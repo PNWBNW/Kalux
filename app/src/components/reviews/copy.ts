@@ -3,14 +3,16 @@
 // fishing. What is not live says so (rule K-04): the reviews program is not deployed, so no offer
 // is sent or accepted until it is.
 
-import { JOB_DAY_BLOCKS, OFFER_DAYS, type OfferDays, PRODUCT_NAME } from "@kalux/core";
+import { OFFER_DAYS, type OfferDays, PRODUCT_NAME } from "@kalux/core";
 import type { OutboxProblem } from "../../messages/outbox";
-import { ACCEPT_WINDOW_BLOCKS, type AcceptRefusal, type OfferRefusal, type OfferState } from "../../reviews/service";
+import type { AcceptRefusal, OfferRefusal, OfferState } from "../../reviews/service";
+import type { Until } from "../when/days";
+import { DAY_WORDS, cap, realDays, withPace } from "../when/days_copy";
 
 export const OFFERS_PATHS = { home: "/offers/" } as const;
 
-/** About how many days are left to accept an offer, at about one block every 3 seconds: until about an hour before its deadline, when this app stops accepting (service.ts beforeBound). */
-export const daysLeft = (acceptBy: number, height: number): number => Math.max(0, Math.round((acceptBy - ACCEPT_WINDOW_BLOCKS - height) / JOB_DAY_BLOCKS));
+/** How long is left to accept here (until about an hour of blocks before the deadline, service.ts beforeBound): at the chain's measured pace, or in days of 28,800 blocks with the pace measured on testnet. */
+const leftToAccept = (until: Until): string => withPace(until, `${cap(until.words)} left to accept`);
 
 /** The line shown when an acceptance was refused on chain, or can no longer be sent. Exactly as written. */
 export const CANNOT_ACCEPT = "This offer can no longer be accepted; do not start work";
@@ -35,10 +37,10 @@ export const OFFERS = {
   },
   send: {
     lead: "Send a job offer before work starts. The other account accepts it, and from then on it can review your business.",
-    warning: "Accepting this lets the account review you for a year, whether or not the job goes ahead.",
+    warning: `Accepting this lets the account review you until ${DAY_WORDS.blockDays(365)} after the deadline, about ${realDays(365)} days at today's pace, whether or not the job goes ahead.`,
     daysLegend: "How long they have to accept",
     days: Object.fromEntries(OFFER_DAYS.map((d) => [d, `${d} days`])) as Record<OfferDays, string>,
-    daysLine: "The deadline is the end of a whole day, so it says little about when the offer was made. The offer can be accepted until about an hour before it.",
+    daysLine: `The deadline is the end of a whole day, so it says little about when the offer was made. The offer can be accepted until about an hour before it. ${DAY_WORDS.dayHere}`,
     whatTitle: "What is sent",
     what: [
       "To the other account, privately: the deadline and a code that ties the offer to this conversation. Only the two of you can read them.",
@@ -59,7 +61,7 @@ export const OFFERS = {
       given_up: "Given up",
       accepted: "Accepted",
     },
-    deadline: (days: number) => (days === 1 ? "About 1 day left to accept" : `About ${days} days left to accept`),
+    deadline: leftToAccept,
     closing: "Less than an hour to the deadline. An acceptance already sent can still arrive until then.",
     deadlinePassed: "The deadline has passed",
     retry: "Try again",
@@ -77,7 +79,7 @@ export const OFFERS = {
   },
   accept: {
     text: "This business offers to take this job. Accept it before work starts: accepting is what lets you review the job later, and the business cannot take that back.",
-    deadline: (days: number) => (days === 1 ? "About 1 day left to accept" : `About ${days} days left to accept`),
+    deadline: leftToAccept,
     whatTitle: "What is sent",
     what: [
       "Public: the last block your acceptance can be added in, about an hour from now. Never the offer's deadline, not your account, not the business.",

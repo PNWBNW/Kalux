@@ -55,8 +55,8 @@ import kalux_names_v1.aleo;
 const KIND_BUSINESS: u8 = 1u8;
 const KIND_PERSON: u8 = 2u8;
 
-// About one block every 3 seconds is 28,800 blocks a day. A mark lasts 1 to 400 of those days. If
-// blocks come more slowly, a mark lasts longer in days, never shorter.
+// 28,800 blocks a day is 24 hours at one block every 3 seconds. A mark lasts 1 to 400 such days;
+// blocks come faster today (about 2.18 s on testnet, 2026-12-08), so 400 run about 291 days.
 const BLOCKS_PER_DAY: u32 = 28_800u32;
 const MAX_DAYS: u16 = 400u16;
 

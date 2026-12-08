@@ -9,6 +9,7 @@ import type { OutboxProblem } from "../../messages/outbox";
 import { type PostRefusal, RESEND_WAIT_MS } from "../../post/service";
 import type { SendAction, SendStatus } from "../../post/sending";
 import { POST_ENDS } from "./ends_copy";
+import { DAY_WORDS } from "../when/days_copy";
 
 const n = (x: number) => x.toLocaleString("en-US");
 const WAIT_MINUTES = Math.round(RESEND_WAIT_MS / 60_000);
@@ -65,7 +66,7 @@ export const POST = {
     payMinHint: "Leave it empty to show only the highest.",
     payMax: "Highest pay, in dollars",
     days: "Days it stays open",
-    daysHint: "From 1 to 30, counted from the block the posting is written in. You can close it sooner.",
+    daysHint: `From 1 to 30, counted from the block the posting is written in. You can close it sooner. ${DAY_WORDS.dayHere}`,
     daysOption: (d: number) => (d === 1 ? "1 day" : `${d} days`),
     fit: (bytes: number) => `Packed, the posting's text takes ${n(bytes)} of the ${n(BODY_BYTES)} bytes a posting can hold.`,
     tooLong: `Packed, the posting's text is over the ${n(BODY_BYTES)} bytes a posting can hold. Shorten the description.`,

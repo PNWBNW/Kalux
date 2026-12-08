@@ -2,8 +2,10 @@
 
 import type { ChainContext } from "@kalux/chain";
 import { type ReactNode, createContext, useContext, useEffect, useSyncExternalStore } from "react";
+import { useAccountIfAny } from "../app/session";
 import { type BlockTimes, blockTimesFor } from "./block_times";
 import { WHEN } from "./copy";
+import { type Until, untilWords } from "./days";
 import { type BlockTimeOf, ESTIMATE, agoWords, dateWords, isoOf, sinceWords } from "./when";
 
 // The block times on a page. A page that reads the chain puts its context in a BlockTimesProvider;
@@ -63,4 +65,25 @@ export function useCardSince(issuedAt: number): { readonly words: string | null;
   const words = sinceWords(issuedAt, height, time);
   const note = time.kind === "read" ? WHEN.card.readNote : words === null ? WHEN.card.blockOnlyNote : WHEN.card.estimateNote;
   return { words, time, note };
+}
+
+/**
+ * The chain's pace in seconds a block, measured over its last 28,800 blocks, or null until read (or
+ * when it cannot be). It is read through the page's BlockTimesProvider, or else through the open
+ * account's chain, so a countdown anywhere in the app can ask for it.
+ */
+export function usePace(): number | null {
+  const provided = useContext(BlockTimesContext);
+  const account = useAccountIfAny();
+  // A sample's account may carry no chain: its countdowns count days of 28,800 blocks.
+  const explorer = account?.chain?.explorer;
+  const store = provided ?? (explorer ? blockTimesFor(explorer) : null);
+  useSyncExternalStore(store ? store.subscribe : noSubscribe, store ? store.version : zero, zero);
+  useEffect(() => store?.wantPace(), [store]);
+  return store ? store.pace() : null;
+}
+
+/** How long `blocks` blocks from now is, at the pace read from the chain, or in days of 28,800 blocks until then. */
+export function useUntil(blocks: number): Until {
+  return untilWords(blocks, usePace());
 }

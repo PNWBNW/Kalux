@@ -12,6 +12,7 @@ import type { OutboxProblem } from "../../messages/outbox";
 import { type OpportunityRefusal, RESEND_WAIT_MS, SETTLED_BLOCKS } from "../../opportunities/service";
 import type { SendAction } from "../../opportunities/sending";
 import { OPPORTUNITIES_PATHS } from "./paths";
+import { DAY_WORDS } from "../when/days_copy";
 
 export { OPPORTUNITIES_PATHS };
 
@@ -85,7 +86,7 @@ export const OPPORTUNITIES = {
     valueMinHint: "Leave it empty to show only the highest.",
     valueMax: "Highest value, in dollars",
     days: "Days it stays open",
-    daysHint: "From 1 to 30, counted from the block the opportunity is written in. You can close it sooner.",
+    daysHint: `From 1 to 30, counted from the block the opportunity is written in. You can close it sooner. ${DAY_WORDS.dayHere}`,
     daysOption: (d: number) => (d === 1 ? "1 day" : `${d} days`),
     fit: (bytes: number) => `Packed, the text takes ${n(bytes)} of the ${n(BODY_BYTES)} bytes an opportunity can hold.`,
     tooLong: `Packed, the text is over the ${n(BODY_BYTES)} bytes an opportunity can hold. Shorten the description.`,

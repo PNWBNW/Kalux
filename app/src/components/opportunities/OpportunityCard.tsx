@@ -7,7 +7,7 @@ import { CURRENCY } from "../jobs/currency_copy";
 import { endsIn } from "../jobs/board";
 import { NameText, RefusedLine, useShownName } from "../names/ChainName";
 import { Chip } from "../ui/Tag";
-import { Ago } from "../when/When";
+import { Ago, usePace } from "../when/When";
 import { OPPORTUNITIES } from "./copy";
 import type { Row } from "./model";
 
@@ -63,6 +63,7 @@ function NameMark({ name }: { name: NameCheck }) {
 // anywhere, and sits in its own direction so the text around it keeps its place.
 export function OpportunityCard({ view, showStatus = false, headingLevel = 3, onOpen, openId }: { view: CardView; showStatus?: boolean; headingLevel?: 2 | 3; onOpen?: () => void; openId?: string }) {
   const shown = useShownName(view.business, view.poster);
+  const pace = usePace();
   const value = valueText(view.value);
   const Heading = headingLevel === 2 ? "h2" : "h3";
   return (
@@ -111,7 +112,7 @@ export function OpportunityCard({ view, showStatus = false, headingLevel = 3, on
       <p className="mt-auto flex items-start gap-1.5 pt-4 text-step--1 text-muted">
         <Clock aria-hidden="true" size={16} strokeWidth={1.75} className="mt-0.5 shrink-0" />
         <span>
-          <Ago at={view.postedAt} height={view.height} render={C.posted} /> · {view.status === "open" ? C.closes(endsIn(view.expiresAt, view.height)) : C.status[view.status]}
+          <Ago at={view.postedAt} height={view.height} render={C.posted} /> · {view.status === "open" ? C.closes(endsIn(view.expiresAt, view.height, pace)) : C.status[view.status]}
         </span>
       </p>
     </article>

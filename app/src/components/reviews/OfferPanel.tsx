@@ -1,7 +1,7 @@
 "use client";
 
 // The job offer panel in a conversation, and the "Job offers" page. A business sends an offer from
-// a connected conversation, with the warning that accepting lets the account review it for a year
+// a connected conversation, with the warning that accepting lets the account review it for 365 days of 28,800 blocks
 // and the line that this app never moves the job's money; a customer checks for offers, sees each
 // one's checks, and accepts an open one. Every action goes through the offers model (model.tsx).
 
@@ -10,7 +10,7 @@ import Link from "next/link";
 import { type ReactNode, useId, useState } from "react";
 import { type Conversation, DEFAULT_OFFER_DAYS, type LocalId, OFFER_DAYS, type OfferDays, type OfferedJob } from "@kalux/core";
 import type { OfferSend } from "../../reviews/kept";
-import { type FoundOffer, beforeBound } from "../../reviews/service";
+import { ACCEPT_WINDOW_BLOCKS, type FoundOffer, beforeBound } from "../../reviews/service";
 import { EmptyState } from "../app/EmptyState";
 import { Banner, RadioGroup } from "../app/Field";
 import { useAccountIfAny } from "../app/session";
@@ -20,7 +20,8 @@ import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
 import { CheckList } from "../ui/CheckList";
 import { SampleTag, StateTag, StatusTag } from "../ui/Tag";
-import { OFFERS, OFFERS_PATHS, daysLeft, outcomeLine, stateLine } from "./copy";
+import { OFFERS, OFFERS_PATHS, outcomeLine, stateLine } from "./copy";
+import { useUntil } from "../when/When";
 import { REVIEWS, REVIEWS_PATHS } from "./review_copy";
 import { type ActResult, LiveOffers, type OffersModel, useOffers, useOffersIfAny } from "./model";
 
@@ -112,13 +113,15 @@ function SentRow({ o, model }: { o: OfferedJob; model: OffersModel }) {
   const send = model.store?.sends.offers.find((s) => s.ref === o.ref) ?? null;
   const state = sentState(o, send);
   const busy = model.stage !== "idle";
-  // Three cases: days left while this app still accepts; the last hour, when an acceptance already
-  // sent (or one from another app) can still land; and after the deadline, when none can.
+  // Three cases: time left while this app still accepts (until ACCEPT_WINDOW_BLOCKS before the
+  // deadline); the last stretch, when an acceptance already sent (or one from another app) can
+  // still land; and after the deadline, when none can.
+  const until = useUntil(model.height === null ? 0 : Math.max(0, o.acceptBy - ACCEPT_WINDOW_BLOCKS - model.height));
   const left =
     model.height === null
       ? null
       : beforeBound(model.height, o.acceptBy)
-        ? OFFERS.sent.deadline(daysLeft(o.acceptBy, model.height))
+        ? OFFERS.sent.deadline(until)
         : model.height <= o.acceptBy
           ? OFFERS.sent.closing
           : OFFERS.sent.deadlinePassed;
@@ -226,7 +229,8 @@ function OfferRow({ offer, model }: { offer: FoundOffer; model: OffersModel }) {
   const [result, setResult] = useState<ActResult | null>(null);
   const busy = model.stage !== "idle";
   const line = stateLine(offer.state);
-  const left = model.height !== null && beforeBound(model.height, offer.acceptBy) ? OFFERS.accept.deadline(daysLeft(offer.acceptBy, model.height)) : null;
+  const until = useUntil(model.height === null ? 0 : Math.max(0, offer.acceptBy - ACCEPT_WINDOW_BLOCKS - model.height));
+  const left = model.height !== null && beforeBound(model.height, offer.acceptBy) ? OFFERS.accept.deadline(until) : null;
   const kept = model.store?.sends.accepts.find((a) => a.offerId === offer.offerId) ?? null;
   return (
     <li className="rounded-md border border-line p-4">

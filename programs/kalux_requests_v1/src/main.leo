@@ -43,8 +43,8 @@ const OPEN: u8 = 1u8;
 const CLOSED: u8 = 2u8;
 const REMOVED: u8 = 3u8;
 
-// About one block every 3 seconds is 28,800 blocks a day. A request is open for 1 to 30 of those
-// days. If blocks come more slowly, a request stays open longer in days, never shorter.
+// 28,800 blocks a day is 24 hours at one block every 3 seconds. A request is open 1 to 30 such days;
+// blocks come faster today (about 2.18 s on testnet, 2026-12-08), so a day runs about 17 hours.
 const BLOCKS_PER_DAY: u32 = 28_800u32;
 const MAX_DAYS: u8 = 30u8;
 
