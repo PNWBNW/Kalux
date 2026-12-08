@@ -330,6 +330,6 @@ export function OutcomeBanner({ outcome, done }: { outcome: WriteOutcome<string>
     case "failed":
       return <Banner kind="error" title={DIRECTORY.outcome.failed} />;
     case "unknown":
-      return <Banner kind="warning" title={DIRECTORY.outcome.unknown} />;
+      return <Banner kind="warning" title={outcome.detail === "wallet_error" ? DIRECTORY.outcome.walletError : DIRECTORY.outcome.unknown} />;
   }
 }

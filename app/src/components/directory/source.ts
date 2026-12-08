@@ -10,6 +10,7 @@
 // that).
 
 import type { ChainContext } from "@kalux/chain";
+import type { KeptPublish } from "../../directory/publish";
 import { useAccount } from "../app/session";
 
 export type DirectorySource = {
@@ -18,11 +19,13 @@ export type DirectorySource = {
   /** In the sample build only: the made-up business account and name the account's own pages fall back to. */
   readonly sampleBusiness: string | null;
   readonly sampleName: string | null;
+  /** In the sample build only: a made-up listing waiting to be sent, shown on "Your listings". */
+  readonly sampleKept: KeptPublish | null;
 };
 
 export function useDirectorySource(): DirectorySource {
   const account = useAccount();
-  return { chain: account.chain, sampleBusiness: null, sampleName: null };
+  return { chain: account.chain, sampleBusiness: null, sampleName: null, sampleKept: null };
 }
 
 /** Whether this build shows the sample directory. False here, in every real build. */
