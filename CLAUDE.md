@@ -16,7 +16,8 @@ Nothing is live. No program is deployed.
 
 ## Where to look
 
-Documents live in `docs/<type>/` (index: `docs/README.md`); only `README.md` and `CLAUDE.md` stay at the root.
+Documents live in `docs/<type>/` (index: `docs/README.md`); only `README.md` and `CLAUDE.md` stay
+at the root.
 
 | For | Read |
 |---|---|

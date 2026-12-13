@@ -3,7 +3,8 @@
 
 Documents live in docs/<type>/ (docs/README.md is the index). Only README.md and CLAUDE.md stay
 at the repository root, and a README stays beside the code it describes. Reads every markdown
-file git tracks, and every new one it doesn't ignore, and fails when:
+file git tracks, and every new one it doesn't ignore (a name ending in .md or .markdown, in either
+case, so NOTES.MD is one too), and fails when:
   (a) a markdown file other than README.md or CLAUDE.md sits at the repository root;
   (b) a markdown file other than README.md sits directly in docs/ (it belongs in docs/<type>/);
   (c) a relative link in a markdown file points at a file or folder that is not there:
@@ -42,6 +43,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ROOT_DOCUMENTS = {"README.md", "CLAUDE.md"}
+MARKDOWN = (".md", ".markdown")
 NOT_OURS = {"SKILL.md"}
 OTHER_REPOSITORY = ("docs/reference/",)
 OTHER_REPOSITORY_MARK = re.compile(r"^[A-Z][:/]")
@@ -64,6 +66,11 @@ def tracked_files() -> list[str]:
         check=True,
     ).stdout.decode("utf-8", "surrogateescape")
     return sorted(name for name in out.split("\0") if name and (ROOT / name).is_file())
+
+
+def is_markdown(name: str) -> bool:
+    """Whether the file is a markdown document, whatever the case of its ending."""
+    return name.lower().endswith(MARKDOWN)
 
 
 def blank(text: str) -> str:
@@ -151,7 +158,7 @@ def check_tree(files: list[str], read) -> list[str]:
         return None if full == ".." or full.startswith("../") else full
 
     for name in files:
-        if not name.endswith(".md"):
+        if not is_markdown(name):
             continue
         folder = posixpath.dirname(name)
         if folder == "" and name not in ROOT_DOCUMENTS:
@@ -231,6 +238,13 @@ def self_test() -> list[str]:
     expect("a true tree", base)
     expect("a document at the root", {**base, "PLAN.md": ""}, "PLAN.md: a document at the repository root")
     expect("a document directly in docs/", {**base, "docs/NOTES.md": ""}, "docs/NOTES.md: a document directly in docs/")
+    expect("a document at the root under another spelling of the ending",
+           {**base, "HANDOFF.MD": "", "notes.markdown": "", "readme.md": ""},
+           "HANDOFF.MD: a document at the repository root", "notes.markdown: a document at the repository root",
+           "readme.md: a document at the repository root")
+    expect("a document directly in docs/ under another spelling of the ending, and its links read",
+           {**base, "docs/Notes.Md": "[gone](plan/GONE.md)"},
+           "docs/Notes.Md: a document directly in docs/", "docs/Notes.Md:1: the link to plan/GONE.md")
     expect("a link to a moved file", {**base, "packages/core/README.md": "\n[plan](../../PLAN.md)\n"},
            "packages/core/README.md:2: the link to ../../PLAN.md")
     expect("a link out of the repository", {**base, "README.md": "[out](../other/README.md)"}, "the link to ../other/README.md")
@@ -275,7 +289,7 @@ def main() -> int:
         for problem in problems:
             print(f"  - {problem}", file=sys.stderr)
         return 1
-    count = sum(1 for name in files if name.endswith(".md"))
+    count = sum(1 for name in files if is_markdown(name))
     print(
         f"documents: PASS - {count} markdown files, each in its folder; every relative link and every"
         " backticked path ending in .md points at a file that is there"

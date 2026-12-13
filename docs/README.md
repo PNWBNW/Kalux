@@ -1,9 +1,10 @@
 # Kalux documents
 
 Every document is in a folder for its type. Only `README.md` and `CLAUDE.md` stay at the
-repository root, and a README stays beside the code it describes (`app/src/*/README.md`,
-`packages/*/README.md`, `programs/README.md`). `scripts/check_docs.py` keeps it so in CI: no
-document outside its folder, no link or path to a document that is not there.
+repository root, and a README stays beside the code it describes (`app/src/**/README.md`,
+`packages/*/README.md`, `programs/**/README.md`, `brand/README.md`, `scripts/deploy/README.md`).
+`scripts/check_docs.py` keeps it so in CI: no document at the root or directly in `docs/`, no link
+or path to a document that is not there.
 
 ## `plan/`: what is being built
 
