@@ -4,7 +4,7 @@
 // can answer (Joshua, 2026-12-04: names are free in any field, so no key could
 // keep a field's readers to its real businesses). For something sensitive the
 // customer sends the same request privately, as a sealed letter to each
-// business they pick (docs/PRIVACY_MODEL.md). The customer's identity is not
+// business they pick (docs/product/PRIVACY_MODEL.md). The customer's identity is not
 // part of the request.
 // ---------------------------------------------------------------------------
 

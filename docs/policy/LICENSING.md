@@ -2,7 +2,7 @@
 
 Kalux is copyright (C) 2026 Joshua Daniel Day. It is **source-available**: the source can be read
 and checked by anyone who has it, and it is not open source. The licence text is in
-[`LICENSE`](LICENSE) (Kalux Source-Available Licence, version 1.0). This file explains it and is
+[`LICENSE`](../../LICENSE) (Kalux Source-Available Licence, version 1.0). This file explains it and is
 not itself a licence.
 
 > **Draft, 2026-12-03.** The licence was written for Joshua's review and has not been read by a

@@ -1,7 +1,7 @@
 import { CircleAlert, CircleCheck, Info, TriangleAlert } from "lucide-react";
 import type { InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from "react";
 
-// Form parts from docs/COMPONENTS.md: the label above, a hint under it, the field, and the error
+// Form parts from docs/design/COMPONENTS.md: the label above, a hint under it, the field, and the error
 // right below the field that caused it, with an icon so it never rests on colour alone. The hint
 // and the error are tied to the field with aria-describedby.
 

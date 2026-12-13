@@ -20,7 +20,7 @@ export type InputProblem = ValueFailure | "not_text" | "visibility" | "not_canon
 /**
  * A record as Shield's `requestRecords` lists it, with the members this package reads. The names
  * are Shield's own (`programName`, `recordName`, `recordPlaintext`, `spent`, `status`); Shield
- * does not document them, and `RECORD_PROBE.md` is how they are confirmed. A caller passes what
+ * does not document them, and `docs/operations/RECORD_PROBE.md` is how they are confirmed. A caller passes what
  * the reader gave (`spendableRecords` picks them), not a record it wrote itself.
  */
 export type ShieldRecord = {

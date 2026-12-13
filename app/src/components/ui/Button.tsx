@@ -1,6 +1,6 @@
 import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode } from "react";
 
-// The four buttons from DESIGN.md. Primary is the main action, accent is the one salmon
+// The four buttons from docs/design/DESIGN.md. Primary is the main action, accent is the one salmon
 // button a screen may have, secondary is an outline, quiet is text alone. All are at
 // least 44px tall. The label says what happens.
 

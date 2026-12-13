@@ -1,7 +1,7 @@
 # Kalux: the marking policy
 
 Written 2026-12-07, for markers and for businesses. It says which names and domains a marker may
-mark, and what a mark says. It is the policy of decision 19 in `../PLAN.md` (the business mark
+mark, and what a mark says. It is the policy of decision 19 in `docs/plan/PLAN.md` (the business mark
 design's D16, taken as designed on 2026-12-04), written down as the code applies it. Nothing here
 is live: `kalux_marks_v1` is written and tested and not deployed, so no mark exists yet.
 
@@ -66,7 +66,7 @@ these before anything is kept or signed. The order is the code's.
      date it was fetched are written at its head); it is never fetched while the app runs.
    - Neither the name nor the domain's first label (`paypa1` in `paypa1.com`) reads like one of
      this app's own words, or like a name on the business list of names kept for well-known
-     businesses (`docs/RESERVED_NAMES.md`, the look-alike rule). The one exception: bit 4 is set
+     businesses (`docs/policy/RESERVED_NAMES.md`, the look-alike rule). The one exception: bit 4 is set
      and the name and the label are both exact forms on one organisation's line of that list
      (`paypal` with `paypal.com`). A near match is always refused, with or without bit 4.
 3. **The app's own words** (`appReservedWords`) are refused by name whatever the rule says.
@@ -86,11 +86,11 @@ these before anything is kept or signed. The order is the code's.
 A name kept back for a business that nobody holds yet, and that the admin may keep for the token's
 account (an organisation's own name on the business list), passes the same checks; the marker
 keeps the record and signs nothing, and makes the mark from that record once the admin has kept
-the name for the account (`RESERVED_NAMES.md`, "How a real business gets its name").
+the name for the account (`docs/policy/RESERVED_NAMES.md`, "How a real business gets its name").
 
 ## What the program holds a marker to
 
-`kalux_marks_v1` (`../programs/README.md`) refuses a mark from anyone but a trusted marker signing
+`kalux_marks_v1` (`programs/README.md`) refuses a mark from anyone but a trusted marker signing
 for itself, a mark on the marker's own account, more than 400 days, a key held by another account
 or as a person's, a key nobody holds unless the admin keeps it for that account, and a key whose
 mark still stands under another trusted marker (only the admin may replace that one). It does not

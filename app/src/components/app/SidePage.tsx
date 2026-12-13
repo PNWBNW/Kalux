@@ -39,7 +39,7 @@ const label = (field: FieldOfWork) => FIELDS_OF_WORK.byKey(field)?.label ?? fiel
 const PLACE_LINK = "inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4";
 
 /**
- * The places a door reaches beyond the top bar (docs/COMPONENTS.md keeps the bar to the five
+ * The places a door reaches beyond the top bar (docs/design/COMPONENTS.md keeps the bar to the five
  * places, Messages and Profile): job offers and reviews for every door, a person's credentials for
  * a worker, the credentials a business vouched and the check of one for a business. Each page also
  * opens from its panel in a conversation.

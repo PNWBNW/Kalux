@@ -12,12 +12,12 @@ A marketplace on Aleo where people and businesses find each other: work, custome
 Private by default, public on purpose.</p>
 
 <p align="center">
-<a href="PLAN.md">Plan</a> ·
-<a href="docs/PRODUCT.md">Product</a> ·
-<a href="docs/PRIVACY_MODEL.md">Privacy model</a> ·
-<a href="docs/ARCHITECTURE.md">Architecture</a> ·
+<a href="docs/plan/PLAN.md">Plan</a> ·
+<a href="docs/product/PRODUCT.md">Product</a> ·
+<a href="docs/product/PRIVACY_MODEL.md">Privacy model</a> ·
+<a href="docs/architecture/ARCHITECTURE.md">Architecture</a> ·
 <a href="programs/README.md">Programs</a> ·
-<a href="LICENSING.md">Licence (source-available)</a>
+<a href="docs/policy/LICENSING.md">Licence (source-available)</a>
 </p>
 
 > **Status: being built. Nothing is deployed on the Aleo network.** The ten Leo programs are
@@ -45,14 +45,14 @@ each other. What is different is where everything lives:
   and business marks are public, and so is whether an account is a business or a person, which
   business answered a request, and that a business issued a credential (never to whom). Messages,
   who applied to what, and job offers are private. A resume and credentials are selective: their
-  owner picks which facts to show, and to whom. `docs/PRIVACY_MODEL.md` has every item and its
+  owner picks which facts to show, and to whom. `docs/product/PRIVACY_MODEL.md` has every item and its
   level.
 - **Every account has a name, but names are not a public list.** People find each other by a
   registered name rather than a wallet address. The names program keeps only a hash of each name
   in public. Anyone who knows or guesses a name can look it up, and short or common names can be
-  found by hashing guesses; `docs/ARCHITECTURE.md` says how fast. A business's name is public
+  found by hashing guesses; `docs/architecture/ARCHITECTURE.md` says how fast. A business's name is public
   wherever it posts, lists or is marked.
-- **Kalux never moves money for a job** (decision 17 in `PLAN.md`). Once a job offer is
+- **Kalux never moves money for a job** (decision 17 in `docs/plan/PLAN.md`). Once a job offer is
   accepted, paying for the work happens in Hewn. No Kalux program or page has a payment path.
 - **It stands alone.** Kalux is the sibling of [Hewn](https://github.com/PNWBNW/hewn), the
   bookkeeping and payroll app from the same builder. It has its own programs, storage, domain
@@ -172,11 +172,11 @@ on the programs.
 - **"Domain checked: &lt;domain&gt;".** A marker account the admin adds checks a business's
   domain off chain and signs a mark of up to 400 days of 28,800 blocks (about 295 days at today's
   block time). The label shows only after the business accepts the
-  mark on chain, and never says "Verified". The rules are in `docs/MARKING_POLICY.md`.
+  mark on chain, and never says "Verified". The rules are in `docs/policy/MARKING_POLICY.md`.
 - **Opportunities.** A business posts with a hybrid response key. Another business responds with
   one signed, sealed hello, so the opportunities program holds and counts no responses.
 - **Names kept for well-known businesses.** The admin will reserve them before registration
-  opens, so nobody can register them exactly. `docs/RESERVED_NAMES.md` says what the list
+  opens, so nobody can register them exactly. `docs/policy/RESERVED_NAMES.md` says what the list
   covers and how a business gets its name.
 
 ## Finding your way around
@@ -190,15 +190,15 @@ on the programs.
 | [`packages/chain`](packages/chain/README.md) | Explorer reads, the program table per network, and the bindings for each program |
 | [`packages/wallet`](packages/wallet/README.md) | Shield, and the one path every write is signed through |
 | [`programs/`](programs/README.md) | The ten Leo programs, each with tests that include inputs that must fail. The README is the contract the chain package is written from |
-| [`docs/`](docs/README.md) | The [product](docs/PRODUCT.md), the [architecture](docs/ARCHITECTURE.md), the [privacy model](docs/PRIVACY_MODEL.md), the [marking policy](docs/MARKING_POLICY.md), the [reserved names](docs/RESERVED_NAMES.md), the [landing page](docs/LANDING_PAGE.md), the [components](docs/COMPONENTS.md), and reading notes on [how Hewn does it](docs/HEWN_CONCEPTS.md) and the detailed notes in [`docs/hewn-dive/`](docs/hewn-dive/) |
+| [`docs/`](docs/README.md) | The [product](docs/product/PRODUCT.md), the [architecture](docs/architecture/ARCHITECTURE.md), the [privacy model](docs/product/PRIVACY_MODEL.md), the [marking policy](docs/policy/MARKING_POLICY.md), the [reserved names](docs/policy/RESERVED_NAMES.md), the [landing page](docs/design/LANDING_PAGE.md), the [components](docs/design/COMPONENTS.md), and reading notes on [how Hewn does it](docs/reference/HEWN_CONCEPTS.md) and the detailed notes in [`docs/reference/hewn-dive/`](docs/reference/hewn-dive/) |
 | [`brand/`](brand/README.md) | The logo and icons, and which version goes where |
-| [`scripts/`](scripts) | The checks CI runs (secrets, layer boundaries, hosting, the site in a browser) and, in `scripts/deploy`, the reserved-names batch file and its checker |
+| [`scripts/`](scripts) | The checks CI runs (secrets, layer boundaries, documents, hosting, the site in a browser) and, in `scripts/deploy`, the reserved-names batch file and its checker |
 | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | What CI runs: checks, typecheck, tests, build, audit, the site in a browser, Leo tests and sizes |
 | [`vercel.json`](vercel.json) | The static host's settings: the landing-only build goes up first, at kalux.hewnaccounting.com, before any program is deployed |
-| [`PLAN.md`](PLAN.md) | The only place that says what is being worked on, what is next, what waits on Joshua, and the decisions |
-| [`DESIGN.md`](DESIGN.md) | Colour, type, spacing and shape |
+| [`docs/plan/PLAN.md`](docs/plan/PLAN.md) | The only place that says what is being worked on, what is next, what waits on Joshua, and the decisions |
+| [`docs/design/DESIGN.md`](docs/design/DESIGN.md) | Colour, type, spacing and shape |
 | [`CLAUDE.md`](CLAUDE.md) | The project's rules, K-01 to K-13 |
-| [`LICENSE`](LICENSE), [`LICENSING.md`](LICENSING.md), [`NOTICE`](NOTICE) | The licence, what it means, and third-party material |
+| [`LICENSE`](LICENSE), [`docs/policy/LICENSING.md`](docs/policy/LICENSING.md), [`NOTICE`](NOTICE) | The licence, what it means, and third-party material |
 
 The layers, lowest first: `crypto`, then `vault` and `core`, then `chain`, then `wallet`, then
 `app`. A package never imports one above it, and `crypto`, `vault` and `core` never touch the
@@ -240,20 +240,20 @@ To use the app for real you will need the Shield wallet, once the programs are d
 
 ## Security
 
-[`docs/PRIVACY_MODEL.md`](docs/PRIVACY_MODEL.md) says what is public, selective and private, and
-what each piece leaves visible. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) says how the code
+[`docs/product/PRIVACY_MODEL.md`](docs/product/PRIVACY_MODEL.md) says what is public, selective and private, and
+what each piece leaves visible. [`docs/architecture/ARCHITECTURE.md`](docs/architecture/ARCHITECTURE.md) says how the code
 does it. The cryptography in `packages/crypto` has not been reviewed by anyone outside the
 project. If you find a security problem, please report it privately to Joshua Daniel Day at
-hewnsupport@gmail.com, the contact address `LICENSING.md` gives, rather than in a public issue.
+hewnsupport@gmail.com, the contact address `docs/policy/LICENSING.md` gives, rather than in a public issue.
 The licence lets you research Kalux's security in good faith and publish your findings.
 
 ## Where it came from
 
 Joshua Day builds Kalux beside Hewn, his bookkeeping and payroll app. His reasons, as
-`docs/PRODUCT.md` records them: a job and business marketplace carries far less liability than
+`docs/product/PRODUCT.md` records them: a job and business marketplace carries far less liability than
 payroll and accounting (no tax law), does not compete with the large accounting vendors, and can
 reach mainnet sooner. Kalux was designed on 2026-12-03, from a read of how Hewn does private
-messages, names, disclosure and storage (`docs/HEWN_CONCEPTS.md`), and was made to stand alone
+messages, names, disclosure and storage (`docs/reference/HEWN_CONCEPTS.md`), and was made to stand alone
 the same day. Hewn keeps being built, and one day it will use Kalux for its job board; Kalux will
 never depend on Hewn.
 
@@ -265,7 +265,7 @@ cultural representatives (decision 8).
 Copyright (C) 2026 Joshua Daniel Day. All rights reserved.
 
 Kalux is **source-available**, not open source, under the **Kalux Source-Available Licence,
-version 1.0** ([`LICENSE`](LICENSE)). [`LICENSING.md`](LICENSING.md) explains it and is not
+version 1.0** ([`LICENSE`](LICENSE)). [`docs/policy/LICENSING.md`](docs/policy/LICENSING.md) explains it and is not
 itself a licence. In short:
 
 - You may read and study the source; build and run it, unchanged, on your own devices, to

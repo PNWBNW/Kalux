@@ -85,7 +85,7 @@ Shared with `packages/chain`.
   blocks, which is 24 hours only at one block every 3 seconds. While blocks come faster, a period
   runs shorter in 24-hour days: testnet made a block about every 2.18 seconds over the 28,800
   blocks before 2026-12-08, so a day of blocks was about 17.4 hours, 30 days about 22, and 365
-  days about 265. The length of a day is Joshua's choice before the one deployment (PLAN.md).
+  days about 265. The length of a day is Joshua's choice before the one deployment (docs/plan/PLAN.md).
 
 ## kalux_names_v1
 
@@ -113,7 +113,7 @@ Rules it holds:
   hold always counts from the name's most recent release, and only matters while nobody holds the
   name; and the account that last released a name stays public beside the name's key, even while
   another account holds it, for as long as the program runs.
-- **Names are not a public directory** (`PLAN.md`, decision 12, settled by Joshua on 2026-12-04).
+- **Names are not a public directory** (`docs/plan/PLAN.md`, decision 12, settled by Joshua on 2026-12-04).
   `register` and `claim_reserved` take the name as a private input, check it in the circuit, and
   compute its key there (Encodings, "A name's key"). Every mapping is keyed by the key, `name_of`
   holds the key, and nothing public holds the name. There is no way to register a name under a key
@@ -142,7 +142,7 @@ Rules it holds:
   it). Like any account, the admin holds one name at a time and its first registration fixes its
   kind for good: **only one of the plain reservations can ever be used by the admin**, and the
   others are only blocked.
-- **A name reserved for one account** (`reserve_for`, `PLAN.md` decision 13): only that account
+- **A name reserved for one account** (`reserve_for`, `docs/plan/PLAN.md` decision 13): only that account
   may register it, and only as a business: `register` refuses it as a person's name, even from
   that account (since 2026-12-04, one assert in `register`'s on-chain code;
   `admin_tests/test_kalux_names_v1_admin_kept.leo`). For everyone else it is reserved. The assert
@@ -206,7 +206,7 @@ Field of work: a business names a code from 1 to 255, its meaning the app's list
 Other programs check names either by calling `assert_business` / `assert_person` in their
 on-chain code (a second program call in the same proof), or by reading `owner_of` and `info` by
 key directly in their on-chain code, which is not a call. `kalux_jobs_v1` reads, so every Kalux
-function stays a single program call, which is what Shield proves (`docs/ARCHITECTURE.md`).
+function stays a single program call, which is what Shield proves (`docs/architecture/ARCHITECTURE.md`).
 
 ## kalux_letters_v1
 
@@ -440,7 +440,7 @@ mapping settings:       u8           => u64      // OPEN_CAP (unset: 25), POSTIN
   open at once. The admin can set it from 1 to 1,000. It limits one account, not one person:
   names and accounts cost nothing in v1, so someone with many business accounts can hold 25 open
   postings with each (Known limits).
-- **No fee in v1, deliberately.** Fee amounts and where fees go are open (`PLAN.md`, open
+- **No fee in v1, deliberately.** Fee amounts and where fees go are open (`docs/plan/PLAN.md`, open
   decisions 1 to 3). The program imports no token program and moves no money. `settings[1u8]`
   (the posting fee) is 0 until the admin sets it, and `post` refuses to run unless it is 0, so an
   upgrade can add a paid path without changing `post`'s inputs. Until then, setting it to
@@ -668,7 +668,7 @@ under a business name its poster owns, as a job posting is. Nothing about a busi
 ever touches this program: a response is one signed `hello` (`kalux_letters_v1`) to the
 opportunity's poster, its words sealed to the hybrid response key the opportunity carries. So
 there is no `respond` function, no response is stored and none is counted. No money moves here
-(`PLAN.md`, decision 17): the program imports no token program.
+(`docs/plan/PLAN.md`, decision 17): the program imports no token program.
 
 ### Interface
 
@@ -734,7 +734,7 @@ mapping settings:       u8             => u64             // OPEN_CAP (unset: 10
 - **The facts** (`facts_ok`): `kind` 1 to 5; `direction` 1 or 2; `place` 1 to 3. A value is either
   not shown (`value_type` 0, `currency` 0, both amounts 0) or shown (`value_type` 1 to 5,
   `currency` 1, `value_max` at least `value_min` and at least 1).
-- **The currency** is the one code table `kalux_jobs_v1` shares (`PLAN.md`, decision 21): 0 none,
+- **The currency** is the one code table `kalux_jobs_v1` shares (`docs/plan/PLAN.md`, decision 21): 0 none,
   required when no value is shown; 1 US dollars, in cents; 2 USDCx, in its smallest unit, held;
   3 to 255 held. Only 0 and 1 are accepted today. The member is in `Facts` now because an upgrade
   can widen the check and can never change an input.
@@ -818,7 +818,7 @@ and the 48-field body as public inputs.
 
 ## kalux_marks_v1
 
-Business marks (`PLAN.md`, Later, "a verified business mark"; decided 2026-12-04). A mark is a
+Business marks (`docs/plan/PLAN.md`, Later, "a verified business mark"; decided 2026-12-04). A mark is a
 public statement by a **marker**, an account the admin adds, that at a given block it checked some
 facts about the business account that holds a name, or for which the admin keeps it
 (`kalux_names_v1` `reserve_for`). It says what was checked, never more. The holder accepts it on
@@ -1695,7 +1695,7 @@ only").
 
 ## Before deploying
 
-1. **Names are keys** (`PLAN.md`, decision 12, settled 2026-12-04): `register` and
+1. **Names are keys** (`docs/plan/PLAN.md`, decision 12, settled 2026-12-04): `register` and
    `claim_reserved` take the name as a private input and the public state holds only its key.
    This had to be settled before deploying, since an upgrade can never change a function's inputs.
 2. **The admin address** is Joshua's, `aleo1z0hm7szzffq864307fvz3hc69xnyaqzy7dftdjcrf0lgnsc5my8sjuwd5z`

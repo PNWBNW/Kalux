@@ -122,8 +122,8 @@ a phone. Content is 1200px wide at most, text columns about 30rem (lines stay un
 - **Samples are labelled.** Until there are real listings, every example carries the word
   "Sample".
 
-The parts themselves are listed in `docs/COMPONENTS.md`; the landing page's sections and words in
-`docs/LANDING_PAGE.md`.
+The parts themselves are listed in `docs/design/COMPONENTS.md`; the landing page's sections and words in
+`docs/design/LANDING_PAGE.md`.
 
 ## Voice
 

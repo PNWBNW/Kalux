@@ -138,7 +138,7 @@ business's own name on the list (never under an impostor form such as `paypal-he
   now shows) only when they match and chain's six rules and the marking rule show it;
   `accepted_other` when another mark was accepted; `accepted_hidden` when it shows on no page now;
   `unconfirmed` when it does not read back accepted yet. Whether `accept_mark` should also take
-  the marker and the end height is a program change, open for Joshua (PLAN.md, decision 19).
+  the marker and the end height is a program change, open for Joshua (docs/plan/PLAN.md, decision 19).
   A waiting mark no page would show is given no words (`shown` is null), so a look-alike domain is
   never drawn in the label's form; the "Made by" line calls the account a marker the admin named
   only when the markers mapping bears that out.
@@ -164,7 +164,7 @@ of it.
 `components/marks/marker_copy.ts`; none says verified, trusted, safe or official.
 
 The marking policy, which names and domains a marker may mark, written for markers and for
-businesses: [`docs/MARKING_POLICY.md`](../../../docs/MARKING_POLICY.md).
+businesses: [`docs/policy/MARKING_POLICY.md`](../../../docs/policy/MARKING_POLICY.md).
 
 - **Who sees what** (`marker_role.ts`): `readMarkerRole` reads the `markers` entry of the linked
   Shield account and the latest height, fresh. The form, the records and "End a mark by name"

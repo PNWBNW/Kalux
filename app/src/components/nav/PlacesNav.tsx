@@ -7,7 +7,7 @@ import { PLACES } from "./copy";
 
 // The app's places, in the second row of the top bar. From 640px every place sits in the row.
 // Below that the row has room for three: the places a person goes back to most (Messages and
-// Profile, as DESIGN.md asks) stay, and the rest fold into one button that opens a short list
+// Profile, as docs/design/DESIGN.md asks) stay, and the rest fold into one button that opens a short list
 // under it. The button is named for the current page when that page is one of the folded places,
 // and marked current like a link; otherwise it says "More".
 //

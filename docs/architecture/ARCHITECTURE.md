@@ -1,7 +1,7 @@
 # Kalux: how it is built
 
 Written 2026-12-03. This is the map of the code and the choices behind it. What is being worked
-on is in `PLAN.md`, not here.
+on is in `docs/plan/PLAN.md`, not here.
 
 ## The shape
 
@@ -18,7 +18,7 @@ No server and no database (K-02).
 ## Standing alone
 
 Kalux shares no code, program, storage or web origin with Hewn (Joshua, 2026-12-03; K-10). Where
-Hewn already solved something, the code was copied in and changed. `docs/hewn-dive/` and the
+Hewn already solved something, the code was copied in and changed. `docs/reference/hewn-dive/` and the
 checks made of it on 2026-12-03 say which pieces those are.
 
 | Thing | Kalux's own |
@@ -65,7 +65,7 @@ written from: encodings, mappings, functions and what makes each fail.
 
 ### Names are keys, not a directory
 
-Decided by Joshua on 2026-12-04 (`PLAN.md`, decision 12). `register` takes the name as a private
+Decided by Joshua on 2026-12-04 (`docs/plan/PLAN.md`, decision 12). `register` takes the name as a private
 input; the program checks it in the circuit and computes its **key** there, the first 31 bytes of
 SHA3-256 over the tag `KALUX::NAME_KEY::v1` and the name. Every mapping is keyed by the key, and
 `name_of` holds the key. What is public about a name:
@@ -176,7 +176,7 @@ asked, that the record carries Shield's labels for that program and name and is 
 record's, and that it names the connected account as owner. Such a call goes with a private
 fee only, never a public one. Four functions in chain's function table take a record, all of
 `kalux_reviews_v1` (`accept`, `review`, `revise`, `withdraw`); none is deployed, and only
-the fake wallet has been asked: `packages/wallet/RECORD_PROBE.md` is the testnet probe Joshua
+the fake wallet has been asked: `docs/operations/RECORD_PROBE.md` is the testnet probe Joshua
 sends before one is deployed.
 
 When such a call fails in Shield, the result keeps Shield's message only if it cannot be
@@ -186,7 +186,7 @@ The adapter's own console line for the failure is outside Kalux's code.
 
 ## Choices still open
 
-They are listed once, in `PLAN.md` under "Waiting on Joshua" and "Open decisions".
+They are listed once, in `docs/plan/PLAN.md` under "Waiting on Joshua" and "Open decisions".
 
 ## Selective disclosure: the resume
 
@@ -359,7 +359,7 @@ job application is `app/src/apply/credentials.ts`. The program is `kalux_credent
 
 ## The business mark
 
-Decision 19; the rules a marker follows are `MARKING_POLICY.md`. The logic is in `app/src/marks/`,
+Decision 19; the rules a marker follows are `docs/policy/MARKING_POLICY.md`. The logic is in `app/src/marks/`,
 the pages in `app/src/components/marks/`. The program is `kalux_marks_v1`, with `kalux_names_v1`'s
 `reserve_for` for a name kept for a business.
 
@@ -383,7 +383,7 @@ the pages in `app/src/components/marks/`. The program is `kalux_marks_v1`, with 
   and the marker anyway); the admin's calls go through the same write path, marked as the admin's.
 - **Not deployed.** No page reads or sends anything, and the label draws nothing. Chain's mark rule
   and core's suffix list still load with every page that shows a business (about 52 KB gzipped;
-  `PLAN.md`, Waiting on Joshua).
+  `docs/plan/PLAN.md`, Waiting on Joshua).
 
 ## Opportunities
 
@@ -496,6 +496,6 @@ revalidated on every load. Each path gets each header once.
   the landing page from a copy of the export and expects this check to fail.
 - `scripts/check_fragment.mjs`, in the same job: identifiers stay after `#`.
 
-Not done here: the host's project, its settings and the DNS record are Joshua's (`PLAN.md`,
+Not done here: the host's project, its settings and the DNS record are Joshua's (`docs/plan/PLAN.md`,
 "Waiting on Joshua"). The site job installs Playwright with npm outside the lockfile; whether
 that stays, or Playwright becomes a root development dependency, is Joshua's ruling under K-13.

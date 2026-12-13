@@ -12,7 +12,7 @@ businesses connect.
 **It stands alone (Joshua, 2026-12-03).** Kalux has its own programs, its own storage, its own web
 address and its own code, and needs nothing of Hewn's to run. Hewn is a reference to read while
 building. Later Hewn will use Kalux for its job board; Kalux will never depend on Hewn
-(`ARCHITECTURE.md`).
+(`docs/architecture/ARCHITECTURE.md`).
 
 Why it exists as its own product (Joshua): a job and business marketplace carries far less
 liability than payroll and accounting (no tax law), does not compete with the large accounting
@@ -39,7 +39,7 @@ of your pairing: you see what you came to find.
 
 - **A Shield wallet is required to create an account** (Joshua). Messages, applications and offers
   travel as private records on Aleo, and the wallet is what signs them and reads them back. This
-  is how Hewn already sends letters, messages and job offers (`HEWN_CONCEPTS.md`, section 1).
+  is how Hewn already sends letters, messages and job offers (`docs/reference/HEWN_CONCEPTS.md`, section 1).
 - Browsing public listings needs no wallet. *Proposal:* keep it that way, as Hewn's `/board` does,
   so a visitor can look before installing anything.
 - There is no server and no database. An account's working data lives in an encrypted vault in the
@@ -51,7 +51,7 @@ of your pairing: you see what you came to find.
 |---|---|---|---|
 | Job | A business | A fee | Public |
 | Business listing (what it does, where, whether it is taking clients) | A business | Not decided | Public |
-| Request for work | A customer | A fee | Public on the board (the customer not named), or private to businesses the customer picks: see `PRIVACY_MODEL.md` |
+| Request for work | A customer | A fee | Public on the board (the customer not named), or private to businesses the customer picks: see `docs/product/PRIVACY_MODEL.md` |
 | Resume | A worker | Free | Private; shown only to businesses the worker applies to |
 
 Job types: full-time, part-time, seasonal, contract, temporary, apprenticeship. (Hewn's program has
@@ -64,7 +64,7 @@ activity on Kalux. Later, Hewn can read it as a reference for someone who is act
 
 Kalux issues its own card from its own program (`kalux_cards_v1`, written and tested in #24, not
 deployed). What it shows beyond tenure, and which parts are public, is open; nothing public may
-count a person's activity (`../CLAUDE.md`, K-03).
+count a person's activity (`CLAUDE.md`, K-03).
 
 ## Fees (Joshua)
 
@@ -101,7 +101,7 @@ finding work and finding a business never feels like changing products.
 
 ## Open decisions
 
-The current list, with a proposal for each, is in `../PLAN.md`. Two were settled on 2026-12-03:
+The current list, with a proposal for each, is in `docs/plan/PLAN.md`. Two were settled on 2026-12-03:
 
 1. **Names and identity:** *settled.* Kalux has its own registry (`kalux_names_v1`, written and
    tested in #10 and #20, not deployed). The Aleo Name Service can come later.
@@ -113,6 +113,6 @@ The current list, with a proposal for each, is in `../PLAN.md`. Two were settled
    leave plain messages free until a private way to collect it is proven.
 4. **Moderation:** a public chain keeps a posting forever. The app can decline to show one; that
    needs a rule and someone to apply it.
-5. **Which selective disclosure feature comes first** (`PRIVACY_MODEL.md`).
+5. **Which selective disclosure feature comes first** (`docs/product/PRIVACY_MODEL.md`).
 6. **The card:** what it shows beyond tenure, and how Hewn reads it.
 7. **Fee amounts** for jobs and requests.

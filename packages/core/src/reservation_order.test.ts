@@ -6,7 +6,7 @@ import { PRODUCT_SOUND_ALIKES, RESERVED_WORDS } from "./reserved";
 
 // The app's own words, as the design lists them (deploy-once, section 3.4). Written out here so
 // that a change to reserved.ts or the impostor endings shows up as a failing test, and the counts
-// in docs/RESERVED_NAMES.md are changed with it.
+// in docs/policy/RESERVED_NAMES.md are changed with it.
 const APP_WORDS = [
   "kalux", "hewn", "admin", "administrator", "sysadmin", "support", "help", "helpdesk", "helpcenter",
   "info", "official", "security", "team", "staff", "moderator", "mod", "mods", "system", "root",

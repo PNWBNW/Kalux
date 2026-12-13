@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
 // Names kept for well-known businesses and institutions: the list the admin
-// reserves, and the app's look-alike check against it (docs/RESERVED_NAMES.md).
+// reserves, and the app's look-alike check against it (docs/policy/RESERVED_NAMES.md).
 //
 // The list (business_list.ts) holds the forms people type for each
 // organisation. The names program can refuse only an exact name, so the app

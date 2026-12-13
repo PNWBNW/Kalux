@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 // The style rules that can be checked without a browser: the ones a page depends on
-// when its script has not run, and the measures DESIGN.md sets.
+// when its script has not run, and the measures docs/design/DESIGN.md sets.
 
 function read(path: string): string {
   return readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
@@ -71,7 +71,7 @@ describe("a page whose script has not run", () => {
   });
 });
 
-describe("the measures from DESIGN.md", () => {
+describe("the measures from docs/design/DESIGN.md", () => {
   const rem = (pattern: RegExp) => Number(pattern.exec(globals)?.[1]);
 
   it("never uses the framework's own max-w-prose, which is wider than 70 characters", () => {

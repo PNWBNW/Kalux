@@ -6,9 +6,9 @@ transactions.
 
 ## Why
 
-Kalux's write path can now take a record as an input (`README.md`, "Spending a record"). No Kalux
+Kalux's write path can now take a record as an input (`packages/wallet/README.md`, "Spending a record"). No Kalux
 program that takes a record is deployed, so that path has only met the fake wallet. Before
-`kalux_reviews_v1` is deployed (decision 18 in `PLAN.md` at the repository root), three things have to be seen with the
+`kalux_reviews_v1` is deployed (decision 18 in `docs/plan/PLAN.md`), three things have to be seen with the
 real Shield:
 
 1. Shield takes a record's **plaintext, as text**, as the input of a function that spends it.
@@ -28,7 +28,7 @@ text, and whether the fee is private. The pinned adapter passes those through un
 the network.
 
 It therefore shows what **Shield** does with a record input. Kalux's side (the checks before
-Shield is asked) is covered by `src/record_input.test.ts`. It does not show anything about a
+Shield is asked) is covered by `packages/wallet/src/record_input.test.ts`. It does not show anything about a
 Kalux program.
 
 ## Before starting
@@ -69,7 +69,7 @@ Note whether Shield asked before handing them over, and write down the member na
 line prints. Kalux reads `programName`, `recordName`, `recordPlaintext` and `spent` (or
 `status`): the write path refuses a record whose `programName` is not the program called or whose
 `recordName` is not the record the function takes, before Shield is asked. If Shield uses other
-names, `checkRecordInput` in `src/inputs.ts` and `spendableRecords` in `src/records.ts` have to
+names, `checkRecordInput` in `packages/wallet/src/inputs.ts` and `spendableRecords` in `packages/wallet/src/records.ts` have to
 change before any page relies on them.
 
 **3. Pick the record to spend.**

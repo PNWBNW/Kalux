@@ -530,7 +530,7 @@ order, each literal exactly its type, and nothing the program's rules exclude.
 
 ### Names: keys, not a directory
 
-`kalux_names_v1` keeps no name in public (`PLAN.md`, decision 12, settled 2026-12-04).
+`kalux_names_v1` keeps no name in public (`docs/plan/PLAN.md`, decision 12, settled 2026-12-04).
 `register` and `claim_reserved` take the name as a private input (one field, A name above), check
 it and compute its key in the circuit, and every mapping is keyed by the key:
 

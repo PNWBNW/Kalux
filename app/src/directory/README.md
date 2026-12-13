@@ -1,6 +1,6 @@
 # The directory and the card
 
-Slices 10 and 12 in `PLAN.md`. The logic lives here; the pages are in
+Slices 10 and 12 in `docs/plan/PLAN.md`. The logic lives here; the pages are in
 `app/src/components/directory/`, their words in `components/directory/copy.ts`.
 
 | File | What it does |
@@ -58,7 +58,7 @@ What may still land: an entry **asking**, or one with `mayHaveLanded`.
   there, Give up is refused (`may_still_land`) and the entry kept, since nothing can show it never
   will. Only a `valid_until` input on `publish` (as `kalux_jobs_v1` has) would let such an entry be
   shown never to land and be given up; `kalux_listings_v1` is not changed here. Whether `publish`
-  should take `valid_until` (a Leo change before the one deployment) waits on Joshua (`PLAN.md`,
+  should take `valid_until` (a Leo change before the one deployment) waits on Joshua (`docs/plan/PLAN.md`,
   Waiting on Joshua); until then Give up stays refused for it.
 - **On opening**, "Your listings" reads the chain for a kept entry that may have landed and finishes
   it when the listing is there.

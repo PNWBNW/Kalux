@@ -1,6 +1,6 @@
 # Kalux: names kept for well-known businesses
 
-Written 2026-12-04, from Joshua's decision of that day (`../PLAN.md`, decision 13). Nothing on
+Written 2026-12-04, from Joshua's decision of that day (`docs/plan/PLAN.md`, decision 13). Nothing on
 chain is deployed yet, so nothing below is enforced on chain today.
 
 ## Why the list exists
@@ -76,7 +76,7 @@ A name counts in the first sector it appears in. The counts come from `businessN
 ## The app's own words, on chain too
 
 The app's own words (`kalux`, `admin`, `support` and the rest, in `reserved.ts`) have their own
-look-alike rule in the app (`../packages/core/README.md`, "Reserved"). The app has always refused
+look-alike rule in the app (`packages/core/README.md`, "Reserved"). The app has always refused
 them; until this list, the chain would not have: anyone calling the names program directly after
 registration opens could take `kalux`, `support` or `verified`. The admin is to reserve them
 first, exactly as written, before opening registration (not yet done: no program is deployed).
@@ -171,17 +171,17 @@ so it cannot be registered here", or that the name reads too close to one.
 ## Reserving the list
 
 The admin reserves the list after deploying the names program, before names open to everyone
-(`../programs/README.md`, "Before deploying", step 5). Registration is closed until the admin opens
+(`programs/README.md`, "Before deploying", step 5). Registration is closed until the admin opens
 it, so nobody can take one of these names while the list goes in; a name that is not reserved when
 registration opens can be taken by anyone calling the program directly.
 
 The program reserves up to 16 keys a call with `reserve_many` (#20), so the whole list of 13,678
 names (the app's 52 words and the 13,626 business names) is 855 calls (854 of 16 and a last one
 of 14), each signed with the admin key: about 17 credits at the 0.019780 credits one call paid on
-a local devnode (`../programs/README.md`, measured before the registration gate was added, so a
-little different now). Joshua settled on 2026-12-04 to keep all 13,626 business names (PLAN.md,
+a local devnode (`programs/README.md`, measured before the registration gate was added, so a
+little different now). Joshua settled on 2026-12-04 to keep all 13,626 business names (docs/plan/PLAN.md,
 decision 16). Registration stays closed until the admin opens it after the list is in, so nobody
-can take a listed name while the calls go out (`../programs/README.md`, "Registration starts
+can take a listed name while the calls go out (`programs/README.md`, "Registration starts
 closed").
 
 `appReservationOrder()` (`packages/core/src/reservation_order.ts`) gives the order the admin sends:
@@ -197,8 +197,8 @@ decision 12) is `packages/chain`'s job (`nameKey`, `reserveManyInputs`), not thi
 
 ### Writing the batches and checking them on chain
 
-Two commands in `../scripts/deploy/` turn the list into the calls and read them back
-(`../scripts/deploy/README.md` has every option). Neither takes a key or sends a transaction.
+Two commands in `scripts/deploy/` turn the list into the calls and read them back
+(`scripts/deploy/README.md` has every option). Neither takes a key or sends a transaction.
 Run them from the repository root after `pnpm install --frozen-lockfile`, with Node 22.15 or newer:
 
 ```
@@ -224,7 +224,7 @@ batch answers `done`. Before the names program is deployed it can only answer `c
 
 A reserved name stays reserved until the admin acts. The flow is built in the app (slices M5 and
 M6, #67 and #71) and waits on deploying `kalux_names_v1` and `kalux_marks_v1`; none of it has been
-done on chain. The marking policy it follows is `MARKING_POLICY.md`.
+done on chain. The marking policy it follows is `docs/policy/MARKING_POLICY.md`.
 
 1. **The name step refuses it, and offers a way to ask.** A business account that types its own
    name, exactly as a form on its organisation's line, is refused like anyone else, and under that

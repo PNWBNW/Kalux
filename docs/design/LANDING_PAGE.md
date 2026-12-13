@@ -3,7 +3,7 @@
 Written 2026-12-03, and brought in line with the built page the same day. Brought in line again
 on 2026-12-04 with what is now written and tested (still not deployed): the hybrid conversation
 key, the signed first message, requests on the board and in private, the card that can be hidden,
-and the network's own fee. Follows `DESIGN.md`.
+and the network's own fee. Follows `docs/design/DESIGN.md`.
 The page has one job: a visitor understands in a few seconds what Kalux is and picks the door
 that fits them.
 
@@ -37,7 +37,7 @@ Four rules, each held by a test in `app/src/components/landing/landing.test.tsx`
    need to remember a tag from a screen earlier. Every sentence that describes a feature is in the
    future tense ("Posting a job will carry a small fee."), or says "being built", "planned", "later" or "yet". The
    few sentences that are true today as written are listed by name in the test.
-2. **No prices and no word on where fees go.** Neither is decided (`PLAN.md`, open decisions 1 to
+2. **No prices and no word on where fees go.** Neither is decided (`docs/plan/PLAN.md`, open decisions 1 to
    3). The page says only that applying will carry no fee from Kalux, that posting a job or a
    request for work will carry a small fee, that anything sent on Aleo also carries the network's
    own fee (shown in Shield before it is approved), and that prices are not set yet. Nothing is
@@ -172,7 +172,7 @@ Kalux is being built and is not live yet. The listings on this page are samples.
 - **Eyebrow:** Privacy
 - **Heading:** Private by default. Public on purpose.
 - **Text:** People have to be able to find each other, so some things will be public: a job posting, a business listing. Everything else will start private, and you will choose who sees it.
-- **Three lists side by side** (stacked on a phone), following `docs/PRIVACY_MODEL.md`:
+- **Three lists side by side** (stacked on a phone), following `docs/product/PRIVACY_MODEL.md`:
 
 | Public, so you can be found | Yours to show | Private, always |
 |---|---|---|
@@ -186,7 +186,7 @@ Kalux is being built and is not live yet. The listings on this page are samples.
 | That a business vouched for someone, and when, not for whom | | |
 
 - **Under it, "Two locks on your messages":** A message will be sealed to the other person's account on Aleo. Inside that, it will be sealed again with a key only the two of you hold. That key will come from two key exchanges together, P-256 and ML-KEM-768, so reading the message will take breaking both, and ML-KEM-768 is built to hold against quantum computers. The outer lock will be Aleo's own, which is not built to hold against them.
-- **The known limits, stated with it** (`ARCHITECTURE.md` requires the first two on any page that
+- **The known limits, stated with it** (`docs/architecture/ARCHITECTURE.md` requires the first two on any page that
   describes the locks; the rest are the costs of the signed first message, from
   `app/src/messages/README.md` and `app/src/apply/README.md`): Limits to know about: the key the two of you hold does not change over time yet, and nothing sent to Aleo is ever deleted. The first message each of you sends, which makes that key, will have only the outer lock, so it and who writes to whom are not built to hold against quantum computers. Shield's proving service will see each first message as it is sent, and for every message, which account sent it and who it goes to. Those first messages, and any application you send, will be signed in your wallet, so whoever gets them will hold proof that your account sent them.
 - **Drawn beside it:** the message inside two boxes, one for each lock. The post-quantum part is

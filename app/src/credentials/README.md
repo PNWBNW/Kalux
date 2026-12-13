@@ -1,7 +1,7 @@
 # Credentials: asking, vouching, keeping and showing
 
 A worker asks a business it worked with for a credential, and the business vouches in answer
-(slice C4; PLAN.md decision 20; the design in work-history.md). The worker then lists what it
+(slice C4; docs/plan/PLAN.md decision 20; the design in work-history.md). The worker then lists what it
 keeps, shows chosen facts to a reader, and anyone checks a credential they were given (slice C5).
 These are functions over the vault, the messages flow, a credentials port and chain's
 `kalux_credentials_v1` and names bindings. The pages are in `components/credentials`; the words in

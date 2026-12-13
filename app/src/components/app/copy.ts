@@ -31,7 +31,7 @@ export const APP = {
   footer: `${PRODUCT_NAME} is being built. Nothing is live on the Aleo network yet.`,
 } as const;
 
-/** The three doors, from docs/PRODUCT.md: who you are, and what that side of the app is for. */
+/** The three doors, from docs/product/PRODUCT.md: who you are, and what that side of the app is for. */
 export const DOORS: Readonly<Record<Role, { title: string; line: string; short: string }>> = {
   worker: { title: "Looking for work", line: "For finding jobs posted by businesses, and applying to them.", short: "worker" },
   business: {

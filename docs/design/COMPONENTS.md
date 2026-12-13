@@ -1,7 +1,7 @@
 # Kalux components
 
 Written 2026-12-03. The parts the app and the landing page are built from. Colours, type, spacing
-and radius come from `DESIGN.md` by token name. Every interactive part is at least 44px tall, has
+and radius come from `docs/design/DESIGN.md` by token name. Every interactive part is at least 44px tall, has
 a visible focus ring, and works with the keyboard alone.
 
 ## Controls

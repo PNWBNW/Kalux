@@ -1,4 +1,4 @@
-# Reading notes behind HEWN_CONCEPTS.md
+# Reading notes behind docs/reference/HEWN_CONCEPTS.md
 
 Detailed notes from a read of Hewn on 2026-12-03, with file and line references into
 `PNWBNW/hewn` at `59fd12f` and `PNWBNW/pnw_mvp_v2` at `b3d4219`. Each file ends with what its

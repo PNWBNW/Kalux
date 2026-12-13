@@ -28,6 +28,8 @@ jobs:
         run: python3 -I scripts/check_secrets.py
       - name: Every package stays in its layer, and nothing imports from Hewn (CLAUDE.md, K-02, K-07 to K-09)
         run: python3 -I scripts/check_boundaries.py
+      - name: Every document in its folder under docs/, and every link and path to one true (CLAUDE.md, Where to look)
+        run: python3 -I scripts/check_docs.py
       - name: The credential format's known answers, derived without any package, match the tests
         run: python3 -I packages/core/scripts/credential_known_answers.py --check
       - uses: pnpm/action-setup@v6 # version comes from package.json "packageManager"
