@@ -272,7 +272,7 @@ describe("honesty (rule K-04)", () => {
   });
 
   // Reviews, credentials, the business mark and opportunities are built in the app over programs
-  // that are not deployed (PLAN.md, decisions 18 to 20). Every line about one says, in that line,
+  // that are not deployed (docs/plan/PLAN.md, decisions 18 to 20). Every line about one says, in that line,
   // that it is built and opens only when the programs are live, and none says that any exists today.
   it("says the four later features are built and open when the programs are live, never that they exist", () => {
     // Any word for one of the four, singular or plural, the vouching and the label's own words.
@@ -362,11 +362,11 @@ describe("honesty (rule K-04)", () => {
     expect(copy.WORK.points.join(" ")).toMatch(/Shield's proving service.* will see which posting you applied to/);
   });
 
-  // No slice builds or plans interviews or agreements (docs/PRIVACY_MODEL.md: "Interview details
+  // No slice builds or plans interviews or agreements (docs/product/PRIVACY_MODEL.md: "Interview details
   // and agreements are not built in Kalux"), so neither the page nor its document promises them.
   // Job offers are built (app/src/reviews), so they stay.
   it("promises nothing about interviews or agreements, which nothing builds", () => {
-    const path = fileURLToPath(new URL("../../../../docs/LANDING_PAGE.md", import.meta.url));
+    const path = fileURLToPath(new URL("../../../../docs/design/LANDING_PAGE.md", import.meta.url));
     const document = readFileSync(path, "utf8").toLowerCase();
     for (const text of [everything, document]) {
       expect(text).not.toMatch(/\binterviews?\b/);
@@ -447,7 +447,7 @@ describe("how the copy is written", () => {
     for (const text of words) expect(text.includes(emDash), text).toBe(false);
   });
 
-  // No word from fishing, anywhere a visitor or a search engine can read (DESIGN.md, Voice).
+  // No word from fishing, anywhere a visitor or a search engine can read (docs/design/DESIGN.md, Voice).
   // The list is shared with the app's test (../copy_rules.ts).
   it("uses no word from fishing, on either page or in what is sent to search engines", () => {
     expect(everything).toContain(copy.SITE.description.toLowerCase());
@@ -455,8 +455,8 @@ describe("how the copy is written", () => {
     for (const word of FISHING) expect(word.exec(everything)?.[0], String(word)).toBeUndefined();
   });
 
-  it("agrees with docs/LANDING_PAGE.md, string for string", () => {
-    const path = fileURLToPath(new URL("../../../../docs/LANDING_PAGE.md", import.meta.url));
+  it("agrees with docs/design/LANDING_PAGE.md, string for string", () => {
+    const path = fileURLToPath(new URL("../../../../docs/design/LANDING_PAGE.md", import.meta.url));
     const document = readFileSync(path, "utf8").replace(/\s+/g, " ");
     for (const text of words) expect(document.includes(text), text).toBe(true);
     // And the document quotes nothing the page has dropped.

@@ -1,5 +1,5 @@
 // The rules every page's words follow, shared by the landing page's test and the app's
-// (DESIGN.md, Voice). Tests only; nothing shipped imports this file.
+// (docs/design/DESIGN.md, Voice). Tests only; nothing shipped imports this file.
 
 /** The em dash, written as a code so this file holds none. */
 export const EM_DASH = String.fromCharCode(0x2014);

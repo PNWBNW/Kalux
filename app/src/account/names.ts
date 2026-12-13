@@ -4,7 +4,7 @@
 // readReserved, readReservedFor, readRelease, readRegistrationOpen), which in turn go through
 // chain's name_key.ts.
 //
-// Names are not a public directory (PLAN.md, decision 12). `register` takes the name as a private
+// Names are not a public directory (docs/plan/PLAN.md, decision 12). `register` takes the name as a private
 // input and the names program keys every mapping by a hash of it; chain's name_key.ts computes the
 // same key here, so these functions still take the name as typed. The explorer's operator sees the
 // key being asked about, and anyone can hash a guessed name to find the same key.

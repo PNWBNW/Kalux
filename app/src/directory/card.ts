@@ -3,7 +3,7 @@
 //
 // The cards program keeps one public entry per name key: the account that issued it, the height it
 // was issued at and whether its holder shows it. Nothing counts anything an account does (rule
-// K-03, PLAN.md decision 7), so a card shows only the name, the kind of account (business or
+// K-03, docs/plan/PLAN.md decision 7), so a card shows only the name, the kind of account (business or
 // person, from the names program) and since when, as the block it was issued in. The block is not
 // turned into a date: a date counted back from the chain's height at a fixed time per block can name
 // the wrong month (blocks come faster than that), and the explorer's block times are not read yet.

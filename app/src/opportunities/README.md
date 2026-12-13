@@ -150,7 +150,7 @@ reads nothing and says it opens when the program is live.
 
 The board sits inside the app's shell, so it needs an open account. The design lets anyone read it,
 as on Jobs, where a visitor gets a plain frame (`components/jobs/JobsFrame.tsx`); a visitor's board
-is not built yet, and `PLAN.md` (decision 20) carries it as an open point.
+is not built yet, and `docs/plan/PLAN.md` (decision 20) carries it as an open point.
 
 ## Responding
 

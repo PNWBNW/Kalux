@@ -2,7 +2,7 @@
 
 A business sends a job offer from a conversation; the customer finds it, checks it and accepts
 it. Accepting is what will later let the customer review the business (`kalux_reviews_v1`,
-decision 18 in `PLAN.md`). Kalux never moves the money for a job: once an offer is accepted,
+decision 18 in `docs/plan/PLAN.md`). Kalux never moves the money for a job: once an offer is accepted,
 paying for the work happens in Hewn (decision 17). The program is not deployed, so on the real
 build every page says job offers are being built and nothing is sent.
 
@@ -211,7 +211,7 @@ nothing is sent.
   says not to start work for an offer that was accepted. The ticket shows on the next look.
 - Linked from each door's Your side (`SIDE_PLACES`, `components/app/SidePage.tsx`) and from the
   panel's "All job offers" link; not in the top bar.
-- Seen only against the fake Shield; the record probe (`packages/wallet/RECORD_PROBE.md`) is still
+- Seen only against the fake Shield; the record probe (`docs/operations/RECORD_PROBE.md`) is still
   to be run.
 - `/reviews/` is linked from each door's Your side too, and from the "Review this job" links
   beside accepted offers.

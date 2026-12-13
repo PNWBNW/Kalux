@@ -12,7 +12,7 @@ import { Shell } from "./Shell";
 import { SiblingNote } from "./SiblingNote";
 import { StatusLine } from "./StatusLine";
 
-// The landing page, top to bottom, in the order of docs/LANDING_PAGE.md. The footer's
+// The landing page, top to bottom, in the order of docs/design/LANDING_PAGE.md. The footer's
 // top edge is the page's one river curve, drawn on the closing section's colour.
 export function LandingPage() {
   return (

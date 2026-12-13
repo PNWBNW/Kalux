@@ -1,7 +1,7 @@
 // Every place a name meets a program goes through this file: the name as a function's input, and
 // the name's key, which is what the names program stores it under.
 //
-// Names are not a public directory (PLAN.md, decision 12, settled 2026-12-04). `register` and
+// Names are not a public directory (docs/plan/PLAN.md, decision 12, settled 2026-12-04). `register` and
 // `claim_reserved` take the name as a private input, one field: the name's ASCII bytes read as a
 // little-endian number (name.ts). The program checks the name in its circuit and computes its key
 // there; every mapping of the names program is keyed by the key, and `name_of` holds the key:

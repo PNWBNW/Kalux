@@ -18,7 +18,7 @@ import { DIRECTORY_PATHS } from "../directory/paths";
 import { PLACES } from "../nav/copy";
 import { PlacesNav } from "../nav/PlacesNav";
 
-// The frame of a jobs page. Anyone can open the board and a posting (docs/PRODUCT.md): with an
+// The frame of a jobs page. Anyone can open the board and a posting (docs/product/PRODUCT.md): with an
 // open account they sit inside the app's own shell; without one, in a plain frame with the same
 // top bar, offering to log in or create an account. A business's own postings need its account,
 // so that page always uses the shell, which sends a closed account to log in. A visitor's top bar

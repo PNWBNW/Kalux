@@ -2,7 +2,7 @@
 
 Identifiers go after `#` in every link the app builds, never in the path or the query, so the
 site's host never learns from its request logs which posting, listing, request, conversation or
-name a visitor opened. The explorer still sees each key a page reads (`docs/ARCHITECTURE.md`,
+name a visitor opened. The explorer still sees each key a page reads (`docs/architecture/ARCHITECTURE.md`,
 "Names are keys, not a directory", and "Identifiers in the address").
 
 | File | What |

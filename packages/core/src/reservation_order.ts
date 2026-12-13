@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
 // Every name the admin reserves on chain, in the order the admin sends them
-// (docs/RESERVED_NAMES.md, "Reserving the list").
+// (docs/policy/RESERVED_NAMES.md, "Reserving the list").
 //
 // The names program refuses a reserved name exactly as written, and nothing
 // else. The app's own words (reserved.ts) were refused by the app only, so

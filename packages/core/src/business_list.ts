@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // Well-known businesses and institutions: names nobody may register, so that
-// nobody can pose as them (Joshua, 2026-12-04, PLAN.md decision 13). The real
-// organisation can be given its name later (docs/RESERVED_NAMES.md).
+// nobody can pose as them (Joshua, 2026-12-04, docs/plan/PLAN.md decision 13). The real
+// organisation can be given its name later (docs/policy/RESERVED_NAMES.md).
 //
 // One line per organisation, the forms people would type, separated by
 // spaces. A form marked "~" is also an ordinary word, a place, a given name or

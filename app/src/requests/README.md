@@ -1,6 +1,6 @@
 # Customer requests
 
-A customer's requests for work and a business's answers (PLAN.md slice 11, decision 15), as
+A customer's requests for work and a business's answers (docs/plan/PLAN.md slice 11, decision 15), as
 functions over the vault, a requests port and chain's `kalux_requests_v1` bindings. The pages are
 in `components/requests`; the words in `components/requests/copy.ts`.
 

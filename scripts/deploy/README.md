@@ -22,7 +22,7 @@ Nothing is deployed. No batch has been sent.
 | `ts.mjs` | Runs the TypeScript here, and the packages it imports, under plain Node |
 
 The names and their order come from `packages/core` (`appReservationBatches`,
-`docs/RESERVED_NAMES.md`). Each name's key, the input of a call, the program's id and the explorer
+`docs/policy/RESERVED_NAMES.md`). Each name's key, the input of a call, the program's id and the explorer
 client come from `packages/chain`. No program or function name is written in this folder.
 
 The tests are in `packages/chain/src/programs/reservation_scripts.test.ts`, where the scripted

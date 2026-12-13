@@ -1,7 +1,7 @@
 # CLAUDE.md — Kalux
 
-Read this file, then the **Now** table at the top of `PLAN.md`. That is all a session needs to
-start; everything else is one hop from here.
+Read this file, then the **Now** table at the top of `docs/plan/PLAN.md`. That is all a session
+needs to start; everything else is one hop from here.
 
 ## What this is
 
@@ -16,14 +16,17 @@ Nothing is live. No program is deployed.
 
 ## Where to look
 
+Documents live in `docs/<type>/` (index: `docs/README.md`); only `README.md` and `CLAUDE.md` stay
+at the root.
+
 | For | Read |
 |---|---|
-| What is being worked on, what is next, what waits on Joshua | `PLAN.md` (the only place for this) |
-| How the code is laid out and why; names, tags, programs, storage | `docs/ARCHITECTURE.md` |
-| What the product is | `docs/PRODUCT.md`, `docs/PRIVACY_MODEL.md` |
-| How it looks and reads | `DESIGN.md`, `docs/COMPONENTS.md`, `docs/LANDING_PAGE.md`, `brand/README.md` |
-| How Hewn does the same things (reference only) | `docs/HEWN_CONCEPTS.md`, `docs/hewn-dive/` |
-| The licence | `LICENSING.md` |
+| What is being worked on, what is next, what waits on Joshua | `docs/plan/PLAN.md` (the only place for this) |
+| How the code is laid out and why; names, tags, programs, storage | `docs/architecture/ARCHITECTURE.md` |
+| What the product is | `docs/product/PRODUCT.md`, `docs/product/PRIVACY_MODEL.md` |
+| How it looks and reads | `docs/design/DESIGN.md`, `docs/design/COMPONENTS.md`, `docs/design/LANDING_PAGE.md`, `brand/README.md` |
+| How Hewn does the same things (reference only) | `docs/reference/HEWN_CONCEPTS.md`, `docs/reference/hewn-dive/` |
+| The licence | `docs/policy/LICENSING.md` |
 
 ## Rules
 
@@ -66,9 +69,9 @@ Nothing is live. No program is deployed.
 - Joshua mostly works from his phone: lead with the result, keep reports short.
 - Until he says otherwise (2026-12-03), sessions may push branches and merge pull requests here
   as the build needs. Every change still goes through a pull request with CI green.
-- One slice, one pull request. When a slice lands, its row in `PLAN.md` changes in the same pull
-  request. There is no separate progress log: the pull request is the record.
+- One slice, one pull request. When a slice lands, its row in `docs/plan/PLAN.md` changes in the
+  same pull request. There is no separate progress log: the pull request is the record.
 - Commit messages and pull request descriptions are plain text: what changed and why. No
   `claude.ai` link, no model name.
 - Never copy another product's screens, text or layout. Samples on a page are labelled "Sample".
-- If the code contradicts this file or `PLAN.md`, stop and ask.
+- If the code contradicts this file or `docs/plan/PLAN.md`, stop and ask.

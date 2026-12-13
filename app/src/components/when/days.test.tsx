@@ -62,7 +62,7 @@ describe("a countdown at the measured pace", () => {
     expect(untilWords(7 * DAY, 2.18)).toEqual({ measured: true, words: "about 5 days" });
     // The review window, 365 days of blocks: about 265 days.
     expect(untilWords(365 * DAY, 2.18)).toEqual({ measured: true, words: "about 265 days" });
-    // A mark's 400 days: about 291 days (the 290 ARCHITECTURE.md gives).
+    // A mark's 400 days: about 291 days (the 290 docs/architecture/ARCHITECTURE.md gives).
     expect(untilWords(400 * DAY, 2.18).words).toBe("about 291 days");
     // One program day is about 17 hours.
     expect(untilWords(DAY, 2.18).words).toBe("about 17 hours");

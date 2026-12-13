@@ -1,5 +1,5 @@
 // Every word on the landing page and the page for a wrong address. The source is
-// docs/LANDING_PAGE.md: change the words there and here together (landing.test.tsx
+// docs/design/LANDING_PAGE.md: change the words there and here together (landing.test.tsx
 // checks that the two agree).
 //
 // Nothing is live yet, so nothing here may say or suggest that it is (rule K-04). A

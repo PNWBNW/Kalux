@@ -1,7 +1,7 @@
 // Identifiers in the address go after "#", never in the path or the query. A browser never sends
 // the part after "#" to the site's host, so that host's request logs see which page was opened but
 // never which posting, listing, request, conversation or name, nor who was looking for it. The
-// explorer is another host, and it still sees each key a page reads (docs/ARCHITECTURE.md, "Names
+// explorer is another host, and it still sees each key a page reads (docs/architecture/ARCHITECTURE.md, "Names
 // are keys, not a directory"). Every link builder in the app writes its identifiers through
 // `fragmentHref`, and every page reads them back through `addressOf` (or `useAddress` in
 // ./useAddress.ts).

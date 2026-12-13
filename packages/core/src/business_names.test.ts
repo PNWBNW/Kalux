@@ -155,7 +155,7 @@ const IMPOSTOR_NAMES = [
   "walletconnect", "interac-e-transfer", "signal", "signal-support", "heroku", "offerup", "redfin", "bumble",
 ];
 
-// Fair names the rule still refuses, on purpose (docs/RESERVED_NAMES.md lists the kinds).
+// Fair names the rule still refuses, on purpose (docs/policy/RESERVED_NAMES.md lists the kinds).
 const BLOCKED_ON_PURPOSE = [
   // A run of whole parts spells a coined brand of a sector impostors use.
   "linked-in-heart-counseling", "key-bank-street-cafe", "pay-pal-pottery",

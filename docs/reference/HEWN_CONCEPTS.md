@@ -1,9 +1,9 @@
 # How Hewn does it: the concepts Kalux builds on
 
 Written 2026-12-03 from a read of `PNWBNW/hewn` and `PNWBNW/pnw_mvp_v2` (the commits are in
-`hewn-dive/README.md`). This is a reading of code and docs: nothing was run, and nothing was
+`docs/reference/hewn-dive/README.md`). This is a reading of code and docs: nothing was run, and nothing was
 checked against the live chain. The detailed notes, with file and line references, are in
-`hewn-dive/`. A few claims were re-checked by hand and are marked ✔; the rest are as the readers
+`docs/reference/hewn-dive/`. A few claims were re-checked by hand and are marked ✔; the rest are as the readers
 reported them.
 
 ## The model in one page
@@ -222,7 +222,7 @@ program, and review tickets (`docs/CUSTOMERS.md` in Hewn, 24 numbered decisions)
 
 Kalux stands alone (Joshua, 2026-12-03): nothing below is imported or called from Hewn. "Reusable"
 means the design carries over and the code is written again in Kalux, under Kalux's own names
-(`ARCHITECTURE.md`).
+(`docs/architecture/ARCHITECTURE.md`).
 
 **Reusable nearly as it is:** the vault; the letter envelope and codec; the hello handshake; the
 application key exchange; the Shield connection and the checked-send path; the Merkle root code;
@@ -242,7 +242,7 @@ answer to moderation on a board nobody can edit.
 
 ## Decisions still open
 
-The current list is in `../PLAN.md`. The first two were settled on 2026-12-03:
+The current list is in `docs/plan/PLAN.md`. The first two were settled on 2026-12-03:
 
 1. **Names:** *settled.* Kalux has its own registry.
 2. **Programs:** *settled.* Kalux deploys its own and calls none of Hewn's.

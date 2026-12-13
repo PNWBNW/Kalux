@@ -3,7 +3,7 @@
 // One public entry per name key (kalux_names_v1): the account that holds the card, the block
 // height it was issued at (where the account's time on this app counts from), and whether the
 // owner shows it. The picture is never stored; the app draws it from the name and the height.
-// Nothing here counts anything an account does (PLAN.md, decision 7).
+// Nothing here counts anything an account does (docs/plan/PLAN.md, decision 7).
 //
 //   issue      the caller's card, for the name it holds now, shown or hidden as it chooses
 //   set_shown  the owner's switch: show or hide the card

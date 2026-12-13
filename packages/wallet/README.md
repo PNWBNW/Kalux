@@ -149,7 +149,7 @@ Every outcome after step 4 carries `checked`: the programs whose editions were c
 Four functions in chain's function table take a record: the reviews program's `accept` (a
 `JobOffer`), `review` (a `ReviewTicket`), `revise` and `withdraw` (an `Authored`). That program is
 not deployed, so nothing below has run against Shield: it is tested with a made-up program and the
-fake wallet (`record_input.test.ts`), and [`RECORD_PROBE.md`](RECORD_PROBE.md) is the testnet probe
+fake wallet (`record_input.test.ts`), and [`docs/operations/RECORD_PROBE.md`](../../docs/operations/RECORD_PROBE.md) is the testnet probe
 that has to pass first.
 
 **In the function table.** An input's shape may be a record instead of a value
@@ -288,7 +288,7 @@ account.
   plaintext has the shape's members) and names `address` as owner. The member names it reads
   (`programName`, `recordName`, `recordPlaintext`, `spent`, `status`) are Shield's own and not
   documented. The same names are in the record type of Provable's `@provablehq/veil-core`
-  (`OwnedRecord`), which is not a dependency here; `RECORD_PROBE.md` step 2 is what confirms
+  (`OwnedRecord`), which is not a dependency here; `docs/operations/RECORD_PROBE.md` step 2 is what confirms
   them for Shield.
 
 ## The fake wallet
@@ -328,7 +328,7 @@ the write path never disagree about the network. It takes no program table: ever
   connection asks Shield for `credits.aleo` only.
 - Spending a record has run only against the fake wallet. Whether Shield takes a record's
   plaintext as an input from this path, what it answers for a spent record, and whether its
-  private fee works beside a record input are what `RECORD_PROBE.md` is for.
+  private fee works beside a record input are what `docs/operations/RECORD_PROBE.md` is for.
 - The pinned adapter's types also describe asking Shield to pick a record itself (an input that
   is a request, with a handle Shield gives each record). This package does not use it: every
   input it sends is text, and whether the released Shield answers such a request has not been
