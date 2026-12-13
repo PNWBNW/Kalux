@@ -23,6 +23,7 @@ at the root.
 |---|---|
 | What is being worked on, what is next, what waits on Joshua | `docs/plan/PLAN.md` (the only place for this) |
 | How the code is laid out and why; names, tags, programs, storage | `docs/architecture/ARCHITECTURE.md` |
+| How an accepted offer is handed to a partner app (Hewn is the first) | `docs/architecture/HANDOFF.md` |
 | What the product is | `docs/product/PRODUCT.md`, `docs/product/PRIVACY_MODEL.md` |
 | How it looks and reads | `docs/design/DESIGN.md`, `docs/design/COMPONENTS.md`, `docs/design/LANDING_PAGE.md`, `brand/README.md` |
 | How Hewn does the same things (reference only) | `docs/reference/HEWN_CONCEPTS.md`, `docs/reference/hewn-dive/` |
@@ -51,7 +52,8 @@ at the root.
   after the pinned-edition check. Program and function names come from `packages/chain`'s program
   table, never written out elsewhere. Nothing takes a pasted private key.
 - K-10 Nothing imports from Hewn. Kalux has its own programs, its own domain tags
-  (`KALUX::…::v1`), its own storage names and its own web origin.
+  (`KALUX::…::v1`), its own storage names and its own web origin. Kalux publishes its hand-off
+  format; other apps may read it; Kalux reads, links and calls nothing of theirs.
 
 **Leo programs**
 - K-11 A deployed program is never edited in place. Kalux's programs live in `programs/`, each with
