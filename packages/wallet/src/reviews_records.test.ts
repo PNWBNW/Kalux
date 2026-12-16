@@ -5,7 +5,7 @@
 // as record_input.test.ts does); the function table, chain's builders, the write path, the input
 // checks and the fake Shield are the real ones. Nothing here is the program: the fake Shield only
 // spends what it holds, and what the program itself refuses is programs/run_tests.py's.
-import { EXTENSION_RECORD, JOB_OFFER_RECORD, OFFER_COPY_RECORD, REVIEWS_PROGRAM, type ReviewsCall, acceptExtendedInputs, acceptInputs, extendInputs, functionSpec, offerInputs, programTable, sha256Hex } from "@kalux/chain";
+import { EXTENSION_RECORD, type InputShape, JOB_OFFER_RECORD, OFFER_COPY_RECORD, REVIEWS_PROGRAM, type ReviewsCall, acceptExtendedInputs, acceptInputs, extendInputs, formatValue, functionNames, functionSpec, isRecordShape, offerInputs, parseValue, programTable, sha256Hex } from "@kalux/chain";
 import { describe, expect, it, vi } from "vitest";
 import { createFakeShield, type FakeRecord, type FakeScript } from "./fake_wallet";
 import type { ShieldRecord } from "./inputs";
@@ -15,8 +15,9 @@ import { drive, json, status, testExplorer, transactionId } from "./test_support
 
 const PIN = vi.hoisted(() => ({ edition: 0, sha256: "ca48b8924f18e4afe20ab5d1aff3edda7f3d111d7795683007ba66dfbfd65026" }));
 vi.mock("../../chain/src/deployments", async () => {
-  const names = await vi.importActual<{ REVIEWS_PROGRAM: string }>("../../chain/src/program_names");
-  return { DEPLOYMENTS: { testnet: { [names.REVIEWS_PROGRAM]: PIN }, mainnet: {} } };
+  const names = await vi.importActual<{ REVIEWS_PROGRAM: string; NAMES_PROGRAM: string }>("../../chain/src/program_names");
+  // The names program too, which `review` touches, so every function of the reviews program can be checked; only the reviews program is ever read here.
+  return { DEPLOYMENTS: { testnet: { [names.REVIEWS_PROGRAM]: PIN, [names.NAMES_PROGRAM]: { edition: 0, sha256: "0".repeat(64) } }, mainnet: {} } };
 });
 
 const ME = "aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px";
@@ -243,5 +244,47 @@ describe("extend: one record, private fee only", () => {
     expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, priv), vc)).toMatchObject({ outcome: "accepted" });
     expect(fake.calls.execute).toEqual([{ program: programId(), function: priv.function, inputs: [copy, `${LATER}u32`], privateFee: true }]);
     expect(fake.held()[0]!.spent).toBe(true);
+  });
+});
+
+describe("every function of the reviews program: which may pay a public fee", () => {
+  /** A value of this shape in Aleo's text, every literal zero (an address is this account), each literal with `suffix`. */
+  const valueOf = (shape: InputShape, suffix: string): string => {
+    if (typeof shape === "string") return `${shape === "address" ? ME : shape === "bool" ? "false" : `0${shape}`}${suffix}`;
+    if ("array" in shape) return `[ ${Array.from({ length: shape.length }, () => valueOf(shape.array, suffix)).join(", ")} ]`;
+    return `{ ${shape.members.map(([name, member]) => `${name}: ${valueOf(member, suffix)}`).join(", ")} }`;
+  };
+  const canonical = (text: string): string => {
+    const parsed = parseValue(text);
+    const formatted = parsed.ok ? formatValue(parsed.value) : null;
+    if (formatted === null || !formatted.ok) throw new Error(`not a value: ${text}`);
+    return formatted.value;
+  };
+  /** Inputs the write path takes for this function: each record listed as Shield lists it, owned by this account, each with its own nonce. */
+  const inputsOf = (fn: string) =>
+    functionSpec(REVIEWS_PROGRAM, fn)!.inputs.map(([, shape], i) =>
+      isRecordShape(shape)
+        ? listed(shape.record, `{ owner: ${ME}.private, ${shape.members.map(([name, member]) => `${name}: ${valueOf(member, ".private")}, `).join("")}_nonce: ${100 + i}group.public, _version: 1u8.public }`)
+        : canonical(valueOf(shape, "")),
+    );
+  const call = (fn: string, fee: "private" | "public") => ({ program: REVIEWS_PROGRAM, function: fn, inputs: inputsOf(fn), fee, touches: [] }) as unknown as WriteRequest;
+
+  it("refuses a public fee for exactly offer and the six that spend a record, each before the explorer or Shield; with a private fee each passes the checks", async () => {
+    const refused: string[] = [];
+    for (const fn of functionNames(REVIEWS_PROGRAM)) {
+      const admin = { allowAdmin: functionSpec(REVIEWS_PROGRAM, fn)!.admin };
+      // The twin: the same inputs with a private fee pass every check that needs no network.
+      expect(checkRequest(call(fn, "private"), "testnet", admin), fn).toMatchObject({ reason: null });
+      const pub = checkRequest(call(fn, "public"), "testnet", admin);
+      if (pub.reason === null) continue;
+      expect(pub, fn).toEqual({ reason: "private_fee_only", function: fn });
+      const { fake, explorer, vc, net } = setup();
+      await connected(fake);
+      expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, call(fn, "public"), admin), vc), fn).toEqual({ outcome: "refused", reason: "private_fee_only", function: fn });
+      expect(fake.calls.execute, fn).toEqual([]);
+      expect(net.calls, fn).toEqual([]);
+      refused.push(fn);
+    }
+    expect(refused.sort()).toEqual(["accept", "accept_extended", "extend", "offer", "review", "revise", "withdraw"]);
   });
 });

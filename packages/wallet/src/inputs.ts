@@ -9,8 +9,8 @@
 // Up to two inputs may be records (a RecordShape in the spec; the write path refuses a function
 // listed with more). Each is the record as Shield's record reader lists it (ShieldRecord: its
 // program, its name, its plaintext), and each is checked another way, on its own: see
-// checkRecordInput. Two record inputs that are one record (the same plaintext, however it is laid
-// out) are refused, since a record is spent once. What reaches the wallet for each is its
+// checkRecordInput. Two record inputs that are one record (the same nonce, which no two records
+// share, however the text is laid out) are refused, since a record is spent once. What reaches the wallet for each is its
 // plaintext alone, as Shield gave it, not rewritten.
 
 import { type AleoValue, type FunctionSpec, type InputShape, type ProgramName, type RecordShape, type ValueFailure, formatValue, isRecordShape, parseValue } from "@kalux/chain";
@@ -174,15 +174,24 @@ export function checkRecordInput(value: unknown, shape: RecordShape, programId: 
   return { ok: true, plaintext: recordPlaintext, owner: text.owner };
 }
 
-/** A plaintext with its spaces and line breaks taken out, so one record is the same record however it is laid out. */
-const squeeze = (text: string): string => text.replace(/\s+/g, "");
+/**
+ * A record's nonce, from a plaintext checkRecordText has taken, or null. No two records share a
+ * nonce, so two inputs with one nonce are one record, however each is laid out and with or without
+ * its `_version`: comparing the texts alone would miss that.
+ */
+function nonceOf(plaintext: string): bigint | null {
+  const parsed = parseValue(plaintext);
+  if (!parsed.ok || parsed.value.kind !== "struct") return null;
+  const nonce = parsed.value.members.find(([name]) => name === "_nonce")?.[1];
+  return nonce !== undefined && nonce.kind === "literal" && typeof nonce.literal.value === "bigint" ? nonce.literal.value : null;
+}
 
 /**
  * Checks every input of a call against its function's spec. Never throws. For each record the
  * function takes, the answer names it, gives its plaintext (what is sent in its place) and the
  * account that plaintext gives as owner; whether that is the connected account is the write
  * path's to check, since nothing here knows the wallet. A record input that is the same record as
- * an earlier one (the same plaintext once spaces and line breaks are taken out) is refused at its
+ * an earlier one (the same nonce, which no two records share) is refused at its
  * own place as "same_record". How many records a function may take is the write path's to say.
  * `programIdOf` gives the id a program has on this network, for a record input's program check.
  */
@@ -190,6 +199,7 @@ export function checkInputs(spec: FunctionSpec, inputs: unknown, programIdOf: (p
   if (!Array.isArray(inputs)) return { ok: false, reason: "wrong_input_count", expected: spec.inputs.length, found: 0 };
   if (inputs.length !== spec.inputs.length) return { ok: false, reason: "wrong_input_count", expected: spec.inputs.length, found: inputs.length };
   const records: RecordInput[] = [];
+  const nonces: bigint[] = [];
   for (let index = 0; index < inputs.length; index++) {
     const [name, shape] = spec.inputs[index]!;
     const bad = (problem: InputProblem): InputCheck => ({ ok: false, reason: "bad_input", index, name, problem });
@@ -197,7 +207,10 @@ export function checkInputs(spec: FunctionSpec, inputs: unknown, programIdOf: (p
     if (isRecordShape(shape)) {
       const checked = checkRecordInput(given, shape, programIdOf(shape.program));
       if (!checked.ok) return bad(checked.problem);
-      if (records.some((r) => squeeze(r.plaintext) === squeeze(checked.plaintext))) return bad("same_record");
+      const nonce = nonceOf(checked.plaintext);
+      if (nonce === null) return bad("not_a_record");
+      if (nonces.includes(nonce)) return bad("same_record");
+      nonces.push(nonce);
       records.push(Object.freeze({ index, name, plaintext: checked.plaintext, owner: checked.owner }));
       continue;
     }

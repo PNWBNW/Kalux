@@ -530,9 +530,13 @@ describe("two records in one call", () => {
     const mine = ticket(ME);
     const { fake, explorer, vc, net } = setup({ held: [held(mine), held(mine), held(ticketB)] });
     await connected(fake);
-    for (const again of [mine, oneLine(mine), mine.replace(/\n/g, "\r\n")]) {
+    // The same text, on one line, with other line breaks, without its `_version`, and a text with
+    // the same nonce and another job: no two records share a nonce, so each is the first again.
+    for (const again of [mine, oneLine(mine), mine.replace(/\n/g, "\r\n"), ticket(ME, 7, { version: false }), ticket(ME, 7, { job: "43field" })]) {
       expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, request("swap", [listed(mine), listed(again)])), vc)).toEqual({ outcome: "refused", reason: "bad_input", index: 1, name: "b", problem: "same_record" });
     }
+    // Across two kinds of record too: a Pass whose nonce is the Ticket's.
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, request("pair", [listed(mine), "5u8", listed(pass(ME, 7), { recordName: "Pass" })])), vc)).toEqual({ outcome: "refused", reason: "bad_input", index: 2, name: "pass", problem: "same_record" });
     expect(fake.calls.execute).toEqual([]);
     expect(net.calls).toEqual([]);
     // The twin: a record and another one.

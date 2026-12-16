@@ -198,7 +198,7 @@ first record's are done before the second's; a refusal names the input it is abo
 | The plaintext is one Aleo value and a record: a private `owner` address first, a public `_nonce` last (then, when there, a public `_version`), and no longer than `recordTextLimit` (4 KiB, and 1 KiB for each literal the record holds) | `bad_input`, `not_a_record` |
 | Its members between those are exactly the ones the table gives the record: names, order, types, lengths, all private | `bad_input`, `wrong_record` |
 | Shield marks it unspent: `spent` absent or `false`, and `status` absent or the text `unspent` in any letter case. Any other mark (`spent: "true"`, `spent: 1`, a status that is not text) counts as spent | `bad_input`, `spent` |
-| A second record is not the first one again: the same plaintext, once spaces and line breaks are taken out, is one record, and a record is spent once | `bad_input`, `same_record` (at the second's place) |
+| A second record is not the first one again: two with one nonce are one record, however each is laid out and with or without its `_version` (no two records share a nonce), and a record is spent once | `bad_input`, `same_record` (at the second's place) |
 | The fee choice is `private` | `private_fee_only` |
 | The owner in each plaintext is the connected account (and still is after the edition check, else `account_changed`) | `record_not_owned` (the first record that is not) |
 
