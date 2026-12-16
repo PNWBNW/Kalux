@@ -907,7 +907,8 @@ It is sent as every message is: sealed under the conversation's key, as one `sen
 `kalux_letters_v1` when the packed message is at most 963 bytes, and otherwise as pages of 7,936
 bytes with `send_page`, one approval a page. Measured in slice H4 (`message.test.ts`): the
 largest terms (20,182 bytes) of random text sealed to at most 19,481 bytes, which is three pages;
-a short offer of each kind, with no letter, packs to at most 218 bytes, one `send`.
+a short offer of each kind (the vectors' fields with a random salt), with no letter, packs to at
+most 250 bytes, one `send`.
 
 The `accept` message kind is deleted (`MESSAGE_KINDS`, `MessageBody`, its body check, `offerOf`).
 The on-chain acceptance is the acceptance. Core's application flow moves to "accepted" when the

@@ -1,4 +1,7 @@
-import { HYBRID_OFFER_BYTES, MAX_MESSAGE_BYTES, encodeRecord, fromBase64Url, open, seal, toBase64Url } from "@kalux/crypto";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { HYBRID_OFFER_BYTES, MAX_MESSAGE_BYTES, encodeRecord, fromBase64Url, fromHex, open, seal, toBase64Url } from "@kalux/crypto";
 import { CREDENTIAL_SUMMARY_BYTES, credentialRecords } from "./credential";
 import { describe, expect, it } from "vitest";
 import {
@@ -329,10 +332,25 @@ describe("an offer message (docs/architecture/HANDOFF.md, part 5)", () => {
   const spliced = termsBytes(sampleTerms(2, `Hi A${Y}`));
   const splicedBody = offerOf(spliced);
   const splicedFields = spliced.slice(0, (fromBase64Url(splicedBody.fields) as Uint8Array).length + 4);
+  /** Kind 3's fields are 139 bytes: their text ends in two characters, the last with four spare bits. */
+  const fields3 = offerOf(termsBytes(sampleTerms(3, ""))).fields;
+  /** Fields whose text holds a - or a _, for the standard-alphabet case: the salt is changed until one appears. */
+  const dashed = (() => {
+    for (let n = 0; n < 256; n++) {
+      const f = Uint8Array.from(fields, (b, i) => (i === 2 ? n : b));
+      const text = toBase64Url(f);
+      if (/[-_]/.test(text)) return { text };
+    }
+    throw new Error("no fields with - or _");
+  })();
   it.each<[string, unknown, unknown]>([
     ["fields with padding", withFields(`${body.fields}${"=".repeat((4 - (body.fields.length % 4)) % 4 || 4)}`), withFields(body.fields)],
     ["fields whose spare bits are not zero", withFields(bumpLast(body.fields)), withFields(body.fields)],
-    ["fields in standard base64", withFields(body.fields.replace(/[A-Za-z0-9]$/, "+")), withFields(body.fields)],
+    ["fields in standard base64 (+ and / for - and _, the same bytes)", withFields(dashed.text.replace(/-/g, "+").replace(/_/g, "/")), withFields(dashed.text)],
+    ["fields of kind 3 whose spare bits are not zero (two characters at the end)", withFields(bumpLast(fields3), ""), withFields(fields3, "")],
+    ["fields that are the whole terms, letter and all, with an empty letter", withFields(good, ""), withFields(fields, body.letter)],
+    ["fields that end with the letter's length", withFields(Uint8Array.from([...fields, 0, 10]), body.letter), withFields(fields, body.letter)],
+    ["no fields", wire("offer", { postingId: pid, letter: body.letter }), wire("offer", body)],
     ["fields past the limit of characters (no fields that read are that long)", withFields("A".repeat(MAX_OFFER_FIELDS_CHARS + 1)), withFields(body.fields)],
     ["fields a reader refuses (kind 4)", withFields(Uint8Array.from(fields, (b, i) => (i === 1 ? 4 : b))), withFields(fields)],
     ["fields cut one byte short", withFields(fields.slice(0, -1)), withFields(fields)],
@@ -352,8 +370,14 @@ describe("an offer message (docs/architecture/HANDOFF.md, part 5)", () => {
     expect(parseMessage(twin).ok).toBe(true);
   });
 
-  it("the sample's fields leave spare bits in their last character, so the spare-bit case above tests them", () => {
-    expect(remainder).not.toBe(0);
+  it("refuses an offer of another version, and reads its twin of version 1", () => {
+    for (const v of [0, 2, "1"]) expect(parseMessage(wire("offer", body, { v })), String(v)).toEqual({ ok: false, reason: "unsupported_version" });
+    expect(parseMessage(wire("offer", body, { v: 1 })).ok).toBe(true);
+  });
+
+  it("the sample's fields leave spare bits in their last character, so the spare-bit cases above test them", () => {
+    expect(remainder).toBe(2);
+    expect((fromBase64Url(fields3) as Uint8Array).length % 3).toBe(1);
     expect(fromBase64Url(bumpLast(body.fields))).toBeNull();
   });
 
@@ -393,6 +417,75 @@ describe("an offer message (docs/architecture/HANDOFF.md, part 5)", () => {
     expect(parseMessage(wire("decline", answer)).ok).toBe(true);
   });
 
+  describe("written by hand from parts 4 and 5, not with offerBody", () => {
+    type Vector = { fields: string; bytes: string; hash: string };
+    const fixture = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "terms.vectors.json"), "utf8")) as { terms: Vector[]; must_read: { bytes: string; hash: string }[] };
+    const hexBytes = (h: string) => fromHex(h) as Uint8Array;
+    const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    /** RFC 4648 base64url without padding, written out here. */
+    function b64url(b: Uint8Array): string {
+      let out = "";
+      for (let i = 0; i < b.length; i += 3) {
+        const n = ((b[i] as number) << 16) | ((b[i + 1] ?? 0) << 8) | (b[i + 2] ?? 0);
+        const chars = [18, 12, 6, 0].map((s) => ALPHABET.charAt((n >> s) & 63));
+        out += chars.slice(0, Math.min(4, b.length - i + 1)).join("");
+      }
+      return out;
+    }
+    /** UTF-8 to text, written out here (the letters below are well-formed). */
+    const textOf = (b: Uint8Array) => new TextDecoder("utf-8", { fatal: true }).decode(b);
+    /** The body part 5 gives: the fields, and the letter read from the u16 after them. */
+    function handBody(bytes: Uint8Array, fieldsLength: number, posting: typeof pid | null = pid) {
+      const length = ((bytes[fieldsLength] as number) << 8) | (bytes[fieldsLength + 1] as number);
+      expect(fieldsLength + 2 + length).toBe(bytes.length);
+      return { postingId: posting, fields: b64url(bytes.slice(0, fieldsLength)), letter: textOf(bytes.slice(fieldsLength + 2)) };
+    }
+    const readBack = (raw: unknown) => {
+      const r = parseMessage(raw);
+      if (!r.ok || r.value.kind !== "offer") throw new Error(r.ok ? r.value.kind : r.reason);
+      const t = offerTerms(r.value);
+      if (!t.ok) throw new Error(t.reason);
+      return t.value;
+    };
+
+    it("the three vectors: the message reads to the vector's bytes and hash", () => {
+      expect(fixture.terms).toHaveLength(3);
+      for (const v of fixture.terms) {
+        const bytes = hexBytes(v.bytes);
+        for (const posting of [pid, null]) {
+          const back = readBack(JSON.parse(JSON.stringify(wire("offer", handBody(bytes, v.fields.length / 2, posting)))));
+          expect(back.bytes).toEqual(bytes);
+          expect(termsHash(back.bytes).toString()).toBe(v.hash);
+        }
+      }
+    });
+
+    it("each kind with no letter and with the longest letter: the bytes rebuild as fields ‖ u16 ‖ letter", () => {
+      for (const v of fixture.terms) {
+        const fields = hexBytes(v.fields);
+        for (const letter of ["", "x".repeat(MAX_OFFER_LETTER_BYTES), "é".repeat(MAX_OFFER_LETTER_BYTES / 2), `${"€".repeat(5_333)}x`]) {
+          const utf8 = new TextEncoder().encode(letter);
+          const bytes = Uint8Array.from([...fields, utf8.length >> 8, utf8.length & 0xff, ...utf8]);
+          const back = readBack(wire("offer", { postingId: pid, fields: b64url(fields), letter }));
+          expect(back.bytes).toEqual(bytes);
+          expect(back.terms.letter).toBe(letter);
+        }
+      }
+    });
+
+    it("both must-read cases are read, to their hash", () => {
+      expect(fixture.must_read).toHaveLength(2);
+      for (const m of fixture.must_read) {
+        const bytes = hexBytes(m.bytes);
+        // Kind 1's fields end with work_days, kind 2's with warranty_days: find where the letter's length sits.
+        const fieldsLength = [...Array(bytes.length - 1).keys()].reverse().find((i) => i >= 34 && ((bytes[i] as number) << 8 | (bytes[i + 1] as number)) === bytes.length - i - 2) as number;
+        const back = readBack(wire("offer", handBody(bytes, fieldsLength)));
+        expect(back.bytes).toEqual(bytes);
+        expect(termsHash(back.bytes).toString()).toBe(m.hash);
+      }
+    });
+  });
+
   describe("as it travels (measured)", () => {
     const PAGE_BYTES = 7_936; // one page of kalux_letters_v1 (chain's PAGE_BYTES)
     const SHORT_LETTER_PACKED = 963; // what one `send` carries once the envelope's 29 bytes are added
@@ -426,18 +519,32 @@ describe("an offer message (docs/architecture/HANDOFF.md, part 5)", () => {
       for (const [name, pool] of Object.entries(POOLS))
         for (let seed = 1; seed <= 3; seed++) {
           const rand = seeded(seed);
-          const bytes = termsBytes(longest(text(rand, MAX_OFFER_LETTER_BYTES, pool), text(rand, 120, pool), text(rand, 4_000, pool)));
+          const salt = Uint8Array.from({ length: 32 }, () => Math.floor(rand() * 256));
+          const bytes = termsBytes({ ...longest(text(rand, MAX_OFFER_LETTER_BYTES, pool), text(rand, 120, pool), text(rand, 4_000, pool)), salt });
           expect(bytes.length, name).toBe(20_182);
           const n = await sealedLength(offerOf(bytes));
           expect(n, name).toBeLessThanOrEqual(3 * PAGE_BYTES);
           worst = Math.max(worst, n);
         }
-      // Measured on slice H4: the worst of these sealed to 19,481 bytes (two-byte letters with quotes).
+      // Measured on slice H4: the worst of these sealed to 19,464 bytes with a random salt (19,481 with the
+      // sample's salt of one repeated byte and other draws); part 5 of the hand-off says at most 19,481.
       expect(worst).toBeGreaterThan(2 * PAGE_BYTES);
+      expect(worst).toBeLessThanOrEqual(19_481);
     });
 
-    it("a short offer of each kind goes in one send", async () => {
-      for (const kind of [1, 2, 3] as const) expect(await sealedLength(offerOf(termsBytes(sampleTerms(kind, ""))))).toBeLessThanOrEqual(SHORT_LETTER_PACKED + 29);
+    it("a short offer of each kind, with a random salt and no letter, goes in one send: at most 250 bytes packed", async () => {
+      // The salt is random in a real offer and does not deflate; a salt of one repeated byte would understate the size.
+      const rand = seeded(11);
+      let worst = 0;
+      for (const kind of [1, 2, 3] as const)
+        for (let i = 0; i < 20; i++)
+          for (const posting of [pid, null]) {
+            const salt = Uint8Array.from({ length: 32 }, () => Math.floor(rand() * 256));
+            worst = Math.max(worst, (await sealedLength(offerOf(termsBytes(sampleTerms(kind, "", salt)), posting))) - 29);
+          }
+      // Measured on slice H4: 248 bytes at most (kind 3), far under one send's 963.
+      expect(worst).toBeLessThanOrEqual(250);
+      expect(worst).toBeLessThanOrEqual(SHORT_LETTER_PACKED);
     });
   });
 });
