@@ -5,10 +5,13 @@
 // being built. The form's words (`form`) say what docs/architecture/HANDOFF.md, part 10, allows once
 // sending is built (slice H7); the accept side's (`accept`, `extend`) what it allows once receiving
 // is built (slice H8): each failed check of part 5 with its own words, the onward choice and its
-// notice, extending. Nothing of what later slices build.
+// notice, extending; the export's (`export`) what part 7 says once the export is built (slice H9):
+// the code shown once and kept nowhere, the warning for an offer accepted twice, and that no partner
+// app reads the file yet. Nothing of what later slices build.
 
 import { MAX_OFFER_DAYS, MIN_OFFER_DAYS, PRODUCT_NAME } from "@kalux/core";
 import type { OutboxProblem } from "../../messages/outbox";
+import type { ExportRefusal } from "../../reviews/export";
 import type { ExtendRefusal } from "../../reviews/extend";
 import type { AcceptRefusal, OfferRefusal, OfferState } from "../../reviews/service";
 import { ACCEPT_WINDOW_BLOCKS } from "../../reviews/window";
@@ -337,6 +340,48 @@ export const OFFERS = {
     onward_no_partner: "This offer names no partner app, so the hand-off stays with this account. Nothing was sent.",
     onward_changed: "The last try named another account for the hand-off, and it may still land. Nothing was sent. Wait a few minutes, or try again with the same account.",
   } satisfies Record<OfferRefusal | AcceptRefusal, string>,
+  /** "Export for the partner app" (HANDOFF.md, part 7, slice H9): the terms sealed in a file, the code shown once. */
+  export: {
+    button: "Export for the partner app",
+    lead: (app: string) =>
+      `The terms of this job, sealed in a small file for ${app}, the partner app this offer names. You give the file and the code to that app yourself. ${PRODUCT_NAME} sends nothing.`,
+    beingBuilt: (app: string) => `Taking a hand-off to ${app} is being built: it does not read this file yet.`,
+    unknownApp: "the partner app",
+    making: "Reading your records in Shield, then sealing the file. Nothing is signed.",
+    wallet: "Connect Shield to the account linked to this one to export. Nothing was made.",
+    /** Two JobAccepted records with one offer id (part 7). Exactly as written. */
+    twice: "This offer was sent twice and accepted twice. One agreement is enough; a second is your choice.",
+    choose: "Each acceptance has its own hand-off. Choose the one to export.",
+    choiceMine: (n: number) => `Hand-off ${n}: to the account you made the offer to`,
+    choiceOther: (n: number, address: string) => `Hand-off ${n}: to ${address}`,
+    exportThis: "Export this one",
+    codeTitle: "Export code",
+    codeOnce: `Shown once. ${PRODUCT_NAME} does not keep it or the file: close this and both are gone from here. Write the code down before you close.`,
+    fileTitle: "The file",
+    save: "Save the file",
+    textLabel: "The same file as text, to paste",
+    copy: "Copy the text",
+    copied: "Copied.",
+    copyFailed: "Could not copy. The text is selected: copy it yourself.",
+    keepApart: "Give the file and the code only to the partner app, never to a person. Anyone who holds both, and the hand-off record they belong to, can read the terms.",
+    lost: "Lost the file or the code? Export again for a new file and a new code.",
+    close: "Close and forget the code",
+    closeChoice: "Close",
+    fileName: `${PRODUCT_NAME.toLowerCase()}-hand-off.bin`,
+    noPartner: "This offer names no partner app, so there is nothing to export.",
+    otherOnward: "You named another account for the hand-off. That account takes it to the partner app, where the business gives it the terms; nothing is exported here.",
+    refusal: {
+      not_live: "Exporting opens when the reviews program is live. Nothing was made.",
+      damaged: "What this account keeps could not be read. Nothing was made.",
+      records_unreadable: "Shield did not show this account's records. Nothing was made. Try again in a moment.",
+      no_job: "This job is not kept on this device. Nothing was made.",
+      not_accepted: "This offer is not accepted yet. Nothing was made.",
+      no_partner: "This offer names no partner app, so there is nothing to export.",
+      other_onward: "You named another account for the hand-off. That account holds it, not this one. Nothing was made.",
+      no_record: "This account holds no hand-off record for this job. Check that Shield is connected to the account that accepted. Nothing was made.",
+      no_words: "The terms kept here do not match the hand-off record, so no file was made. Nothing the partner app would refuse is exported.",
+    } satisfies Record<ExportRefusal, string>,
+  },
   page: {
     title: "Job offers",
     lead: "Job offers sent and received in your conversations. An accepted offer is what lets a customer review a business.",

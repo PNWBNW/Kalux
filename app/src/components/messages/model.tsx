@@ -9,6 +9,7 @@ import type { LocalId } from "@kalux/core";
 import { type ShieldState, type UseWriteStage, useShield, useWrite } from "@kalux/wallet";
 import { useRouter } from "next/navigation";
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { type InterviewInput, sendInterview } from "../../apply/interview";
 import { holdLock } from "../../locks/hold";
 import type { Book } from "../../messages/book";
 import type { Me, Remembered, ScanReport } from "../../messages/incoming";
@@ -42,6 +43,8 @@ export type MessagesModel = {
   start(typed: string): Promise<{ ok: true; id: LocalId } | { ok: false; reason: StartRefusal | string }>;
   sayHello(id: LocalId, line: string): Promise<ActResult>;
   send(id: LocalId, text: string): Promise<ActResult>;
+  /** The interview message (HANDOFF.md, part 6), in a conversation an application began: one approval for a short one. */
+  interview(id: LocalId, input: InterviewInput): Promise<ActResult>;
   retry(entryId: string): Promise<ActResult>;
   giveUp(entryId: string): Promise<ActResult>;
   move(id: LocalId, event: "decline" | "block" | "unblock"): Promise<ActResult>;
@@ -206,6 +209,7 @@ export function LiveMessages({ children }: { children: ReactNode }) {
     },
     sayHello: (id, line) => sending((d) => sayHello(d, id, line)),
     send: (id, text) => sending((d) => sendText(d, id, text)),
+    interview: (id, input) => sending((d) => sendInterview(d, id, input)),
     retry: (entryId) => sending((d) => deliver(d, entryId)),
     giveUp: (entryId) => guarded((d) => giveUp(d, entryId)),
     move: (id, event) => guarded((d) => moveHello(d, id, event)),

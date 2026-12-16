@@ -10,7 +10,7 @@
 
 import type { AccountKind, Jobs, LocalId, OfferedJob, ReceivedJob, WrittenReview } from "@kalux/core";
 import { PARTNER_APPS, type Terms, acceptByFor, decodeTerms, encodeTerms } from "@kalux/core";
-import { toBase64Url } from "@kalux/crypto";
+import { fromBase64Url, handoffExportText, sealHandoffExport, toBase64Url } from "@kalux/crypto";
 import { type ReactNode, Suspense, useEffect, useState } from "react";
 import type { OfferSend, Sends } from "../../reviews/kept";
 import type { ReviewsPageRead, ShownReview } from "../../reviews/profile";
@@ -22,7 +22,7 @@ import { DIRECTORY } from "../directory/copy";
 import { ThreadView } from "../messages/MessagesPages";
 import { SampleMessages, buildBook } from "../messages/sample";
 import { OFFERS } from "./copy";
-import { EMPTY_FORM_STATE, type OfferFormState, type OffersModel, OffersModelProvider, type Party } from "./model";
+import { EMPTY_FORM_STATE, type ExportShown, type OfferFormState, type OffersModel, OffersModelProvider, type Party } from "./model";
 import { OffersPage } from "./OfferPanel";
 import { ProfileReviewsView } from "./ProfileReviews";
 import { type ReviewsModel, ReviewsModelProvider } from "./review_model";
@@ -34,6 +34,8 @@ const PASSED = acceptByFor(HEIGHT - 20 * 28_800, 7) ?? 28_800 * 69;
 const B64 = (n: number, fill: number) => btoa(String.fromCharCode(...new Array(n).fill(fill))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const lid = (n: number) => n.toString(16).padStart(32, "0") as LocalId;
 const ADDRESS = "aleo1lqmly7ez2k48ajf5hs92ulphaqr05qm4n8qwzj8v0yprmasgpqgsez59gg";
+/** This sample account's own address. */
+const ME = "aleo1qnr4dkkvkgfqph0vzc3y6z2eu975wnpz2925ntjccd5cfqxtyu8s7pyjh9";
 
 /** Sample terms of a job, as core writes them, for the offers kept. */
 function sampleTerms(fill: number): string {
@@ -133,13 +135,14 @@ function store(conversationId: LocalId): { jobs: Jobs; sends: Sends } {
   });
   const failed: OfferSend = { ref: lid(902), stage: "offer", message: null, status: "failed", problem: "declined", mayHaveLanded: false, lastTry: null, txIds: [] };
   const unsure: OfferSend = { ref: lid(903), stage: "offer", message: null, status: "failed", problem: "uncertain", mayHaveLanded: true, lastTry: { at: 1_800_000_000_000, transactionId: null }, txIds: [] };
-  const received: ReceivedJob = { job: "1234567890123456789", conversationId, business: ADDRESS, about: B64(32, 7), acceptBy: PASSED, stage: "accepted", kind: null, partner: null, terms: null, slip: null, onward: null, handoff: null, at: 1_800_000_000_000 };
+  const received: ReceivedJob = { job: "1234567890123456789", conversationId, business: ADDRESS, about: B64(32, 7), acceptBy: PASSED, stage: "accepted", kind: 1, partner: 1, terms: sampleTerms(7), slip: null, onward: null, handoff: "97", at: 1_800_000_000_000 };
   const OTHER = "aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px";
   return {
     jobs: {
       v: 2,
       offered: [
-        offered(1, 14, { job: "987654321", accepted: true, offerId: "41", onward: OTHER, handoff: "77" }),
+        offered(1, 14, { job: "987654321", accepted: true, offerId: "41", onward: OTHER, handoff: "77", partner: 1 }),
+        offered(6, 14, { job: "987654326", accepted: true, offerId: "46", onward: ADDRESS, handoff: "86", partner: 1 }),
         offered(2, 7),
         offered(3, 30),
         offered(4, 14, { offerId: "44" }),
@@ -184,6 +187,23 @@ function found(conversationId: LocalId, other: LocalId, kind: AccountKind): Foun
   ];
 }
 
+/** The sample's offer accepted twice: two hand-off records with one offer id (HANDOFF.md, part 7). */
+const TWICE_REF = lid(906);
+
+/**
+ * A sample export: the sample terms sealed for a sample hand-off value, with a code drawn now, as
+ * the real export makes one. The offer accepted twice first lists its two hand-offs. Kept nowhere.
+ */
+async function sampleExport(ref: LocalId | null, chosen: string | undefined): Promise<ExportShown> {
+  if (ref === TWICE_REF && chosen === undefined) {
+    return { ok: false, choices: [{ handoff: "86", onward: ADDRESS }, { handoff: "88", onward: "aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px" }], line: null };
+  }
+  const words = fromBase64Url(sampleTerms(7));
+  if (!words) return { ok: false, choices: null, line: "Sample: nothing was made." };
+  const { file, code } = await sealHandoffExport(BigInt(chosen ?? "97"), words);
+  return { ok: true, file, text: handoffExportText(file), code, partner: 1, twice: ref === TWICE_REF };
+}
+
 /** The offers model on fixed data. Every action answers that this is a sample, and nothing is sent. */
 export function SampleOffers({ children }: { children: ReactNode }) {
   const [kind, setKind] = useState<AccountKind>("person");
@@ -212,6 +232,7 @@ export function SampleOffers({ children }: { children: ReactNode }) {
     sample: true,
     live: !absent,
     kind,
+    address: ME,
     connected: !absent,
     otherWallet: false,
     stage: "idle",
@@ -231,6 +252,7 @@ export function SampleOffers({ children }: { children: ReactNode }) {
     extend: no,
     retryExtend: no,
     giveUpExtend: no,
+    exportHandoff: (target, chosen) => sampleExport(target.side === "business" ? target.ref : null, chosen),
     form,
     prepare,
     send: no,

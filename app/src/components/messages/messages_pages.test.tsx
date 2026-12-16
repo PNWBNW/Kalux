@@ -47,6 +47,7 @@ function model(over: Partial<MessagesModel> = {}): MessagesModel {
     check: { busy: false, report: null, failed: false },
     start: no,
     sayHello: no,
+    interview: no,
     send: no,
     retry: no,
     giveUp: no,

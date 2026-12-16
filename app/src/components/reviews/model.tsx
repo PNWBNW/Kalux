@@ -14,6 +14,7 @@ import type { Me, Remembered } from "../../messages/incoming";
 import { chainLookup } from "../../messages/names_lookup";
 import { type Deps as MessagesDeps, loadBook } from "../../messages/service";
 import { lettersPort } from "../../messages/wallet_port";
+import { type ExportDone, type ExportTarget, type HeldHandoff, type MadeExport, exportHandoff } from "../../reviews/export";
 import { type ExtendDone, extendOffer, giveUpExtend, retryExtend } from "../../reviews/extend";
 import { reviewsPort } from "../../reviews/port";
 import {
@@ -71,6 +72,23 @@ export const EMPTY_FORM_STATE: OfferFormState = { reading: false, partners: null
 /** What the form gives to send: the kind, the terms without their salt (drawn when sent), the days and the partner id. */
 export type OfferRequest = { readonly kind: TermsKind; readonly draft: TermsDraft; readonly days: number; readonly partner: number };
 
+/**
+ * How an export ended, as the page draws it (HANDOFF.md, part 7): the file and the code, to show
+ * once and keep only in the open panel; the hand-offs to choose from when the offer was accepted
+ * twice; or the words for why nothing was made.
+ */
+export type ExportShown =
+  | MadeExport
+  | { readonly ok: false; readonly choices: readonly HeldHandoff[]; readonly line: null }
+  | { readonly ok: false; readonly choices: null; readonly line: string };
+
+/** The words for an export's end. */
+export function exportShown(done: ExportDone): ExportShown {
+  if (done.ok) return done;
+  if (done.reason === "accepted_twice") return { ok: false, choices: done.choices, line: null };
+  return { ok: false, choices: null, line: OFFERS.export.refusal[done.reason] };
+}
+
 /** A conversation of this account, as the job offers page lists it: its id, the name it is with (shown through the chain-name check) and the account. */
 export type Party = { readonly name: Name | null; readonly account: string | null; readonly id: LocalId };
 
@@ -80,6 +98,8 @@ export type OffersModel = {
   /** The reviews and names programs are in this network's table. */
   readonly live: boolean;
   readonly kind: AccountKind | null;
+  /** This account's Aleo address (the linked wallet's), or null before it is read. */
+  readonly address: string | null;
   /** Shield is connected, to the account linked to this one. */
   readonly connected: boolean;
   readonly otherWallet: boolean;
@@ -109,6 +129,12 @@ export type OffersModel = {
   extend(ref: LocalId, days: number): Promise<ActResult>;
   retryExtend(ref: LocalId): Promise<ActResult>;
   giveUpExtend(ref: LocalId): Promise<ActResult>;
+  /**
+   * "Export for the partner app": reads this account's records through Shield and seals the
+   * terms for the hand-off record (`chosen` names one when the offer was accepted twice). Nothing
+   * is signed and nothing is kept: the result lives only in the panel that asked.
+   */
+  exportHandoff(target: ExportTarget, chosen?: string): Promise<ExportShown>;
 };
 
 const Context = createContext<OffersModel | null>(null);
@@ -299,10 +325,25 @@ export function LiveOffers({ children }: { children: ReactNode }) {
     [chain, live],
   );
 
+  const exportOne = useCallback(
+    async (target: ExportTarget, chosen?: string): Promise<ExportShown> => {
+      if (!deps) return { ok: false, choices: null, line: OFFERS.export.refusal.damaged };
+      if (!live) return { ok: false, choices: null, line: OFFERS.export.refusal.not_live };
+      if (!connected) return { ok: false, choices: null, line: OFFERS.export.wallet };
+      try {
+        return exportShown(await exportHandoff(deps, target, chosen));
+      } catch {
+        return { ok: false, choices: null, line: OFFERS.export.refusal.records_unreadable };
+      }
+    },
+    [deps, live, connected],
+  );
+
   const model: OffersModel = {
     sample: false,
     live,
     kind: me?.kind ?? null,
+    address: me?.address ?? null,
     connected,
     otherWallet: wallet === "other",
     stage: write.stage,
@@ -357,6 +398,7 @@ export function LiveOffers({ children }: { children: ReactNode }) {
         const r = await giveUpExtend(d, ref);
         return r.ok ? { ok: true, line: OFFERS.extend.givenUp } : { ok: false, line: OFFERS.extend.refusal[r.reason] };
       }),
+    exportHandoff: exportOne,
   };
   return <OffersModelProvider value={model}>{children}</OffersModelProvider>;
 }

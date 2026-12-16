@@ -7,12 +7,15 @@
 // in a conversation with another business) checks for offers and sees each one with the acceptor's
 // check of part 5: the terms, the letter, the deadline and the partner app of an open one, and the
 // onward choice before Accept; every failed check with its own words and no Accept (slice H8).
+// An accepted job shows "Export for the partner app" on a side that holds its hand-off record
+// (ExportPanel.tsx, slice H9).
 // Every action goes through the offers model (model.tsx).
 
 import { BriefcaseBusiness, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useId, useState } from "react";
-import { type Conversation, type LocalId, NO_PARTNER, type OfferedJob, partnerApp, theirHello } from "@kalux/core";
+import { type Conversation, type LocalId, NO_PARTNER, type OfferedJob, type ReceivedJob, partnerApp, theirHello } from "@kalux/core";
+import { acceptorCanExport, businessCanExport } from "../../reviews/export";
 import type { ExtendSend, OfferSend } from "../../reviews/kept";
 import { ACCEPT_WINDOW_BLOCKS, type FoundOffer, beforeBound, onwardRefusal } from "../../reviews/service";
 import { EmptyState } from "../app/EmptyState";
@@ -25,6 +28,7 @@ import { Card } from "../ui/Card";
 import { CheckList } from "../ui/CheckList";
 import { SampleTag, StateTag, StatusTag } from "../ui/Tag";
 import { CANNOT_ACCEPT, OFFERS, OFFERS_PATHS, outcomeLine, stateLine } from "./copy";
+import { ExportPanel, noExportLine } from "./ExportPanel";
 import { OfferForm } from "./OfferForm";
 import { TermsView } from "./TermsView";
 import { useUntil } from "../when/When";
@@ -198,6 +202,7 @@ function SentRow({ o, model }: { o: OfferedJob; model: OffersModel }) {
           <span className="[overflow-wrap:anywhere]">{OFFERS.sent.otherOnward(o.onward)}</span>
         </Banner>
       ) : null}
+      {o.accepted ? <SentExport o={o} model={model} /> : null}
       {state === "sent" && extState !== null ? (
         <div className="mt-3">
           <p className="font-semibold">{OFFERS.extend.states[extState]}</p>
@@ -231,6 +236,22 @@ function SentRow({ o, model }: { o: OfferedJob; model: OffersModel }) {
       <Line result={result} />
     </li>
   );
+}
+
+/** The business's export of an accepted offer: always its own (JobAccepted), unless the offer names no partner app. */
+function SentExport({ o, model }: { o: OfferedJob; model: OffersModel }) {
+  const can = businessCanExport(o);
+  if (can === "not_accepted") return null;
+  if (can === "no_partner") return <p className="mt-3 max-w-text text-step--1 text-muted">{noExportLine(can)}</p>;
+  return <ExportPanel target={{ side: "business", ref: o.ref }} partner={o.partner} customer={o.customer} model={model} />;
+}
+
+/** The acceptor's export of a job it accepted: only when the hand-off went to this account, and the offer names a partner app. */
+function AcceptedExport({ r, model }: { r: ReceivedJob; model: OffersModel }) {
+  if (model.address === null) return null;
+  const can = acceptorCanExport(r, model.address);
+  if (can !== "export") return <p className="mt-2 max-w-text text-step--1 text-muted">{noExportLine(can)}</p>;
+  return <ExportPanel target={{ side: "acceptor", job: r.job }} partner={r.partner} customer={null} model={model} />;
 }
 
 function BusinessSide({ conversation: c, model }: { conversation: Conversation; model: OffersModel }) {
@@ -529,12 +550,15 @@ function Received({ conversation: c, model }: { conversation: Conversation; mode
       {accepted.length > 0 ? (
         <ul className="mt-3 grid gap-2">
           {accepted.map((r) => (
-            <li key={r.job} className="flex flex-wrap items-center gap-2">
-              <StatusTag label={OFFERS.accept.accepted} />
-              <span className="max-w-text text-step--1">{OFFERS.accept.acceptedLine}</span>
-              <Link href={REVIEWS_PATHS.home} className="inline-flex min-h-11 items-center text-step--1 font-semibold text-primary underline-offset-4 hover:underline">
-                {REVIEWS.page.reviewJob}
-              </Link>
+            <li key={r.job}>
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusTag label={OFFERS.accept.accepted} />
+                <span className="max-w-text text-step--1">{OFFERS.accept.acceptedLine}</span>
+                <Link href={REVIEWS_PATHS.home} className="inline-flex min-h-11 items-center text-step--1 font-semibold text-primary underline-offset-4 hover:underline">
+                  {REVIEWS.page.reviewJob}
+                </Link>
+              </div>
+              <AcceptedExport r={r} model={model} />
             </li>
           ))}
         </ul>
@@ -633,15 +657,18 @@ export function OffersPage() {
           <Block title={OFFERS.page.acceptedTitle}>
             <ul className="mt-3 grid gap-3">
               {received.map((r) => (
-                <li key={r.job} className="flex flex-wrap items-center gap-2">
-                  <StatusTag label={OFFERS.accept.accepted} />
-                  <PartyName model={model} id={r.conversationId} />
-                  <Link href={threadHref(r.conversationId)} className="inline-flex min-h-11 items-center text-step--1 font-semibold text-primary underline-offset-4 hover:underline">
-                    {OFFERS.page.open}
-                  </Link>
-                  <Link href={REVIEWS_PATHS.home} className="inline-flex min-h-11 items-center text-step--1 font-semibold text-primary underline-offset-4 hover:underline">
-                    {REVIEWS.page.reviewJob}
-                  </Link>
+                <li key={r.job} className="rounded-md border border-line p-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <StatusTag label={OFFERS.accept.accepted} />
+                    <PartyName model={model} id={r.conversationId} />
+                    <Link href={threadHref(r.conversationId)} className="inline-flex min-h-11 items-center text-step--1 font-semibold text-primary underline-offset-4 hover:underline">
+                      {OFFERS.page.open}
+                    </Link>
+                    <Link href={REVIEWS_PATHS.home} className="inline-flex min-h-11 items-center text-step--1 font-semibold text-primary underline-offset-4 hover:underline">
+                      {REVIEWS.page.reviewJob}
+                    </Link>
+                  </div>
+                  <AcceptedExport r={r} model={model} />
                 </li>
               ))}
             </ul>

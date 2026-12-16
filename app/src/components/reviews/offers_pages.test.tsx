@@ -15,7 +15,8 @@ import { EM_DASH, FISHING, readable, spoken, strings } from "../copy_rules";
 import { ACCEPT_WINDOW_BLOCKS, type FoundOffer } from "../../reviews/service";
 import { buildBook } from "../messages/sample";
 import { CANNOT_ACCEPT, OFFERS, OFFERS_PATHS, outcomeLine, stateLine } from "./copy";
-import { EMPTY_FORM_STATE, EMPTY_FOUND, type OfferFormState, type OffersModel, OffersModelProvider, acceptLine, offerLine } from "./model";
+import { EMPTY_FORM_STATE, EMPTY_FOUND, type OfferFormState, type OffersModel, OffersModelProvider, acceptLine, exportShown, offerLine } from "./model";
+import { ExportView, type ExportViewProps } from "./ExportPanel";
 import { OfferForm } from "./OfferForm";
 import { AcceptForm, JobOfferPanel, OffersPage, sentState } from "./OfferPanel";
 import { termsRows } from "./TermsView";
@@ -33,6 +34,7 @@ function model(over: Partial<OffersModel> = {}): OffersModel {
     sample: false,
     live: true,
     kind: "person",
+    address: null,
     connected: true,
     otherWallet: false,
     stage: "idle",
@@ -52,6 +54,7 @@ function model(over: Partial<OffersModel> = {}): OffersModel {
     extend: nope,
     retryExtend: nope,
     giveUpExtend: nope,
+    exportHandoff: async () => ({ ok: false, choices: null, line: "x" }),
     form: EMPTY_FORM_STATE,
     prepare: async () => {},
     send: nope,
@@ -471,5 +474,83 @@ describe("the onward account typed in the accept form (the review of slice H8)",
     expect(onwardProblem(ADDRESS, OTHER)).toBeNull();
     const words = [OFFERS.accept.onward.bad, OFFERS.accept.onward.zero, OFFERS.accept.onward.business];
     expect(new Set(words).size).toBe(3);
+  });
+});
+
+describe("the export (H9)", () => {
+  const base = { conversationId: connected.id, customer: OTHER, nonce: "AQ", about: "AQ", kind: 1, partner: 1, terms: "AQ", days: 14 as const, acceptBy, earlier: [], offerId: "5", job: "9", accepted: true, onward: OTHER, handoff: "1", at: 1, ref: ("0".repeat(31) + "8") as LocalId };
+  const biz = (offered: unknown[]) =>
+    text(render(<JobOfferPanel conversation={connected} />, model({ kind: "business", store: { jobs: { v: 2, offered: offered as never[], received: [] }, sends: { v: 1, offers: [], accepts: [], extends: [] } } })));
+  const received = (over: object) => [{ job: "9", conversationId: connected.id, business: OTHER, about: "AA", acceptBy, stage: "accepted" as const, kind: 1, partner: 1, terms: null, slip: null, onward: null, handoff: "1", at: 1, ...over }];
+  const customer = (over: object, address: string | null = ADDRESS) =>
+    text(render(<JobOfferPanel conversation={connected} />, model({ address, store: { jobs: { v: 2, offered: [], received: received(over) as never[] }, sends: { v: 1, offers: [], accepts: [], extends: [] } } })));
+  const view = (props: Partial<ExportViewProps>) =>
+    renderToStaticMarkup(<ExportView partner={1} customer={OTHER} shown={null} busy={false} disabled={false} onExport={() => {}} onClose={() => {}} {...props} />);
+
+  it("the business: Export once the offer is accepted and names a partner app; not before, and only words when it names none", () => {
+    const t = biz([base]);
+    expect(t).toContain(OFFERS.export.button);
+    expect(t).toContain(OFFERS.export.lead(PARTNER_APPS[0]!.name));
+    expect(t).toContain(OFFERS.export.beingBuilt(PARTNER_APPS[0]!.name));
+    expect(biz([{ ...base, accepted: false, job: null, onward: null, handoff: null }])).not.toContain(OFFERS.export.button);
+    const none = biz([{ ...base, partner: 0 }]);
+    expect(none).not.toContain(OFFERS.export.button);
+    expect(none).toContain(OFFERS.export.noPartner);
+  });
+
+  it("the acceptor: Export when the hand-off went to this account; words, not Export, when it went to another or the offer names no partner app", () => {
+    expect(customer({})).toContain(OFFERS.export.button);
+    expect(customer({ onward: ADDRESS })).toContain(OFFERS.export.button);
+    const other = customer({ onward: OTHER });
+    expect(other).not.toContain(OFFERS.export.button);
+    expect(other).toContain(OFFERS.export.otherOnward);
+    const none = customer({ partner: 0 });
+    expect(none).not.toContain(OFFERS.export.button);
+    expect(none).toContain(OFFERS.export.noPartner);
+    // A job kept from its ticket alone knows neither: Export is offered, and the records say the rest.
+    expect(customer({ kind: null, partner: null, handoff: null })).toContain(OFFERS.export.button);
+  });
+
+  it("two JobAccepted with one offer id: the warning, word for word, before anything is sealed, and a choice of each hand-off", () => {
+    const html = view({ shown: { ok: false, choices: [{ handoff: "1", onward: OTHER }, { handoff: "2", onward: ADDRESS }], line: null } });
+    const t = text(html);
+    expect(t).toContain("This offer was sent twice and accepted twice. One agreement is enough; a second is your choice.");
+    expect(OFFERS.export.twice).toBe("This offer was sent twice and accepted twice. One agreement is enough; a second is your choice.");
+    expect(t).toContain(OFFERS.export.choiceMine(1));
+    expect(t).toContain(OFFERS.export.choiceOther(2, ADDRESS));
+    expect(t.split(OFFERS.export.exportThis).length - 1).toBe(2);
+    expect(t).not.toContain(OFFERS.export.codeTitle);
+    // Its twin, one hand-off: no warning, and the plain Export.
+    const one = text(view({}));
+    expect(one).not.toContain(OFFERS.export.twice);
+    expect(one).toContain(OFFERS.export.button);
+  });
+
+  it("an export made: the code once, grouped; the file to save and its text; the partner named in words, never linked; a refusal in its own words", async () => {
+    const { sealHandoffExport, handoffExportText, showHandoffCode } = await import("@kalux/crypto");
+    const words = new Uint8Array(termsFor(1));
+    const { file, code } = await sealHandoffExport(123n, words);
+    const made = { ok: true as const, file, text: handoffExportText(file), code, partner: 1, twice: false };
+    const html = view({ shown: made });
+    const t = text(html);
+    expect(t).toContain(showHandoffCode(code));
+    expect(showHandoffCode(code)).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/);
+    for (const w of [OFFERS.export.codeOnce, OFFERS.export.save, OFFERS.export.copy, OFFERS.export.keepApart, OFFERS.export.lost, OFFERS.export.close, OFFERS.export.beingBuilt(PARTNER_APPS[0]!.name)]) expect(t).toContain(w);
+    expect(html).toContain(made.text);
+    expect(html.includes("<a")).toBe(false);
+    expect(t).not.toContain(OFFERS.export.twice);
+    // The same, made from an offer accepted twice: the warning stays with the code.
+    expect(text(view({ shown: { ...made, twice: true } }))).toContain(OFFERS.export.twice);
+    // A refusal: its words, and no code.
+    const refused = text(view({ shown: { ok: false, choices: null, line: OFFERS.export.refusal.no_words } }));
+    expect(refused).toContain(OFFERS.export.refusal.no_words);
+    expect(refused).not.toContain(OFFERS.export.codeTitle);
+  }, 30_000);
+
+  it("every refusal of the service has words of its own", () => {
+    const lines = Object.values(OFFERS.export.refusal);
+    expect(new Set(lines).size).toBe(lines.length);
+    expect(exportShown({ ok: false, reason: "no_record" })).toEqual({ ok: false, choices: null, line: OFFERS.export.refusal.no_record });
+    expect(exportShown({ ok: false, reason: "accepted_twice", choices: [{ handoff: "1", onward: null }] })).toEqual({ ok: false, choices: [{ handoff: "1", onward: null }], line: null });
   });
 });
