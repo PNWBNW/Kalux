@@ -33,11 +33,19 @@ The pages are in `components/reviews`: the panel in each conversation (`OfferPan
 
 ## Sending an offer
 
-The business picks 7, 14 or 30 days (14 by default). The deadline (`accept_by`) is the last block
-of a whole day (core's `acceptByFor`, 28,800 blocks a day), so it says little about when the offer
-was made. Before anything is made, `sendOffer` refuses:
+Job offers are being rebuilt for the hand-off (`docs/architecture/HANDOFF.md`): no page calls
+`sendOffer` until slice H7, which adds the terms form, the partner choice and the message that
+carries the terms before the offer. Its caller gives 7, 14 or 30 days, the kind (1 a job, 2
+customer work, 3 business to business), the terms bytes as core's `encodeTerms` writes them, and
+the partner id. The deadline (`accept_by`) is the last block of a whole day (core's `acceptByFor`,
+28,800 blocks a day), so it says little about when the offer was made. Before anything is made,
+`sendOffer` refuses:
 
 - `bad_days`: not 7, 14 or 30.
+- `bad_terms`: the terms do not read strictly (core's `decodeTerms`), are of another kind than the
+  one given, or hash to 0 (core's `termsHash`; the caller draws another salt).
+- `bad_partner`: not 0 and not an id in core's partner table. Whether the partner is active on
+  chain (`partners`) is read in slice H7.
 - `not_a_business`, `no_name`: the account kept in the vault is not a business with a name.
 - `not_live`: the reviews or names program is not in this network's table.
 - `person_account`, `name_not_held`: read fresh from the chain, the account is a person's, or no
@@ -47,8 +55,11 @@ was made. Before anything is made, `sendOffer` refuses:
   connected (no pair key), or is with this account.
 
 Then, in one vault transaction and before Shield is asked, it writes the offer to core's `jobs`
-collection (`OfferedJob`: ref, conversation, customer account, the 31-byte nonce, `about`, days,
-`accept_by`) and an entry marked "asking" to `job_offer_sends`. The random bytes are drawn outside
+collection, version 2 (`OfferedJob`: ref, conversation, the other side's account, the 31-byte
+nonce, `about`, the kind, the partner id, the terms bytes, days, `accept_by`; the members later
+slices fill, the earlier deadlines, the offer id, the onward account and the hand-off value, left
+empty) and an entry marked "asking" to `job_offer_sends`. The offer carries the terms hash, the
+kind and the partner, all private; Try again sends the same ones, so the same offer id. The random bytes are drawn outside
 the transaction, which may run more than once.
 
 ## Accepting an offer
@@ -69,6 +80,9 @@ rest are counted and left out), and checks each one against the chain, read fres
 - An offer with no conversation is never listed; accepting it is refused as `no_offer`.
 
 `acceptOffer` runs the same checks again just before signing, and also refuses `already_accepted`.
+It names this account as the onward account, the one that gets the hand-off record (`Accepted`);
+choosing another, accepting an extended offer (`accept_extended`) and the acceptor's check of the
+terms are slice H8.
 An offer shows as being accepted only while a try of it is with Shield, may have reached the chain,
 or did; an acceptance that surely never reached it (declined in Shield, refused by the wallet,
 Shield failed) leaves the offer open, checked again like any other, with why under it.

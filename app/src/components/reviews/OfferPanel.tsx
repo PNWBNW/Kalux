@@ -1,18 +1,19 @@
 "use client";
 
-// The job offer panel in a conversation, and the "Job offers" page. A business sends an offer from
-// a connected conversation, with the warning that accepting lets the account review it for 365 days of 28,800 blocks
-// and the line that this app never moves the job's money; a customer checks for offers, sees each
-// one's checks, and accepts an open one. Every action goes through the offers model (model.tsx).
+// The job offer panel in a conversation, and the "Job offers" page. A business sees the offers it
+// sent and where each stands; it sends no new one here while job offers are being rebuilt for the
+// hand-off (the terms form is slice H7 of docs/architecture/HANDOFF.md). A customer checks for
+// offers, sees each one's checks, and accepts an open one. Every action goes through the offers
+// model (model.tsx).
 
 import { BriefcaseBusiness, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useId, useState } from "react";
-import { type Conversation, DEFAULT_OFFER_DAYS, type LocalId, OFFER_DAYS, type OfferDays, type OfferedJob } from "@kalux/core";
+import type { Conversation, LocalId, OfferedJob } from "@kalux/core";
 import type { OfferSend } from "../../reviews/kept";
 import { ACCEPT_WINDOW_BLOCKS, type FoundOffer, beforeBound } from "../../reviews/service";
 import { EmptyState } from "../app/EmptyState";
-import { Banner, RadioGroup } from "../app/Field";
+import { Banner } from "../app/Field";
 import { useAccountIfAny } from "../app/session";
 import { threadHref } from "../messages/copy";
 import { ChainName } from "../names/ChainName";
@@ -129,7 +130,7 @@ function SentRow({ o, model }: { o: OfferedJob; model: OffersModel }) {
     <li className="rounded-md border border-line p-4">
       <div className="flex flex-wrap items-center gap-2">
         {state === "accepted" || state === "sent" ? <StatusTag label={OFFERS.sent.states[state]} /> : <span className="font-semibold">{OFFERS.sent.states[state]}</span>}
-        <span className="text-step--1 text-muted">{OFFERS.send.days[o.days]}</span>
+        <span className="text-step--1 text-muted">{OFFERS.send.days(o.days)}</span>
         {left && state !== "accepted" ? <span className="text-step--1 text-muted">{left}</span> : null}
       </div>
       {send?.problem && state === "failed" ? <p className="mt-2 max-w-text text-step--1">{OFFERS.outcome[send.problem]}</p> : null}
@@ -151,14 +152,8 @@ function SentRow({ o, model }: { o: OfferedJob; model: OffersModel }) {
 }
 
 function BusinessSide({ conversation: c, model }: { conversation: Conversation; model: OffersModel }) {
-  const [days, setDays] = useState<OfferDays>(DEFAULT_OFFER_DAYS);
-  const [result, setResult] = useState<ActResult | null>(null);
   const [checked, setChecked] = useState<ActResult | null>(null);
-  const name = useId();
   const mine = (model.store?.jobs.offered ?? []).filter((o) => o.conversationId === c.id);
-  const connected = c.hello.status === "connected";
-  const busy = model.stage !== "idle";
-  const canSend = model.live && model.connected && connected && !busy;
 
   return (
     <div>
@@ -181,44 +176,7 @@ function BusinessSide({ conversation: c, model }: { conversation: Conversation; 
           ) : null}
         </div>
       ) : null}
-
-      {!connected ? (
-        <p className="mt-4 max-w-text text-muted">{OFFERS.panel.notConnected}</p>
-      ) : (
-        <form
-          className="mt-4"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (!canSend) return;
-            setResult(null);
-            setResult(await model.send(c.id, days));
-          }}
-        >
-          <p className="max-w-text">{OFFERS.send.lead}</p>
-          <Banner kind="warning" className="mt-3" title={OFFERS.send.warning} />
-          <p className="mt-3 max-w-text font-medium">{OFFERS.money}</p>
-          <div className="mt-4 max-w-md">
-            <RadioGroup<string>
-              name={`${name}-days`}
-              legend={OFFERS.send.daysLegend}
-              options={OFFER_DAYS.map((d) => ({ value: String(d), label: OFFERS.send.days[d] }))}
-              value={String(days)}
-              onChange={(v) => setDays(Number(v) as OfferDays)}
-            />
-            <p className="mt-2 text-step--1 text-muted">{OFFERS.send.daysLine}</p>
-          </div>
-          <h3 className="mt-4 font-semibold">{OFFERS.send.whatTitle}</h3>
-          <CheckList items={OFFERS.send.what} className="mt-2 text-step--1" />
-          <WalletLine model={model} />
-          <div className="mt-4">
-            <Button type="submit" disabled={!canSend}>
-              {busy ? OFFERS.send.sending : OFFERS.send.button}
-            </Button>
-          </div>
-          {!model.live ? <p className="mt-2 text-step--1 text-muted">{OFFERS.notLiveSend}</p> : null}
-          <Line result={result} />
-        </form>
-      )}
+      <p className="mt-4 max-w-text text-muted">{OFFERS.rebuilding}</p>
     </div>
   );
 }

@@ -3,14 +3,19 @@
 // transaction: read, decide, write. Waiting on Shield or the explorer happens between transactions,
 // and nothing random is drawn inside one (a transaction may run more than once).
 //
-// The business sends an offer from a connected conversation. Before anything is made it checks:
-// the account is a business (in the vault and on chain, `account_kind`), it holds its name now
-// (`name_of` is the key of the name the vault keeps), the program takes offers (its fee setting is
-// 0), and the conversation is connected and names the customer's account. Then it reads the height,
-// sets `accept_by` to a whole day 7, 14 or 30 days ahead (core's acceptByFor), makes a nonce (31
-// random bytes) and `about` (about.ts, from the conversation's pair key), and keeps all of it in
-// core's `jobs` collection, with an entry in this folder's own `job_offer_sends`, in one vault
-// transaction. Only then is Shield asked to send `offer`, always with a private fee (port.ts).
+// The business sends an offer from a connected conversation. Its caller gives the kind, the terms
+// bytes (core's terms.ts, part 4 of docs/architecture/HANDOFF.md) and the partner id; the terms
+// must read strictly, be of that kind and hash to a field that is not 0, and the partner must be 0
+// or an id in core's partner table. Before anything is made it checks: the account is a business
+// (in the vault and on chain, `account_kind`), it holds its name now (`name_of` is the key of the
+// name the vault keeps), the program takes offers (its fee setting is 0), and the conversation is
+// connected and names the other side's account. Then it reads the height, sets `accept_by` to a
+// whole day 7, 14 or 30 days ahead (core's acceptByFor), makes a nonce (31 random bytes) and
+// `about` (about.ts, from the conversation's pair key), and keeps all of it, with the kind, the
+// partner and the terms bytes, in core's `jobs` collection, with an entry in this folder's own
+// `job_offer_sends`, in one vault transaction. Only then is Shield asked to send `offer`, always
+// with a private fee (port.ts). No page calls this until slice H7 of the hand-off, which adds the
+// terms form, the partner choice and the message that carries the terms before the offer.
 // Try again sends the same nonce, so a second copy that lands is the same offer id; it first asks
 // the records and the explorer whether an earlier try landed, as app/src/post does.
 //
@@ -21,8 +26,9 @@
 // it is a business account on chain (`account_kind`), and more than ACCEPT_WINDOW_BLOCKS are left
 // before its deadline (beforeBound). An offer whose id already has a ReviewTicket is accepted
 // already. Accepting keeps an entry in `job_offer_sends` first, then sends `accept` with a private
-// fee and a fresh salt, `valid_until` always ACCEPT_WINDOW_BLOCKS past the height read, so below
-// the deadline and never equal to it. Once the ticket is read the job is kept in core's `jobs` by
+// fee, a fresh salt and this account as the onward account (the one that gets the hand-off record;
+// choosing another is slice H8), `valid_until` always ACCEPT_WINDOW_BLOCKS past the height read,
+// so below the deadline and never equal to it. Once the ticket is read the job is kept in core's `jobs` by
 // its job id. An unspent ticket with no acceptance entry here (a device restored from a file saved
 // before accepting) is kept too, from the ticket's own job, business and deadline (`restorable`).
 
@@ -49,6 +55,7 @@ import {
 import {
   type AccountKind,
   EMPTY_JOBS,
+  JOBS_VERSION,
   type Jobs,
   type LocalId,
   MAX_OFFERED_JOBS,
@@ -57,12 +64,16 @@ import {
   type OfferDays,
   type OfferedJob,
   type ReceivedJob,
+  type TermsKind,
   acceptByFor,
+  decodeTerms,
   isAcceptBy,
   isOfferDays,
   localIdFrom,
   parseJobs,
+  partnerApp,
   readCollection,
+  termsHash,
 } from "@kalux/core";
 import { fromBase64Url, toBase64Url } from "@kalux/crypto";
 import type { VaultSession, VaultTransaction } from "@kalux/vault";
@@ -142,6 +153,8 @@ export type OfferRefusal =
   | "not_connected"
   | "to_self"
   | "bad_days"
+  | "bad_terms"
+  | "bad_partner"
   | "bad_input"
   | "full"
   | "in_progress"
@@ -298,13 +311,48 @@ async function offerConversation(session: OffersDeps["session"], conversationId:
 
 // ---- The business: sending -----------------------------------------------------------------------
 
+/** What the caller of sendOffer gives: the days to the deadline, the kind, the terms bytes and the partner id. */
+export type OfferInput = {
+  /** 7, 14 or 30. */
+  readonly days: OfferDays;
+  /** 1 a job, 2 customer work, 3 business to business: the kind the terms are of. */
+  readonly kind: TermsKind;
+  /** The terms, as core's encodeTerms writes them, with the salt the caller drew. */
+  readonly terms: Uint8Array;
+  /** 0 for no partner app, or an id in core's partner table. Whether it is active on chain is read in slice H7. */
+  readonly partner: number;
+};
+
 /**
- * Sends a job offer in a connected conversation, `days` (7, 14 or 30) ahead. Refuses before anything
- * is made: see OfferRefusal. The nonce, `about` and the deadline are in the vault, with an entry
+ * The terms hash of an offer's terms bytes, after reading them strictly as `kind`; null when they
+ * do not read, are of another kind, or hash to 0 (the program refuses it: the caller draws another
+ * salt).
+ */
+export function termsHashOf(kind: TermsKind, terms: Uint8Array): bigint | null {
+  const read = decodeTerms(terms);
+  if (!read.ok || read.value.kind !== kind) return null;
+  const hash = termsHash(terms);
+  return hash === 0n ? null : hash;
+}
+
+/** Whether an offer may name this partner id: 0, or an id in core's partner table. */
+const isOfferedPartner = (partner: unknown): partner is number => partner === 0 || partnerApp(partner) !== undefined;
+
+/**
+ * Sends a job offer in a connected conversation, `days` (7, 14 or 30) ahead, with the kind, terms
+ * and partner its caller gives. Refuses before anything is made: see OfferRefusal. The nonce,
+ * `about`, the deadline, the kind, the partner and the terms bytes are in the vault, with an entry
  * marked "asking", before Shield is asked.
  */
-export async function sendOffer(deps: OffersDeps, conversationId: string, days: OfferDays, onStage?: (stage: SendStage) => void): Promise<OfferDone> {
+export async function sendOffer(deps: OffersDeps, conversationId: string, input: OfferInput, onStage?: (stage: SendStage) => void): Promise<OfferDone> {
+  const { days, kind, partner } = input;
   if (!isOfferDays(days)) return { ok: false, reason: "bad_days" };
+  if (!(input.terms instanceof Uint8Array)) return { ok: false, reason: "bad_terms" };
+  // A copy, so a caller that changes or wipes its array after the call changes nothing kept or sent.
+  const termsBytes = input.terms.slice();
+  const terms = termsHashOf(kind, termsBytes);
+  if (terms === null) return { ok: false, reason: "bad_terms" };
+  if (!isOfferedPartner(partner)) return { ok: false, reason: "bad_partner" };
   const standing = await businessStanding(deps);
   if (standing) return { ok: false, reason: standing };
   const conv = await offerConversation(deps.session, conversationId, deps.me.address);
@@ -322,11 +370,29 @@ export async function sendOffer(deps: OffersDeps, conversationId: string, days: 
   const ref = localIdFrom(deps.random(16));
   if (acceptBy === null) return { ok: false, reason: "bad_days" };
   if (!nonce || !about || !ref.ok) return { ok: false, reason: "bad_input" };
-  const call = offerInputs({ business: deps.me.address, to: conv.customer, nonce, acceptBy, about });
+  const call = offerInputs({ business: deps.me.address, to: conv.customer, nonce, acceptBy, about, kind, terms, partner });
   if (!call.ok) return { ok: false, reason: call.reason === "to_self" ? "to_self" : "bad_input" };
 
   const at = deps.now();
-  const offered: OfferedJob = { ref: ref.value, conversationId: conv.id, customer: conv.customer, nonce: toBase64Url(nonce), about: toBase64Url(about), days, acceptBy, job: null, accepted: false, at };
+  const offered: OfferedJob = {
+    ref: ref.value,
+    conversationId: conv.id,
+    customer: conv.customer,
+    nonce: toBase64Url(nonce),
+    about: toBase64Url(about),
+    kind,
+    partner,
+    terms: toBase64Url(termsBytes),
+    days,
+    acceptBy,
+    earlier: [],
+    offerId: null,
+    job: null,
+    accepted: false,
+    onward: null,
+    handoff: null,
+    at,
+  };
   const entry: OfferSend = { ref: ref.value, status: "asking", problem: null, mayHaveLanded: false, lastTry: { at, transactionId: null }, txIds: [] };
   const kept = await change<null, OfferRefusal>(deps.session, at, (s) => {
     if (s.jobs.offered.length >= MAX_OFFERED_JOBS || s.sends.offers.length >= MAX_OFFER_SENDS) return { refused: "full" };
@@ -359,11 +425,15 @@ function finishOffer(s: Store, offered: OfferedJob, random16: Uint8Array): Work<
   return { store: { ...s, sends: withoutOfferSend(s.sends, offered.ref) }, value: null, note: { conversationId: offered.conversationId, text: NOTE_OFFER_SENT(offered.days), random16 } };
 }
 
+/** The same offer again, from what is kept: the same nonce, `about`, kind, partner and terms, so the same offer id. */
 const offerCallOf = (deps: OffersDeps, o: OfferedJob) => {
   const nonce = fromBase64Url(o.nonce);
   const about = fromBase64Url(o.about);
-  if (!nonce || !about) return null;
-  const call = offerInputs({ business: deps.me.address, to: o.customer, nonce, acceptBy: o.acceptBy, about });
+  const bytes = fromBase64Url(o.terms);
+  if (!nonce || !about || !bytes) return null;
+  const terms = termsHashOf(o.kind, bytes);
+  if (terms === null) return null;
+  const call = offerInputs({ business: deps.me.address, to: o.customer, nonce, acceptBy: o.acceptBy, about, kind: o.kind, terms, partner: o.partner });
   return call.ok ? call.value : null;
 };
 
@@ -709,6 +779,26 @@ export async function findOffers(deps: OffersDeps): Promise<FoundOffers | { read
   }
 }
 
+/**
+ * An accepted job as kept on this side. The members of the hand-off (the kind, the partner, the
+ * terms, the slip, the onward account and the hand-off value) are filled by later slices of
+ * docs/architecture/HANDOFF.md and are left empty here.
+ */
+const receivedOf = (job: string, conversationId: LocalId, business: string, about: string, acceptBy: number): Omit<ReceivedJob, "at"> => ({
+  job,
+  conversationId,
+  business,
+  about,
+  acceptBy,
+  stage: "accepted",
+  kind: null,
+  partner: null,
+  terms: null,
+  slip: null,
+  onward: null,
+  handoff: null,
+});
+
 /** A received job made from an unspent ticket alone, and the offer id the ticket names. */
 type FromTicket = { readonly offerId: string; readonly job: ReceivedJob };
 
@@ -750,9 +840,9 @@ async function restorable(deps: OffersDeps, records: readonly unknown[], convers
       if (c) tie = { conversationId: c.id, about: await aboutFor(c.pairKey, deps.random(16)) };
     }
     if (!tie) continue;
-    const received: ReceivedJob = { job, conversationId: tie.conversationId, business: ticket.business, about: toBase64Url(tie.about), acceptBy: ticket.acceptBy, stage: "accepted", at };
+    const received: ReceivedJob = { ...receivedOf(job, tie.conversationId, ticket.business, toBase64Url(tie.about), ticket.acceptBy), at };
     // Only a job that reads back as core's: one that would not would lock every later look out.
-    if (!parseJobs({ v: 1, offered: [], received: [received] }).ok) continue;
+    if (!parseJobs({ v: JOBS_VERSION, offered: [], received: [received] }).ok) continue;
     out.push({ offerId, job: received });
   }
   return out;
@@ -775,7 +865,7 @@ async function keepTickets(deps: OffersDeps, tickets: ReadonlyMap<string, { job:
       if (!t) continue;
       sends = withoutAcceptSend(sends, a.offerId);
       if (!jobs.received.some((r) => r.job === t.job) && jobs.received.length < MAX_RECEIVED_JOBS) {
-        jobs = withReceived(jobs, { job: t.job, conversationId: a.conversationId, business: a.from, about: a.about, acceptBy: a.acceptBy, stage: "accepted", at });
+        jobs = withReceived(jobs, { ...receivedOf(t.job, a.conversationId, a.from, a.about, a.acceptBy), at });
         note ??= { conversationId: a.conversationId, text: NOTE_OFFER_ACCEPTED, random16 };
       }
     }
@@ -836,7 +926,8 @@ export async function acceptOffer(deps: OffersDeps, offerId: string, onStage?: (
     // Never the deadline itself: the state above is "open" only while beforeBound holds.
     if (!beforeBound(found.height, offer.acceptBy)) return { ok: false, reason: "past_accept_by" };
     const validUntil = found.height + ACCEPT_WINDOW_BLOCKS;
-    const call = acceptInputs(offer.record, salt, validUntil);
+    // This account takes the hand-off record (Accepted): naming another onward account is slice H8.
+    const call = acceptInputs(offer.record, salt, deps.me.address, validUntil);
     if (!call.ok) return { ok: false, reason: call.reason === "past_accept_by" ? "past_accept_by" : "bad_input" };
     const at = deps.now();
     const asking = await change<AcceptSend, AcceptRefusal>(deps.session, at, (s) => {

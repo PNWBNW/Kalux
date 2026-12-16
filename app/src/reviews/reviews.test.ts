@@ -18,7 +18,7 @@ import { reviewsPort } from "./port";
 import { REVIEWS_PAGE_SIZE, readAccountReviews, readProfileReviews, summarize } from "./profile";
 import { REVIEW_SENDS_COLLECTION, parseReviewSends } from "./review_sends";
 import { ACCEPT_WINDOW_BLOCKS, type OffersDeps, RESEND_WAIT_MS, acceptOffer, findOffers, loadStore, sendOffer } from "./service";
-import { CLEARED_TEXT, type FakeReviews, REPLY_FN, REVIEW_FN, REVISE_FN, WITHDRAW_FN, fakeReviews, idOf, namesText, reviewsText } from "./test_support";
+import { CLEARED_TEXT, type FakeReviews, REPLY_FN, REVIEW_FN, REVISE_FN, WITHDRAW_FN, fakeReviews, idOf, namesText, offerOf, reviewsText } from "./test_support";
 import { REVIEWS_COLLECTION, checkReviews, giveUpReply, giveUpReview, loadReviewStore, replyToReview, retryReply, retryReview, reviseReview, withdrawReview, writeReview } from "./writing";
 
 const PIN = vi.hoisted(() => ({ edition: 0, sha256: "ca48b8924f18e4afe20ab5d1aff3edda7f3d111d7795683007ba66dfbfd65026" }));
@@ -68,7 +68,7 @@ async function accepted() {
 
 /** One more offer from Ben, accepted by Ana: the new job's id. */
 async function anotherJob(t: { fake: FakeReviews; ana: Party; ben: Party; benId: string }): Promise<string> {
-  expect(await sendOffer(t.ben.offers, t.benId as never, 14)).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
+  expect(await sendOffer(t.ben.offers, t.benId as never, offerOf(14))).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
   const found = await findOffers(t.ana.offers);
   if (!found.ok) throw new Error(found.reason);
   const open = found.offers.find((o) => o.state === "open");
@@ -495,7 +495,7 @@ describe("a device restored from a file saved before accepting", () => {
     if (!benBook.ok) throw new Error();
     expect((await sayHello(ben.deps, benBook.book.index.entries[0]!.id, "Hi")).ok).toBe(true);
     expect((await refresh(ana.deps)).ok).toBe(true);
-    expect(await sendOffer(ben.offers, benBook.book.index.entries[0]!.id, 14)).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
+    expect(await sendOffer(ben.offers, benBook.book.index.entries[0]!.id, offerOf(14))).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
     const found = await findOffers(ana.offers);
     const open = found.ok ? found.offers.find((o) => o.state === "open") : undefined;
     if (!open) throw new Error("no open offer");

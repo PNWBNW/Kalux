@@ -31,13 +31,12 @@ function model(over: Partial<OffersModel> = {}): OffersModel {
     connected: true,
     otherWallet: false,
     stage: "idle",
-    store: { jobs: { v: 1, offered: [], received: [] }, sends: { v: 1, offers: [], accepts: [] } },
+    store: { jobs: { v: 2, offered: [], received: [] }, sends: { v: 1, offers: [], accepts: [] } },
     problem: null,
     height: 2_000_000,
     found: EMPTY_FOUND,
     checking: false,
     parties: [{ name: connected.them.name, account: connected.them.address, id: connected.id }],
-    send: nope,
     retry: nope,
     giveUp: nope,
     checkSent: nope,
@@ -100,31 +99,35 @@ describe("the words", () => {
 });
 
 describe("the panel, a business", () => {
-  it("offers 7, 14 or 30 days with 14 picked, the warning, the money line and what is sent", () => {
+  it("sends no new offer while job offers are being rebuilt: no form, no days, no send button, and the line that says so", () => {
     const html = render(<JobOfferPanel conversation={connected} />, model({ kind: "business" }));
     const t = text(html);
-    expect(t).toContain(OFFERS.send.warning);
-    expect(t).toContain(OFFERS.money);
-    for (const w of OFFERS.send.what) expect(t).toContain(w);
-    for (const d of [7, 14, 30]) expect(html).toContain(`value="${d}"`);
-    expect(html).toMatch(/checked="" value="14"/);
-    expect((html.match(/type="radio"/g) ?? []).length).toBe(3);
-    expect(t).toContain(OFFERS.send.button);
-    expect(html).not.toMatch(/<button[^>]*type="submit"[^>]*\sdisabled=""/);
+    expect(t).toContain(OFFERS.rebuilding);
+    expect(OFFERS.rebuilding).toBe("Job offers are being rebuilt. Until that is done, no offer can be sent from here.");
+    for (const w of [OFFERS.send.button, OFFERS.send.warning, OFFERS.send.lead, OFFERS.send.daysLegend, ...OFFERS.send.what]) expect(t).not.toContain(w);
+    expect(html).not.toContain("<form");
+    expect(html).not.toContain('type="radio"');
+    expect(html).not.toContain('type="submit"');
     expect(html).toMatch(new RegExp(`href="${OFFERS_PATHS.home.replace(/\/$/, "")}/?"`));
   });
 
-  it("with the program absent: being built, nothing can be sent", () => {
-    const html = render(<JobOfferPanel conversation={connected} />, model({ kind: "business", live: false }));
-    expect(text(html)).toContain(OFFERS.beingBuilt);
-    expect(text(html)).toContain(OFFERS.notLive);
-    expect(text(html)).toContain(OFFERS.notLiveSend);
-    expect(html).toMatch(/<button[^>]*type="submit"[^>]*\sdisabled=""/);
+  it("the customer's side of the same conversation still finds and checks offers: the rebuilding line is the business's only", () => {
+    const t = text(render(<JobOfferPanel conversation={connected} />, model({ kind: "person" })));
+    expect(t).not.toContain(OFFERS.rebuilding);
+    expect(t).toContain(OFFERS.find.button);
   });
 
-  it("in a conversation not connected yet: no form", () => {
+  it("with the program absent: being built, and still no form", () => {
+    const html = render(<JobOfferPanel conversation={connected} />, model({ kind: "business", live: false }));
+    expect(text(html)).toContain(OFFERS.beingBuilt);
+    expect(text(html)).toContain(OFFERS.rebuilding);
+    expect(html).not.toContain("<form");
+  });
+
+  it("in a conversation not connected yet: the same line, no form", () => {
     const html = render(<JobOfferPanel conversation={waiting} />, model({ kind: "business" }));
-    expect(text(html)).toContain(OFFERS.panel.notConnected);
+    expect(text(html)).toContain(OFFERS.rebuilding);
+    expect(html).not.toContain("<form");
     expect(html).not.toContain('type="radio"');
   });
 
@@ -136,7 +139,7 @@ describe("the panel, a business", () => {
       { ...base, ref: "0".repeat(31) + "3" },
     ] as never[];
     const sends = [{ ref: "0".repeat(31) + "3", status: "failed", problem: "declined", mayHaveLanded: false, lastTry: null, txIds: [] }] as never[];
-    const html = render(<JobOfferPanel conversation={connected} />, model({ kind: "business", store: { jobs: { v: 1, offered, received: [] }, sends: { v: 1, offers: sends, accepts: [] } } }));
+    const html = render(<JobOfferPanel conversation={connected} />, model({ kind: "business", store: { jobs: { v: 2, offered, received: [] }, sends: { v: 1, offers: sends, accepts: [] } } }));
     const t = text(html);
     for (const s of [OFFERS.sent.states.accepted, OFFERS.sent.states.sent, OFFERS.sent.states.failed, OFFERS.outcome.declined, OFFERS.sent.retry, OFFERS.sent.check]) expect(t).toContain(s);
     expect(t.split(OFFERS.sent.retry).length - 1).toBe(1);
@@ -158,7 +161,7 @@ describe("the time to accept (C1)", () => {
 
   it("a business's sent offer in its last stretch: an acceptance can still arrive, so the deadline is not called passed", () => {
     const base = { conversationId: connected.id, customer: OTHER, nonce: "AQ", about: "AQ", days: 14 as const, acceptBy, job: null, accepted: false, at: 1, ref: "0".repeat(31) + "2" };
-    const at = (height: number) => text(render(<JobOfferPanel conversation={connected} />, model({ kind: "business", height, store: { jobs: { v: 1, offered: [base] as never[], received: [] }, sends: { v: 1, offers: [], accepts: [] } } })));
+    const at = (height: number) => text(render(<JobOfferPanel conversation={connected} />, model({ kind: "business", height, store: { jobs: { v: 2, offered: [base] as never[], received: [] }, sends: { v: 1, offers: [], accepts: [] } } })));
     for (const h of [acceptBy - 500, acceptBy - ACCEPT_WINDOW_BLOCKS, acceptBy]) {
       expect(at(h)).toContain(OFFERS.sent.closing);
       expect(at(h)).not.toContain(OFFERS.sent.deadlinePassed);
@@ -192,7 +195,7 @@ describe("the panel, a customer", () => {
   it("an open offer whose last acceptance was declined in Shield: why, under the row, and Accept again; never 'on its way'", () => {
     const o = offer("open");
     const kept = { offerId: o.offerId, conversationId: connected.id, from: OTHER, about: "AA", acceptBy, status: "failed" as const, problem: "declined" as const, mayHaveLanded: false, lastTry: null, landBy: 2_001_200, txIds: [] };
-    const t = text(render(<JobOfferPanel conversation={connected} />, model({ found: { ...EMPTY_FOUND, offers: [o] }, store: { jobs: { v: 1, offered: [], received: [] }, sends: { v: 1, offers: [], accepts: [kept] } } })));
+    const t = text(render(<JobOfferPanel conversation={connected} />, model({ found: { ...EMPTY_FOUND, offers: [o] }, store: { jobs: { v: 2, offered: [], received: [] }, sends: { v: 1, offers: [], accepts: [kept] } } })));
     expect(t).toContain(OFFERS.outcome.declined);
     expect(t).toContain(OFFERS.accept.button);
     expect(t).not.toContain(OFFERS.accept.lines.accepting);
@@ -214,8 +217,8 @@ describe("the panel, a customer", () => {
 
   it("offers of another conversation are not shown here; an accepted job is", () => {
     const other = (Object.keys(Object.fromEntries(book.conversations)).find((k) => k !== connected.id) ?? "") as LocalId;
-    const received = [{ job: "9", conversationId: connected.id, business: OTHER, about: "AA", acceptBy, stage: "accepted" as const, at: 1 }];
-    const t = text(render(<JobOfferPanel conversation={connected} />, model({ found: { ...EMPTY_FOUND, offers: [offer("open", other)] }, store: { jobs: { v: 1, offered: [], received }, sends: { v: 1, offers: [], accepts: [] } } })));
+    const received = [{ job: "9", conversationId: connected.id, business: OTHER, about: "AA", acceptBy, stage: "accepted" as const, kind: null, partner: null, terms: null, slip: null, onward: null, handoff: null, at: 1 }];
+    const t = text(render(<JobOfferPanel conversation={connected} />, model({ found: { ...EMPTY_FOUND, offers: [offer("open", other)] }, store: { jobs: { v: 2, offered: [], received }, sends: { v: 1, offers: [], accepts: [] } } })));
     expect(t).not.toContain(OFFERS.accept.button);
     expect(t).toContain(OFFERS.accept.lines.accepted);
   });

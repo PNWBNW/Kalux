@@ -1,9 +1,12 @@
-// Every word the job offer pages show: the panel in a conversation (send an offer, or find, check
-// and accept one) and the "Job offers" page. Plain and direct, no dashes for pauses, nothing from
-// fishing. What is not live says so (rule K-04): the reviews program is not deployed, so no offer
-// is sent or accepted until it is.
+// Every word the job offer pages show: the panel in a conversation (the business's offers, or find,
+// check and accept one) and the "Job offers" page. Plain and direct, no dashes for pauses, nothing
+// from fishing. What is not live says so (rule K-04): the reviews program is not deployed, so no
+// offer is sent or accepted until it is. Job offers are being rebuilt for the hand-off
+// (docs/architecture/HANDOFF.md): no page sends one until slice H7 brings the terms form, so the
+// words of the old sending form (`send` but `send.days`, `notLiveSend`, `panel.notConnected`) are
+// drawn nowhere until then; the business sees `rebuilding` where the form was.
 
-import { OFFER_DAYS, type OfferDays, PRODUCT_NAME } from "@kalux/core";
+import { PRODUCT_NAME } from "@kalux/core";
 import type { OutboxProblem } from "../../messages/outbox";
 import type { AcceptRefusal, OfferRefusal, OfferState } from "../../reviews/service";
 import { ACCEPT_WINDOW_BLOCKS } from "../../reviews/window";
@@ -33,6 +36,8 @@ export const OFFERS = {
     none: "Connect Shield to the account linked to this one to send or check job offers. Nothing was sent.",
     other: "Shield is connected to another account than this one's. Nothing is sent or read.",
   },
+  /** What the business sees where the sending form was, until slice H7 of the hand-off. */
+  rebuilding: "Job offers are being rebuilt. Until that is done, no offer can be sent from here.",
   panel: {
     title: "Job offer",
     all: "All job offers",
@@ -43,7 +48,7 @@ export const OFFERS = {
     lead: "Send a job offer before work starts. The other account accepts it, and from then on it can review your business.",
     warning: `Accepting this lets the account review you until ${DAY_WORDS.blockDays(365)} after the deadline, about ${realDays(365)} days at today's pace, whether or not the job goes ahead.`,
     daysLegend: "How long they have to accept",
-    days: Object.fromEntries(OFFER_DAYS.map((d) => [d, `${d} days`])) as Record<OfferDays, string>,
+    days: (d: number): string => (d === 1 ? "1 day" : `${d} days`),
     daysLine: `The deadline is the end of a whole day, so it says little about when the offer was made. The offer can be accepted until ${LAST_STRETCH} before it. ${DAY_WORDS.dayHere}`,
     whatTitle: "What is sent",
     what: [
@@ -139,6 +144,8 @@ export const OFFERS = {
     not_connected: "You are not connected in this conversation yet. Nothing was sent.",
     to_self: "An offer cannot go to your own account. Nothing was sent.",
     bad_days: "Pick 7, 14 or 30 days. Nothing was sent.",
+    bad_terms: "The terms of this offer could not be read. Nothing was sent.",
+    bad_partner: "This offer names a partner app this app does not know. Nothing was sent.",
     bad_input: "That offer could not be made. Nothing was sent.",
     full: "This account keeps as many offers as it can. Nothing was sent.",
     in_progress: "This is being sent from another tab. Nothing more was sent.",
@@ -159,7 +166,7 @@ export const OFFERS = {
     sentTitle: "Offers you sent",
     receivedTitle: "Offers you received",
     acceptedTitle: "Jobs you accepted",
-    noneSent: "No job offers sent yet. Send one from a conversation.",
+    noneSent: "No job offers sent yet.",
     noneReceived: "No job offers found. Check for them, or ask the business for one in your conversation.",
     open: "Open the conversation",
     unnamed: "An account with no name",

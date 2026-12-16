@@ -2,16 +2,35 @@
 // The two vault collections behind job offers and reviews (collections.ts
 // routes them; the reviews program is `kalux_reviews_v1`, not deployed yet):
 //
-//   jobs      offered: the job offers this business made. Each is written
-//             before Shield is asked to send it, with the nonce (31 random
-//             bytes, the secret half of the job id) and `about` (32 bytes tying
-//             the offer to its conversation), so a lock, a reload or a second
-//             tab never loses them and a retry sends the same offer. The job id
-//             is null until the business's own copy of the offer is read from
-//             the chain; `accepted` once its acceptance record is read.
+//   jobs      version 2. offered: the job offers this business made. Each is
+//             written before Shield is asked to send it, with the nonce (31
+//             random bytes, the secret half of the job id), `about` (32 bytes
+//             tying the offer to its conversation), the kind, the partner id
+//             and the terms bytes whose hash the offer carries, so a lock, a
+//             reload or a second tab never loses them and a retry sends the
+//             same offer. The job id is null until the business's own copy of
+//             the offer is read from the chain; `accepted` once its acceptance
+//             record is read.
 //             received: the job offers this account received and checked, by
 //             job id, and how far each got: offered, accepted (the ticket is
 //             held) or lapsed (it can no longer be accepted).
+//
+//             Version 2 is the hand-off's (docs/architecture/HANDOFF.md, part
+//             12, "Core"). Some of its members are filled by later slices and
+//             are empty until then: of an offered job the offer id, the earlier
+//             deadlines (an extension moves `acceptBy` and keeps the old one
+//             here), the onward account and the hand-off value; of a received
+//             job the kind, the partner id, the terms bytes, the slip used, the
+//             onward account and the hand-off value. Version 1 is not migrated:
+//             it was never written on a real build, where every send stops as
+//             "not live" before the vault (no program is in chain's table), so
+//             a version 1 value reads as an unknown version.
+//
+//             The terms bytes are kept by their shape only, as words are (below):
+//             their size, and the kind in their second byte. The strict reader
+//             (terms.ts) runs where they are made and where they are read from a
+//             message; a later version that reads them more strictly must still
+//             open this collection.
 //   reviews   written: the reviews this account wrote, by job id, kept before
 //             Shield is asked, with the revision being sent (0, then 1 once
 //             revised) and whether the latest change is seen on chain.
@@ -40,7 +59,9 @@ import { fromBase64Url } from "@kalux/crypto";
 import { isAddress } from "./conversation";
 import { type LocalId, isLocalId } from "./ids";
 import { type Result, fail, hasOnlyKeys, isRecord, ok } from "./result";
-import { type OfferDays, REPLY_WORDS_RULE, REVIEW_WORDS_RULE, isAcceptBy, isOfferDays, isStars, isWrittenTagByte } from "./review";
+import { isPartnerField } from "./partners";
+import { REPLY_WORDS_RULE, REVIEW_WORDS_RULE, isAcceptBy, isOfferDayCount, isStars, isWrittenTagByte } from "./review";
+import { TERMS_HEADER_BYTES, TERMS_MAX_BYTES, type TermsKind } from "./terms";
 import { type TextRule, isClean, textProblems } from "./text";
 
 export const MAX_OFFERED_JOBS = 1_000;
@@ -79,23 +100,52 @@ function listOf<T>(raw: unknown, max: number, parse: (v: unknown) => T | null): 
 
 // ---- jobs --------------------------------------------------------------------------------
 
+/** The version of the jobs collection this app writes. */
+export const JOBS_VERSION = 2;
+/** The most deadlines an offered job keeps besides its current one: one for each extension. */
+export const MAX_EARLIER_DEADLINES = 64;
+
+const isKind = (v: unknown): v is TermsKind => v === 1 || v === 2 || v === 3;
+const isDeadline = (v: unknown): v is number => isAcceptBy(v);
+/** Terms bytes by their shape: base64url of a size a terms value can have, with `kind` in the second byte. */
+const isTermsOf = (v: unknown, kind: TermsKind): v is string => {
+  const b = fromBase64Url(v);
+  return b !== null && b.length >= TERMS_HEADER_BYTES + 2 && b.length <= TERMS_MAX_BYTES && b[1] === kind;
+};
+const orNull = <T>(v: unknown, test: (x: unknown) => x is T): v is T | null => v === null || test(v);
+
 export type OfferedJob = {
   /** A local reference: the job id is not known until the offer is on chain. */
   readonly ref: LocalId;
   readonly conversationId: LocalId;
-  /** The customer's account the offer goes to. */
+  /** The account the offer goes to. */
   readonly customer: string;
   /** base64url of the 31-byte nonce. */
   readonly nonce: string;
   /** base64url of the 32 bytes of `about`. */
   readonly about: string;
-  readonly days: OfferDays;
-  /** The offer's deadline: a whole day. */
+  /** The kind of offer: 1 a job, 2 customer work, 3 business to business. */
+  readonly kind: TermsKind;
+  /** The partner app's id (core's partner table), 0 for none. */
+  readonly partner: number;
+  /** base64url of the terms bytes the offer's terms hash is made from. */
+  readonly terms: string;
+  /** How many days ahead the first deadline was set: 1 to 365. */
+  readonly days: number;
+  /** The offer's deadline now: a whole day. */
   readonly acceptBy: number;
+  /** Its earlier deadlines, oldest first, each earlier than the next and than `acceptBy`. Empty until a later slice extends. */
+  readonly earlier: readonly number[];
+  /** The offer id, as the decimal text of its field, once read. Null until a later slice keeps it. */
+  readonly offerId: string | null;
   /** The job id from the business's copy of the offer, once read; null before. */
   readonly job: string | null;
   /** The customer accepted it (the acceptance record is read). Only with a job id. */
   readonly accepted: boolean;
+  /** The onward account named in the acceptance, from JobAccepted. Only once accepted; null until a later slice keeps it. */
+  readonly onward: string | null;
+  /** The hand-off value, from JobAccepted, as decimal text. With the onward account and only with it. */
+  readonly handoff: string | null;
   /** When it was kept, by this device's clock. */
   readonly at: number;
 };
@@ -111,40 +161,102 @@ export type ReceivedJob = {
   readonly about: string;
   readonly acceptBy: number;
   readonly stage: ReceivedStage;
+  /** The kind of offer, from its record. Null until a later slice keeps it, and for a job kept from a ticket alone. */
+  readonly kind: TermsKind | null;
+  /** The partner id, from the offer record. Null as `kind` is. */
+  readonly partner: number | null;
+  /** base64url of the terms bytes read from the offer message. Null until a later slice keeps them. */
+  readonly terms: string | null;
+  /** The deadline of the slip the acceptance used, or null for none (or not kept). */
+  readonly slip: number | null;
+  /** The onward account the acceptance named. Null until a later slice keeps it. */
+  readonly onward: string | null;
+  /** The hand-off value, as decimal text, when this account holds the Accepted record. Null until a later slice keeps it. */
+  readonly handoff: string | null;
   readonly at: number;
 };
 
-export type Jobs = { readonly v: 1; readonly offered: readonly OfferedJob[]; readonly received: readonly ReceivedJob[] };
+export type Jobs = { readonly v: 2; readonly offered: readonly OfferedJob[]; readonly received: readonly ReceivedJob[] };
 
-export const EMPTY_JOBS: Jobs = Object.freeze({ v: 1, offered: Object.freeze([]), received: Object.freeze([]) }) as Jobs;
+export const EMPTY_JOBS: Jobs = Object.freeze({ v: 2, offered: Object.freeze([]), received: Object.freeze([]) }) as Jobs;
+
+const OFFERED_KEYS = ["ref", "conversationId", "customer", "nonce", "about", "kind", "partner", "terms", "days", "acceptBy", "earlier", "offerId", "job", "accepted", "onward", "handoff", "at"];
 
 function offeredJob(v: unknown): OfferedJob | null {
-  if (!isRecord(v) || !hasOnlyKeys(v, ["ref", "conversationId", "customer", "nonce", "about", "days", "acceptBy", "job", "accepted", "at"])) return null;
+  if (!isRecord(v) || !hasOnlyKeys(v, OFFERED_KEYS)) return null;
   if (!isLocalId(v.ref) || !isLocalId(v.conversationId) || !isAddress(v.customer) || !isNonce(v.nonce) || !isBytes(v.about, JOB_ABOUT_BYTES)) return null;
-  if (!isOfferDays(v.days) || !isAcceptBy(v.acceptBy) || !(v.job === null || isJobId(v.job)) || typeof v.accepted !== "boolean" || !isTime(v.at)) return null;
+  if (!isKind(v.kind) || !isPartnerField(v.partner) || !isTermsOf(v.terms, v.kind)) return null;
+  if (!isOfferDayCount(v.days) || !isAcceptBy(v.acceptBy) || !(v.job === null || isJobId(v.job)) || typeof v.accepted !== "boolean" || !isTime(v.at)) return null;
+  const earlier = listOf(v.earlier, MAX_EARLIER_DEADLINES, (x) => (isDeadline(x) ? x : null));
+  if (!earlier || [...earlier, v.acceptBy].some((d, i, all) => i > 0 && d <= (all[i - 1] as number))) return null;
+  if (!orNull(v.offerId, isJobId) || !orNull(v.onward, isAddress) || !orNull(v.handoff, isJobId)) return null;
   if (v.accepted && v.job === null) return null;
-  return { ref: v.ref, conversationId: v.conversationId, customer: v.customer, nonce: v.nonce, about: v.about, days: v.days, acceptBy: v.acceptBy, job: v.job, accepted: v.accepted, at: v.at };
+  if ((v.onward === null) !== (v.handoff === null) || (v.onward !== null && !v.accepted)) return null;
+  return {
+    ref: v.ref,
+    conversationId: v.conversationId,
+    customer: v.customer,
+    nonce: v.nonce,
+    about: v.about,
+    kind: v.kind,
+    partner: v.partner,
+    terms: v.terms,
+    days: v.days,
+    acceptBy: v.acceptBy,
+    earlier,
+    offerId: v.offerId,
+    job: v.job,
+    accepted: v.accepted,
+    onward: v.onward,
+    handoff: v.handoff,
+    at: v.at,
+  };
 }
 
+const RECEIVED_KEYS = ["job", "conversationId", "business", "about", "acceptBy", "stage", "kind", "partner", "terms", "slip", "onward", "handoff", "at"];
+
 function receivedJob(v: unknown): ReceivedJob | null {
-  if (!isRecord(v) || !hasOnlyKeys(v, ["job", "conversationId", "business", "about", "acceptBy", "stage", "at"])) return null;
+  if (!isRecord(v) || !hasOnlyKeys(v, RECEIVED_KEYS)) return null;
   if (!isJobId(v.job) || !isLocalId(v.conversationId) || !isAddress(v.business) || !isBytes(v.about, JOB_ABOUT_BYTES)) return null;
   if (!isAcceptBy(v.acceptBy) || !(RECEIVED_STAGES as readonly unknown[]).includes(v.stage) || !isTime(v.at)) return null;
-  return { job: v.job, conversationId: v.conversationId, business: v.business, about: v.about, acceptBy: v.acceptBy, stage: v.stage as ReceivedStage, at: v.at };
+  // The kind and the partner come from one record: both or neither. Terms bytes need the kind they are of.
+  if (!orNull(v.kind, isKind) || !orNull(v.partner, isPartnerField) || (v.kind === null) !== (v.partner === null)) return null;
+  if (!(v.terms === null || (v.kind !== null && isTermsOf(v.terms, v.kind)))) return null;
+  if (!orNull(v.slip, isDeadline) || !orNull(v.onward, isAddress) || !orNull(v.handoff, isJobId)) return null;
+  if (v.onward === v.business || (v.handoff !== null && v.onward === null)) return null;
+  return {
+    job: v.job,
+    conversationId: v.conversationId,
+    business: v.business,
+    about: v.about,
+    acceptBy: v.acceptBy,
+    stage: v.stage as ReceivedStage,
+    kind: v.kind,
+    partner: v.partner,
+    terms: v.terms,
+    slip: v.slip,
+    onward: v.onward,
+    handoff: v.handoff,
+    at: v.at,
+  };
 }
 
 /**
- * The jobs collection. Damaged when: an entry is not of its shape; an offer was accepted with no
- * job id; two offers share a reference, a nonce or a job id; two received offers share a job id.
+ * The jobs collection, version 2. Damaged when: an entry is not of its shape (every member
+ * present); an offer was accepted with no job id, or has an onward account or hand-off value
+ * without being accepted, or one without the other; its deadlines do not rise; two offers share a
+ * reference, a nonce, an offer id or a job id; two received offers share a job id; a received
+ * job's onward account is its business, or it has a hand-off value with no onward account.
  */
 export function parseJobs(raw: unknown): Result<Jobs, "damaged"> {
-  if (!isRecord(raw) || !hasOnlyKeys(raw, ["v", "offered", "received"]) || raw.v !== 1) return fail("damaged");
+  if (!isRecord(raw) || !hasOnlyKeys(raw, ["v", "offered", "received"]) || raw.v !== JOBS_VERSION) return fail("damaged");
   const offered = listOf(raw.offered, MAX_OFFERED_JOBS, offeredJob);
   const received = listOf(raw.received, MAX_RECEIVED_JOBS, receivedJob);
   if (!offered || !received) return fail("damaged");
   const offeredIds = offered.flatMap((o) => (o.job === null ? [] : [o.job]));
-  if (!unique(offered.map((o) => o.ref)) || !unique(offered.map((o) => o.nonce)) || !unique(offeredIds) || !unique(received.map((r) => r.job))) return fail("damaged");
-  return ok({ v: 1, offered, received });
+  const offerIds = offered.flatMap((o) => (o.offerId === null ? [] : [o.offerId]));
+  if (!unique(offered.map((o) => o.ref)) || !unique(offered.map((o) => o.nonce)) || !unique(offeredIds) || !unique(offerIds) || !unique(received.map((r) => r.job))) return fail("damaged");
+  return ok({ v: JOBS_VERSION, offered, received });
 }
 
 // ---- reviews ------------------------------------------------------------------------------

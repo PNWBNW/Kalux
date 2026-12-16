@@ -8,7 +8,8 @@
 //   ?programs=absent the programs as they are on the real build today
 
 import type { AccountKind, Jobs, LocalId, OfferedJob, ReceivedJob, WrittenReview } from "@kalux/core";
-import { acceptByFor } from "@kalux/core";
+import { acceptByFor, encodeTerms } from "@kalux/core";
+import { toBase64Url } from "@kalux/crypto";
 import { type ReactNode, Suspense, useEffect, useState } from "react";
 import type { OfferSend, Sends } from "../../reviews/kept";
 import type { ReviewsPageRead, ShownReview } from "../../reviews/profile";
@@ -32,6 +33,14 @@ const B64 = (n: number, fill: number) => btoa(String.fromCharCode(...new Array(n
 const lid = (n: number) => n.toString(16).padStart(32, "0") as LocalId;
 const ADDRESS = "aleo1lqmly7ez2k48ajf5hs92ulphaqr05qm4n8qwzj8v0yprmasgpqgsez59gg";
 
+/** Sample terms of a job, as core writes them, for the offers kept: the pages draw nothing of them yet. */
+function sampleTerms(fill: number): string {
+  const salt = new Uint8Array(32).fill(fill);
+  const bytes = encodeTerms({ kind: 1, salt, title: "Sample job", employmentType: 1, payType: 1, currency: 1, rate: 3000, payFrequency: 2, startDate: { year: 2027, month: 1, day: 4 }, minutesAWeek: 0, weekStart: 1, workDays: 0, letter: "" });
+  if (!bytes.ok) throw new Error("the sample terms do not write");
+  return toBase64Url(bytes.value);
+}
+
 function parties(): Party[] {
   const book = buildBook();
   return [...book.conversations.values()].map((c) => ({ name: c.them.name, account: c.them.address, id: c.id }));
@@ -51,18 +60,25 @@ function store(conversationId: LocalId): { jobs: Jobs; sends: Sends } {
     customer: ADDRESS,
     nonce: B64(31, ref),
     about: B64(32, ref),
+    kind: 1,
+    partner: 0,
+    terms: sampleTerms(ref),
     days,
     acceptBy: ACCEPT_BY,
+    earlier: [],
+    offerId: null,
     job: null,
     accepted: false,
+    onward: null,
+    handoff: null,
     at: 1_800_000_000_000,
     ...extra,
   });
   const failed: OfferSend = { ref: lid(902), status: "failed", problem: "declined", mayHaveLanded: false, lastTry: null, txIds: [] };
   const unsure: OfferSend = { ref: lid(903), status: "failed", problem: "uncertain", mayHaveLanded: true, lastTry: { at: 1_800_000_000_000, transactionId: null }, txIds: [] };
-  const received: ReceivedJob = { job: "1234567890123456789", conversationId, business: ADDRESS, about: B64(32, 7), acceptBy: PASSED, stage: "accepted", at: 1_800_000_000_000 };
+  const received: ReceivedJob = { job: "1234567890123456789", conversationId, business: ADDRESS, about: B64(32, 7), acceptBy: PASSED, stage: "accepted", kind: null, partner: null, terms: null, slip: null, onward: null, handoff: null, at: 1_800_000_000_000 };
   return {
-    jobs: { v: 1, offered: [offered(1, 14, { job: "987654321", accepted: true }), offered(2, 7), offered(3, 30)], received: [received] },
+    jobs: { v: 2, offered: [offered(1, 14, { job: "987654321", accepted: true }), offered(2, 7), offered(3, 30)], received: [received] },
     sends: { v: 1, offers: [failed, unsure], accepts: [] },
   };
 }
@@ -98,7 +114,6 @@ export function SampleOffers({ children }: { children: ReactNode }) {
     found: { busy: false, offers: found(id, other), ignored: 1, line: null },
     checking: false,
     parties: all,
-    send: no,
     retry: no,
     giveUp: no,
     checkSent: no,
@@ -153,7 +168,7 @@ function reviewParties(): Party[] {
 function customerStore(ids: readonly LocalId[]): ReviewStore {
   const at = (i: number) => ids[i % ids.length] as LocalId;
   const job = (n: number, conversation: number, acceptBy = R_OPEN): ReceivedJob => {
-    return { job: String(70_000 + n), conversationId: at(conversation), business: R_ACCOUNT, about: RB64(n), acceptBy, stage: "accepted", at: R_AT };
+    return { job: String(70_000 + n), conversationId: at(conversation), business: R_ACCOUNT, about: RB64(n), acceptBy, stage: "accepted", kind: null, partner: null, terms: null, slip: null, onward: null, handoff: null, at: R_AT };
   };
   const written = (n: number, extra: Partial<WrittenReview>): WrittenReview => {
     return { job: String(70_000 + n), business: R_ACCOUNT, acceptBy: R_OPEN, stars: 5, tags: 0b110001, words: "", revision: 0, withdrawn: false, onChain: true, at: R_AT, ...extra };
@@ -164,7 +179,7 @@ function customerStore(ids: readonly LocalId[]): ReviewStore {
   const withdrawn = written(4, { stars: 0, tags: 0, words: "", withdrawn: true });
   const unsure: AuthorSend = { job: String(70_003), change: "revise", status: "failed", problem: "uncertain", mayHaveLanded: true, lastTry: { at: R_AT, transactionId: null }, landBy: null, txIds: [], prior: before };
   return {
-    jobs: { v: 1, offered: [], received: [job(1, 0), job(2, 0), job(3, 1), job(4, 1), job(5, 0, R_CLOSED)] },
+    jobs: { v: 2, offered: [], received: [job(1, 0), job(2, 0), job(3, 1), job(4, 1), job(5, 0, R_CLOSED)] },
     reviews: { v: 1, written: [posted, revising, withdrawn], replies: [] },
     sends: { v: 1, authored: [unsure], replies: [] },
   };
@@ -214,7 +229,7 @@ export function samplePage(moved: boolean, next: number | null = null): ReviewsP
 function businessStore(): ReviewStore {
   const reply: ReplySend = { job: String(80_004), revision: 1, status: "failed", problem: "declined", mayHaveLanded: false, lastTry: null, txIds: [] };
   return {
-    jobs: { v: 1, offered: [], received: [] },
+    jobs: { v: 2, offered: [], received: [] },
     reviews: { v: 1, written: [], replies: [{ job: String(80_004), revision: 1, words: "Thanks for coming back to us.", onChain: false, at: R_AT }] },
     sends: { v: 1, authored: [], replies: [reply] },
   };
