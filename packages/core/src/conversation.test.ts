@@ -17,6 +17,7 @@ import {
   parseConversation,
   receive,
   receiveHello,
+  recordAcceptance,
   recordApplicationSent,
   recordHelloSent,
   recordSent,
@@ -29,9 +30,10 @@ import {
   theirHello,
 } from "./conversation";
 import { type MessageId, type PostingId, postingIdBytes } from "./ids";
-import { type Message, type MessageKind, makeMessage } from "./message";
+import { ACCEPTANCE_RECORDS } from "./application_flow";
+import { type Message, type MessageKind, makeMessage, offerBody } from "./message";
 import type { Name } from "./names";
-import { BASE_POINT, intBelow, localId, messageId, pick, postingId, publicKey, seeded } from "./test_support";
+import { BASE_POINT, intBelow, localId, messageId, pick, postingId, publicKey, sampleTerms, seeded, termsBytes } from "./test_support";
 
 const RIDGE_ADDRESS = `aleo1${"q".repeat(58)}`;
 const OTHER_ADDRESS = `aleo1${"p".repeat(58)}`;
@@ -48,8 +50,12 @@ function msg(kind: MessageKind, body: unknown): Message {
 }
 const text = (t = "Hello.") => msg("text", { text: t });
 const hello = (name = "ridge-homes", key: Uint8Array = BASE_POINT) => msg("hello", { name, accountKind: "business", publicKey: toBase64Url(key), line: "" });
-const offer = (terms = "$24 an hour.", p: PostingId = pid) => msg("offer", { postingId: p, terms });
-const accept = (offerId: MessageId | null, p: PostingId = pid) => msg("accept", { postingId: p, offerId, note: "" });
+/** An offer message whose terms carry this letter, for the posting `p` (null: outside a posting). */
+function offer(letter = "$24 an hour.", p: PostingId | null = pid): Message {
+  const body = offerBody(p, termsBytes(sampleTerms(1, letter)));
+  if (!body.ok) throw new Error(`test offer: ${body.reason}`);
+  return msg("offer", body.value);
+}
 const decline = (offerId: MessageId | null, p: PostingId = pid) => msg("decline", { postingId: p, offerId, note: "" });
 const json = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 
@@ -109,6 +115,12 @@ function bothSides() {
     },
     exchange(from: "applicant" | "business", m: Message) {
       return sides.deliver(from === "applicant" ? "business" : "applicant", sides.send(from, m));
+    },
+    /** `on` reads its own record of the acceptance on chain: the applicant its ticket, the business JobAccepted. */
+    readAcceptance(on: "applicant" | "business") {
+      if (on === "applicant") applicant = unwrap(recordAcceptance(applicant, ACCEPTANCE_RECORDS.applicant));
+      else business = unwrap(recordAcceptance(business, ACCEPTANCE_RECORDS.business));
+      return (on === "applicant" ? applicant : business).application?.state;
     },
   };
   return sides;
@@ -271,6 +283,8 @@ describe("sending", () => {
     expect(canSend(c, hello())).toEqual({ ok: false, reason: "hello_in_slot" });
     expect(canSend(c, msg("note", { text: "x" }))).toEqual({ ok: false, reason: "local_only" });
     expect(canSend(c, offer())).toEqual({ ok: false, reason: "not_expected" });
+    // An offer outside a posting is the one a conversation begun with a hello carries.
+    expect(canSend(c, offer("$24 an hour.", null)).ok).toBe(true);
     expect(canSend(c, { v: 1 })).toEqual({ ok: false, reason: "malformed" });
     expect(canSend(start(), text())).toEqual({ ok: false, reason: "no_keys" });
     expect(canSend({ ...c, nextOut: 0x1_0000_0000 }, text())).toEqual({ ok: false, reason: "counters_used_up" });
@@ -354,12 +368,12 @@ describe("receiving", () => {
     ["a bad body", { v: 1, id: messageId(5), kind: "text", body: { text: "" } }, "bad_body"],
     ["a hello in a slot", "hello", "hello_in_slot"],
     ["a note in a slot", "note", "local_only"],
-    ["an application step with no application", "offer", "not_expected"],
+    ["an application step with no application (an offer naming a posting)", "offer", "not_expected"],
     ["a response to an opportunity, which only opens a conversation", "response", "not_expected"],
     ["a message id already held, as a dropped one", "held", "duplicate"],
   ])("drops %s, and uses up its slot", (_, raw, reason) => {
     const c = connected();
-    const made = raw === "hello" ? hello() : raw === "note" ? msg("note", { text: "x" }) : raw === "offer" ? msg("offer", { postingId: pid, terms: "x" }) : raw === "held" ? c.messages[0]?.message : raw === "response" ? msg("opportunity_response", { poster: OTHER_ADDRESS, opportunityId: pid, name: "ridge-homes", note: "x", listing: null }) : raw;
+    const made = raw === "hello" ? hello() : raw === "note" ? msg("note", { text: "x" }) : raw === "offer" ? offer() : raw === "held" ? c.messages[0]?.message : raw === "response" ? msg("opportunity_response", { poster: OTHER_ADDRESS, opportunityId: pid, name: "ridge-homes", note: "x", listing: null }) : raw;
     const r = receive(c, 0, made, 1);
     expect(r.outcome).toEqual(reason === "duplicate" ? { kind: "duplicate" } : { kind: "dropped", reason });
     expect(r.conversation.incoming.nextIn).toBe(1);
@@ -482,9 +496,14 @@ describe("an application, end to end with the crypto package's exchange", () => 
     const o = offer();
     expect(exchange("business", o)).toBe("offered");
     expect(applicant.application?.lastOfferId).toBe(o.id);
-    expect(canSend(business, accept(o.id))).toEqual({ ok: false, reason: "illegal_transition" });
-    expect(canSend(applicant, accept(messageId(77)))).toEqual({ ok: false, reason: "stale_offer" });
-    expect(exchange("applicant", accept(o.id))).toBe("accepted");
+    // No message accepts. Each side reads its own record of the acceptance on chain.
+    expect(canSend(applicant, { v: 1, id: messageId(++ids), kind: "accept", body: { postingId: pid, offerId: o.id, note: "" } })).toEqual({ ok: false, reason: "unknown_kind" });
+    expect(recordAcceptance(applicant, "JobAccepted")).toEqual({ ok: false, reason: "wrong_record" });
+    expect(recordAcceptance(business, "ReviewTicket")).toEqual({ ok: false, reason: "wrong_record" });
+    applicant = unwrap(recordAcceptance(applicant, "ReviewTicket"));
+    business = unwrap(recordAcceptance(business, "JobAccepted"));
+    expect(applicant.application?.state).toBe("accepted");
+    expect(business.application?.state).toBe("accepted");
     expect(canSend(applicant, msg("withdraw", { postingId: pid, note: "" }))).toEqual({ ok: false, reason: "illegal_transition" });
     expectKept(applicant);
     expectKept(business);
@@ -547,9 +566,8 @@ describe("offers and crossing steps", () => {
     return { sides, o1 };
   }
 
-  it("an accept names the offer it accepts; an applicant's decline names the one it turns down", () => {
+  it("an applicant's decline names the offer it turns down; any other decline names none", () => {
     const { sides, o1 } = offered();
-    expect(canSend(sides.applicant, { v: 1, id: messageId(++ids), kind: "accept", body: { postingId: pid, offerId: null, note: "" } })).toEqual({ ok: false, reason: "bad_body" });
     expect(canSend(sides.applicant, decline(null))).toEqual({ ok: false, reason: "stale_offer" });
     expect(canSend(sides.applicant, decline(messageId(5)))).toEqual({ ok: false, reason: "stale_offer" });
     expect(canSend(sides.applicant, decline(o1.id)).ok).toBe(true);
@@ -563,52 +581,63 @@ describe("offers and crossing steps", () => {
     expect(early.business.application?.state).toBe("declined");
   });
 
-  it("a newer offer replaces the older one, and both sides track it", () => {
+  it("a newer offer replaces the older one, both sides track it, and the acceptance is read from the chain", () => {
     const { sides } = offered();
     const o2 = offer("$22 an hour.");
     expect(sides.exchange("business", o2)).toEqual({ kind: "added" });
     expect(sides.business.application?.lastOfferId).toBe(o2.id);
     expect(sides.applicant.application?.lastOfferId).toBe(o2.id);
-    expect(sides.exchange("applicant", accept(o2.id))).toEqual({ kind: "added" });
-    expect(sides.business.application?.state).toBe("accepted");
-  });
-
-  it.each(["accept first", "new offer first"])("an accept of an older offer crossing a newer one is kept as a conflict, never taken (%s)", (order) => {
-    const { sides, o1 } = offered();
-    // The applicant accepts o1 while the business sends o2.
-    const acceptance = sides.send("applicant", accept(o1.id));
-    const o2 = offer("$15 an hour.");
-    const newer = sides.send("business", o2);
-    const toBusiness = () => sides.deliver("business", acceptance);
-    const toApplicant = () => sides.deliver("applicant", newer);
-    const [first, second] = order === "accept first" ? [toBusiness, toApplicant] : [toApplicant, toBusiness];
-    const outcomes = [first(), second()];
-    expect(outcomes).toContainEqual({ kind: "conflict", reason: "stale_offer" });
-    expect(outcomes).toContainEqual({ kind: "conflict", reason: "crossed" });
-    // The business never records the $15 offer as accepted.
-    expect(sides.business.application).toMatchObject({ state: "offered", lastOfferId: o2.id });
-    expect(sides.applicant.application?.state).toBe("accepted");
-    expect(sides.business.messages.at(-1)).toMatchObject({ mine: false, conflict: "stale_offer" });
-    expect(sides.applicant.messages.at(-1)).toMatchObject({ mine: false, conflict: "crossed" });
+    expect(sides.readAcceptance("applicant")).toBe("accepted");
+    expect(sides.business.application?.state).toBe("offered");
+    expect(sides.readAcceptance("business")).toBe("accepted");
+    // Read again, it changes nothing.
+    expect(sides.readAcceptance("business")).toBe("accepted");
     expectKept(sides.business);
     expectKept(sides.applicant);
   });
 
-  it.each(["accept first", "close first"])("two final steps crossing are both kept as conflicts, so each side sees the other's (%s)", (order) => {
-    const { sides, o1 } = offered();
-    const acceptance = sides.send("applicant", accept(o1.id));
+  it("an offer in an application's conversation names its posting; one outside a posting is refused there, and its twin is taken", () => {
+    const sides = bothSides();
+    expect(canSend(sides.business, offer("$20 an hour.", null))).toEqual({ ok: false, reason: "wrong_posting" });
+    expect(canSend(sides.business, offer("$20 an hour.", otherPid))).toEqual({ ok: false, reason: "wrong_posting" });
+    expect(canSend(sides.business, offer("$20 an hour.", pid)).ok).toBe(true);
+    expect(receive(sides.applicant, 0, json(offer("$20 an hour.", null)), 2).outcome).toEqual({ kind: "dropped", reason: "wrong_posting" });
+  });
+
+  it("an offer outside a posting is kept in a conversation begun with a hello, and moves nothing", () => {
+    const c = connected();
+    const o = offer("Two coats, paint included.", null);
+    const r = receive(c, 0, json(o), 3);
+    expect(r.outcome).toEqual({ kind: "added" });
+    expect(r.conversation.application).toBeNull();
+    expect(r.conversation.messages.at(-1)?.message).toEqual(o);
+    expect(recordAcceptance(r.conversation, "ReviewTicket")).toEqual({ ok: false, reason: "not_expected" });
+    expectKept(r.conversation);
+  });
+
+  it.each(["close first", "acceptance first"])("a close that crosses the acceptance on chain is kept as a conflict, and the chain wins on both sides (%s)", (order) => {
+    const { sides } = offered();
     const close = sides.send("business", msg("application_reply", { postingId: pid, reply: "closed", note: "" }));
-    const toBusiness = () => sides.deliver("business", acceptance);
-    const toApplicant = () => sides.deliver("applicant", close);
-    const outcomes = order === "accept first" ? [toBusiness(), toApplicant()] : [toApplicant(), toBusiness()];
-    expect(outcomes).toEqual([
-      { kind: "conflict", reason: "crossed" },
-      { kind: "conflict", reason: "crossed" },
-    ]);
-    expect(sides.applicant.application?.state).toBe("accepted");
     expect(sides.business.application?.state).toBe("closed");
-    expect(sides.applicant.messages.at(-1)?.conflict).toBe("crossed");
-    expect(sides.business.messages.at(-1)?.conflict).toBe("crossed");
+    if (order === "close first") expect(sides.deliver("applicant", close)).toEqual({ kind: "added" });
+    expect(sides.readAcceptance("applicant")).toBe("accepted");
+    if (order === "acceptance first") {
+      expect(sides.deliver("applicant", close)).toEqual({ kind: "conflict", reason: "crossed" });
+      expect(sides.applicant.messages.at(-1)?.conflict).toBe("crossed");
+    }
+    // The business closed it, and then read JobAccepted: the offer could not be withdrawn, so it was accepted.
+    expect(sides.readAcceptance("business")).toBe("accepted");
+    expect(sides.applicant.application?.state).toBe("accepted");
+    expectKept(sides.business);
+    expectKept(sides.applicant);
+  });
+
+  it("a draft is never accepted, and a record of the other side's is refused", () => {
+    const draft = unwrap(startApplication(localId(), pid, ridge));
+    expect(recordAcceptance(draft, "ReviewTicket")).toEqual({ ok: false, reason: "illegal_transition" });
+    const { sides } = offered();
+    expect(recordAcceptance(sides.applicant, "JobAccepted")).toEqual({ ok: false, reason: "wrong_record" });
+    expect(recordAcceptance(sides.applicant, "ReviewTicket").ok).toBe(true);
   });
 
   it("a decline of an older offer is still a decline", () => {
@@ -620,10 +649,19 @@ describe("offers and crossing steps", () => {
   });
 
   it("a step its sender's role never takes is dropped, not kept as a conflict", () => {
-    const { sides, o1 } = offered();
-    const business = sides.business;
-    expect(receive(business, 1, offer(), 2).outcome).toEqual({ kind: "dropped", reason: "illegal_transition" });
-    expect(receive(sides.applicant, 1, accept(o1.id), 2).outcome).toEqual({ kind: "dropped", reason: "illegal_transition" });
+    const { sides } = offered();
+    expect(receive(sides.business, 1, offer(), 2).outcome).toEqual({ kind: "dropped", reason: "illegal_transition" });
+    expect(receive(sides.applicant, 1, msg("withdraw", { postingId: pid, note: "" }), 2).outcome).toEqual({ kind: "dropped", reason: "illegal_transition" });
+  });
+
+  it("a stored conflict reads back only as a crossing: an accept's stale offer is no longer one", () => {
+    const { sides } = offered();
+    const kept = json(sides.applicant);
+    const last = kept.messages.at(-1) as unknown as Record<string, unknown>;
+    last.conflict = "crossed";
+    expect(parseConversation(kept).ok).toBe(true);
+    last.conflict = "stale_offer";
+    expect(parseConversation(kept)).toEqual({ ok: false, reason: "damaged" });
   });
 });
 
@@ -745,8 +783,8 @@ describe("keeping a conversation", () => {
 });
 
 describe("whatever the reducers give back reads back (seeded)", () => {
-  const steps = ["send", "send_skip", "note", "receive", "receive_junk", "receive_held", "unreadable", "block", "unblock", "page", "bad_time", "flow_in", "flow_out"] as const;
-  const flowKinds = ["application_reply", "interview", "offer", "accept", "decline", "withdraw"] as const;
+  const steps = ["send", "send_skip", "note", "receive", "receive_junk", "receive_held", "unreadable", "block", "unblock", "page", "bad_time", "flow_in", "flow_out", "acceptance"] as const;
+  const flowKinds = ["application_reply", "interview", "offer", "decline", "withdraw"] as const;
 
   function flowMessage(rand: () => number, c: Conversation): Message {
     const kind = pick(rand, flowKinds);
@@ -758,8 +796,6 @@ describe("whatever the reducers give back reads back (seeded)", () => {
         return msg(kind, { postingId: pid, when: "Monday", where: "Here", note: "" });
       case "offer":
         return offer();
-      case "accept":
-        return accept(rand() < 0.7 ? last : messageId(++ids));
       case "decline":
         return decline(rand() < 0.5 ? null : last);
       default:
@@ -818,6 +854,11 @@ describe("whatever the reducers give back reads back (seeded)", () => {
         case "flow_in":
           if (c.application) c = receive(c, c.incoming.nextIn, flowMessage(rand, c), at).conversation;
           break;
+        case "acceptance": {
+          const r = recordAcceptance(c, pick(rand, ["ReviewTicket", "JobAccepted"] as const));
+          if (r.ok) c = r.value;
+          break;
+        }
         case "flow_out": {
           if (!c.application) break;
           const r = recordSent(c, flowMessage(rand, c), c.nextOut, at);

@@ -36,17 +36,27 @@
 //   bad_time        the time the caller gave is not one; nothing changes
 //
 // Crossing. The two sides of an application act without waiting for each
-// other, so one side's step can arrive after the other has moved on: an
-// accept that crosses a "closed" reply, or an accept of an earlier offer
-// that crosses a newer one. Such a message is not dropped silently. It is
-// kept with `conflict` set and reported as a conflict, so the app can show
-// both people that their actions crossed. A step its sender's role can never
-// take (an offer from the applicant) is still dropped.
+// other, so one side's step can arrive after the other has moved on: a
+// withdrawal that crosses a "closed" reply, or a "closed" reply that arrives
+// after the offer was accepted on chain. Such a message is not dropped
+// silently. It is kept with `conflict` set and reported as a conflict, so the
+// app can show both people that their actions crossed. A step its sender's
+// role can never take (an offer from the applicant) is still dropped.
+//
+// Offers. An `offer` message carries the words of an offer
+// (docs/architecture/HANDOFF.md, part 5). In a conversation that began with
+// an application it names that posting and moves the application to
+// "offered"; in one that began with a hello it names no posting and moves
+// nothing. No message accepts an offer: the acceptance is on chain, and
+// `recordAcceptance` moves the application to "accepted" when this side reads
+// its record of it (application_flow.ts).
 // ---------------------------------------------------------------------------
 
 import { MAX_COUNTER, type Side, type Slot, otherSide } from "@kalux/crypto";
 import {
+  ACCEPTANCE_RECORDS,
   APPLICATION_RULES,
+  type AcceptanceRecord,
   type ApplicationAction,
   type ApplicationRole,
   type ApplicationState,
@@ -55,7 +65,7 @@ import {
 } from "./application_flow";
 import { CONNECTED, type HelloEvent, type HelloState, STRANGER, helloStep, isHelloState } from "./hello";
 import { type LocalId, type MessageId, type PostingId, isLocalId, isMessageId, isPostingId } from "./ids";
-import { type Message, type MessageFailure, type MessageKind, offerOf, parseMessage, postingOf } from "./message";
+import { type Message, type MessageFailure, type MessageKind, parseMessage, postingOf } from "./message";
 import { type Name, isName } from "./names";
 import { isReservedName } from "./reserved";
 import { type Result, fail, hasOnlyKeys, isRecord, ok } from "./result";
@@ -87,8 +97,8 @@ export type ApplicationTrack = {
 
 export type ConversationKeys = { readonly mySide: Side; readonly pairKeyRef: LocalId };
 
-/** Why a kept message moved nothing: the two sides' actions crossed, or an accept named an offer that is not the latest. */
-export type ConflictReason = "crossed" | "stale_offer";
+/** Why a kept message moved nothing: the two sides' actions crossed. */
+export type ConflictReason = "crossed";
 
 export type StoredMessage = {
   readonly message: Message;
@@ -379,7 +389,6 @@ const ACTION_OF: Partial<Record<MessageKind, (m: Message) => ApplicationAction>>
   application_reply: (m) => ((m.body as { reply: string }).reply === "seen" ? "seen" : "close"),
   interview: () => "interview",
   offer: () => "offer",
-  accept: () => "accept",
   decline: () => "decline",
   withdraw: () => "withdraw",
 };
@@ -410,18 +419,19 @@ function apply(
   const actionOf = ACTION_OF[message.kind];
   if (!actionOf) return { ok: true, value: conversation };
   const app = conversation.application;
+  // An offer outside a posting belongs to a conversation that began with a hello, and moves nothing there.
+  if (message.kind === "offer" && message.body.postingId === null) return app ? refuse("wrong_posting") : { ok: true, value: conversation };
   if (!app) return refuse("not_expected");
   if (postingOf(message) !== app.postingId) return refuse("wrong_posting");
   const action = actionOf(message);
   const by: ApplicationRole = mine ? app.role : app.role === "applicant" ? "business" : "applicant";
   const step = applicationStep(app.state, { action, by });
   if (!step.ok) return refuse("illegal_transition", isCrossing(action, by));
-  if (action === "accept" && offerOf(message) !== app.lastOfferId) return refuse("stale_offer", true);
-  if (action === "decline" && mine) {
+  if (message.kind === "decline" && mine) {
     // This side's decline names the offer it turns down, and only then. A received
     // decline is taken whatever offer it names: a no to an earlier offer is still a no.
     const expected = app.role === "applicant" && app.state === "offered" ? app.lastOfferId : null;
-    if (offerOf(message) !== expected) return refuse("stale_offer");
+    if (message.body.offerId !== expected) return refuse("stale_offer");
   }
   const lastOfferId = action === "offer" ? message.id : app.lastOfferId;
   return { ok: true, value: { ...conversation, application: { ...app, state: step.value, lastOfferId } } };
@@ -466,6 +476,25 @@ export function addNote(conversation: Conversation, message: unknown, at: number
   return ok({ ...conversation, messages: [...conversation.messages, { message: parsed.value, mine: true, counter: null, at }] });
 }
 
+// ---- The acceptance, read on chain ----------------------------------------------------
+
+/**
+ * The offer was accepted on chain, and this side has read its own record of it: the acceptor's
+ * review ticket, the business's `JobAccepted` (`ACCEPTANCE_RECORDS`). Moves the application to
+ * "accepted" from any state but the draft; reading it again changes nothing. Which conversation
+ * the record belongs to (its `about`) and that its terms hash to an `offer` message here are the
+ * caller's checks, made before this is called. Refused: a conversation with no application
+ * (`not_expected`) and the other side's record (`wrong_record`).
+ */
+export function recordAcceptance(conversation: Conversation, record: AcceptanceRecord): Result<Conversation, "not_expected" | "wrong_record" | "illegal_transition"> {
+  const app = conversation.application;
+  if (!app) return fail("not_expected");
+  if (ACCEPTANCE_RECORDS[app.role] !== record) return fail("wrong_record");
+  const step = applicationStep(app.state, { record, side: app.role });
+  if (!step.ok) return fail(step.reason);
+  return ok({ ...conversation, application: { ...app, state: step.value } });
+}
+
 // ---- Receiving ---------------------------------------------------------------------
 
 /** Takes what was in the other side's slot `counter`: the object its envelope opened to. Never throws. */
@@ -490,7 +519,7 @@ export function receive(conversation: Conversation, counter: number, raw: unknow
   const applied = apply(consumed, message, false);
   if (!applied.ok) {
     if (!applied.crossing) return dropped(applied.reason);
-    const conflict: ConflictReason = applied.reason === "stale_offer" ? "stale_offer" : "crossed";
+    const conflict: ConflictReason = "crossed";
     return {
       conversation: { ...consumed, messages: [...consumed.messages, { message, mine: false, counter, at, conflict }] },
       outcome: { kind: "conflict", reason: conflict },
@@ -531,7 +560,7 @@ export function parseStoredMessage(raw: unknown): Result<StoredMessage, "damaged
   if (raw.counter !== null && !isCounter(raw.counter)) return fail("damaged");
   const stored: StoredMessage = { message: message.value, mine: raw.mine, counter: raw.counter as number | null, at: raw.at };
   if (!Object.hasOwn(raw, "conflict")) return ok(stored);
-  if ((raw.conflict !== "crossed" && raw.conflict !== "stale_offer") || raw.mine) return fail("damaged");
+  if (raw.conflict !== "crossed" || raw.mine) return fail("damaged");
   return ok({ ...stored, conflict: raw.conflict });
 }
 

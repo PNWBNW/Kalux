@@ -37,11 +37,11 @@ given (ids, times, the number of messages) and gives back only a value the vault
 | `credential.ts` | A credential's words: its kinds, each kind's fields in place order, the 8 records, `validateCredentialFacts`, `credentialFactsOf`, the id as decimal text |
 | `credential_id.ts` | The lock of a worker's secret and the holder commitment made from it, the id kalux_credentials_v1 stores a credential under, `prepareCredential` (the business), the opening the worker keeps, `openDelivery`, and `recordCredentialSent` (the business records the opening it sent without keeping its seed) |
 | `credential_disclosure.ts` | `presentCredential` shows chosen places; the reader's check in two steps (`checkCredentialPresentation`, pure; `judgeCredential`, over what the app read from the chain) and `credentialWords` |
-| `message.ts` | Message kinds and bodies, `parseMessage`, `makeMessage` |
+| `message.ts` | Message kinds and bodies, `parseMessage`, `makeMessage`; an offer's body from terms bytes and back (`offerBody`, `offerTerms`) |
 | `slots.ts` | Which of the other side's counters to read next, and what was read |
 | `hello.ts` | The hello state machine |
-| `application_flow.ts` | The application state machine |
-| `conversation.ts` | A conversation: starting, sending, `receive`, keeping it |
+| `application_flow.ts` | The application state machine; "accepted" comes from a record read on chain (`ACCEPTANCE_RECORDS`, `ACCEPTED_FROM`) |
+| `conversation.ts` | A conversation: starting, sending, `receive`, `recordAcceptance`, keeping it |
 | `applicants.ts` | A posting's applicants, the duplicate-application rule, `admitAndStart` |
 | `schema.ts` | Versioned reading with migrations: `readWith` |
 | `collections.ts` | Every vault collection, its parser, and `readCollection` |
@@ -217,9 +217,8 @@ no time; the order is the order this device read them in.
 | `application` | `postingId`, `name`, `note`, `disclosure` (resume facts shown under the resume's root, `resume_disclosure.ts`, or null; any object passes the body check, and the reader's check decides) |
 | `application_reply` | `postingId`, `reply` (`seen` or `closed`), `note` |
 | `interview` | `postingId`, `when`, `where`, `note` |
-| `offer` | `postingId`, `terms` |
-| `accept` | `postingId`, `offerId` (the offer accepted), `note` |
-| `decline` | `postingId`, `offerId` (the offer turned down, or null), `note` |
+| `offer` | `postingId` (the posting the offer answers, or null outside a posting), `fields` (base64url without padding of the terms' fields, at most 5,574 characters), `letter` (text, at most 16,000 bytes). Read only when `fields ‖ u16(letter bytes) ‖ utf8(letter)` reads strictly as terms (`terms.ts`, by the format rule, not this package's text rule) and back to the same letter, so one terms byte string has one body (`docs/architecture/HANDOFF.md`, part 5). `offerBody(postingId, terms)` makes it; `offerTerms(message)` gives the bytes back |
+| `decline` | `postingId`, `offerId` (the `offer` message turned down, or null), `note` |
 | `withdraw` | `postingId`, `note` |
 | `hello` | `name`, `accountKind`, `publicKey` (base64url, 33 bytes), `line` |
 | `note` | `text`: written by this app for its own person, never sent |
@@ -258,26 +257,35 @@ different key is refused (`key_changed`): the pair key is agreed with the first 
 | sent | seen | business | seen |
 | sent, seen, interview | interview | business | interview |
 | sent, seen, interview, offered | offer | business | offered |
-| offered | accept | applicant | accepted |
 | sent, seen, interview, offered | decline | business | declined |
 | interview, offered | decline | applicant | declined |
 | sent, seen, interview, offered | withdraw | applicant | withdrawn |
 | sent, seen, interview, offered | close | business | closed |
 
-Accepted, declined, withdrawn and closed are final. Everything else is refused, and
-`machines.test.ts` checks all 144 triples of state, action and role.
+Accepted, declined, withdrawn and closed are final for messages. Everything else is refused, and
+`machines.test.ts` checks all 126 triples of state, action and role.
 
-**Offers.** Each side keeps the id of the latest offer (`lastOfferId`). An accept names the offer it
-accepts, and the business takes it only when that is its latest offer. An applicant's decline of
-an offer names it; any other decline names none. A received decline is taken whatever offer it
-names: a no to an earlier offer is still a no.
+**Accepted comes from the chain.** No message accepts an offer: the acceptance is `accept` or
+`accept_extended` of `kalux_reviews_v1` (`docs/architecture/HANDOFF.md`, part 5), and each side
+learns of it from its own private record, the acceptor from its review ticket and the business from
+`JobAccepted` (`ACCEPTANCE_RECORDS`). `recordAcceptance(conversation, record)` moves the
+application to "accepted" from any state but the draft (`ACCEPTED_FROM`), a final one too, since an
+offer cannot be withdrawn on chain; reading it again changes nothing; the other side's record is
+`wrong_record`. Matching the record to its conversation and its terms to an `offer` message is the
+caller's. `machines.test.ts` checks all 36 triples of state, record and side.
+
+**Offers.** An `offer` message in a conversation that began with an application names that posting
+and moves it to "offered"; in one that began with a hello it names no posting and moves nothing,
+and an offer outside a posting is refused in an application's conversation (`wrong_posting`). Each
+side keeps the id of the latest offer (`lastOfferId`). An applicant's decline of an offer names it;
+any other decline names none. A received decline is taken whatever offer it names: a no to an
+earlier offer is still a no.
 
 **Crossing.** The two sides act without waiting for each other. When a step arrives that its
-sender's role may take but this side's state refuses (an accept crossing a "closed" reply), or an
-accept of an offer that is not the latest, it is kept with `conflict` (`crossed` or
-`stale_offer`), moves nothing, and `receive` reports a conflict, so the app can show both people
-that their actions crossed. A step the sender's role never takes (an offer from the applicant) is
-dropped.
+sender's role may take but this side's state refuses (a "closed" reply that arrives after the
+acceptance was read on chain), it is kept with `conflict` (`crossed`), moves nothing, and `receive`
+reports a conflict, so the app can show both people that their actions crossed. A step the
+sender's role never takes (an offer from the applicant) is dropped.
 
 **One application, one conversation.** Every application carries the applicant's one-time public
 key. An application whose key is already on the posting's list is the same application handed in
@@ -550,6 +558,11 @@ so two readers on different engines agree on the same bytes. `encodeTerms` write
 reads them back, so it never gives bytes a reader refuses; it does not normalise (the form applies
 core's text rule first). The salt is an argument: this package draws nothing. A hash of 0 means
 draw another salt.
+
+The `offer` message carries the terms cut in two: the fields (the bytes before the letter's
+length, at most 4,180, `TERMS_FIELDS_MAX_BYTES`) and the letter as text. `splitTerms` cuts them;
+`joinTerms` rebuilds `fields ‖ u16(letter bytes) ‖ utf8(letter)`, reads it strictly and refuses a
+split other than the one the bytes give (`letter_mismatch`).
 
 `scripts/terms_vectors.py` derives the three vectors, the 34 byte strings a reader must refuse
 (with the reason) and the two it must read from part 4 alone, on Python's own SHA3-256, and writes

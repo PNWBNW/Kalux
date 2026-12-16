@@ -1,8 +1,10 @@
 # The hand-off
 
-**Status: designed 2026-12-13; slice H3 built in core.** Core holds the terms format of part 4
-with its hash, the partner table of part 9 and the deadlines of part 5
-(`packages/core/src/terms.ts`, `partners.ts`, `review.ts`), and no page uses them yet. Nothing
+**Status: designed 2026-12-13; slices H3 and H4 built in core.** Core holds the terms format of
+part 4 with its hash, the partner table of part 9 and the deadlines of part 5
+(`packages/core/src/terms.ts`, `partners.ts`, `review.ts`), and the `offer` message of part 5
+with the `accept` message deleted and "accepted" read from the chain (`message.ts`,
+`application_flow.ts`, `conversation.ts`); no page uses them yet. Nothing
 else in this document is in the code yet and no program is deployed. The Leo change to
 `kalux_reviews_v1`, the rest of core, the app and the partner side each come in their own pull
 requests (the slices of part 13). The partner side (Hewn is the first partner) is not started;
@@ -894,15 +896,24 @@ The reader rebuilds `terms bytes = fields ‖ u16(length of letter in bytes) ‖
 letter travels as text because the message is deflated before it is sealed and text deflates well;
 base64 of it would not.
 
+Core reads an `offer` message only when its rebuilt bytes read strictly by part 4 (the format
+rule, not core's writing rule) and read back to the same letter: `fields` in canonical base64url
+(no padding, spare bits zero), a letter that is well-formed text, and no split but the one the
+bytes give, so one byte string has one message body. Any other `offer` message is refused as a
+bad body. In a conversation that began with an application the offer names that posting; in one
+that began with a hello, `postingId` is null and the message moves no application.
+
 It is sent as every message is: sealed under the conversation's key, as one `send` of
 `kalux_letters_v1` when the packed message is at most 963 bytes, and otherwise as pages of 7,936
-bytes with `send_page`, one approval a page. By the sizes of part 4 the largest terms should need
-three pages; slice H4 measures it and writes the number here.
+bytes with `send_page`, one approval a page. Measured in slice H4 (`message.test.ts`): the
+largest terms (20,182 bytes) of random text sealed to at most 19,481 bytes, which is three pages;
+a short offer of each kind, with no letter, packs to at most 218 bytes, one `send`.
 
 The `accept` message kind is deleted (`MESSAGE_KINDS`, `MessageBody`, its body check, `offerOf`).
 The on-chain acceptance is the acceptance. Core's application flow moves to "accepted" when the
-app reads the ticket (the acceptor) or the `JobAccepted` record (the business). `decline` keeps
-its `offerId`, which names an `offer` message.
+app reads the ticket (the acceptor) or the `JobAccepted` record (the business), from any state
+but the draft: an offer cannot be withdrawn, so a decline, a withdrawal or a close sent before
+does not undo it. `decline` keeps its `offerId`, which names an `offer` message.
 
 ### The acceptor's check
 

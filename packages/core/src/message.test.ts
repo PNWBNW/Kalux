@@ -1,11 +1,12 @@
-import { HYBRID_OFFER_BYTES, MAX_MESSAGE_BYTES, encodeRecord, open, seal, toBase64Url } from "@kalux/crypto";
+import { HYBRID_OFFER_BYTES, MAX_MESSAGE_BYTES, encodeRecord, fromBase64Url, open, seal, toBase64Url } from "@kalux/crypto";
 import { CREDENTIAL_SUMMARY_BYTES, credentialRecords } from "./credential";
 import { describe, expect, it } from "vitest";
 import {
   MAX_APPLICATION_CREDENTIALS,
   MAX_NOTE_BYTES,
+  MAX_OFFER_FIELDS_CHARS,
+  MAX_OFFER_LETTER_BYTES,
   MAX_SEALED_SEED_BYTES,
-  MAX_TERMS_BYTES,
   MAX_TEXT_BYTES,
   MESSAGE_KINDS,
   MIN_SEALED_SEED_BYTES,
@@ -13,6 +14,8 @@ import {
   type MessageKind,
   makeMessage,
   messageBytes,
+  offerBody,
+  offerTerms,
   parseMessage,
   postingOf,
   respondsTo,
@@ -20,7 +23,8 @@ import {
 import { ADDRESS } from "./conversation";
 import { validateResume } from "./resume";
 import { checkResumeDisclosure, discloseResume, newResumeCommitment } from "./resume_disclosure";
-import { BASE_POINT, messageId, postingId } from "./test_support";
+import { type Terms, TERMS_FIELDS_MAX_BYTES, TERMS_TITLE, isTermsText, termsHash } from "./terms";
+import { BASE_POINT, messageId, postingId, sampleTerms, seeded, termsBytes } from "./test_support";
 
 const pid = postingId(7);
 /** An account's address text, in shape. */
@@ -52,14 +56,22 @@ const OFFER = toBase64Url(new Uint8Array(HYBRID_OFFER_BYTES).fill(5));
 const SEALED = toBase64Url(new Uint8Array(MIN_SEALED_SEED_BYTES + 60).fill(6));
 const SEALED_LONGEST = toBase64Url(new Uint8Array(MAX_SEALED_SEED_BYTES).fill(6));
 
+/** The body of an offer message for these terms bytes; throws on bytes a reader refuses. */
+function offerOf(terms: Uint8Array, posting: typeof pid | null = pid): Message<"offer">["body"] {
+  const b = offerBody(posting, terms);
+  if (!b.ok) throw new Error(`test offer: ${b.reason}`);
+  return b.value;
+}
+/** The longest fields there are (kind 3, its title and scope at their most), with a letter of the caller's. */
+const longest = (letter: string, title = "T".repeat(120), scope = "S".repeat(4000)): Terms => ({ ...(sampleTerms(3) as Extract<Terms, { kind: 3 }>), title, scope, letter });
+
 /** One valid body for each kind. */
 export const BODIES: { readonly [K in MessageKind]: unknown } = {
   text: { text: "Hello there." },
   application: { postingId: pid, name: "sam-rivera", note: "I can start Monday.", disclosure: DISCLOSURE },
   application_reply: { postingId: pid, reply: "seen", note: "" },
   interview: { postingId: pid, when: "Tuesday 10am", where: "The yard on 3rd St", note: "" },
-  offer: { postingId: pid, terms: "$24 an hour, 40 hours." },
-  accept: { postingId: pid, offerId: messageId(3), note: "" },
+  offer: offerOf(termsBytes(sampleTerms(1, "Welcome to the crew.\nBring your own hand tools."))),
   decline: { postingId: pid, offerId: null, note: "Thank you." },
   withdraw: { postingId: pid, note: "" },
   hello: { name: "ridge-homes", accountKind: "business", publicKey: toBase64Url(BASE_POINT), line: "We saw your request." },
@@ -113,11 +125,9 @@ describe("parseMessage", () => {
     ["an application whose disclosure is a number", wire("application", { ...(BODIES.application as object), disclosure: 1 }), "bad_body"],
     ["a reply outside its list", wire("application_reply", { postingId: pid, reply: "hired", note: "" }), "bad_body"],
     ["an interview with no time", wire("interview", { postingId: pid, when: "", where: "x", note: "" }), "bad_body"],
-    ["an offer over its limit", wire("offer", { postingId: pid, terms: "a".repeat(MAX_TERMS_BYTES + 1) }), "bad_body"],
+    ["an offer in the shape it had before", wire("offer", { postingId: pid, terms: "$24 an hour." }), "bad_body"],
     ["a note over its limit", wire("decline", { postingId: pid, offerId: null, note: "a".repeat(MAX_NOTE_BYTES + 1) }), "bad_body"],
-    ["an accept that names no offer", wire("accept", { postingId: pid, note: "" }), "bad_body"],
-    ["an accept whose offer id is null", wire("accept", { postingId: pid, offerId: null, note: "" }), "bad_body"],
-    ["an accept whose offer id is not an id", wire("accept", { postingId: pid, offerId: "o1", note: "" }), "bad_body"],
+    ["an accept, which is no longer a kind", wire("accept" as MessageKind, { postingId: pid, offerId: messageId(3), note: "" }), "unknown_kind"],
     ["a decline with no offer field", wire("decline", { postingId: pid, note: "" }), "bad_body"],
     ["a hello with a key that is not one", wire("hello", { ...(BODIES.hello as object), publicKey: toBase64Url(new Uint8Array(33)) }), "bad_body"],
     ["a hello from an unknown kind", wire("hello", { ...(BODIES.hello as object), accountKind: "customer" }), "bad_body"],
@@ -201,7 +211,7 @@ describe("makeMessage", () => {
   it("builds a message a reader accepts, or says why not", () => {
     const made = makeMessage(messageId(2), "offer", BODIES.offer as Message<"offer">["body"]);
     expect(made.ok).toBe(true);
-    expect(makeMessage(messageId(2), "offer", { postingId: pid, terms: "" })).toEqual({ ok: false, reason: "bad_body" });
+    expect(makeMessage(messageId(2), "offer", { ...(BODIES.offer as Message<"offer">["body"]), fields: "" })).toEqual({ ok: false, reason: "bad_body" });
   });
 });
 
@@ -225,8 +235,7 @@ describe("sizes fit the envelope", () => {
       application: { postingId: pid, name: "a".repeat(31), note: q(MAX_NOTE_BYTES), disclosure: DISCLOSURE },
       application_reply: { postingId: pid, reply: "closed", note: q(MAX_NOTE_BYTES) },
       interview: { postingId: pid, when: q(200), where: q(200), note: q(MAX_NOTE_BYTES) },
-      offer: { postingId: pid, terms: q(MAX_TERMS_BYTES) },
-      accept: { postingId: pid, offerId: messageId(3), note: q(MAX_NOTE_BYTES) },
+      offer: offerOf(termsBytes(longest(q(MAX_OFFER_LETTER_BYTES)))),
       decline: { postingId: pid, offerId: messageId(3), note: q(MAX_NOTE_BYTES) },
       withdraw: { postingId: pid, note: q(MAX_NOTE_BYTES) },
       hello: { name: "a".repeat(31), accountKind: "business", publicKey: toBase64Url(BASE_POINT), line: q(300) },
@@ -251,6 +260,185 @@ describe("sizes fit the envelope", () => {
     const opened = await open(pairKey, { writer: "low", counter: 0 }, sealed.envelope);
     expect(opened.ok).toBe(true);
     if (opened.ok) expect(parseMessage(opened.value)).toEqual({ ok: true, value: raw });
+  });
+});
+
+describe("an offer message (docs/architecture/HANDOFF.md, part 5)", () => {
+  const LETTERS = ["", "Welcome to the crew.\nBring your own hand tools.", "Café \u{1F6E0}\u{FE0F} 你好", "x".repeat(MAX_OFFER_LETTER_BYTES), "é".repeat(MAX_OFFER_LETTER_BYTES / 2)];
+
+  it("round-trips to the same terms bytes, through JSON as it travels, for each kind and letter", () => {
+    for (const kind of [1, 2, 3] as const)
+      for (const letter of LETTERS)
+        for (const posting of [pid, null]) {
+          const bytes = termsBytes(sampleTerms(kind, letter));
+          const made = makeMessage(messageId(4), "offer", offerOf(bytes, posting));
+          expect(made.ok, `${kind} ${letter.length}`).toBe(true);
+          if (!made.ok) continue;
+          expect(made.value.body.letter).toBe(letter);
+          const read = parseMessage(JSON.parse(JSON.stringify(made.value)));
+          expect(read.ok).toBe(true);
+          if (!read.ok || read.value.kind !== "offer") continue;
+          const back = offerTerms(read.value);
+          expect(back.ok).toBe(true);
+          if (!back.ok) continue;
+          expect(back.value.bytes).toEqual(bytes);
+          expect(termsHash(back.value.bytes)).toBe(termsHash(bytes));
+          expect(back.value.terms.kind).toBe(kind);
+          expect(postingOf(read.value)).toBe(posting);
+        }
+  });
+
+  it("carries the fields as unpadded base64url and the letter as text: fields ‖ u16(letter bytes) ‖ utf8(letter)", () => {
+    const bytes = termsBytes(sampleTerms(1, "été"));
+    const body = offerOf(bytes);
+    const fields = fromBase64Url(body.fields) as Uint8Array;
+    expect(body.fields).toMatch(/^[A-Za-z0-9_-]+$/);
+    expect(body.letter).toBe("été");
+    expect([...fields, 0, 5, 0xc3, 0xa9, 0x74, 0xc3, 0xa9]).toEqual([...bytes]);
+  });
+
+  it("the longest fields take exactly the limit of characters, 5,574, and the longest offer fits the envelope", () => {
+    expect(TERMS_FIELDS_MAX_BYTES).toBe(4_180);
+    expect(MAX_OFFER_FIELDS_CHARS).toBe(5_574);
+    expect(MAX_OFFER_LETTER_BYTES).toBe(16_000);
+    const body = offerOf(termsBytes(longest('"'.repeat(MAX_OFFER_LETTER_BYTES))));
+    expect(body.fields).toHaveLength(MAX_OFFER_FIELDS_CHARS);
+    const raw = wire("offer", body);
+    expect(parseMessage(raw).ok).toBe(true);
+    expect(messageBytes(raw)).toBeLessThan(MAX_MESSAGE_BYTES);
+  });
+
+  it("a postingId may be null; anything else must be a posting id", () => {
+    const body = BODIES.offer as Message<"offer">["body"];
+    expect(parseMessage(wire("offer", { ...body, postingId: null })).ok).toBe(true);
+    for (const postingId of ["1", 7, undefined, {}]) expect(parseMessage(wire("offer", { ...body, postingId })), String(postingId)).toEqual({ ok: false, reason: "bad_body" });
+  });
+
+  // Each must-fail case beside a twin that differs only in the faulty input and is read.
+  const good = termsBytes(sampleTerms(2, "Thank you."));
+  const body = offerOf(good);
+  const fields = fromBase64Url(body.fields) as Uint8Array;
+  const withFields = (f: Uint8Array | string, letter = body.letter) => wire("offer", { postingId: pid, fields: typeof f === "string" ? f : toBase64Url(f), letter });
+  const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  /** The same text with the lowest bit of its last character set: a spare bit, when the length leaves some. */
+  const bumpLast = (text: string) => text.slice(0, -1) + B64.charAt(B64.indexOf(text.charAt(text.length - 1)) | 1);
+  /** The fields' length leaves spare bits in the last character, which a canonical text keeps at zero. */
+  const remainder = fields.length % 3;
+  // The splice: letter X ‖ u16(|Y|) ‖ Y read as one letter, and sent as fields ‖ u16 ‖ X with Y as the letter.
+  const Y = "A".repeat(0x2041); // u16(0x2041) is the text " A"
+  const spliced = termsBytes(sampleTerms(2, `Hi A${Y}`));
+  const splicedBody = offerOf(spliced);
+  const splicedFields = spliced.slice(0, (fromBase64Url(splicedBody.fields) as Uint8Array).length + 4);
+  it.each<[string, unknown, unknown]>([
+    ["fields with padding", withFields(`${body.fields}${"=".repeat((4 - (body.fields.length % 4)) % 4 || 4)}`), withFields(body.fields)],
+    ["fields whose spare bits are not zero", withFields(bumpLast(body.fields)), withFields(body.fields)],
+    ["fields in standard base64", withFields(body.fields.replace(/[A-Za-z0-9]$/, "+")), withFields(body.fields)],
+    ["fields past the limit of characters (no fields that read are that long)", withFields("A".repeat(MAX_OFFER_FIELDS_CHARS + 1)), withFields(body.fields)],
+    ["fields a reader refuses (kind 4)", withFields(Uint8Array.from(fields, (b, i) => (i === 1 ? 4 : b))), withFields(fields)],
+    ["fields cut one byte short", withFields(fields.slice(0, -1)), withFields(fields)],
+    ["fields carrying the start of the letter", wire("offer", { postingId: pid, fields: toBase64Url(splicedFields), letter: Y }), wire("offer", splicedBody)],
+    ["a letter one byte over 16,000", withFields(fields, "x".repeat(MAX_OFFER_LETTER_BYTES + 1)), withFields(fields, "x".repeat(MAX_OFFER_LETTER_BYTES))],
+    ["a letter of 8,001 two-byte letters", withFields(fields, "é".repeat(8_001)), withFields(fields, "é".repeat(8_000))],
+    ["a letter with half of a surrogate pair", withFields(fields, "Hi \ud83d there"), withFields(fields, "Hi 🛠 there")],
+    ["a letter with a zero-width space", withFields(fields, "Hi​there"), withFields(fields, "Hi there")],
+    ["a letter that starts with a space", withFields(fields, " Hi"), withFields(fields, "Hi")],
+    ["a letter that ends with a line break", withFields(fields, "Hi\n"), withFields(fields, "Hi\nthere")],
+    ["a letter with a flag made of tag characters", withFields(fields, "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), withFields(fields, "\u{1F3F4}")],
+    ["a letter that is not text", withFields(fields, 5 as never), withFields(fields, "5")],
+    ["an extra field", wire("offer", { ...body, terms: "x" }), wire("offer", body)],
+    ["no letter", wire("offer", { postingId: pid, fields: body.fields }), wire("offer", body)],
+  ])("refuses %s, and reads its twin", (_, bad, twin) => {
+    expect(parseMessage(bad)).toEqual({ ok: false, reason: "bad_body" });
+    expect(parseMessage(twin).ok).toBe(true);
+  });
+
+  it("the sample's fields leave spare bits in their last character, so the spare-bit case above tests them", () => {
+    expect(remainder).not.toBe(0);
+    expect(fromBase64Url(bumpLast(body.fields))).toBeNull();
+  });
+
+  it("the splice above makes the very same bytes, which is why it is refused and not read twice", () => {
+    const f = fromBase64Url(toBase64Url(splicedFields)) as Uint8Array;
+    const rebuilt = Uint8Array.from([...f, Y.length >> 8, Y.length & 0xff, ...new TextEncoder().encode(Y)]);
+    expect(rebuilt).toEqual(spliced);
+  });
+
+  it("reads the letter by the format rule alone, not core's writing rule", () => {
+    // Core's text rule wants form C; the format rule tests no normalisation, so a partner reads this and so does Kalux.
+    const decomposed = "Café and crème.";
+    expect(parseMessage(withFields(fields, decomposed)).ok).toBe(true);
+    const made = makeMessage(messageId(5), "offer", offerOf(termsBytes(sampleTerms(1, decomposed))));
+    expect(made.ok).toBe(true);
+  });
+
+  it("offerBody refuses bytes a reader refuses, with the reader's reason, and a posting id that is not one", () => {
+    expect(offerBody(pid, Uint8Array.from([...good, 0]))).toEqual({ ok: false, reason: "trailing_bytes" });
+    expect(offerBody(pid, good.slice(0, -1))).toEqual({ ok: false, reason: "ends_early" });
+    expect(offerBody("1" as never, good)).toEqual({ ok: false, reason: "bad_posting" });
+    expect(offerBody(pid, good).ok).toBe(true);
+  });
+
+  it("offerTerms gives nothing for what is not an offer message", () => {
+    const text = parseMessage(wire("text"));
+    if (!text.ok) throw new Error("text");
+    expect(offerTerms(text.value as never)).toEqual({ ok: false, reason: "bad_body" });
+    expect(offerTerms({ v: 1, id: messageId(1), kind: "offer", body: { postingId: pid, fields: "", letter: "" } } as never)).toEqual({ ok: false, reason: "bad_body" });
+    expect(offerTerms(null as never)).toEqual({ ok: false, reason: "bad_body" });
+  });
+
+  it("an accept message no longer parses, though a decline with the same body does", () => {
+    const answer = { postingId: pid, offerId: messageId(3), note: "" };
+    expect(MESSAGE_KINDS).not.toContain("accept");
+    expect(parseMessage(wire("accept" as MessageKind, answer))).toEqual({ ok: false, reason: "unknown_kind" });
+    expect(parseMessage(wire("decline", answer)).ok).toBe(true);
+  });
+
+  describe("as it travels (measured)", () => {
+    const PAGE_BYTES = 7_936; // one page of kalux_letters_v1 (chain's PAGE_BYTES)
+    const SHORT_LETTER_PACKED = 963; // what one `send` carries once the envelope's 29 bytes are added
+    const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => a + i).filter((c) => isTermsText(String.fromCodePoint(c), TERMS_TITLE));
+    const ascii = range(0x21, 0x7e);
+    const POOLS: Record<string, number[]> = {
+      "printable ASCII": ascii,
+      "ASCII with quotes and backslashes": [...ascii, ...Array<number>(10).fill(0x22), ...Array<number>(10).fill(0x5c)],
+      "two-byte letters": range(0x100, 0x7ff),
+      "two-byte letters with quotes": [...range(0x100, 0x7ff), ...Array<number>(300).fill(0x22), ...Array<number>(300).fill(0x5c)],
+      "CJK": range(0x4e00, 0x9fff),
+      "quotes alone": [0x22, 0x5c],
+    };
+    /** Random text of exactly `bytes` bytes from the pool, made up with ASCII at the end. */
+    function text(rand: () => number, bytes: number, pool: number[]): string {
+      let s = "";
+      let n = 0;
+      for (;;) {
+        const c = pool[Math.floor(rand() * pool.length)] as number;
+        const len = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+        if (n + len > bytes) break;
+        s += String.fromCodePoint(c);
+        n += len;
+      }
+      return s + "x".repeat(bytes - n);
+    }
+    const sealedLength = async (body: Message<"offer">["body"]) => (await seal(new Uint8Array(32).fill(9), { writer: "low", counter: 0 }, wire("offer", body))).envelope.length;
+
+    it("the largest terms, of random text, need three pages and no more", async () => {
+      let worst = 0;
+      for (const [name, pool] of Object.entries(POOLS))
+        for (let seed = 1; seed <= 3; seed++) {
+          const rand = seeded(seed);
+          const bytes = termsBytes(longest(text(rand, MAX_OFFER_LETTER_BYTES, pool), text(rand, 120, pool), text(rand, 4_000, pool)));
+          expect(bytes.length, name).toBe(20_182);
+          const n = await sealedLength(offerOf(bytes));
+          expect(n, name).toBeLessThanOrEqual(3 * PAGE_BYTES);
+          worst = Math.max(worst, n);
+        }
+      // Measured on slice H4: the worst of these sealed to 19,481 bytes (two-byte letters with quotes).
+      expect(worst).toBeGreaterThan(2 * PAGE_BYTES);
+    });
+
+    it("a short offer of each kind goes in one send", async () => {
+      for (const kind of [1, 2, 3] as const) expect(await sealedLength(offerOf(termsBytes(sampleTerms(kind, ""))))).toBeLessThanOrEqual(SHORT_LETTER_PACKED + 29);
+    });
   });
 });
 

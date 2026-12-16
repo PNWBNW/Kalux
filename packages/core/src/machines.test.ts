@@ -1,7 +1,10 @@
 // Both state machines, table-driven: every state against every event, legal and illegal.
 import { describe, expect, it } from "vitest";
 import {
+  ACCEPTANCE_RECORDS,
+  ACCEPTED_FROM,
   APPLICATION_ACTIONS,
+  type AcceptanceRecord,
   APPLICATION_STATES,
   type ApplicationAction,
   type ApplicationRole,
@@ -83,7 +86,6 @@ describe("an application", () => {
     "seen offer business": "offered",
     "interview offer business": "offered",
     "offered offer business": "offered",
-    "offered accept applicant": "accepted",
     "sent decline business": "declined",
     "seen decline business": "declined",
     "interview decline business": "declined",
@@ -105,8 +107,8 @@ describe("an application", () => {
     APPLICATION_ACTIONS.flatMap((action) => ROLES.map((by) => [state, action, by, LEGAL[`${state} ${action} ${by}`] ?? "refused"] as const)),
   );
 
-  it("covers every state, action and role: 9 x 8 x 2", () => {
-    expect(cases).toHaveLength(144);
+  it("covers every state, action and role: 9 x 7 x 2", () => {
+    expect(cases).toHaveLength(126);
     expect(cases.filter((c) => c[3] !== "refused")).toHaveLength(Object.keys(LEGAL).length);
   });
 
@@ -115,15 +117,58 @@ describe("an application", () => {
     expect(r.ok ? r.value : "refused").toBe(expected);
   });
 
-  it("nothing leaves a final state", () => {
+  it("no message leaves a final state", () => {
     for (const state of FINAL_APPLICATION_STATES)
       for (const action of APPLICATION_ACTIONS) for (const by of ROLES) expect(applicationStep(state, { action, by }).ok).toBe(false);
   });
 
   it("only the applicant sends, accepts and withdraws; only the business answers, invites, offers and closes", () => {
     for (const state of APPLICATION_STATES) {
-      for (const action of ["send", "accept", "withdraw"] as const) expect(applicationStep(state, { action, by: "business" }).ok).toBe(false);
+      for (const action of ["send", "withdraw"] as const) expect(applicationStep(state, { action, by: "business" }).ok).toBe(false);
       for (const action of ["seen", "interview", "offer", "close"] as const) expect(applicationStep(state, { action, by: "applicant" }).ok).toBe(false);
     }
+  });
+
+  it("no message accepts: there is no accept action", () => {
+    expect(APPLICATION_ACTIONS).not.toContain("accept");
+    for (const state of APPLICATION_STATES)
+      for (const by of ROLES) expect(applicationStep(state, { action: "accept" as ApplicationAction, by })).toEqual({ ok: false, reason: "illegal_transition" });
+  });
+
+  describe("reaches accepted from a record read on chain", () => {
+    const RECORDS: AcceptanceRecord[] = ["ReviewTicket", "JobAccepted"];
+    // Legal: the acceptor reads its ticket, the business its JobAccepted, from any state but the draft.
+    const recordCases = APPLICATION_STATES.flatMap((state) =>
+      RECORDS.flatMap((record) =>
+        ROLES.map((side) => {
+          const mine = (side === "applicant" && record === "ReviewTicket") || (side === "business" && record === "JobAccepted");
+          return [state, record, side, mine && state !== "drafted" ? "accepted" : "refused"] as const;
+        }),
+      ),
+    );
+
+    it("covers every state, record and side: 9 x 2 x 2", () => {
+      expect(recordCases).toHaveLength(36);
+      expect(recordCases.filter((c) => c[3] === "accepted")).toHaveLength(16);
+      expect(ACCEPTANCE_RECORDS).toEqual({ applicant: "ReviewTicket", business: "JobAccepted" });
+      expect([...ACCEPTED_FROM].sort()).toEqual(APPLICATION_STATES.filter((s) => s !== "drafted").sort());
+    });
+
+    it.each(recordCases)("%s + %s read by the %s -> %s", (state, record, side, expected) => {
+      const r = applicationStep(state, { record, side });
+      expect(r.ok ? r.value : "refused").toBe(expected);
+    });
+
+    it("a final state moves to accepted when the record is read, since a message cannot undo the chain; reading again changes nothing", () => {
+      for (const state of FINAL_APPLICATION_STATES) expect(applicationStep(state, { record: "JobAccepted", side: "business" })).toEqual({ ok: true, value: "accepted" });
+      expect(applicationStep("accepted", { record: "ReviewTicket", side: "applicant" })).toEqual({ ok: true, value: "accepted" });
+    });
+
+    it("refuses a record or a side that is not one, even a name every object has", () => {
+      for (const state of APPLICATION_STATES) {
+        for (const side of ["constructor", "toString", "__proto__", "hasOwnProperty", ""]) expect(applicationStep(state, { record: "ReviewTicket", side: side as ApplicationRole }).ok).toBe(false);
+        for (const record of ["Accepted", "JobOffer", "OfferCopy", "", "toString"]) expect(applicationStep(state, { record: record as AcceptanceRecord, side: "applicant" }).ok).toBe(false);
+      }
+    });
   });
 });
