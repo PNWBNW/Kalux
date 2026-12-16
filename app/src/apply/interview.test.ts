@@ -119,4 +119,15 @@ describe("the interview message", () => {
     expect(interviewGoes(t.posting.postingId, { ...INPUT, note: "n".repeat(MAX_NOTE_BYTES) })).toBe("maybe_page");
     expect(interviewGoes(t.posting.postingId, { when: "x".repeat(200), where: "y".repeat(200), note: "" })).toBe("letter");
   });
+
+  it("a time and a place of 200 bytes each with a note of 350 go as one letter, one approval, as part 6 says (review of slice H9)", async () => {
+    const t = await setup();
+    const full = { when: "w".repeat(200), where: "p".repeat(200), note: "n".repeat(350) };
+    expect(interviewGoes(t.posting.postingId, full)).toBe("letter");
+    const before = t.sent.length;
+    expect(await sendInterview(t.cedar.deps, t.cedarId, full)).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
+    expect(t.sent.length - before).toBe(1);
+    // Twin past the bound: a note the undeflated estimate cannot fit is said before it is sent.
+    expect(interviewGoes(t.posting.postingId, { ...full, note: "n".repeat(600) })).toBe("maybe_page");
+  });
 });

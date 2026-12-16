@@ -392,6 +392,73 @@ describe("what is refused, each beside a twin that exports", () => {
     expect((await exportHandoff(t.ana.offers, { side: "acceptor", job: a.job })).ok).toBe(true);
   });
 
+  // The review of slice H9: the hash alone was tested. These hold the kind byte, the strict reading
+  // and the record's own partner id, each beside its twin, so that nothing a partner app's checks 6
+  // and 7 (or its check 3 of part 8) would refuse is ever sealed.
+  /** Rewrites one member of the business's JobAccepted for this offer, as a changed program or wallet could hand it over. */
+  function rewriteJobAccepted(t: Pair, offerId: string, member: string, value: string) {
+    const i = t.fake.held.findIndex((h) => h.recordName === "JobAccepted" && h.owner === ADDRESS_B && h.plaintext.includes(`offer_id: ${offerId}field`));
+    expect(i).toBeGreaterThanOrEqual(0);
+    const h = t.fake.held[i]!;
+    const plaintext = h.plaintext.replace(new RegExp(`${member}: [^,\\s}]+`), `${member}: ${value}`);
+    expect(plaintext).not.toBe(h.plaintext);
+    t.fake.held[i] = { ...h, plaintext };
+  }
+
+  it("words whose kind byte is not the record's kind are never sealed, though they read and hash to it", async () => {
+    const t = await pair();
+    const a = await accepted(t);
+    // Twin: the record as the acceptance made it.
+    expect((await exportHandoff(t.ben.offers, { side: "business", ref: a.ref })).ok).toBe(true);
+    // The record says kind 2; the kept words, of kind 1, still hash to its terms and read strictly.
+    expect(a.terms[1]).toBe(1);
+    expect(decodeTerms(a.terms).ok).toBe(true);
+    rewriteJobAccepted(t, a.offerId, "kind", "2u8.private");
+    expect(await exportHandoff(t.ben.offers, { side: "business", ref: a.ref })).toEqual({ ok: false, reason: "no_words" });
+  });
+
+  it("words that hash to the record but do not read strictly are never sealed", async () => {
+    const t = await pair();
+    const a = await accepted(t);
+    // One byte after the letter: refused by the strict reader, and the record's terms made to be its hash.
+    const longer = new Uint8Array([...a.terms, 0]);
+    expect(decodeTerms(longer).ok).toBe(false);
+    await t.ben.session.transaction(async (tx) => {
+      const jobs = (await tx.read<{ offered: { ref: string; terms: string }[] }>(JOBS_COLLECTION))!;
+      tx.write(JOBS_COLLECTION, { ...jobs, offered: jobs.offered.map((o) => (o.ref === a.ref ? { ...o, terms: Buffer.from(longer).toString("base64url") } : o)) });
+    });
+    rewriteJobAccepted(t, a.offerId, "terms", `${termsHash(longer)}field.private`);
+    expect(await exportHandoff(t.ben.offers, { side: "business", ref: a.ref })).toEqual({ ok: false, reason: "no_words" });
+    // Twin: the strict words, with the record's terms their own hash again, are sealed.
+    await t.ben.session.transaction(async (tx) => {
+      const jobs = (await tx.read<{ offered: { ref: string; terms: string }[] }>(JOBS_COLLECTION))!;
+      tx.write(JOBS_COLLECTION, { ...jobs, offered: jobs.offered.map((o) => (o.ref === a.ref ? { ...o, terms: Buffer.from(a.terms).toString("base64url") } : o)) });
+    });
+    rewriteJobAccepted(t, a.offerId, "terms", `${termsHash(a.terms)}field.private`);
+    expect((await exportHandoff(t.ben.offers, { side: "business", ref: a.ref })).ok).toBe(true);
+  });
+
+  it("the record's own partner id decides: a record with partner 0 exports nothing, whatever was kept", async () => {
+    const t = await pair();
+    const a = await accepted(t);
+    rewriteJobAccepted(t, a.offerId, "partner", "0u16.private");
+    expect((await loadStore(t.ben.session))!.jobs.offered.find((o) => o.ref === a.ref)!.partner).toBe(PARTNER);
+    expect(await exportHandoff(t.ben.offers, { side: "business", ref: a.ref })).toEqual({ ok: false, reason: "no_partner" });
+    rewriteJobAccepted(t, a.offerId, "partner", `${PARTNER}u16.private`);
+    expect((await exportHandoff(t.ben.offers, { side: "business", ref: a.ref })).ok).toBe(true);
+  });
+
+  it("an offer whose id is read but which is not accepted yet exports nothing, even with its id kept", async () => {
+    const t = await pair();
+    expect(await sendOffer(t.ben.offers, t.benId, offerOf(14, { partner: PARTNER, seed: 6 }))).toMatchObject({ ok: true });
+    expect((await checkOffersSent(t.ben.offers)).ok).toBe(true);
+    const o = (await loadStore(t.ben.session))!.jobs.offered[0]!;
+    expect(o.offerId).not.toBeNull();
+    expect(o.accepted).toBe(false);
+    expect(await exportHandoff(t.ben.offers, { side: "business", ref: o.ref })).toEqual({ ok: false, reason: "not_accepted" });
+    expect(businessCanExport(o)).toBe("not_accepted");
+  });
+
   it("an acceptor's job kept from its ticket alone (no words, no hand-off kept) takes the words from the conversation", async () => {
     const t = await pair();
     const a = await accepted(t);
