@@ -384,7 +384,7 @@ export const OFFERS = {
     closeChoice: "Close",
     fileName: `${PRODUCT_NAME.toLowerCase()}-hand-off.bin`,
     noPartner: "This offer names no partner app, so there is nothing to export.",
-    otherOnward: "You named another account for the hand-off. That account takes it to the partner app, where the business gives it the terms; nothing is exported here.",
+    otherOnward: "You named another account for the hand-off. That account holds it, not this one, and the business would give it the terms in the partner app; nothing is exported here. Taking a hand-off to a partner app is being built.",
     refusal: {
       not_live: "Exporting opens when the reviews program is live. Nothing was made.",
       damaged: "What this account keeps could not be read. Nothing was made.",

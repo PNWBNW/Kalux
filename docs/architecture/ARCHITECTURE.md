@@ -343,7 +343,7 @@ Decisions 17, 18 and 23. The logic is in `app/src/reviews/`, the pages in
   random bytes and the first 16 bytes of an HMAC-SHA256 of them under the conversation's pair key
   (`KALUX::JOB_ABOUT::v1`), so the other side's app takes only offers that belong to one of its own
   conversations, and the kind, the terms hash and the partner id, all private. A new offer does not
-  cancel an earlier one; once sent, an offer cannot be withdrawn.
+  cancel an earlier one; once sent, an offer cannot be withdrawn or shortened on chain.
 - **The terms** (decision 23). One byte string whose salted hash (the first 31 bytes of SHA3-256
   under `KALUX::TERMS::v1`, as a name's key is made) goes in the offer's private records. Core
   holds the format, its strict reader, the hash and the partner table of names
@@ -395,7 +395,10 @@ Decisions 17, 18 and 23. The logic is in `app/src/reviews/`, the pages in
   and sends the same inputs.
 - **The words.** No page, note or document says the work is paid for anywhere today: the pages
   say what the hand-off's part 10 allows, and `scripts/words.test.mjs` (CI's check job, `pnpm exec
-  vitest run --dir scripts`) reads the tree for the sentences slice H10 took out.
+  vitest run --dir scripts`) reads the tree for the sentences slice H10 took out, a sentence
+  wrapped across lines included, holds the published sentences of the hand-off's part 12 word for
+  word in their files, and checks that each document that speaks of the hand-off says the partner
+  side is being built.
 - **Not deployed.** Every write stops before Shield is asked, and the pages say job offers and
   reviews open when the reviews program is live. Only the fake wallet has spent a record; the
   record probe is Joshua's.

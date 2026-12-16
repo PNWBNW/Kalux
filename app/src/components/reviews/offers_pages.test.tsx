@@ -21,8 +21,8 @@ import { OfferForm } from "./OfferForm";
 import { AcceptForm, JobOfferPanel, OffersPage, sentState } from "./OfferPanel";
 import { termsRows } from "./TermsView";
 
-/** Words that say paying for the work happens somewhere, as a fact about today: "paying ... happens", "payment happens", "happens in Hewn". */
-const PAYS_TODAY = /\bpay(?:ing|ment)\b[^.;]*\bhappens\b|\bhappens in Hewn\b/i;
+/** Words that say paying for the work happens somewhere, as a fact about today: "paying ... happens", "payment takes place", "paid in Hewn", "Hewn pays". The same as scripts/words.test.mjs. */
+const PAYS_TODAY = /\bpa(?:y|ys|id|ying|yment)\b[^.;]*\b(?:happens|takes place|is done)\b|\b(?:happens|takes place|is done|paid|pays?|payment|payroll) (?:in|through|by) Hewn\b|\bHewn pays\b/i;
 
 const book = buildBook();
 const connected = [...book.conversations.values()].find((c) => c.hello.status === "connected") as Conversation;
@@ -131,6 +131,8 @@ describe("the words", () => {
       "You sent a job offer. It can be accepted for 14 days. Paying for the work happens in Hewn once it is accepted, not here.",
       "You accepted the job offer. Paying for the work happens in Hewn, not here.",
       "Once an offer is accepted, the payment happens in a partner app.",
+      "Once an offer is accepted, the work is paid in Hewn.",
+      "Payment for the work takes place in the partner app.",
     ];
     for (const s of before) expect(PAYS_TODAY.test(s), s).toBe(true);
     // Their twins, as the pages and notes say it now, are not.
@@ -158,7 +160,22 @@ describe("the words", () => {
       expect(s, s).not.toMatch(/endorse|checked by|vouch(es)? for the partner/i);
       expect(s, s).not.toMatch(/sees only one record|only (?:this|one) record/i);
       expect(s, s).not.toMatch(/cannot be guessed/i);
+      expect(s, s).not.toMatch(/hides? (?:this|your) [^.]*account|cannot be closed/i);
     }
+  });
+
+  it("never say a partner app takes a hand-off today: a line that has an account take one to the partner app says it is being built (slice H10)", () => {
+    // A line that says what happens in the partner app, as the acceptor's export panel does when another account holds the hand-off.
+    const TAKES = /\btakes it to the partner app\b|\bin the partner app\b|\bpartner app (?:takes|reads)\b/i;
+    const live = (s: string) => TAKES.test(s) && !/is being built/.test(s);
+    // What H9 drew, and its twin as the page says it now.
+    expect(live("You named another account for the hand-off. That account takes it to the partner app, where the business gives it the terms; nothing is exported here.")).toBe(true);
+    expect(live(OFFERS.export.otherOnward)).toBe(false);
+    expect(TAKES.test(OFFERS.export.otherOnward)).toBe(true);
+    expect(OFFERS.export.otherOnward).toBe(
+      "You named another account for the hand-off. That account holds it, not this one, and the business would give it the terms in the partner app; nothing is exported here. Taking a hand-off to a partner app is being built.",
+    );
+    for (const s of all) expect(live(s), s).toBe(false);
   });
 
   it("a refused acceptance says not to start work; a refused offer does not", () => {

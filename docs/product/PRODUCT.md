@@ -77,15 +77,16 @@ count a person's activity (`CLAUDE.md`, K-03).
 Amounts other than the cent are not set. For reference, Hewn charges $1 a job posting and $5 a day
 to feature one.
 
-## Paying for the work (Joshua)
+## Paying for the work
 
-Kalux never moves money for a job (decision 17 in `docs/plan/PLAN.md`). Accepting a job offer in
+Kalux never moves money for a job (decision 17 in `docs/plan/PLAN.md`, settled by Joshua on
+2026-12-04 and reworded 2026-12-13, after this document was written). Accepting a job offer in
 Kalux gives each side a private hand-off record. The agreement, the payment and the channels after
 them are for a partner app (Hewn is the first) to make from that record; taking a hand-off to a
-partner app is being built. No Kalux program or page has a payment path. Kalux's side of the
-hand-off (the offer with its terms, the acceptance and the export) is built and not deployed;
-`docs/architecture/HANDOFF.md` is the format a partner app reads, and no partner app reads it yet.
-The fees above are a separate matter.
+partner app is being built. No Kalux program or page has a payment path. What is built of
+Kalux's side of the hand-off (the offer with its terms, the acceptance and the export) is in
+`docs/plan/PLAN.md` (decision 23); nothing is deployed. `docs/architecture/HANDOFF.md` is the format
+Kalux publishes for partner apps; none reads it yet. The fees above are a separate matter.
 
 ## Where it lives (Joshua)
 

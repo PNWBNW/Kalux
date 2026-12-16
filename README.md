@@ -166,8 +166,8 @@ on the programs.
 - **Job offers are private.** The terms go sealed in the conversation; the offer's private
   records hold a salted hash of them, the kind, the deadline and the partner app. The chain shows
   only which step was taken and when, and for an acceptance the last block it may land in. Once
-  sent, an offer cannot be withdrawn; its deadline can only move later. `docs/architecture/HANDOFF.md`
-  is the format a partner app reads.
+  sent, an offer cannot be withdrawn or shortened on chain; its deadline can only move later.
+  `docs/architecture/HANDOFF.md` is the format Kalux publishes for partner apps; none reads it yet.
 - **Reviews come from accepted job offers.** Accepting an offer the business signed gives the
   customer a one-use review ticket in the same transaction. One review per job, which may be
   revised once and withdrawn; the business replies once to each version. The reviewer is never
