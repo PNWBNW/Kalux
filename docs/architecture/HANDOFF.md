@@ -1,12 +1,18 @@
 # The hand-off
 
 **Status: designed 2026-12-13; slice H2 built in the program, H3 and H4 in core, H5 in
-crypto, H7 in the app.** Slice H2 built the program of part 3 (`programs/kalux_reviews_v1`, tested
+crypto, H7 and H8 in the app.** Slice H2 built the program of part 3 (`programs/kalux_reviews_v1`, tested
 with `leo test` and `leo run` only, not deployed), chain's bindings for it and the app's existing
 offer and accept path. Slice H7 built sending from the conversation page: the terms form for each
 kind, the partner choice read on chain, the deadline in whole days, the `offer` message then the
 offer (`app/src/reviews/service.ts`, `terms_form.ts`, `app/src/components/reviews/OfferForm.tsx`),
-tested over the scripted chain only; on the real build the send stops before Shield. Core holds
+tested over the scripted chain only; on the real build the send stops before Shield. Slice H8
+built receiving: the acceptor's check of part 5, each failure with its own words and no Accept;
+the onward choice with its notice and a typed address shown again before signing; kind 3 accepted
+by a business; `accept` and `accept_extended` with the slip and copy check 7 gives; Extend for the
+business; copies matched by `to` and `about` (`app/src/reviews/service.ts`, `deadline.ts`,
+`extend.ts`, `app/src/components/reviews/OfferPanel.tsx`), tested over the scripted chain only; on
+the real build every write stops before Shield. Core holds
 the terms format of part 4 with its hash, the partner table of part 9 and the deadlines of part 5
 (`packages/core/src/terms.ts`, `partners.ts`, `review.ts`), and the `offer` message of part 5
 with the `accept` message deleted and "accepted" read from the chain (`message.ts`,
@@ -989,8 +995,8 @@ same offer landed twice (part 11). It is never shown as accepted and never as op
 is signed for it. The page says: "A second copy of an offer you already accepted. Nothing new was
 accepted. For a new job, ask the business for a new offer." Two unspent `JobOffer` records with
 one offer id and no ticket are shown as one offer, with the deadline check 7 gives; the order of
-records never decides. Today `findOffers` keeps the first copy Shield lists and judges the offer
-by that copy alone (`app/src/reviews/service.ts`); that goes.
+records never decides. Before slice H8, `findOffers` kept the first copy Shield listed and judged
+the offer by that copy alone (`app/src/reviews/service.ts`); it no longer does.
 
 The business's side of the same case is two unspent `OfferCopy` records with one offer id. Its
 page says: "This offer reached the chain twice. One acceptance is enough; a changed app on the
@@ -1633,9 +1639,10 @@ steps of part 14.
 - The other side's account kind is kept with the conversation once it has been read on chain,
   and an offer uses the kept kind: one read fewer for the explorer's operator to see.
 - `findOffers` groups the unspent `JobOffer` records by offer id and judges each group by check
-  7 of part 5. It no longer keeps the first copy Shield lists (`seen`) and judges by that one.
+  7 of part 5. It no longer keeps the first copy Shield lists (`seen`) and judges by that one
+  (built in slice H8).
 - An `OfferCopy` is matched to a kept offer by `to` and `about` alone, never by `accept_by`,
-  which `extend` changes (`copyOf` matches by all three today). The offer id is kept once read;
+  which `extend` changes (`copyOf` matched by all three before slice H8; `copiesOf` now). The offer id is kept once read;
   `JobAccepted`, slips and later copies are matched by it. Extend is not offered once a
   `JobAccepted` with the offer id is read.
 - Pages: the terms form for each kind, the partner choice, the deadline in days, the kind 3

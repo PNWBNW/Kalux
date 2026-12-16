@@ -9,7 +9,7 @@
 //   ?them=business   the offer form for a business's account (business to business); otherwise a person's
 
 import type { AccountKind, Jobs, LocalId, OfferedJob, ReceivedJob, WrittenReview } from "@kalux/core";
-import { PARTNER_APPS, acceptByFor, encodeTerms } from "@kalux/core";
+import { PARTNER_APPS, type Terms, acceptByFor, decodeTerms, encodeTerms } from "@kalux/core";
 import { toBase64Url } from "@kalux/crypto";
 import { type ReactNode, Suspense, useEffect, useState } from "react";
 import type { OfferSend, Sends } from "../../reviews/kept";
@@ -35,13 +35,68 @@ const B64 = (n: number, fill: number) => btoa(String.fromCharCode(...new Array(n
 const lid = (n: number) => n.toString(16).padStart(32, "0") as LocalId;
 const ADDRESS = "aleo1lqmly7ez2k48ajf5hs92ulphaqr05qm4n8qwzj8v0yprmasgpqgsez59gg";
 
-/** Sample terms of a job, as core writes them, for the offers kept: the pages draw nothing of them yet. */
+/** Sample terms of a job, as core writes them, for the offers kept. */
 function sampleTerms(fill: number): string {
   const salt = new Uint8Array(32).fill(fill);
   const bytes = encodeTerms({ kind: 1, salt, title: "Sample job", employmentType: 1, payType: 1, currency: 1, rate: 3000, payFrequency: 2, startDate: { year: 2027, month: 1, day: 4 }, minutesAWeek: 0, weekStart: 1, workDays: 0, letter: "" });
   if (!bytes.ok) throw new Error("the sample terms do not write");
   return toBase64Url(bytes.value);
 }
+
+/** Sample terms as a received offer draws them, read back through core's strict reader. */
+function readTerms(t: Terms): Terms {
+  const bytes = encodeTerms(t);
+  if (!bytes.ok) throw new Error("the sample terms do not write");
+  const read = decodeTerms(bytes.value);
+  if (!read.ok) throw new Error("the sample terms do not read");
+  return read.value;
+}
+
+const salt = (n: number) => new Uint8Array(32).fill(n);
+const JOB_TERMS: Terms = readTerms({
+  kind: 1,
+  salt: salt(41),
+  title: "Sample: weekend kitchen help",
+  employmentType: 2,
+  payType: 1,
+  currency: 1,
+  rate: 2_250,
+  payFrequency: 2,
+  startDate: { year: 2027, month: 3, day: 1 },
+  minutesAWeek: 16 * 60,
+  weekStart: 1,
+  workDays: 0b1100000,
+  letter: "Sample letter. Saturdays and Sundays, eight hours each. We would be glad to have you.",
+});
+const CUSTOMER_TERMS: Terms = readTerms({
+  kind: 2,
+  salt: salt(43),
+  title: "Sample: paint the back fence",
+  scope: "Sample scope. Two coats on forty feet of fence, paint included.",
+  priceType: 1,
+  currency: 1,
+  amount: 60_000,
+  startDate: null,
+  endDate: null,
+  closes: 1,
+  warrantyDays: 0,
+  letter: "",
+});
+const BUSINESS_TERMS: Terms = readTerms({
+  kind: 3,
+  salt: salt(42),
+  title: "Sample: roof repair subcontract",
+  relationship: 1,
+  provider: 2,
+  scope: "Sample scope. Replace damaged shingles on two roofs, haul the old ones away.",
+  priceType: 1,
+  currency: 1,
+  amount: 480_000,
+  startDate: { year: 2027, month: 4, day: 12 },
+  endDate: null,
+  netDays: 30,
+  letter: "",
+});
 
 function parties(): Party[] {
   const book = buildBook();
@@ -79,15 +134,54 @@ function store(conversationId: LocalId): { jobs: Jobs; sends: Sends } {
   const failed: OfferSend = { ref: lid(902), stage: "offer", message: null, status: "failed", problem: "declined", mayHaveLanded: false, lastTry: null, txIds: [] };
   const unsure: OfferSend = { ref: lid(903), stage: "offer", message: null, status: "failed", problem: "uncertain", mayHaveLanded: true, lastTry: { at: 1_800_000_000_000, transactionId: null }, txIds: [] };
   const received: ReceivedJob = { job: "1234567890123456789", conversationId, business: ADDRESS, about: B64(32, 7), acceptBy: PASSED, stage: "accepted", kind: null, partner: null, terms: null, slip: null, onward: null, handoff: null, at: 1_800_000_000_000 };
+  const OTHER = "aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px";
   return {
-    jobs: { v: 2, offered: [offered(1, 14, { job: "987654321", accepted: true }), offered(2, 7), offered(3, 30)], received: [received] },
-    sends: { v: 1, offers: [failed, unsure], accepts: [] },
+    jobs: {
+      v: 2,
+      offered: [
+        offered(1, 14, { job: "987654321", accepted: true, offerId: "41", onward: OTHER, handoff: "77" }),
+        offered(2, 7),
+        offered(3, 30),
+        offered(4, 14, { offerId: "44" }),
+        offered(5, 30, { offerId: "45" }),
+      ],
+      received: [received],
+    },
+    sends: { v: 1, offers: [failed, unsure], accepts: [], extends: [{ ref: lid(905), acceptBy: ACCEPT_BY + 28_800 * 10, status: "failed", problem: "declined", mayHaveLanded: false, lastTry: null, txIds: [] }] },
   };
 }
 
-function found(conversationId: LocalId, other: LocalId): FoundOffer[] {
-  const f = (n: number, state: FoundOffer["state"], acceptBy: number, at = conversationId): FoundOffer => ({ offerId: String(5000 + n), conversationId: at, account: ADDRESS, acceptBy, about: B64(32, n), state, record: null });
-  return [f(1, "open", ACCEPT_BY), f(2, "past_accept_by", PASSED, other), f(3, "not_this_business", ACCEPT_BY, other)];
+function found(conversationId: LocalId, other: LocalId, kind: AccountKind): FoundOffer[] {
+  const f = (n: number, state: FoundOffer["state"], acceptBy: number, at = conversationId, extra: Partial<FoundOffer> = {}): FoundOffer => ({
+    offerId: String(5000 + n),
+    conversationId: at,
+    account: ADDRESS,
+    acceptBy,
+    about: B64(32, n),
+    state,
+    kind: 1,
+    partner: 0,
+    terms: null,
+    termsBytes: null,
+    extended: false,
+    copies: 1,
+    record: null,
+    slip: null,
+    ...extra,
+  });
+  const open =
+    kind === "business"
+      ? f(1, "open", ACCEPT_BY, conversationId, { kind: 3, partner: 1, terms: BUSINESS_TERMS, extended: true })
+      : f(1, "open", ACCEPT_BY, conversationId, { kind: 1, partner: 1, terms: JOB_TERMS });
+  return [
+    open,
+    f(6, "open", ACCEPT_BY, conversationId, { kind: kind === "business" ? 3 : 2, partner: 0, terms: kind === "business" ? BUSINESS_TERMS : CUSTOMER_TERMS }),
+    f(7, "second_copy", ACCEPT_BY),
+    f(8, "partner_gone", ACCEPT_BY, other),
+    f(9, "no_terms", ACCEPT_BY, other),
+    f(2, "past_accept_by", PASSED, other),
+    f(3, "not_this_business", ACCEPT_BY, other),
+  ];
 }
 
 /** The offers model on fixed data. Every action answers that this is a sample, and nothing is sent. */
@@ -124,8 +218,9 @@ export function SampleOffers({ children }: { children: ReactNode }) {
     store: store(id),
     problem: null,
     height: HEIGHT,
-    found: { busy: false, offers: found(id, other), ignored: 1, line: null },
+    found: { busy: false, offers: found(id, other, kind), ignored: 1, line: null, words: [{ conversationId: other, messageId: "sample-words" }] },
     checking: false,
+    twice: [lid(904)],
     parties: all,
     retry: no,
     giveUp: no,
@@ -133,6 +228,9 @@ export function SampleOffers({ children }: { children: ReactNode }) {
     find: async () => {},
     accept: no,
     giveUpAccept: no,
+    extend: no,
+    retryExtend: no,
+    giveUpExtend: no,
     form,
     prepare,
     send: no,

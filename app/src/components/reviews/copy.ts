@@ -3,10 +3,13 @@
 // for pauses, nothing from fishing. What is not live says so (rule K-04): the reviews program is not
 // deployed, so no offer is sent or accepted until it is, and taking a hand-off to a partner app is
 // being built. The form's words (`form`) say what docs/architecture/HANDOFF.md, part 10, allows once
-// sending is built (slice H7), and nothing of what later slices build.
+// sending is built (slice H7); the accept side's (`accept`, `extend`) what it allows once receiving
+// is built (slice H8): each failed check of part 5 with its own words, the onward choice and its
+// notice, extending. Nothing of what later slices build.
 
 import { MAX_OFFER_DAYS, MIN_OFFER_DAYS, PRODUCT_NAME } from "@kalux/core";
 import type { OutboxProblem } from "../../messages/outbox";
+import type { ExtendRefusal } from "../../reviews/extend";
 import type { AcceptRefusal, OfferRefusal, OfferState } from "../../reviews/service";
 import { ACCEPT_WINDOW_BLOCKS } from "../../reviews/window";
 import type { Until } from "../when/days";
@@ -134,6 +137,51 @@ export const OFFERS = {
     check: "Check for acceptances",
     checkLine: "Shield asks before it shows this app your records.",
     checked: (n: number) => (n === 0 ? "No new acceptances." : n === 1 ? "1 offer was accepted." : `${n} offers were accepted.`),
+    /** Two unspent copies of one offer (HANDOFF.md, part 5, "A second copy"). Exactly as written. */
+    twice: "This offer reached the chain twice. One acceptance is enough; a changed app on the other side could accept both.",
+    /** Part 2, step 16, when `onward` in the JobAccepted is not the account the offer was made to. */
+    otherOnward: (address: string) =>
+      `The other side named another account for the partner app: ${address}. ${PRODUCT_NAME} cannot tell whose it is. Confirm it in the conversation before you sign anything there.`,
+  },
+  /** Extend: the business moves an offer's deadline later (part 2, step 19). */
+  extend: {
+    open: "Extend",
+    close: "Close",
+    heading: "Move the deadline later",
+    daysLabel: "Days from now",
+    daysHint: `A whole number from ${MIN_OFFER_DAYS} to ${MAX_OFFER_DAYS}. The new deadline is the end of a whole day at least that many days ahead, and it must be later than the one now. ${DAY_WORDS.dayHere}`,
+    lines: [
+      "A deadline can only move later. Once sent, an offer cannot be withdrawn or shortened on chain.",
+      "To the other account, privately: a slip with the new deadline. Public: that some offer's deadline was moved later, and when. Not which offer, to when, or by whom.",
+      "One approval in Shield. The fee is paid privately. If Shield cannot pay it privately, nothing is sent.",
+    ],
+    button: "Extend the offer",
+    sending: "Extending",
+    done: "The new deadline is on chain.",
+    states: {
+      asking: "Extension waiting for Shield",
+      failed: "Extension not sent",
+      uncertain: "Extension may have been sent",
+    },
+    retry: "Try the extension again",
+    giveUp: "Forget the extension",
+    givenUp: "The extension was forgotten. If a try lands anyway, its deadline shows here once read.",
+    refusal: {
+      not_live: "The reviews program is not live yet. Nothing was sent.",
+      chain_unreadable: "The chain could not be read just now. Nothing was sent. Try again in a moment.",
+      records_unreadable: "Your records could not be read in Shield. Nothing was sent. Approve the request in Shield, then try again.",
+      damaged: "What this account keeps for job offers did not read. Nothing was sent.",
+      full: "This account keeps as many extensions as it can. Nothing was sent.",
+      in_progress: "This offer is being sent or extended from another tab. Nothing more was sent.",
+      bad_days: `Write a whole number of days from ${MIN_OFFER_DAYS} to ${MAX_OFFER_DAYS}. Nothing was sent.`,
+      bad_input: "That extension could not be made. Nothing was sent.",
+      no_offer: "That offer is not kept here. Nothing was sent.",
+      already_accepted: "This offer was accepted, so there is nothing to extend. Nothing was sent.",
+      not_on_chain: "No copy of this offer is in your records yet, so it cannot be extended. Nothing was sent. Check for acceptances, then try again.",
+      not_later: "That deadline is not later than the one the offer has now. Choose more days. Nothing was sent.",
+      still_pending: "The last try may still land. Wait a few minutes, then try again.",
+      no_entry: "There is no extension to send again.",
+    } satisfies Record<ExtendRefusal, string>,
   },
   find: {
     lead: "This business may send you a job offer. Accept it before work starts.",
@@ -143,33 +191,86 @@ export const OFFERS = {
     ignored: (n: number) => (n === 1 ? "1 offer from outside your conversations was left out." : `${n} offers from outside your conversations were left out.`),
   },
   accept: {
-    text: "This business offers to take this job. Accept it before work starts: accepting is what lets you review the job later, and the business cannot take that back.",
+    text: "Accept it before work starts: accepting is what lets you review the job later, and the business cannot take that back.",
+    /** The kind in words, above the terms (part 5): a person's account cannot tell kind 1 from kind 2 by itself; the business picked. */
+    kinds: {
+      1: "Offered as a job, not as customer work",
+      2: "Offered as customer work, not as a job",
+      3: "Offered business to business",
+    },
+    termsTitle: "The terms",
+    endDate: "End date",
+    notSet: "Not set",
+    notFixed: "Not fixed",
+    dueOnReceipt: "Due on receipt",
+    governs: "The terms above are the offer. The letter below cannot change them.",
+    letterTitle: "Letter",
+    noLetter: "No letter.",
+    deadlineTitle: "Deadline",
+    partnerTitle: "Partner app",
+    noPartner: "No partner app. The offer can be accepted and the job reviewed. It can never be handed to a partner app.",
+    partnerBeingBuilt: "Taking a hand-off to a partner app is being built.",
+    extended: "The business moved this offer's deadline later.",
+    onward: {
+      legend: "The account that takes the hand-off",
+      lead: "Accepting gives each side a private hand-off record, for the partner app. Choose which of your accounts gets yours.",
+      mine: "This account",
+      mineLine: "If it is the account you use here, that app can see this account's other job offers and review tickets, and so which reviews you wrote.",
+      other: "Another account",
+      otherLine: "If it is another account, the app sees only the hand-offs sent there; it may still learn this account's address, because the network gives every record the address that signed for it. The business learns that account too.",
+      address: "Its Aleo address",
+      addressHint: "Starts with aleo1. Copy it from the wallet that holds the account.",
+      bad: "That is not an Aleo address. Check it and type it again.",
+      business: "That is the business's own account. Name one of yours.",
+      confirmTitle: "Check the account",
+      confirmLead: "The hand-off goes to this account:",
+      confirm: "This cannot be changed. If the address is wrong the hand-off is lost; only a new offer replaces it.",
+      confirmButton: "Accept, with this account",
+      change: "Change it",
+    },
+    wordsOnly: "The words of an offer arrived; the offer itself has not",
+    wordsOnlyLine: "Nothing can be accepted yet. Check again later, or ask the business whether it sent the offer.",
     deadline: leftToAccept,
     whatTitle: "What is sent",
     what: [
       `Public: the last block your acceptance can be added in, ${LAST_STRETCH} from now. Never the offer's deadline, not your account, not the business.`,
       `You can accept until ${LAST_STRETCH} before the deadline. After that this app does not send an acceptance.`,
+      "When the business moved the deadline later, public too: that some offer had been extended. Not which, or whose.",
       "Shield's proving service sees the offer while it proves, so it can tell this account accepted an offer from that business.",
       "The fee is paid privately. If Shield cannot pay it privately, nothing is sent.",
     ],
-    button: "Accept the job offer",
+    button: "Accept the offer",
     accepting: "Accepting",
+    accepted: "Accepted",
+    acceptedLine: "You accepted this job offer. Paying for the work happens in Hewn, not here.",
     states: {
       open: "Open",
-      accepted: "Accepted",
+      second_copy: "A second copy",
       accepting: "Being accepted",
       bad_offer: "Not a usable offer",
       not_this_business: "Not from this business",
       person_account: "From a person's account",
+      unknown_kind: "Not an offer this app reads",
+      kind_mismatch: "Not for this kind of account",
+      partner_gone: "Partner app retired",
+      partner_unlisted: "Partner app not listed",
+      partner_unknown: "Partner app unknown",
+      no_terms: "Its words do not match",
       past_accept_by: "Too late to accept here",
       unchecked: "Not checked",
     } satisfies Record<OfferState, string>,
     lines: {
-      accepted: "You accepted this job offer. Paying for the work happens in Hewn, not here.",
+      second_copy: "A second copy of an offer you already accepted. Nothing new was accepted. For a new job, ask the business for a new offer.",
       accepting: "Your acceptance is on its way. Check again in a few minutes.",
       bad_offer: "This offer's deadline is not one this app sets, so it cannot be accepted here. Do not start work on it.",
       not_this_business: "This offer does not come from the account that holds this conversation's business name now. Do not start work on it.",
       person_account: "This offer comes from a person's account, which is never reviewed. Do not start work on it.",
+      unknown_kind: "This offer is of a kind this version of the app does not read, so it cannot be accepted here. Do not start work on it.",
+      kind_mismatch: "This kind of offer does not fit this account: a person's account takes a job or customer work, a business's takes business to business. It cannot be accepted here. Do not start work on it.",
+      partner_gone: `The partner app this offer names is no longer on ${PRODUCT_NAME}'s list. Ask for a new offer.`,
+      partner_unlisted: `This offer names a partner app that is not on ${PRODUCT_NAME}'s list.`,
+      partner_unknown: `This offer names a partner app this version of ${PRODUCT_NAME} does not know.`,
+      no_terms: "No words in this conversation match this offer, so its terms cannot be shown and it cannot be accepted here. Do not start work on it. Ask the business to send the offer again.",
       past_accept_by: CANNOT_ACCEPT,
       unchecked: "The chain could not be read, so this offer was not checked. Check again in a moment.",
     } satisfies Record<Exclude<OfferState, "open">, string>,
@@ -222,6 +323,17 @@ export const OFFERS = {
     not_this_business: "This offer does not come from this conversation's business. Nothing was sent. Do not start work on it.",
     bad_offer: "This offer's deadline is not one this app sets, so it cannot be accepted here. Nothing was sent. Do not start work on it.",
     already_accepted: "You accepted this offer already. Nothing more was sent.",
+    second_copy: "This is a second copy of an offer you already accepted. Nothing was sent.",
+    unknown_kind: "This offer is of a kind this version of the app does not read. Nothing was sent. Do not start work on it.",
+    kind_mismatch: "This kind of offer does not fit this account. Nothing was sent. Do not start work on it.",
+    partner_gone: `The partner app this offer names is no longer on ${PRODUCT_NAME}'s list. Nothing was sent. Ask for a new offer.`,
+    partner_unlisted: `This offer names a partner app that is not on ${PRODUCT_NAME}'s list. Nothing was sent.`,
+    partner_unknown: `This offer names a partner app this version of ${PRODUCT_NAME} does not know. Nothing was sent.`,
+    no_terms: "No words in this conversation match this offer. Nothing was sent. Do not start work on it.",
+    bad_onward: "That is not an Aleo address. Nothing was sent. Check it and type it again.",
+    onward_business: "The hand-off cannot go to the business's own account. Nothing was sent. Name one of yours.",
+    onward_no_partner: "This offer names no partner app, so the hand-off stays with this account. Nothing was sent.",
+    onward_changed: "The last try named another account for the hand-off, and it may still land. Nothing was sent. Wait a few minutes, or try again with the same account.",
   } satisfies Record<OfferRefusal | AcceptRefusal, string>,
   page: {
     title: "Job offers",
@@ -231,6 +343,7 @@ export const OFFERS = {
     acceptedTitle: "Jobs you accepted",
     noneSent: "No job offers sent yet.",
     noneReceived: "No job offers found. Check for them, or ask the business for one in your conversation.",
+    receivedBusinessTitle: "Offers to your business",
     open: "Open the conversation",
     unnamed: "An account with no name",
   },
