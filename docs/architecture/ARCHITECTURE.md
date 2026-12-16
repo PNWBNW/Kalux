@@ -43,15 +43,13 @@ BLAKE3 `taggedHash`:
 |---|---|---|---|
 | `KALUX::NAME_KEY::v1` | A name's key | SHA3-256 | `kalux_names_v1`; chain's `name_key.ts` |
 | `KALUX::REQUEST_ID::v1` | A customer request's id | SHA3-256 | `kalux_requests_v1`; chain's `requests.ts` |
-| `KALUX::OFFER_ID::v1`, `KALUX::JOB_ID::v1` | An offer id and a job id | Poseidon2, the tag as a field | `kalux_reviews_v1` |
+| `KALUX::OFFER_ID::v1`, `KALUX::JOB_ID::v1`, `KALUX::HANDOFF::v1` | An offer id, a job id and the hand-off value (`docs/architecture/HANDOFF.md`, part 3) | Poseidon2, the tag as a field | `kalux_reviews_v1`; `programs/tags.py` derives the three constants |
 | `KALUX::MARK_EVIDENCE::v1` | A business mark's evidence commitment | SHA3-256 | crypto's registry; core's `business_mark.ts` |
 | `KALUX::TERMS::v1` | An offer's terms hash (`docs/architecture/HANDOFF.md`, part 4) | SHA3-256 | crypto's registry; core's `terms.ts` |
 | `KALUX::HANDOFF_EXPORT::v1` | The salt of a hand-off export's key (part 7) | PBKDF2-HMAC-SHA256 | crypto's registry and `handoff_export.ts` |
 | `KALUX::HANDOFF_LOCATOR::v1` | A hand-off export's locator (part 7) | SHA3-256 | crypto's registry and `handoff_export.ts` |
 
-`KALUX::HANDOFF::v1`, the hand-off value, will be the program's, beside the offer id and job id
-tags, when `kalux_reviews_v1` gains the hand-off (slice H2 of `docs/architecture/HANDOFF.md`);
-it is designed, not built. `KALUX::JOB_ABOUT::v1` (an offer's `about`) starts an HMAC-SHA256 input
+`KALUX::JOB_ABOUT::v1` (an offer's `about`) starts an HMAC-SHA256 input
 only the app computes (`app/src/reviews/about.ts`).
 
 ## Layout
@@ -144,7 +142,14 @@ Written and tested, not deployed (`programs/README.md` has each one's contract):
   a one-use review ticket in the same transaction, which it spends on one public review of the
   business. The reviewer's account is never stored. It cannot tell a real customer from a second
   account the business controls. No payment of any kind (decision 17); who may review is
-  decision 18.
+  decision 18. It has the hand-off's shape (decision 23, `docs/architecture/HANDOFF.md`, part 3):
+  an offer carries its kind, a salted terms hash, a partner id and a spare field, all private;
+  `offer`, `extend` (the business moves the deadline later by a private slip, `Extension`),
+  `accept` and `accept_extended` (with a slip), each acceptance naming the onward account;
+  accepting gives the acceptor the ticket, the business `JobAccepted` and the onward account
+  `Accepted`, the last two with the hand-off value; the records are `JobOffer`, `OfferCopy`,
+  `Extension`, `ReviewTicket`, `JobAccepted`, `Accepted` and `Authored`. The partner list is the
+  public mapping `partners`, written only by the admin (`add_partner`, `retire_partner`).
 - `kalux_credentials_v1`: a business holding a business name issues a credential under an opaque
   id and can mark it replaced or withdrawn. Public: the issuing account, its name's key, a status
   and two heights; the person, their account and the words are never inputs.
@@ -194,10 +199,11 @@ reader listed it, and the write path sends its plaintext only after checking, be
 asked, that the record carries Shield's labels for that program and name and is not marked spent
 (labels the caller must pass on unchanged from Shield's reader), that its members are the
 record's, and that it names the connected account as owner. Such a call goes with a private
-fee only, never a public one. Four functions in chain's function table take a record, all of
-`kalux_reviews_v1` (`accept`, `review`, `revise`, `withdraw`); none is deployed, and only
-the fake wallet has been asked: `docs/operations/RECORD_PROBE.md` is the testnet probe Joshua
-sends before one is deployed.
+fee only, never a public one. Six functions in chain's function table take a record, all of
+`kalux_reviews_v1` (`accept`, `accept_extended`, `extend`, `review`, `revise`, `withdraw`), and
+`accept_extended` takes two (an offer and a slip), which the wallet refuses until slice H6 of
+`docs/architecture/HANDOFF.md`; none is deployed, and only the fake wallet has been asked:
+`docs/operations/RECORD_PROBE.md` is the testnet probe Joshua sends before one is deployed.
 
 When such a call fails in Shield, the result keeps Shield's message only if it cannot be
 repeating the record (no brace, visibility, nonce, address or literal of the record in it);
@@ -321,37 +327,44 @@ Decisions 17 and 18. The logic is in `app/src/reviews/`, the pages in `app/src/c
 the panel in each conversation, "Job offers" (`/offers/`), "Reviews" (`/reviews/`) and the reviews
 on a business's profile. The program is `kalux_reviews_v1`; its bindings are chain's.
 
-- **An offer.** A business sends one from a connected conversation to the account it is with, for
-  7, 14 or 30 days; the deadline is the last block of a whole day. The offer carries `about`, 16
-  random bytes and the first 16 bytes of an HMAC-SHA256 of them under the conversation's pair key
-  (`KALUX::JOB_ABOUT::v1`), so the customer's app takes only offers that belong to one of its own
-  conversations. Kalux moves no money: once an offer is accepted, paying for the work happens in
-  Hewn.
-- **The terms, being built** (decision 23, `docs/architecture/HANDOFF.md`). An offer will carry
-  its terms: one byte string whose salted hash (the first 31 bytes of SHA3-256 under
+- **An offer.** Job offers are being rebuilt for the hand-off: no page sends one until slice H7
+  of `docs/architecture/HANDOFF.md`. `sendOffer` (`app/src/reviews/service.ts`) sends one from a
+  connected conversation to the account it is with, for 7, 14 or 30 days; the deadline is the last
+  block of a whole day. The offer carries `about`, 16 random bytes and the first 16 bytes of an
+  HMAC-SHA256 of them under the conversation's pair key (`KALUX::JOB_ABOUT::v1`), so the
+  customer's app takes only offers that belong to one of its own conversations, and the kind, the
+  terms hash and the partner id its caller gives. Kalux moves no money: accepting gives each side
+  a private hand-off record, and making the agreement and paying from it in a partner app (Hewn
+  is the first) is being built (decision 17).
+- **The terms, being built** (decision 23, `docs/architecture/HANDOFF.md`). An offer carries its
+  terms: one byte string whose salted hash (the first 31 bytes of SHA3-256 under
   `KALUX::TERMS::v1`, as a name's key is made) goes in the offer's private records, and the
   partner app the business picks, by id. Core holds the format, its strict reader, the hash and
   the partner table of names (`packages/core/src/terms.ts`, `partners.ts`); crypto holds the
   export that carries the words to a partner app, sealed under the hand-off value and a code shown
   once (`packages/crypto/src/handoff_export.ts`, part 7). No page writes or reads terms or makes
-  an export yet, and the offer above carries none.
+  an export yet.
 - **Accepting.** The customer's app lists the account's JobOffer records through Shield, checks
   each against the chain (sender, business account, whole-day deadline, more than
   `ACCEPT_WINDOW_BLOCKS` left: 1,200 blocks, about 45 minutes at the measured pace)
-  and accepts one by spending it: the same transaction gives the customer a one-use review ticket.
+  and accepts one by spending it, naming this account as the onward account: the same transaction
+  gives the customer a one-use review ticket and the hand-off record (`Accepted`). The acceptor's
+  check of the terms, another onward account and accepting with a slip are slice H8.
 - **A review.** One per accepted job, spending the ticket: stars, tags and words, checked by core's
   review rules (no street address, email address or phone number) and fitted to the program's 992
   bytes. It can be revised once and withdrawn, each spending the record the last change gave
   back. The business replies once to each version, spending nothing. A profile reads 12 reviews a
   page, newest first, leaves out withdrawn and removed ones, and shows the count and the average of
   those read so far.
-- **The vault.** Core's `jobs` (offers made and received) and `reviews` (reviews written, replies),
-  and the app's `job_offer_sends` and `review_sends`: each change and how its last try ended,
-  written before Shield is asked.
+- **The vault.** Core's `jobs`, version 2 (offers made, with the kind, the partner id and the
+  terms bytes, and offers received; the members of the hand-off later slices fill are kept empty
+  until then; version 1 was never written on a real build and is not migrated), and `reviews`
+  (reviews written, replies), and the app's `job_offer_sends` and `review_sends`: each change and
+  how its last try ended, written before Shield is asked.
 - **Writes.** `offer`, `accept`, `review`, `revise`, `withdraw` and `reply` go through `port.ts` to
   the wallet's one write path, always with a private fee and no public fallback (a public fee would
   name the customer, or count a business's offers). `accept`, `review`, `revise` and `withdraw`
-  spend a record (The wallet, above). Try again reads the chain first and sends the same inputs;
+  spend a record (The wallet, above). No app path sends `extend` or `accept_extended` yet. Try again reads the chain first and sends the same inputs;
   one send per offer, acceptance or review runs at a time across tabs.
 - **Not deployed.** Every write stops before Shield is asked, and the pages say job offers and
   reviews open when the reviews program is live. Only the fake wallet has spent a record; the record probe is Joshua's.

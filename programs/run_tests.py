@@ -72,12 +72,35 @@ until `open_registration` runs. The runner fails unless it finds GATE_LINE exact
      as deployed (tests/, signer_tests/); called directly (direct_tests/), against a copy in which
      that line also lets the folder's test programs and DIRECT_ACCOUNTS[program] call
      (DIRECT_STAND_IN); its admin functions the same way (admin_tests/), with the admin check also
-     reading the signer; and `leo run` of DIRECT_RUN's function on the committed program, directly
-     (it must work) and through a program in the middle (refused by the caller check). The runner
+     reading the signer only when the caller is one of that folder's test programs
+     (ADMIN_LINE_MARKER), so an admin call through kalux_party_reviews keeps that program as its
+     caller and must be refused by the admin check; and `leo run` of DIRECT_RUN's function on the
+     committed program, directly (it must work) and through a program in the middle (refused by
+     the caller check). The runner
      fails unless it finds DIRECT_LINE exactly DIRECT_FUNCTIONS[program] times. `leo run` also
      prints what a call hands to its on-chain code, which `leo test` cannot read: for each call in
-     DIRECT_PUBLIC the runner fails unless those arguments are the ones written there and the
-     record's private value named there is not among them.
+     DIRECT_PUBLIC the runner fails unless those arguments are the ones written there and none of
+     the records' private values named there is among them.
+     For kalux_reviews_v1 (docs/architecture/HANDOFF.md, part 13), four more things. First,
+     programs/tags.py, which reproduces the program's domain tags from their bytes. Second, the
+     extension pass (extension_tests/), whose copy is the direct-call copy with EXTENSION_LINES
+     also changed, each found exactly once in `offer`: the business is the signer, and an offer
+     to oneself is let through, so one signer offers, extends and accepts (a test is one
+     transaction by one signer, and a record input must belong to the signer). Third, `leo run`
+     on the committed program, no line changed, of every case in RUN_CASES, with hand-written
+     records: a case that must run must make the records named and print the values written
+     (part 3's vectors among them); a case that must be refused must be refused by the
+     instruction named, which the runner finds at the index Leo reports in the built program and
+     writes out by input name (`assert.neq onward offer.business`), or by the network because a
+     record is not the signer's, or, through kalux_relay_reviews, by the caller check of the
+     function named. And from the built program it reads PUBLIC_SHAPE: `offer` hands its on-chain
+     code nothing, `extend` has none, each acceptance hands exactly `valid_until`, no input of
+     the four is public but `valid_until`, they make 2, 2, 3 and 3 records, and no function calls
+     another program. Fourth, the retire pass (admin_retire_tests/, exactly the files
+     RETIRE_LINES names): the admin pass's copy with RETIRE_LINES' line, the admin check of
+     `add_partner`, removed there only (found exactly once in that function), so a signer who is
+     not the owner can add an id and only `retire_partner`'s admin check can refuse that signer
+     retiring it, beside the same two calls signed by the owner, which work.
   9. Called by the signer, if the program has direct_tests/ (kalux_credentials_v1): `issue` and
      `revoke` refuse any caller but the signer (`assert_eq(issuer, std::ctx::signer());`,
      SIGNER_LINE, once in each), so as deployed every call from `leo test` is refused (tests/
@@ -163,7 +186,7 @@ ADMIN_FUNCTIONS = {"kalux_names_v1": 6, "kalux_letters_v1": 0, "kalux_jobs_v1": 
 ADMIN_FUNCTIONS |= {"kalux_listings_v1": 3, "kalux_requests_v1": 2, "kalux_cards_v1": 0}
 ADMIN_FUNCTIONS |= {"kalux_opportunities_v1": 3}
 ADMIN_FUNCTIONS |= {"kalux_marks_v1": 2}
-ADMIN_FUNCTIONS |= {"kalux_reviews_v1": 3}
+ADMIN_FUNCTIONS |= {"kalux_reviews_v1": 5}
 ADMIN_FUNCTIONS |= {"kalux_credentials_v1": 0}
 # kalux_letters_v1's `hello` takes only a direct call from the signer; in pass 3 the copy also
 # lets the test programs of hello_tests/ call (each `{program}` below is one of them).
@@ -211,33 +234,273 @@ TIME_TESTS = {
 # names, call as well (DIRECT_STAND_IN); any other program in the middle is still refused.
 DIRECT_LINE = "assert_eq(std::ctx::caller(), std::ctx::signer());"
 DIRECT_STAND_IN = "assert(std::ctx::caller() == std::ctx::signer(){programs});"
-DIRECT_FUNCTIONS = {"kalux_reviews_v1": 6}
+DIRECT_FUNCTIONS = {"kalux_reviews_v1": 8}
 DIRECT_ACCOUNTS = {"kalux_reviews_v1": ["kalux_party_reviews"]}
 # The direct `leo run` of each such program: a function, its arguments, the program in the middle
 # that must be refused with the same arguments, and the lines the direct run must print.
 DIRECT_RUN = {
     "kalux_reviews_v1": (
-        "offer", [HELLO_RUN_TO, "1field", "403200u32", "[5field, 6field]"], "testing/kalux_relay_reviews",
-        [f"owner: {HELLO_RUN_TO}.private,", f"business: {DEV_ADDRESS}.private,", f"owner: {DEV_ADDRESS}.private,"],
+        "offer", [HELLO_RUN_TO, "1field", "403200u32", "[5field, 6field]", "1u8", "7field", "1u16", "0field"],
+        "testing/kalux_relay_reviews",
+        [f"owner: {HELLO_RUN_TO}.private,", f"business: {DEV_ADDRESS}.private,", f"owner: {DEV_ADDRESS}.private,",
+         "kind: 1u8.private,", "terms: 7field.private,", "partner: 1u16.private,", "ext: 0field.private,"],
     ),
 }
 # What the calls that spend a record hand to their on-chain code, read from `leo run`: a function,
-# its arguments (a record the development account owns first), a pattern its on-chain arguments
-# must match, and a private value of the record that must not be among them. The records here
-# carry a deadline of 403,201, which is no whole day; the group is any record's public nonce.
+# its arguments (the records the development account owns first), a pattern its on-chain arguments
+# must match, and private values of the records that must not be among them. The records here
+# carry deadlines of 403,201 and 806,401, which are no whole day; the group is any record's public
+# nonce. In the offer, the slip and the ticket the business is HELLO_RUN_TO; the development
+# account, which signs, is the acceptor and names itself as the onward account.
 PUBLIC_NONCE = "1964693783992528309762663055627346911845307046230220948124293081173223104111group"
-PUBLIC_OFFER = (f"{{ owner: {DEV_ADDRESS}.private, business: {HELLO_RUN_TO}.private, offer_id: 5field.private,"
-                f" accept_by: 403201u32.private, about: [5field.private, 6field.private],"
-                f" _nonce: {PUBLIC_NONCE}.public, _version: 1u8.public }}")
-PUBLIC_TICKET = (f"{{ owner: {DEV_ADDRESS}.private, business: {HELLO_RUN_TO}.private, offer_id: 5field.private,"
-                 f" job: 9field.private, accept_by: 403201u32.private,"
-                 f" _nonce: {PUBLIC_NONCE}.public, _version: 1u8.public }}")
+RECORD_TAIL = f"_nonce: {PUBLIC_NONCE}.public, _version: 1u8.public }}"
+
+
+def offer_record(owner: str = DEV_ADDRESS, business: str = HELLO_RUN_TO, offer_id: str = "5field",
+                 accept_by: int = 403201, kind: int = 1, terms: str = "7field", partner: int = 1,
+                 ext: str = "0field") -> str:
+    """A JobOffer written out for `leo run`, as the network would hand it to its owner."""
+    return (f"{{ owner: {owner}.private, business: {business}.private, offer_id: {offer_id}.private,"
+            f" accept_by: {accept_by}u32.private, about: [5field.private, 6field.private],"
+            f" kind: {kind}u8.private, terms: {terms}.private, partner: {partner}u16.private,"
+            f" ext: {ext}.private, {RECORD_TAIL}")
+
+
+def copy_record(owner: str = DEV_ADDRESS, to: str = HELLO_RUN_TO, offer_id: str = "5field",
+                accept_by: int = 403201, partner: int = 1) -> str:
+    """An OfferCopy written out for `leo run`."""
+    return (f"{{ owner: {owner}.private, to: {to}.private, offer_id: {offer_id}.private,"
+            f" accept_by: {accept_by}u32.private, about: [5field.private, 6field.private],"
+            f" kind: 1u8.private, terms: 7field.private, partner: {partner}u16.private,"
+            f" ext: 0field.private, {RECORD_TAIL}")
+
+
+def slip_record(owner: str = DEV_ADDRESS, business: str = HELLO_RUN_TO, offer_id: str = "5field",
+                accept_by: int = 806401) -> str:
+    """An Extension (a slip) written out for `leo run`."""
+    return (f"{{ owner: {owner}.private, business: {business}.private, offer_id: {offer_id}.private,"
+            f" accept_by: {accept_by}u32.private, {RECORD_TAIL}")
+
+
+def ticket_record(accept_by: int = 403201) -> str:
+    """A ReviewTicket written out for `leo run`."""
+    return (f"{{ owner: {DEV_ADDRESS}.private, business: {HELLO_RUN_TO}.private, offer_id: 5field.private,"
+            f" job: 9field.private, accept_by: {accept_by}u32.private, {RECORD_TAIL}")
+
+
 PUBLIC_TEXT = "{ length: 10u16, words: [" + ", ".join(["7field"] * 32) + "] }"
 DIRECT_PUBLIC = {
     "kalux_reviews_v1": [
-        ("accept", [PUBLIC_OFFER, "77field", "1200u32"], r"arguments: \[\s*1200u32\s*\]\s*\}", "403201"),
-        ("review", [PUBLIC_TICKET, "4u8", "5u8", PUBLIC_TEXT, "1300u32"],
-         rf"arguments: \[\s*1300u32,\s*9field,\s*{HELLO_RUN_TO},\s*4u8,\s*5u8,\s*\{{\s*length: 10u16,", "403201"),
+        ("accept", [offer_record(), "77field", DEV_ADDRESS, "1200u32"], r"arguments: \[\s*1200u32\s*\]\s*\}",
+         ["403201", "77field", "5field"]),
+        ("accept_extended", [offer_record(), slip_record(), "77field", DEV_ADDRESS, "1200u32"],
+         r"arguments: \[\s*1200u32\s*\]\s*\}", ["403201", "806401", "77field", "5field"]),
+        ("review", [ticket_record(), "4u8", "5u8", PUBLIC_TEXT, "1300u32"],
+         rf"arguments: \[\s*1300u32,\s*9field,\s*{HELLO_RUN_TO},\s*4u8,\s*5u8,\s*\{{\s*length: 10u16,",
+         ["403201"]),
+    ],
+}
+# The extension pass (docs/architecture/HANDOFF.md, part 13, "How these are run"): in `leo test` a
+# test is one transaction signed by one account, a record input must belong to the signer, and the
+# business is a test program, so no test could spend its OfferCopy. In this pass the direct-call
+# copy also changes, in EXTENSION_LINES' function only, each line named there, found exactly once
+# in that function: the business is the signer, and an offer to oneself is let through. The signer
+# is then business and acceptor, and one test offers, extends and accepts. None means the line
+# goes.
+EXTENSION_LINES = {
+    "kalux_reviews_v1": ("offer", [
+        ("let business: address = std::ctx::caller();", "let business: address = std::ctx::signer();"),
+        ("assert_neq(to, business);", None),
+    ]),
+}
+# The retire pass: the file it runs, and the function whose lines change (None: the line goes).
+# `retire_partner` needs an id `add_partner` added, and only the owner can add one, so in this
+# copy `add_partner` has no admin check: a signer who is not the owner adds an id, and only
+# `retire_partner`'s admin check can refuse that signer retiring it.
+RETIRE_LINES = {
+    "kalux_reviews_v1": ("admin_retire_tests", ["test_reviews_retire_other.leo"],
+                         "add_partner", [(ADMIN_CHECK, None)]),
+}
+# The public shape of the hand-off's functions, read from the built program: for each, the
+# arguments handed to its on-chain code by input name (None: it has no on-chain code), the inputs
+# that may be public, and how many records it makes. The record count is a property of the
+# function, so it is the same whatever the partner id; RUN_CASES runs each with partner 0 and 1.
+PUBLIC_SHAPE = {
+    "kalux_reviews_v1": {
+        "offer": ([], [], 2),
+        "extend": (None, [], 2),
+        "accept": (["valid_until"], ["valid_until"], 3),
+        "accept_extended": (["valid_until"], ["valid_until"], 3),
+    },
+}
+# Part 3's vectors (Leo 4.4.6): the offer id of the development account's offer to HELLO_RUN_TO,
+# nonce 1, about [5, 6], kind 1, terms 7, partner 1, ext 0, and of the same with kind 3 and
+# partner 0; the job id and the hand-off values of offer id 42 and salt 11.
+OFFER_ID_VECTOR = "4789406928350222026576190517900899091729473532562865541202801203123680007546field"
+OFFER_ID_VECTOR_3 = "6214954155848722596794230187838650348808838216177528721872684698236008541910field"
+JOB_ID_VECTOR = "1007147596968686612292308277191498622892254344920810329600999833975213885214field"
+HANDOFF_VECTOR_1 = "1504842731326826015442021835462365573717257937773414786561182812262553851474field"
+HANDOFF_VECTOR_2 = "5525852553302835511858454873586227058816930020962469411524814897197025870503field"
+MAX_ACCEPT_BY = 4284455295
+NOBODY = "aleo1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq3ljyzc"
+RELAY = "testing/kalux_relay_reviews"
+# The programs whose domain tags programs/tags.py reproduces; it runs before their tests.
+TAGS_PROGRAMS = ["kalux_reviews_v1"]
+
+
+def offer_args(to: str = HELLO_RUN_TO, nonce: str = "1field", accept_by: int = 28800, kind: int = 1,
+               terms: str = "7field", partner: int = 1, ext: str = "0field") -> list[str]:
+    """The eight inputs of `offer`, about [5, 6]."""
+    return [to, nonce, f"{accept_by}u32", "[5field, 6field]", f"{kind}u8", terms, f"{partner}u16", ext]
+
+
+def runs(records: int, **members: object) -> tuple:
+    """A case that must run, make `records` records and print each member with the value given
+    (a value, or the list of values in the order the records print them)."""
+    return ("runs", records, members)
+
+
+def refused_by(expression: str) -> tuple:
+    """A case the reviews program's circuit must refuse at an instruction that reads `expression`
+    once its registers are written out by input name (instruction_text)."""
+    return ("instruction", expression)
+
+
+def not_signers(record: str) -> tuple:
+    """A case the network refuses before the circuit runs: the record input is not the signer's."""
+    return ("signer", record)
+
+
+# The middle program's refusal: the reviews function's own first line, the caller check.
+BY_CALLER = ("caller", "assert.eq self.caller self.signer")
+WIDE = "452312848583266388373324160190187140051835877600158453279131187530910662656field"
+TOP = "7237005577332262213973186563042994240829374041602535252466099000494570602496field"
+# `leo run` on the committed program (no line changed) with hand-written records, the
+# development account signing: (label, folder, function, arguments, what must happen).
+# docs/architecture/HANDOFF.md, part 3, "What was tried", and part 13.
+RUN_CASES = {
+    "kalux_reviews_v1": [
+        # The offer id: part 3's vector, and the deadline does not enter it.
+        ("offer, the vector", "", "offer", offer_args(), runs(2, offer_id=[OFFER_ID_VECTOR] * 2)),
+        ("offer, the vector at 864,000", "", "offer", offer_args(accept_by=864000),
+         runs(2, offer_id=[OFFER_ID_VECTOR] * 2)),
+        ("offer, the vector at 12,345", "", "offer", offer_args(accept_by=12345),
+         runs(2, offer_id=[OFFER_ID_VECTOR] * 2)),
+        ("offer, the vector at MAX_ACCEPT_BY", "", "offer", offer_args(accept_by=MAX_ACCEPT_BY),
+         runs(2, offer_id=[OFFER_ID_VECTOR] * 2)),
+        ("offer, kind 3 and partner 0", "", "offer", offer_args(kind=3, partner=0),
+         runs(2, offer_id=[OFFER_ID_VECTOR_3] * 2, partner=["0u16"] * 2)),
+        ("offer, partner 65535, on no list", "", "offer", offer_args(partner=65535), runs(2)),
+        ("offer, kind 0", "", "offer", offer_args(kind=0), refused_by("assert.eq and(gte(kind, 1u8), lte(kind, 3u8)) true")),
+        ("offer, kind 4", "", "offer", offer_args(kind=4), refused_by("assert.eq and(gte(kind, 1u8), lte(kind, 3u8)) true")),
+        ("offer, terms 0", "", "offer", offer_args(terms="0field"), refused_by("assert.neq terms 0field")),
+        ("offer, ext 1", "", "offer", offer_args(ext="1field"), refused_by("assert.eq ext 0field")),
+        ("offer, to the zero address", "", "offer", offer_args(to=NOBODY), refused_by("assert.neq to NOBODY")),
+        ("offer, to oneself", "", "offer", offer_args(to=DEV_ADDRESS), refused_by("assert.neq to self.caller")),
+        ("offer, past MAX_ACCEPT_BY", "", "offer", offer_args(accept_by=MAX_ACCEPT_BY + 1),
+         refused_by("assert.eq lte(accept_by, 4284455295u32) true")),
+        ("offer, nonce 0", "", "offer", offer_args(nonce="0field"), refused_by("assert.neq nonce 0field")),
+        ("offer, nonce wider than 31 bytes", "", "offer", offer_args(nonce=WIDE),
+         refused_by("assert.eq not(serialize.bits.raw(nonce, (field))[248u32]) true")),
+        # The highest bit a field below the modulus can set with no bit from 248 to 251: 2^252.
+        ("offer, nonce with bit 252 set", "", "offer", offer_args(nonce=TOP),
+         refused_by("assert.eq not(serialize.bits.raw(nonce, (field))[252u32]) true")),
+        ("offer, through a program in the middle", RELAY, "offer", offer_args(), BY_CALLER),
+        # accept: the job id and the hand-off value of part 3, three records whatever the partner.
+        ("accept, offer id 42, salt 11, partner 1", "", "accept",
+         [offer_record(offer_id="42field"), "11field", DEV_ADDRESS, "1200u32"],
+         runs(3, job=[JOB_ID_VECTOR] * 2, handoff=[HANDOFF_VECTOR_1] * 2, accept_by=["403201u32"] * 3,
+              onward=[DEV_ADDRESS])),
+        ("accept, partner 2", "", "accept", [offer_record(offer_id="42field", partner=2), "11field", DEV_ADDRESS, "1200u32"],
+         runs(3, job=[JOB_ID_VECTOR] * 2, handoff=[HANDOFF_VECTOR_2] * 2)),
+        ("accept, partner 0", "", "accept", [offer_record(partner=0), "11field", DEV_ADDRESS, "1200u32"],
+         runs(3, partner=["0u16"] * 2)),
+        ("accept, onward the zero address", "", "accept", [offer_record(), "11field", NOBODY, "1200u32"],
+         refused_by("assert.neq onward NOBODY")),
+        ("accept, onward the business", "", "accept", [offer_record(), "11field", HELLO_RUN_TO, "1200u32"],
+         refused_by("assert.neq onward offer.business")),
+        ("accept, valid_until at the deadline", "", "accept", [offer_record(), "11field", DEV_ADDRESS, "403201u32"], runs(3)),
+        ("accept, valid_until past the deadline", "", "accept", [offer_record(), "11field", DEV_ADDRESS, "403202u32"],
+         refused_by("assert.eq lte(valid_until, offer.accept_by) true")),
+        ("accept, someone else's JobOffer", "", "accept",
+         [offer_record(owner=HELLO_RUN_TO), "11field", DEV_ADDRESS, "1200u32"], not_signers("JobOffer")),
+        ("accept, through a program in the middle", RELAY, "accept", [offer_record(), "11field", DEV_ADDRESS, "1200u32"], BY_CALLER),
+        # accept_extended: the same values with a slip, which every record's deadline then follows.
+        ("accept_extended, offer id 42, salt 11, partner 1", "", "accept_extended",
+         [offer_record(offer_id="42field"), slip_record(offer_id="42field"), "11field", DEV_ADDRESS, "500000u32"],
+         runs(3, job=[JOB_ID_VECTOR] * 2, handoff=[HANDOFF_VECTOR_1] * 2, accept_by=["806401u32"] * 3)),
+        ("accept_extended, partner 0", "", "accept_extended",
+         [offer_record(partner=0), slip_record(), "11field", DEV_ADDRESS, "1200u32"], runs(3, partner=["0u16"] * 2)),
+        ("accept_extended, a slip for another offer", "", "accept_extended",
+         [offer_record(), slip_record(offer_id="6field"), "11field", DEV_ADDRESS, "1200u32"],
+         refused_by("assert.eq slip.offer_id offer.offer_id")),
+        ("accept_extended, a slip from another business", "", "accept_extended",
+         [offer_record(), slip_record(business=DEV_ADDRESS), "11field", DEV_ADDRESS, "1200u32"],
+         refused_by("assert.eq slip.business offer.business")),
+        ("accept_extended, a slip one block later", "", "accept_extended",
+         [offer_record(), slip_record(accept_by=403202), "11field", DEV_ADDRESS, "1200u32"], runs(3)),
+        ("accept_extended, a slip at the same deadline", "", "accept_extended",
+         [offer_record(), slip_record(accept_by=403201), "11field", DEV_ADDRESS, "1200u32"],
+         refused_by("assert.eq gt(slip.accept_by, offer.accept_by) true")),
+        ("accept_extended, a slip earlier", "", "accept_extended",
+         [offer_record(), slip_record(accept_by=403200), "11field", DEV_ADDRESS, "1200u32"],
+         refused_by("assert.eq gt(slip.accept_by, offer.accept_by) true")),
+        ("accept_extended, valid_until at the slip", "", "accept_extended",
+         [offer_record(), slip_record(), "11field", DEV_ADDRESS, "806401u32"], runs(3)),
+        ("accept_extended, valid_until past the slip", "", "accept_extended",
+         [offer_record(), slip_record(), "11field", DEV_ADDRESS, "806402u32"],
+         refused_by("assert.eq lte(valid_until, slip.accept_by) true")),
+        ("accept_extended, onward the zero address", "", "accept_extended",
+         [offer_record(), slip_record(), "11field", NOBODY, "1200u32"], refused_by("assert.neq onward NOBODY")),
+        ("accept_extended, onward the business", "", "accept_extended",
+         [offer_record(), slip_record(), "11field", HELLO_RUN_TO, "1200u32"], refused_by("assert.neq onward offer.business")),
+        ("accept_extended, someone else's JobOffer", "", "accept_extended",
+         [offer_record(owner=HELLO_RUN_TO), slip_record(), "11field", DEV_ADDRESS, "1200u32"], not_signers("JobOffer")),
+        ("accept_extended, someone else's slip", "", "accept_extended",
+         [offer_record(), slip_record(owner=HELLO_RUN_TO), "11field", DEV_ADDRESS, "1200u32"], not_signers("Extension")),
+        ("accept_extended, through a program in the middle", RELAY, "accept_extended",
+         [offer_record(), slip_record(), "11field", DEV_ADDRESS, "1200u32"], BY_CALLER),
+        # extend: no on-chain code, two records whatever the partner.
+        ("extend", "", "extend", [copy_record(), "806400u32"],
+         runs(2, accept_by=["806400u32"] * 2, owner=[HELLO_RUN_TO, DEV_ADDRESS], business=[DEV_ADDRESS])),
+        ("extend, partner 0", "", "extend", [copy_record(partner=0), "806400u32"], runs(2)),
+        ("extend, to MAX_ACCEPT_BY", "", "extend", [copy_record(), f"{MAX_ACCEPT_BY}u32"], runs(2)),
+        ("extend, one block later", "", "extend", [copy_record(), "403202u32"], runs(2)),
+        ("extend, to the same height", "", "extend", [copy_record(), "403201u32"],
+         refused_by("assert.eq gt(accept_by, copy.accept_by) true")),
+        ("extend, earlier", "", "extend", [copy_record(), "403200u32"],
+         refused_by("assert.eq gt(accept_by, copy.accept_by) true")),
+        ("extend, past MAX_ACCEPT_BY", "", "extend", [copy_record(), f"{MAX_ACCEPT_BY + 1}u32"],
+         refused_by("assert.eq lte(accept_by, 4284455295u32) true")),
+        ("extend, someone else's OfferCopy", "", "extend", [copy_record(owner=HELLO_RUN_TO, to=DEV_ADDRESS), "806400u32"],
+         not_signers("OfferCopy")),
+        ("extend, through a program in the middle", RELAY, "extend", [copy_record(), "806400u32"], BY_CALLER),
+        # Two copies of one offer (one offer id), at 57,600, 864,000 and 12,345: each is accepted
+        # to its own deadline; a slip later than a copy is taken with it, any other is refused.
+        ("a copy at 57,600, accepted to its deadline", "", "accept",
+         [offer_record(accept_by=57600), "11field", DEV_ADDRESS, "57600u32"], runs(3, accept_by=["57600u32"] * 3)),
+        ("a copy at 864,000, accepted to its deadline", "", "accept",
+         [offer_record(accept_by=864000), "11field", DEV_ADDRESS, "864000u32"], runs(3, accept_by=["864000u32"] * 3)),
+        ("a copy at 12,345, accepted to its deadline", "", "accept",
+         [offer_record(accept_by=12345), "11field", DEV_ADDRESS, "12345u32"], runs(3, accept_by=["12345u32"] * 3)),
+        ("a slip at 1,152,000 with the copy at 57,600", "", "accept_extended",
+         [offer_record(accept_by=57600), slip_record(accept_by=1152000), "11field", DEV_ADDRESS, "1152000u32"],
+         runs(3, accept_by=["1152000u32"] * 3)),
+        ("a slip at 1,152,000 with the copy at 864,000", "", "accept_extended",
+         [offer_record(accept_by=864000), slip_record(accept_by=1152000), "11field", DEV_ADDRESS, "1152000u32"],
+         runs(3, accept_by=["1152000u32"] * 3)),
+        ("a slip at 864,000 with the copy at 864,000", "", "accept_extended",
+         [offer_record(accept_by=864000), slip_record(accept_by=864000), "11field", DEV_ADDRESS, "1200u32"],
+         refused_by("assert.eq gt(slip.accept_by, offer.accept_by) true")),
+        ("a slip at 576,000 with the copy at 864,000", "", "accept_extended",
+         [offer_record(accept_by=864000), slip_record(accept_by=576000), "11field", DEV_ADDRESS, "1200u32"],
+         refused_by("assert.eq gt(slip.accept_by, offer.accept_by) true")),
+        ("a slip at 576,000 with the copy at 57,600", "", "accept_extended",
+         [offer_record(accept_by=57600), slip_record(accept_by=576000), "11field", DEV_ADDRESS, "576000u32"],
+         runs(3, accept_by=["576000u32"] * 3)),
+        # The review window at its edge: a ticket at MAX_ACCEPT_BY, the last height there is.
+        ("review, a ticket at MAX_ACCEPT_BY, valid_until 4,294,967,295", "", "review",
+         [ticket_record(accept_by=MAX_ACCEPT_BY), "4u8", "5u8", PUBLIC_TEXT, "4294967295u32"], runs(1)),
     ],
 }
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -461,11 +724,14 @@ def direct_lines_once(name: str, text: str) -> bool:
         return False
     return True
 
-def run_stand_in(leo: str, name: str, folder: str, admin: bool) -> bool:
-    """`leo test` on `folder` (direct_tests/ or admin_tests/) against a copy in which DIRECT_LINE
-    also lets that folder's test programs and DIRECT_ACCOUNTS[name] call, and, with `admin`, the
-    admin check reads the signer (as in run_admin). A file with OTHER_SIGNER_PRIVATE_KEY gets a
-    throwaway key."""
+def run_stand_in(leo: str, name: str, folder: str, admin: bool, extension: bool = False,
+                 retire: bool = False) -> bool:
+    """`leo test` on `folder` (direct_tests/, admin_tests/, extension_tests/ or
+    admin_retire_tests/) against a copy in which DIRECT_LINE also lets that folder's test programs
+    and DIRECT_ACCOUNTS[name] call; with `admin`, the admin check reads the signer when the caller
+    is one of that folder's test programs (ADMIN_LINE_MARKER), and the caller otherwise; with
+    `extension`, the lines of EXTENSION_LINES change too; with `retire`, those of RETIRE_LINES. A
+    file with OTHER_SIGNER_PRIVATE_KEY gets a throwaway key."""
     with tempfile.TemporaryDirectory(prefix="kalux-leo-") as tmp:
         tmp_path = Path(tmp)
         program = copy_programs(tmp_path) / name
@@ -481,13 +747,28 @@ def run_stand_in(leo: str, name: str, folder: str, admin: bool) -> bool:
         allowed = "".join(f" || std::ctx::caller() == {n}.aleo" for n in names + DIRECT_ACCOUNTS[name])
         text = text.replace(DIRECT_LINE, DIRECT_STAND_IN.format(programs=allowed))
         if admin:
-            text = text.replace(ADMIN_LINE, ADMIN_LINE_TEST)
+            is_test = " || ".join(f"std::ctx::caller() == {n}.aleo" for n in names)
+            text = text.replace(ADMIN_LINE, ADMIN_LINE_MARKER.format(tests=is_test))
+        if extension:
+            text = extension_copy(name, text)
+            if text is None:
+                return False
+        if retire:
+            _, files, function, lines = RETIRE_LINES[name]
+            held = sorted(p.name for p in source.glob("*.leo"))
+            if held != sorted(files):
+                print(f"{name}: FAIL - {folder}/ holds {held}; expected exactly {sorted(files)}")
+                return False
+            text = function_copy(name, text, function, lines)
+            if text is None:
+                return False
         main.write_text(text)
         tests = program / "tests"
         for old in tests.glob("*.leo"):
             old.unlink()
         fill_signer(leo, source, tests, tmp_path)
-        what = "admin functions, called directly" if admin else "called directly"
+        what = ("the retire pass" if retire else "admin functions, called directly" if admin
+                else "the extension pass" if extension else "called directly")
         return leo_test(leo, f"{name} ({what})", program)
 
 def run_direct_leo(leo: str, name: str) -> bool:
@@ -514,31 +795,215 @@ def run_direct_leo(leo: str, name: str) -> bool:
         ok = direct and refused
         for function, args, pattern, private in DIRECT_PUBLIC.get(name, []):
             ok = public_arguments(leo, copy / name, function, args, pattern, private) and ok
+        ok = run_cases(leo, name, copy) and ok
         print(f"{name} (run directly): {'PASS' if ok else 'FAIL'}")
         return ok
 
-def public_arguments(leo: str, folder: Path, function: str, args: list[str], pattern: str, private: str) -> bool:
+def public_arguments(leo: str, folder: Path, function: str, args: list[str], pattern: str,
+                     private: list[str]) -> bool:
     """True when `leo run` of `function` works and the arguments it prints for the on-chain code
-    match `pattern` and hold no `private`."""
+    match `pattern` and hold none of `private`."""
     code, out = leo_run(leo, folder, [function, *args])
     marker = f"function_name: {function},"
     tail = out.split(marker, 1)[1] if marker in out else ""
-    good = code == 0 and re.match(r"\s*" + pattern, tail) is not None and private not in tail
+    good = (code == 0 and re.match(r"\s*" + pattern, tail) is not None
+            and not any(value in tail for value in private))
     print(f"{function}'s on-chain arguments: {'as written, nothing private among them' if good else 'FAIL'}"
           f" (exit code {code})")
     if not good:
         print("\n".join((tail or out).splitlines()[:12]))
     return good
 
+def leo_inputs(text: str, function: str) -> list[str]:
+    """The names of a function's inputs, in order, read from its Leo source."""
+    found = re.search(rf"^\s*fn {function}\((.*?)\)\s*(?:->|\{{)", text, re.M | re.S)
+    if not found:
+        raise RuntimeError(f"no fn {function} in the Leo source")
+    names = []
+    for part in found.group(1).split(","):
+        part = re.sub(r"^(private|public)\s+", "", part.strip())
+        if part:
+            names.append(part.split(":")[0].strip())
+    return names
+
+
+def built_function(aleo: str, function: str) -> tuple[list[str], list[str], list[str]]:
+    """A function of the built program: its input lines, its instructions (what snarkVM counts
+    when it names an instruction's index) and its output lines."""
+    found = re.search(rf"^function {function}:\n(.*?)(?=^\S|\Z)", aleo, re.M | re.S)
+    if not found:
+        raise RuntimeError(f"no function {function} in the built program")
+    lines = [line.strip() for line in found.group(1).splitlines() if line.strip()]
+    inputs = [line for line in lines if line.startswith("input ")]
+    outputs = [line for line in lines if line.startswith("output ")]
+    body = [line for line in lines if not line.startswith(("input ", "output "))]
+    return inputs, body, outputs
+
+
+def instruction_text(instruction: str, names: list[str], body: list[str]) -> str:
+    """An instruction with each register written out: an input by its Leo name, a register made by
+    an earlier instruction as that instruction (`gte(kind, 1u8)`), the zero address as NOBODY."""
+    made = {}
+    for line in body:
+        found = re.match(r"^(\S+) (.*?) into r(\d+)\b", line)
+        if found:
+            made[int(found.group(3))] = (found.group(1), found.group(2).split(" "))
+
+    def register(number: int) -> str:
+        if number < len(names):
+            return names[number]
+        if number in made:
+            op, args = made[number]
+            return f"{op}({', '.join(operand(a) for a in args)})"
+        return f"r{number}"
+
+    def operand(text: str) -> str:
+        return re.sub(r"\br(\d+)\b", lambda m: register(int(m.group(1))), text).replace(NOBODY, "NOBODY")
+
+    op, _, rest = instruction.rstrip(";").partition(" ")
+    return " ".join([op, *(operand(a) for a in rest.split(" "))])
+
+
+def leo_outputs(out: str) -> str:
+    """What `leo run` printed after its outputs heading, or nothing when it printed none."""
+    return out.split("Outputs", 1)[1] if "Outputs" in out else ""
+
+
+def run_case(leo: str, name: str, copy: Path, aleo: str, source: str, case: tuple) -> bool:
+    """One case of RUN_CASES: `leo run` and the check of what happened (module docstring, pass 8)."""
+    label, folder, function, args, want = case
+    code, out = leo_run(leo, copy / (folder or name), [function, *args])
+    outputs = leo_outputs(out)
+    if want[0] == "runs":
+        _, records, members = want
+        owners = re.findall(r"^\s*owner: (aleo1[a-z0-9]+)\.private,$", outputs, re.M)
+        good = code == 0 and len(owners) == records
+        what = f"runs, {len(owners)} records"
+        for member, value in members.items():
+            seen = re.findall(rf"^\s*{member}: ([^\s,]+?)\.private,?$", outputs, re.M)
+            if member == "owner":
+                seen = owners
+            good = good and seen == (value if isinstance(value, list) else [value])
+            what += f", {member} as written" if seen == value else f", {member} {seen}"
+    else:
+        failed = re.findall(r"Instruction \((.*?;)\) at index (\d+) failed", out)
+        good = code != 0 and not outputs
+        names = leo_inputs(source, function)
+        inputs, body, _ = built_function(aleo, function)
+        if want[0] == "instruction":
+            last = failed[-1] if failed else ("", "-1")
+            index = int(last[1])
+            at = body[index] if 0 <= index < len(body) else ""
+            text = instruction_text(at, names, body) if at == last[0] else f"{last[0]} (not at index {index})"
+            good = good and len(failed) == 1 and text == want[1]
+            what = f"refused by `{text}`"
+        elif want[0] == "signer":
+            line = f"Input record '{name}.aleo/{want[1]}' must belong to the signer"
+            good = good and line in out and not failed
+            what = "refused: the record must belong to the signer" if line in out else "not refused by the network"
+        else:
+            outer = failed[0] if failed else ("", "-1")
+            inner = failed[-1] if failed else ("", "-1")
+            good = (good and len(failed) == 2 and outer[0].startswith(f"call {name}.aleo/{function} ")
+                    and inner == (want[1] + ";", "0") and body[0] == want[1] + ";")
+            what = f"refused by the caller check of {function}" if good else f"refused by {failed}"
+    print(f"{'ok  ' if good else 'FAIL'} {label}: {what}")
+    if not good:
+        print("\n".join(out.splitlines()[-8:]))
+    return good
+
+
+def run_cases(leo: str, name: str, copy: Path) -> bool:
+    """RUN_CASES on the committed program (module docstring, pass 8)."""
+    source = (copy / name / "src" / "main.leo").read_text()
+    leo_run(leo, copy / name, ["offer", *offer_args()])
+    aleo = (copy / name / "build" / name / f"{name}.aleo").read_text()
+    ok = True
+    for case in RUN_CASES.get(name, []):
+        ok = run_case(leo, name, copy, aleo, source, case) and ok
+    return public_shape(name, aleo, source) and ok
+
+
+def public_shape(name: str, aleo: str, source: str) -> bool:
+    """PUBLIC_SHAPE, read from the built program, and no call into another program anywhere in it."""
+    ok = True
+    for function, (onchain, public, records) in PUBLIC_SHAPE.get(name, {}).items():
+        names = leo_inputs(source, function)
+        inputs, body, outputs = built_function(aleo, function)
+        kinds = [re.search(r"\.(private|public|record);$", line) for line in inputs]
+        pubs = [names[i] for i, kind in enumerate(kinds) if kind and kind.group(1) == "public"]
+        every = len(names) == len(inputs) and all(kinds)
+        made = sum(1 for line in outputs if line.endswith(".record;"))
+        asyncs = [line for line in body if line.startswith("async ")]
+        finalize = re.search(rf"^finalize {function}:", aleo, re.M) is not None
+        if onchain is None:
+            handed, chain_ok = None, not asyncs and not finalize
+        else:
+            found = re.match(rf"^async {function} (.*?) ?into r\d+;$", asyncs[0]) if len(asyncs) == 1 else None
+            regs = found.group(1).split() if found and found.group(1) else []
+            handed = [names[int(r[1:])] if re.fullmatch(r"r\d+", r) and int(r[1:]) < len(names) else r for r in regs]
+            chain_ok = found is not None and finalize and handed == onchain
+        good = every and pubs == public and made == records and chain_ok
+        if handed is None:
+            where = "on-chain code found" if asyncs or finalize else "no on-chain code"
+        else:
+            where = f"on-chain arguments {handed}"
+        print(f"{'ok  ' if good else 'FAIL'} {function}: {where}, public inputs {pubs}, {made} records made")
+        ok = ok and good
+    calls = re.findall(r"^\s*call (\S+\.aleo/\S+)", aleo, re.M)
+    print(f"{'ok  ' if not calls else 'FAIL'} no function calls another program{'' if not calls else f': {calls}'}")
+    return ok and not calls
+
+
+def run_tags() -> bool:
+    """programs/tags.py: the domain tags reproduced from their bytes and found in main.leo."""
+    result = subprocess.run([sys.executable, "-I", str(ROOT / "tags.py")], capture_output=True, text=True)
+    print("===== tags.py =====")
+    print((result.stdout + result.stderr).rstrip())
+    return result.returncode == 0
+
+
+def extension_copy(name: str, text: str) -> str | None:
+    """The program's text with EXTENSION_LINES[name] changed in its function only, or None when a
+    line is not found exactly once there."""
+    function, lines = EXTENSION_LINES[name]
+    return function_copy(name, text, function, lines)
+
+
+def function_copy(name: str, text: str, function: str, lines: list) -> str | None:
+    """The program's text with each (line, what it becomes) of `lines` changed in `function` only,
+    or None when a line is not found exactly once there (None as what it becomes: the line goes)."""
+    start = text.find(f"\n    fn {function}(")
+    end = text.find("\n    fn ", start + 1)
+    if start < 0 or end < 0:
+        print(f"{name}: FAIL - no fn {function}")
+        return None
+    part = text[start:end]
+    for line, becomes in lines:
+        found = len(re.findall(rf"^ *{re.escape(line)}\n", part, re.M))
+        if found != 1:
+            print(f"{name}: FAIL - expected `{line}` once in {function}, found it {found} times")
+            return None
+        part = re.sub(rf"^( *){re.escape(line)}\n", (lambda m, b=becomes: "" if b is None else f"{m.group(1)}{b}\n"),
+                      part, flags=re.M)
+    return text[:start] + part + text[end:]
+
+
 def run_direct_program(leo: str, name: str) -> bool:
     """Every pass of a program in DIRECT_FUNCTIONS: as deployed (tests/ and signer_tests/, where
     every call the tests make through a program is refused), called directly (direct_tests/),
     the admin's functions called directly (admin_tests/, when it has admin functions), and `leo run`."""
     ok = direct_lines_once(name, (ROOT / name / "src" / "main.leo").read_text())
+    if name in TAGS_PROGRAMS:
+        ok = run_tags() and ok
     ok = run_deployed(leo, name) and ok
     ok = run_stand_in(leo, name, "direct_tests", admin=False) and ok
     if ADMIN_FUNCTIONS[name]:
         ok = run_stand_in(leo, name, "admin_tests", admin=True) and ok
+    if name in EXTENSION_LINES:
+        ok = run_stand_in(leo, name, "extension_tests", admin=False, extension=True) and ok
+    if name in RETIRE_LINES:
+        ok = run_stand_in(leo, name, RETIRE_LINES[name][0], admin=True, retire=True) and ok
     return run_direct_leo(leo, name) and ok
 
 def signer_lines_ok(name: str, text: str) -> bool:

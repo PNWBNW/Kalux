@@ -9,7 +9,18 @@ import { describe, expect, it } from "vitest";
 import { type FunctionSpec, inputSpecs } from "../function_table";
 import { CREDENTIALS_PROGRAM, REVIEWS_PROGRAM } from "../program_names";
 import { CREDENTIAL_KEY_STRUCT, CREDENTIAL_STRUCT, CREDENTIALS_FUNCTIONS, CREDENTIALS_MAPPINGS } from "./credentials";
-import { REVIEW_REPLY_STRUCT, REVIEW_SLOT_STRUCT, REVIEW_STRUCT, REVIEW_TEXT_STRUCT, REVIEWS_FUNCTIONS, REVIEWS_MAPPINGS, REVIEWS_RECORDS } from "./reviews";
+import {
+  HANDOFF_SEED_STRUCT,
+  JOB_SEED_STRUCT,
+  OFFER_SEED_STRUCT,
+  REVIEW_REPLY_STRUCT,
+  REVIEW_SLOT_STRUCT,
+  REVIEW_STRUCT,
+  REVIEW_TEXT_STRUCT,
+  REVIEWS_FUNCTIONS,
+  REVIEWS_MAPPINGS,
+  REVIEWS_RECORDS,
+} from "./reviews";
 
 const README = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "programs", "README.md"), "utf8");
 
@@ -87,14 +98,36 @@ describe("programs/README.md: kalux_reviews_v1", () => {
 
   it("lists every function with the inputs the binding sends", () => {
     expectTable(REVIEWS_FUNCTIONS as Record<string, FunctionSpec>, functionRows(text, Object.keys(REVIEWS_FUNCTIONS)));
-    // The three records spent are the ones the table names.
+    // The records spent are the ones the table names: an offer and a slip in accept_extended.
     const rows = functionRows(text, Object.keys(REVIEWS_FUNCTIONS));
-    expect([rows.accept![0], rows.review![0], rows.revise![0], rows.withdraw![0]]).toEqual([
+    expect([rows.extend![0], rows.accept![0], rows.accept_extended![0], rows.accept_extended![1], rows.review![0], rows.revise![0], rows.withdraw![0]]).toEqual([
+      { name: "copy", visibility: "private", type: "OfferCopy" },
       { name: "offer", visibility: "private", type: "JobOffer" },
+      { name: "offer", visibility: "private", type: "JobOffer" },
+      { name: "slip", visibility: "private", type: "Extension" },
       { name: "ticket", visibility: "private", type: "ReviewTicket" },
       { name: "authored", visibility: "private", type: "Authored" },
       { name: "authored", visibility: "private", type: "Authored" },
     ]);
+  });
+
+  it("holds the published sentences of the hand-off (docs/architecture/HANDOFF.md, part 12), word for word", () => {
+    const flat = README.replace(/\s+/g, " ");
+    for (const sentence of [
+      "No mapping counts offers, extensions or accepted jobs, for a business or for anyone; the calls themselves can be counted across all of Kalux, never per account (the rows below)",
+      "The one on-chain argument of `accept` and of `accept_extended`",
+      "the deadline the acceptance uses, which is the slip's when a slip is used, or the end of the review window",
+      "| An offer's deadlines (`accept_by`): its first and each extension's | Nowhere on chain: a private member of the offer, its copy, each slip, the ticket and the two hand-off records | Nothing from the chain, since the app never names one as a `valid_until` | The two parties, whoever holds the onward account, a partner app either side opens its account in, and Shield's proving service |",
+      "| That an `offer`, an `extend`, an `accept` or an `accept_extended` happened | The function name | That some offer was made, had its deadline moved later, or was accepted, and whether the accepted offer had been extended. Not who or to whom, when the fee is private. Anyone can count each across all of Kalux; while few accounts use it, the time of a call can point to a business known to be hiring | Everyone |",
+      "and whoever holds the onward account: the network seals the signer's address into every record for its owner",
+      "| The customer's account | Nowhere on chain: the records' owners are encrypted; the offer id is a hash with a secret nonce and is never public; the job id is a hash of it with the customer's salt | Nothing from the chain | The business (it made the offer), Shield's proving service while it proves, a partner app either side opens its account in (the business's `JobAccepted` holds the onward account, the acceptor's own unless it names another, beside the job id), and whoever holds the onward account: the network seals the signer's address into every record for its owner. Someone who knows when the customer hired the business may match the review's height |",
+      "| That two reviews share a customer | Nowhere | Nothing from the chain | The business, Shield's proving service, and a partner app either side opens its account in: the business's `JobAccepted` pairs each job id with an onward account, and the acceptor's tickets carry their job ids |",
+      "| Offers, copies, slips, tickets, hand-off records, authored records | Private records | Nothing | Their owners, through their view keys, and any app an owner connects with a grant on this program's records, a partner app included |",
+      "The business knows it, Shield's proving service sees it when it proves, a partner app either side opens its account in can work it out from the records",
+      'Nobody else can test "was this review written by account X": that takes the offer id and the acceptor\'s salt. The offer id is also in the hand-off records, so a partner app may hold it; the salt is in no record.',
+    ]) {
+      expect(flat.includes(sentence), sentence).toBe(true);
+    }
   });
 
   it("declares the structs, records and mappings the binding reads", () => {
@@ -103,6 +136,11 @@ describe("programs/README.md: kalux_reviews_v1", () => {
     expectShape(shapes.Text, REVIEW_TEXT_STRUCT, "Text");
     expectShape(shapes.Reply, REVIEW_REPLY_STRUCT, "Reply");
     expectShape(shapes.Slot, REVIEW_SLOT_STRUCT, "Slot");
+    // The seeds of the three hashes: their member order is the hash order, so a change to it in
+    // the README would document a different id.
+    expectShape(shapes.OfferSeed, OFFER_SEED_STRUCT, "OfferSeed");
+    expectShape(shapes.JobSeed, JOB_SEED_STRUCT, "JobSeed");
+    expectShape(shapes.HandoffSeed, HANDOFF_SEED_STRUCT, "HandoffSeed");
     for (const [name, fields] of Object.entries(REVIEWS_RECORDS)) expectShape(shapes[name], fields, name);
     expect(mappings).toEqual(REVIEWS_MAPPINGS);
   });

@@ -38,7 +38,7 @@ function model(over: Partial<ReviewsModel> = {}): ReviewsModel {
     connected: true,
     otherWallet: false,
     stage: "idle",
-    store: { jobs: { v: 1, offered: [], received: [] }, reviews: { v: 1, written: [], replies: [] }, sends: { v: 1, authored: [], replies: [] } },
+    store: { jobs: { v: 2, offered: [], received: [] }, reviews: { v: 1, written: [], replies: [] }, sends: { v: 1, authored: [], replies: [] } },
     problem: null,
     height: HEIGHT,
     parties: [{ name: conv.them.name, account: conv.them.address, id: conv.id }],
@@ -59,7 +59,7 @@ function model(over: Partial<ReviewsModel> = {}): ReviewsModel {
 
 const render = (node: ReactNode, m: ReviewsModel) => renderToStaticMarkup(<ReviewsModelProvider value={m}>{node}</ReviewsModelProvider>);
 const count = (text: string, part: string) => text.split(part).length - 1;
-const received = (n: number, acceptBy = OPEN) => ({ job: String(n), conversationId: conv.id, business: ACCOUNT, about: "AA", acceptBy, stage: "accepted" as const, at: 1 });
+const received = (n: number, acceptBy = OPEN) => ({ job: String(n), conversationId: conv.id, business: ACCOUNT, about: "AA", acceptBy, stage: "accepted" as const, kind: null, partner: null, terms: null, slip: null, onward: null, handoff: null, at: 1 });
 const written = (n: number, extra: object = {}) => ({ job: String(n), business: ACCOUNT, acceptBy: OPEN, stars: 4, tags: 0b10001, words: "Tidy and on time.", revision: 0 as const, withdrawn: false, onChain: true, at: 1, ...extra });
 
 function copyStrings(value: unknown): string[] {
@@ -135,7 +135,7 @@ describe("the words", () => {
 
 describe("the page, a customer", () => {
   it("an accepted job with no review: the form, what is public, the notice, the window and the link to tell the business first", () => {
-    const m = model({ store: { ...model().store!, jobs: { v: 1, offered: [], received: [received(1)] } } });
+    const m = model({ store: { ...model().store!, jobs: { v: 2, offered: [], received: [received(1)] } } });
     const html = render(<ReviewsPage />, m);
     const t = readable(html);
     expect(t).toContain(REVIEWS.page.jobsTitle);
@@ -154,7 +154,7 @@ describe("the page, a customer", () => {
   });
 
   it("a job past its window says so and offers no form", () => {
-    const m = model({ store: { ...model().store!, jobs: { v: 1, offered: [], received: [received(1, CLOSED)] } } });
+    const m = model({ store: { ...model().store!, jobs: { v: 2, offered: [], received: [received(1, CLOSED)] } } });
     const html = render(<ReviewsPage />, m);
     expect(readable(html)).toContain(REVIEWS.window.closed);
     expect(html).not.toContain("<textarea");
@@ -162,7 +162,7 @@ describe("the page, a customer", () => {
 
   it("1,200 blocks (about 45 minutes) before the window closes, no form: this app no longer sends a review then (C1)", () => {
     const closes = reviewOpenUntil(OPEN);
-    const m = (height: number) => model({ height, store: { ...model().store!, jobs: { v: 1, offered: [], received: [received(1)] } } });
+    const m = (height: number) => model({ height, store: { ...model().store!, jobs: { v: 2, offered: [], received: [received(1)] } } });
     // In that last stretch the window has not ended on chain, so the page says only that this app stops.
     for (const h of [closes - 500, closes - ACCEPT_WINDOW_BLOCKS, closes]) {
       const html = render(<ReviewsPage />, m(h));
@@ -178,7 +178,7 @@ describe("the page, a customer", () => {
   });
 
   it("a posted review: its words, revise once and withdraw; once revised, withdraw only", () => {
-    const store = (w: object) => ({ jobs: { v: 1 as const, offered: [], received: [received(1)] }, reviews: { v: 1 as const, written: [written(1, w)], replies: [] }, sends: { v: 1 as const, authored: [], replies: [] } });
+    const store = (w: object) => ({ jobs: { v: 2 as const, offered: [], received: [received(1)] }, reviews: { v: 1 as const, written: [written(1, w)], replies: [] }, sends: { v: 1 as const, authored: [], replies: [] } });
     const first = readable(render(<ReviewsPage />, model({ store: store({}) })));
     expect(first).toContain("Tidy and on time.");
     expect(first).toContain(REVIEWS.yours.states.posted);
@@ -196,7 +196,7 @@ describe("the page, a customer", () => {
   it("a change that may have been sent: the line, try again and give up", () => {
     const prior = written(1);
     const entry = { job: "1", change: "revise" as const, status: "failed" as const, problem: "uncertain" as const, mayHaveLanded: true, lastTry: { at: 1, transactionId: null }, landBy: null, txIds: [], prior };
-    const m = model({ store: { jobs: { v: 1, offered: [], received: [received(1)] }, reviews: { v: 1, written: [written(1, { revision: 1, onChain: false })] , replies: [] }, sends: { v: 1, authored: [entry], replies: [] } } });
+    const m = model({ store: { jobs: { v: 2, offered: [], received: [received(1)] }, reviews: { v: 1, written: [written(1, { revision: 1, onChain: false })] , replies: [] }, sends: { v: 1, authored: [entry], replies: [] } } });
     const t = readable(render(<ReviewsPage />, m));
     expect(t).toContain(REVIEWS.yours.states.uncertain);
     expect(t).toContain(REVIEWS.yours.change.revise);
@@ -213,7 +213,7 @@ describe("the page, a customer", () => {
   it("a revision given up never holds up withdrawing: the withdraw button is offered, revising is not", () => {
     const prior = written(1);
     const entry = { job: "1", change: "revise" as const, status: "given_up" as const, problem: "uncertain" as const, mayHaveLanded: true, lastTry: { at: 1, transactionId: null }, landBy: null, txIds: [], prior };
-    const store = (e: object) => ({ jobs: { v: 1 as const, offered: [], received: [received(1)] }, reviews: { v: 1 as const, written: [written(1, { revision: 1, onChain: false })], replies: [] }, sends: { v: 1 as const, authored: [e as typeof entry], replies: [] } });
+    const store = (e: object) => ({ jobs: { v: 2 as const, offered: [], received: [received(1)] }, reviews: { v: 1 as const, written: [written(1, { revision: 1, onChain: false })], replies: [] }, sends: { v: 1 as const, authored: [e as typeof entry], replies: [] } });
     const t = readable(render(<ReviewsPage />, model({ store: store(entry) })));
     expect(t).toContain(REVIEWS.yours.givenUpLine);
     expect(t).toContain(REVIEWS.withdraw.button);
@@ -233,7 +233,7 @@ describe("the page, a customer", () => {
   });
 
   it("with the program absent: being built, and nothing can be sent", () => {
-    const m = model({ live: false, connected: false, store: { ...model().store!, jobs: { v: 1, offered: [], received: [received(1)] } } });
+    const m = model({ live: false, connected: false, store: { ...model().store!, jobs: { v: 2, offered: [], received: [received(1)] } } });
     const html = render(<ReviewsPage />, m);
     const t = readable(html);
     expect(t).toContain(REVIEWS.beingBuilt);
@@ -250,7 +250,7 @@ describe("the page, a business", () => {
     const m = model({
       kind: "business",
       own: { phase: "read", pages: [page] },
-      store: { jobs: { v: 1, offered: [], received: [] }, reviews: { v: 1, written: [], replies: [{ job: "80004", revision: 1, words: "Thanks for coming back to us.", onChain: false, at: 1 }] }, sends: { v: 1, authored: [], replies: [reply] } },
+      store: { jobs: { v: 2, offered: [], received: [] }, reviews: { v: 1, written: [], replies: [{ job: "80004", revision: 1, words: "Thanks for coming back to us.", onChain: false, at: 1 }] }, sends: { v: 1, authored: [], replies: [reply] } },
     });
     const html = render(<ReviewsPage />, m);
     const t = readable(html);

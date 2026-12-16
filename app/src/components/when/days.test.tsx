@@ -257,13 +257,12 @@ describe("the pages that show a countdown use the measured pace", () => {
     connected: true,
     otherWallet: false,
     stage: "idle",
-    store: { jobs: { v: 1, offered: [], received: [] }, sends: { v: 1, offers: [], accepts: [] } },
+    store: { jobs: { v: 2, offered: [], received: [] }, sends: { v: 1, offers: [], accepts: [] } },
     problem: null,
     height: HEIGHT,
     found: EMPTY_FOUND,
     checking: false,
     parties: [{ name: conversation.them.name, account: conversation.them.address, id: conversation.id }],
-    send: nope,
     retry: nope,
     giveUp: nope,
     checkSent: nope,
@@ -285,7 +284,7 @@ describe("the pages that show a countdown use the measured pace", () => {
 
   it("an offer a business sent: about 5 days left to accept, not 7", async () => {
     const offered = [{ conversationId: conversation.id, customer: OTHER, nonce: "AQ", about: "AQ", days: 7, acceptBy: HEIGHT + 7 * DAY, job: null, accepted: false, at: 1, ref: "0".repeat(31) + "1" }] as never[];
-    const m = offers({ kind: "business", store: { jobs: { v: 1, offered, received: [] }, sends: { v: 1, offers: [], accepts: [] } } });
+    const m = offers({ kind: "business", store: { jobs: { v: 2, offered, received: [] }, sends: { v: 1, offers: [], accepts: [] } } });
     const t = panel(await paced(), m);
     expect(t).toContain("About 5 days left to accept");
     expect(t).not.toContain("About 7 days left to accept");

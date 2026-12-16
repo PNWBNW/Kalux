@@ -102,7 +102,8 @@ describe("the function table matches the programs", () => {
             expect([["owner", "address"], ...shape.members.map(([n, s]) => [n, leoType(s)])]).toEqual(recordMap.get(shape.record));
           }
         }
-        expect(spec.inputs.filter(([, shape]) => isRecordShape(shape)).length).toBeLessThanOrEqual(1);
+        // Two at most: the reviews program's `accept_extended` spends an offer and a slip.
+        expect(spec.inputs.filter(([, shape]) => isRecordShape(shape)).length).toBeLessThanOrEqual(2);
         expect(fn.visibilities).toEqual(spec.inputs.map(([, , v]) => v ?? spec.visibility));
         // Admin-only means the caller must be the owner; kalux_marks_v1's `mark` and `unmark` also
         // name the owner, as one way among others to replace or end a mark, and are not admin-only.

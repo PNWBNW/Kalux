@@ -329,7 +329,7 @@ is kept as a gap to look at again. A malformed message uses up its slot.
 | `applications` | This person's applications and applied markers | They apply |
 | `drafts` | Unsent work | It is edited |
 | `setup` | Where the account stands in its setup steps: the recovery choice, the linked Shield account, what was put off | A step is taken |
-| `jobs` | Job offers this business made (with each offer's nonce and `about`, kept before Shield is asked) and job offers this account received | An offer is made, read or accepted |
+| `jobs` | Job offers this business made (with each offer's nonce, `about`, kind, partner id and terms bytes, kept before Shield is asked) and job offers this account received; version 2 | An offer is made, read or accepted |
 | `reviews` | Reviews this account wrote, by job id, and replies this business sent, one per job and revision | A review or reply is written, revised or withdrawn, or seen on chain |
 | `credentials` | A worker's asks for credentials (each with its secret) and the credentials kept (each opening and its id); 40 together at most | They ask, or keep one |
 | `vouched` | The credentials this business issued: the records, root, id, the lock the ask carried and the holder commitment made from it, the seed until the worker kept the opening, and the stage; 500 at most | It vouches, or the worker keeps one |
@@ -350,9 +350,12 @@ lines, up to 1,500 of them), never the keys or the other conversations; the vaul
 head again on every write. Every collection carries `v`. `readCollection(name, raw)` parses strictly and
 answers `damaged`, `unknown_version`, `newer_version` or `unknown_name` rather than throwing. A
 conversation or page kept under another's name reads as damaged. Every collection is at version 1
-but `resume`, at version 2: it gained the commitment (the reference of its seed in `keys.factSeeds`
-and the place of each fact), and a version 1 resume reads as version 2 with none yet. `readWith`
-runs migrations from older versions, and never writes back.
+but `resume` and `jobs`, at version 2. `resume` gained the commitment (the reference of its seed in
+`keys.factSeeds` and the place of each fact), and a version 1 resume reads as version 2 with none
+yet. `jobs` gained the members of the hand-off (`docs/architecture/HANDOFF.md`, part 12), some left
+empty until the slices that fill them; its version 1 was never written on a real build and reads
+as `unknown_version`, with no migration. `readWith` runs migrations from older versions, and never
+writes back.
 
 ## Credentials
 

@@ -52,7 +52,7 @@ import { type Name, isName } from "./names";
 import { type Result, fail, hasOnlyKeys, isRecord, ok } from "./result";
 import { MAX_RESUME_FACTS, MAX_RESUME_TEXT_BYTES, type Resume, factTextBytes, parseResumeFact } from "./resume";
 import { isPlaces } from "./resume_disclosure";
-import { type Jobs, type Reviews, parseJobs, parseReviews } from "./review_vault";
+import { JOBS_VERSION, type Jobs, type Reviews, parseJobs, parseReviews } from "./review_vault";
 import { MAX_MY_OPPORTUNITIES, MAX_RESPONSE_KEYS, type Opportunities, parseOpportunities } from "./opportunity_vault";
 import { type Read, type Schema, firstVersion, readWith } from "./schema";
 import { type TextRule, isClean, textProblems } from "./text";
@@ -659,7 +659,8 @@ export const SCHEMAS = {
   hidden: firstVersion(parseHidden),
   resume: { version: 2, parse: parseStoredResume, migrations: { 1: resumeToV2 } } as Schema<StoredResume>,
   setup: firstVersion(parseSetupRecord),
-  jobs: firstVersion(parseJobs),
+  // Version 2 is the hand-off's; version 1 was never written on a real build and is not migrated (review_vault.ts).
+  jobs: { version: JOBS_VERSION, parse: parseJobs, migrations: {} } as Schema<Jobs>,
   reviews: firstVersion(parseReviews),
   credentials: firstVersion(parseHeldCredentials),
   vouched: firstVersion(parseVouched),

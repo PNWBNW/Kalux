@@ -6,8 +6,8 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { REVIEWS_PROGRAM, type ReviewsCall, buildProgramTable, nameKey } from "@kalux/chain";
-import { type AccountKind, JOB_DAY_BLOCKS, type LocalId, OFFER_DAYS, acceptByFor } from "@kalux/core";
-import { fromBase64Url } from "@kalux/crypto";
+import { type AccountKind, JOB_DAY_BLOCKS, type LocalId, OFFER_DAYS, acceptByFor, termsHash } from "@kalux/core";
+import { fromBase64Url, toBase64Url } from "@kalux/crypto";
 import { type VaultSession, createAccount } from "@kalux/vault";
 import { createFakeShield, readRecords, sendWrite } from "@kalux/wallet";
 import { ADDRESS_A, ADDRESS_B, PASSPHRASE, memoryVault } from "../account/test_support";
@@ -33,8 +33,9 @@ import {
   loadStore,
   retryOffer,
   sendOffer,
+  termsHashOf,
 } from "./service";
-import { ACCEPT_FN, type FakeReviews, OFFER_FN, fakeReviews, idOf, plaintext, reviewsText } from "./test_support";
+import { ACCEPT_FN, type FakeReviews, OFFER_FN, fakeReviews, idOf, offerOf, plaintext, reviewsText, termsFor } from "./test_support";
 
 const PIN = vi.hoisted(() => ({ edition: 0, sha256: "ca48b8924f18e4afe20ab5d1aff3edda7f3d111d7795683007ba66dfbfd65026" }));
 vi.mock("../../../packages/chain/src/deployments", async () => {
@@ -97,7 +98,7 @@ const fieldOf = (bytes: Uint8Array): string => `${bytes.reduceRight((n, b) => (n
 
 async function offered(days: (typeof OFFER_DAYS)[number] = 14) {
   const t = await connected();
-  const sent = await sendOffer(t.ben.offers, t.benId, days);
+  const sent = await sendOffer(t.ben.offers, t.benId, offerOf(days));
   expect(sent).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
   return t;
 }
@@ -110,10 +111,13 @@ describe("a job offer from the conversation's business", () => {
     const call = t.ben.port.sent[0]!;
     expect(call.function).toBe(OFFER_FN);
     expect(call.inputs[0]).toBe(ADDRESS_A);
-    // The business keeps the offer, with no send entry left, and a line in the conversation.
+    // The kind, the terms hash (core's, of the bytes the caller gave), the partner, and `ext` 0.
+    const terms = termsFor(1);
+    expect(call.inputs.slice(4)).toEqual(["1u8", `${termsHash(terms)}field`, "0u16", "0field"]);
+    // The business keeps the offer, with the kind, the partner and the terms bytes, no send entry left, and a line in the conversation.
     const benStore = await store(t.ben);
     expect(benStore.jobs.offered).toHaveLength(1);
-    expect(benStore.jobs.offered[0]).toMatchObject({ conversationId: t.benId, customer: ADDRESS_A, days: 14, job: null, accepted: false });
+    expect(benStore.jobs.offered[0]).toMatchObject({ conversationId: t.benId, customer: ADDRESS_A, kind: 1, partner: 0, terms: toBase64Url(terms), days: 14, earlier: [], offerId: null, job: null, accepted: false, onward: null, handoff: null });
     expect(benStore.sends.offers).toEqual([]);
     expect(await notes(t.ben, t.benId)).toEqual([NOTE_OFFER_SENT(14)]);
 
@@ -128,14 +132,21 @@ describe("a job offer from the conversation's business", () => {
     expect(accepted).toEqual({ ok: true, offerId: offer.offerId, outcome: { kind: "on_chain" } });
     const acceptCall = t.ana.port.sent[0]!;
     expect(acceptCall.function).toBe(ACCEPT_FN);
-    const validUntil = u32At(acceptCall, 2);
+    // This account is the onward account: it holds the hand-off record (Accepted), with the offer's kind, terms hash and partner.
+    expect(acceptCall.inputs[2]).toBe(ADDRESS_A);
+    const handoff = t.fake.held.filter((r) => r.recordName === "Accepted");
+    expect(handoff.map((r) => r.owner)).toEqual([ADDRESS_A]);
+    const { decodeAcceptedRecord } = await import("@kalux/chain");
+    expect(decodeAcceptedRecord(handoff[0]!.plaintext)).toMatchObject({ ok: true, value: { owner: ADDRESS_A, business: ADDRESS_B, kind: 1, terms: termsHash(terms), partner: 0 } });
+    const validUntil = u32At(acceptCall, 3);
     expect(validUntil).toBeLessThanOrEqual(offer.acceptBy);
     expect(validUntil).toBeLessThanOrEqual(t.fake.height + ACCEPT_WINDOW_BLOCKS);
 
     const anaStore = await store(t.ana);
     expect(anaStore.sends.accepts).toEqual([]);
     expect(anaStore.jobs.received).toHaveLength(1);
-    expect(anaStore.jobs.received[0]).toMatchObject({ conversationId: t.anaId, business: ADDRESS_B, acceptBy: offer.acceptBy, stage: "accepted" });
+    // The members of the hand-off on this side are filled by later slices.
+    expect(anaStore.jobs.received[0]).toMatchObject({ conversationId: t.anaId, business: ADDRESS_B, acceptBy: offer.acceptBy, stage: "accepted", kind: null, partner: null, terms: null, slip: null, onward: null, handoff: null });
     expect(await notes(t.ana, t.anaId)).toEqual([NOTE_OFFER_ACCEPTED]);
     const again = await findOffers(t.ana.offers);
     expect(again.ok && again.offers).toEqual([]);
@@ -151,7 +162,7 @@ describe("a job offer from the conversation's business", () => {
     for (const days of OFFER_DAYS) {
       for (const height of [2_000_000, 2_000_001, 28_800 * 70, 28_800 * 70 + 28_799]) {
         one.fake.height = height;
-        const r = await sendOffer(one.ben.offers, one.benId, days);
+        const r = await sendOffer(one.ben.offers, one.benId, offerOf(days));
         expect(r.ok).toBe(true);
         const acceptBy = u32At(one.ben.port.sent.at(-1)!, 2);
         expect(acceptBy % JOB_DAY_BLOCKS).toBe(0);
@@ -163,11 +174,47 @@ describe("a job offer from the conversation's business", () => {
     expect(one.ben.port.sent).toHaveLength(12);
     const t = await connected();
     for (const days of [0, 1, 10, 15, 31, 7.5, -7]) {
-      expect(await sendOffer(t.ben.offers, t.benId, days as 7)).toEqual({ ok: false, reason: "bad_days" });
+      expect(await sendOffer(t.ben.offers, t.benId, offerOf(days as 7))).toEqual({ ok: false, reason: "bad_days" });
     }
     expect(t.ben.port.sent).toEqual([]);
     expect((await store(t.ben)).jobs.offered).toEqual([]);
   }, 60_000);
+
+  it("takes the kind, the terms and the partner from its caller, and refuses terms or a partner it cannot send before anything", async () => {
+    const t = await connected();
+    const job = termsFor(1, 2);
+    const refused: [string, Parameters<typeof offerOf>[1], string][] = [
+      ["terms of another kind", { kind: 2, terms: job }, "bad_terms"],
+      ["terms that do not read: one byte more", { terms: Uint8Array.from([...job, 0]) }, "bad_terms"],
+      ["terms that do not read: a format byte of 2", { terms: Uint8Array.from(job, (b, i) => (i === 0 ? 2 : b)) }, "bad_terms"],
+      ["no terms", { terms: new Uint8Array(0) }, "bad_terms"],
+      ["a partner id not in the table", { partner: 2 }, "bad_partner"],
+      ["the largest partner id, not in the table", { partner: 65_535 }, "bad_partner"],
+      ["a partner id past a u16", { partner: 65_536 }, "bad_partner"],
+      ["a partner id below 0", { partner: -1 }, "bad_partner"],
+    ];
+    for (const [why, over, reason] of refused) expect([why, await sendOffer(t.ben.offers, t.benId, offerOf(14, over))]).toEqual([why, { ok: false, reason }]);
+    expect(t.ben.port.sent).toEqual([]);
+    expect((await store(t.ben)).jobs.offered).toEqual([]);
+    // The twins, each differing in the one input: the terms of their own kind, and the table's partner.
+    for (const [kind, partner] of [[2, 0], [3, 0], [1, 1]] as const) {
+      expect(await sendOffer(t.ben.offers, t.benId, offerOf(14, { kind, partner, seed: 10 + kind + partner }))).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
+      expect(t.ben.port.sent.at(-1)!.inputs.slice(4, 7)).toEqual([`${kind}u8`, `${termsHash(termsFor(kind, 10 + kind + partner))}field`, `${partner}u16`]);
+    }
+    expect((await store(t.ben)).jobs.offered.map((o) => [o.kind, o.partner])).toEqual([[2, 0], [3, 0], [1, 1]]);
+  });
+
+  it("a caller that changes its terms bytes after the call changes nothing kept or sent", async () => {
+    const t = await connected();
+    const terms = termsFor(1, 3);
+    const before = toBase64Url(terms);
+    t.ben.port.before = () => {
+      terms.fill(0);
+    };
+    expect((await sendOffer(t.ben.offers, t.benId, offerOf(14, { terms }))).ok).toBe(true);
+    expect((await store(t.ben)).jobs.offered[0]!.terms).toBe(before);
+    expect(t.ben.port.sent[0]!.inputs[5]).toBe(`${termsHash(fromBase64Url(before)!)}field`);
+  });
 
   it("keeps the nonce, about and deadline in the vault before Shield is asked", async () => {
     const t = await connected();
@@ -175,11 +222,11 @@ describe("a job offer from the conversation's business", () => {
     t.ben.port.before = async (call) => {
       const s = await store(t.ben);
       const o = s.jobs.offered[0]!;
-      seen = { nonce: fieldOf(fromBase64Url(o.nonce)!), acceptBy: o.acceptBy, status: s.sends.offers[0]?.status, call: [call.inputs[1], u32At(call, 2)] };
+      seen = { nonce: fieldOf(fromBase64Url(o.nonce)!), acceptBy: o.acceptBy, terms: `${termsHash(fromBase64Url(o.terms)!)}field`, kind: o.kind, status: s.sends.offers[0]?.status, call: [call.inputs[1], u32At(call, 2), call.inputs[5]] };
     };
-    expect((await sendOffer(t.ben.offers, t.benId, 30)).ok).toBe(true);
+    expect((await sendOffer(t.ben.offers, t.benId, offerOf(30))).ok).toBe(true);
     const call = t.ben.port.sent[0]!;
-    expect(seen).toEqual({ nonce: call.inputs[1], acceptBy: u32At(call, 2), status: "asking", call: [call.inputs[1], u32At(call, 2)] });
+    expect(seen).toEqual({ nonce: call.inputs[1], acceptBy: u32At(call, 2), terms: call.inputs[5], kind: 1, status: "asking", call: [call.inputs[1], u32At(call, 2), call.inputs[5]] });
 
     // The acceptance too: its entry is kept before Shield is asked.
     const found = await findOffers(t.ana.offers);
@@ -215,7 +262,7 @@ describe("refused before signing", () => {
     const key = pairKeyOf(b.book.keys, b.book.conversations.get(t.anaId)!)!;
     const about = await aboutFor(key, randomBytes(16));
     t.fake.setName(ADDRESS_C, "ben-works", "business");
-    const fields = (await import("@kalux/chain")).offerInputs({ business: ADDRESS_C, to: ADDRESS_A, nonce: randomBytes(31), acceptBy: acceptByFor(t.fake.height, 14)!, about });
+    const fields = (await import("@kalux/chain")).offerInputs({ business: ADDRESS_C, to: ADDRESS_A, nonce: randomBytes(31), acceptBy: acceptByFor(t.fake.height, 14)!, about, kind: 1, terms: termsHashOf(1, termsFor(1))!, partner: 0 });
     if (!fields.ok) throw new Error();
     t.fake.run(ADDRESS_C, fields.value);
     const found = await findOffers(t.ana.offers);
@@ -233,9 +280,9 @@ describe("refused before signing", () => {
     expect(t.ana.port.sent).toEqual([]);
     // A person's account cannot send one: not in the vault, and not on chain.
     const sam = await connected();
-    expect(await sendOffer({ ...sam.ben.offers, me: { ...sam.ben.offers.me, kind: "person" } }, sam.benId, 14)).toEqual({ ok: false, reason: "not_a_business" });
+    expect(await sendOffer({ ...sam.ben.offers, me: { ...sam.ben.offers.me, kind: "person" } }, sam.benId, offerOf(14))).toEqual({ ok: false, reason: "not_a_business" });
     sam.fake.setName(ADDRESS_B, "ben-works", "person");
-    expect(await sendOffer(sam.ben.offers, sam.benId, 14)).toEqual({ ok: false, reason: "person_account" });
+    expect(await sendOffer(sam.ben.offers, sam.benId, offerOf(14))).toEqual({ ok: false, reason: "person_account" });
     expect(sam.ben.port.sent).toEqual([]);
   });
 
@@ -263,15 +310,15 @@ describe("refused before signing", () => {
     expect(await acceptOffer(t.ana.offers, found.ok ? found.offers[0]!.offerId : "")).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
     const call = t.ana.port.sent.at(-1)!;
     expect(call.function).toBe(ACCEPT_FN);
-    expect(u32At(call, 2)).toBe(acceptBy - 1_300 + ACCEPT_WINDOW_BLOCKS);
-    expect(u32At(call, 2)).toBe(acceptBy - 100);
-    expect(u32At(call, 2) % JOB_DAY_BLOCKS).not.toBe(0);
+    expect(u32At(call, 3)).toBe(acceptBy - 1_300 + ACCEPT_WINDOW_BLOCKS);
+    expect(u32At(call, 3)).toBe(acceptBy - 100);
+    expect(u32At(call, 3) % JOB_DAY_BLOCKS).not.toBe(0);
   });
 
   it("a business does not send an offer again once it could no longer be accepted", async () => {
     const t = await connected();
     t.ben.port.ends.push({ outcome: { kind: "not_sent", problem: "declined", detail: "declined" }, lands: false });
-    expect(await sendOffer(t.ben.offers, t.benId, 7)).toMatchObject({ ok: true, outcome: { kind: "not_sent" } });
+    expect(await sendOffer(t.ben.offers, t.benId, offerOf(7))).toMatchObject({ ok: true, outcome: { kind: "not_sent" } });
     const offered0 = (await store(t.ben)).jobs.offered[0]!;
     t.fake.height = offered0.acceptBy - 500;
     expect(await retryOffer(t.ben.offers, offered0.ref)).toEqual({ ok: false, reason: "past_accept_by" });
@@ -281,7 +328,7 @@ describe("refused before signing", () => {
   it("an offer with no conversation: ignored as junk, and none can be sent outside one", async () => {
     const t = await connected();
     t.fake.setName(ADDRESS_C, "cedar-roofing", "business");
-    const call = (await import("@kalux/chain")).offerInputs({ business: ADDRESS_C, to: ADDRESS_A, nonce: randomBytes(31), acceptBy: acceptByFor(t.fake.height, 14)!, about: randomBytes(32) });
+    const call = (await import("@kalux/chain")).offerInputs({ business: ADDRESS_C, to: ADDRESS_A, nonce: randomBytes(31), acceptBy: acceptByFor(t.fake.height, 14)!, about: randomBytes(32), kind: 1, terms: termsHashOf(1, termsFor(1))!, partner: 0 });
     if (!call.ok) throw new Error();
     t.fake.run(ADDRESS_C, call.value);
     const found = await findOffers(t.ana.offers);
@@ -289,23 +336,23 @@ describe("refused before signing", () => {
     expect(await acceptOffer(t.ana.offers, "12345")).toEqual({ ok: false, reason: "no_offer" });
     expect(t.ana.port.sent).toEqual([]);
     // The business: no conversation, or one that is not connected.
-    expect(await sendOffer(t.ben.offers, "0".repeat(32), 14)).toEqual({ ok: false, reason: "no_conversation" });
+    expect(await sendOffer(t.ben.offers, "0".repeat(32), offerOf(14))).toEqual({ ok: false, reason: "no_conversation" });
     const other = await startConversation(t.ben.deps, "cedar-roofing");
     expect(other.ok).toBe(true);
-    expect(await sendOffer(t.ben.offers, other.ok ? other.id : "", 14)).toEqual({ ok: false, reason: "not_connected" });
+    expect(await sendOffer(t.ben.offers, other.ok ? other.id : "", offerOf(14))).toEqual({ ok: false, reason: "not_connected" });
     expect(t.ben.port.sent).toEqual([]);
   });
 
   it("the business: a name it no longer holds, a fee setting that is not 0, programs not live", async () => {
     const t = await connected();
     t.fake.setName(ADDRESS_B, "other-name", "business");
-    expect(await sendOffer(t.ben.offers, t.benId, 14)).toEqual({ ok: false, reason: "name_not_held" });
+    expect(await sendOffer(t.ben.offers, t.benId, offerOf(14))).toEqual({ ok: false, reason: "name_not_held" });
     t.fake.setName(ADDRESS_B, "ben-works", "business");
     t.fake.offerFee = 5n;
-    expect(await sendOffer(t.ben.offers, t.benId, 14)).toEqual({ ok: false, reason: "offers_closed" });
+    expect(await sendOffer(t.ben.offers, t.benId, offerOf(14))).toEqual({ ok: false, reason: "offers_closed" });
     t.fake.offerFee = 0n;
     const none = { ...t.ben.offers, chain: { explorer: t.fake.explorer, table: buildProgramTable("testnet", {}) } };
-    expect(await sendOffer(none, t.benId, 14)).toEqual({ ok: false, reason: "not_live" });
+    expect(await sendOffer(none, t.benId, offerOf(14))).toEqual({ ok: false, reason: "not_live" });
     expect(await findOffers({ ...t.ana.offers, chain: none.chain })).toEqual({ ok: false, reason: "not_live" });
     expect(t.ben.port.sent).toEqual([]);
     expect((await store(t.ben)).jobs.offered).toEqual([]);
@@ -318,7 +365,7 @@ describe("refused before signing", () => {
     const key = pairKeyOf(b.book.keys, b.book.conversations.get(t.anaId)!)!;
     const about = await aboutFor(key, randomBytes(16));
     // The conversation's own business, one block off a whole day: the program takes any height.
-    const call = (await import("@kalux/chain")).offerInputs({ business: ADDRESS_B, to: ADDRESS_A, nonce: randomBytes(31), acceptBy: acceptByFor(t.fake.height, 14)! - 1, about });
+    const call = (await import("@kalux/chain")).offerInputs({ business: ADDRESS_B, to: ADDRESS_A, nonce: randomBytes(31), acceptBy: acceptByFor(t.fake.height, 14)! - 1, about, kind: 1, terms: termsHashOf(1, termsFor(1))!, partner: 0 });
     if (!call.ok) throw new Error();
     expect(t.fake.run(ADDRESS_B, call.value)).toBe("accepted");
     const found = await findOffers(t.ana.offers);
@@ -328,7 +375,7 @@ describe("refused before signing", () => {
     expect(t.ana.port.sent).toEqual([]);
     // What the account keeps still reads, and an honest offer after it is found and accepted.
     expect(await loadStore(t.ana.session)).not.toBeNull();
-    expect((await sendOffer(t.ben.offers, t.benId, 14)).ok).toBe(true);
+    expect((await sendOffer(t.ben.offers, t.benId, offerOf(14))).ok).toBe(true);
     const again = await findOffers(t.ana.offers);
     if (!again.ok) throw new Error(again.reason);
     expect(again.offers.map((o) => o.state).sort()).toEqual(["bad_offer", "open"]);
@@ -387,7 +434,7 @@ describe("try again and give up", () => {
   it("an offer whose answer was lost but landed is finished without a second send", async () => {
     const t = await connected();
     t.ben.port.ends.push({ outcome: { kind: "maybe", detail: "timeout", transactionId: "set" }, lands: true });
-    const r = await sendOffer(t.ben.offers, t.benId, 14);
+    const r = await sendOffer(t.ben.offers, t.benId, offerOf(14));
     expect(r).toMatchObject({ ok: true, outcome: { kind: "maybe" } });
     const s = await store(t.ben);
     expect(s.sends.offers[0]).toMatchObject({ status: "failed", problem: "uncertain", mayHaveLanded: true });
@@ -402,7 +449,7 @@ describe("try again and give up", () => {
   it("an offer that did not land is sent again with the same nonce, once its try is over", async () => {
     const t = await connected();
     t.ben.port.ends.push({ outcome: { kind: "maybe", detail: "timeout", transactionId: null }, lands: false });
-    await sendOffer(t.ben.offers, t.benId, 14);
+    await sendOffer(t.ben.offers, t.benId, offerOf(14));
     const ref = (await store(t.ben)).jobs.offered[0]!.ref;
     expect(await retryOffer(t.ben.offers, ref)).toEqual({ ok: false, reason: "still_pending" });
     clock += RESEND_WAIT_MS;
@@ -414,7 +461,7 @@ describe("try again and give up", () => {
   it("an offer sent twice is one offer to the customer, and accepted once", async () => {
     const t = await connected();
     t.ben.port.ends.push({ outcome: { kind: "maybe", detail: "timeout", transactionId: null }, lands: true });
-    await sendOffer(t.ben.offers, t.benId, 14);
+    await sendOffer(t.ben.offers, t.benId, offerOf(14));
     // The business cannot see the first copy (its records do not read), and sends again after the wait.
     t.ben.port.recordsFail = true;
     const ref = (await store(t.ben)).jobs.offered[0]!.ref;
@@ -436,13 +483,13 @@ describe("try again and give up", () => {
   it("giving up: an offer surely not sent is forgotten with its nonce; one that may land is kept, never sent again", async () => {
     const t = await connected();
     t.ben.port.ends.push({ outcome: { kind: "not_sent", problem: "declined", detail: "declined" }, lands: false });
-    await sendOffer(t.ben.offers, t.benId, 14);
+    await sendOffer(t.ben.offers, t.benId, offerOf(14));
     const ref = (await store(t.ben)).jobs.offered[0]!.ref;
     expect(await giveUpOffer(t.ben.offers, ref)).toEqual({ ok: true, result: "removed" });
     expect((await store(t.ben)).jobs.offered).toEqual([]);
 
     t.ben.port.ends.push({ outcome: { kind: "maybe", detail: "timeout", transactionId: null }, lands: false });
-    await sendOffer(t.ben.offers, t.benId, 7);
+    await sendOffer(t.ben.offers, t.benId, offerOf(7));
     const ref2 = (await store(t.ben)).jobs.offered[0]!.ref;
     clock += RESEND_WAIT_MS;
     expect(await giveUpOffer(t.ben.offers, ref2)).toEqual({ ok: true, result: "given_up" });
@@ -545,7 +592,7 @@ describe("through the wallet's real write path and fake Shield", () => {
     const benShield = createFakeShield({ address: ADDRESS_B, connect: ["approve"], execute: [{ value: { transactionId: transactionId(91) } }] });
     await benShield.connect("testnet" as never, "DECRYPT_UPON_REQUEST" as never, [program]);
     const benPort = reviewsPort({ write: (r) => sendWrite({ port: benShield, explorer: ex, clock: CLOCK }, r), records: () => readRecords(benShield, ex.network, REVIEWS_PROGRAM) });
-    const sent = await sendOffer({ ...t.ben.offers, port: benPort }, t.benId, 14);
+    const sent = await sendOffer({ ...t.ben.offers, port: benPort }, t.benId, offerOf(14));
     expect(sent).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
     expect(benShield.calls.execute).toHaveLength(1);
     expect(benShield.calls.execute[0]).toMatchObject({ program, function: OFFER_FN, privateFee: true });
@@ -573,8 +620,27 @@ describe("through the wallet's real write path and fake Shield", () => {
 });
 
 it("the fake's records read back through chain's decoders", async () => {
-  const text = plaintext([["owner", ADDRESS_A], ["business", ADDRESS_B], ["offer_id", "5field"], ["accept_by", "28800u32"], ["about", "[1field, 2field]"]]);
+  const said: [string, string][] = [["kind", "1u8"], ["terms", "7field"], ["partner", "0u16"], ["ext", "0field"]];
+  const text = plaintext([["owner", ADDRESS_A], ["business", ADDRESS_B], ["offer_id", "5field"], ["accept_by", "28800u32"], ["about", "[1field, 2field]"], ...said]);
   const { decodeJobOfferRecord } = await import("@kalux/chain");
   expect(decodeJobOfferRecord(text).ok).toBe(true);
+  // The twin: the record of the program before the hand-off, with no kind, terms, partner or ext, is not one.
+  expect(decodeJobOfferRecord(plaintext([["owner", ADDRESS_A], ["business", ADDRESS_B], ["offer_id", "5field"], ["accept_by", "28800u32"], ["about", "[1field, 2field]"]]))).toEqual({ ok: false, reason: "wrong_members" });
+  // Every record the fake makes for one offer and its acceptance reads back.
+  const t = await connected();
+  expect((await sendOffer(t.ben.offers, t.benId, offerOf(14))).ok).toBe(true);
+  const found = await findOffers(t.ana.offers);
+  if (!found.ok) throw new Error(found.reason);
+  expect((await acceptOffer(t.ana.offers, found.offers[0]!.offerId)).ok).toBe(true);
+  const chain = await import("@kalux/chain");
+  const decoders: Record<string, (raw: unknown) => { ok: boolean }> = {
+    JobOffer: chain.decodeJobOfferRecord,
+    OfferCopy: chain.decodeOfferCopyRecord,
+    ReviewTicket: chain.decodeReviewTicketRecord,
+    JobAccepted: chain.decodeJobAcceptedRecord,
+    Accepted: chain.decodeAcceptedRecord,
+  };
+  expect(t.fake.held.map((r) => r.recordName).sort()).toEqual(["Accepted", "JobAccepted", "JobOffer", "OfferCopy", "ReviewTicket"]);
+  for (const r of t.fake.held) expect([r.recordName, decoders[r.recordName]!(r.plaintext).ok]).toEqual([r.recordName, true]);
   expect(nameKey("ben-works").ok).toBe(true);
 });

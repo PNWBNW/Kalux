@@ -1,23 +1,30 @@
-// The reviews program: job offers, the ticket an accepted offer gives the customer, and the
-// public reviews written with it (its section in programs/README.md). Its functions (from the
-// function table), an input builder per function, decoders for its five records, and readers of
-// one review, a business's reviews a page at a time, the count and the offer fee setting.
+// The reviews program: job offers, the private hand-off an accepted offer gives each side, the
+// ticket it gives the acceptor, and the public reviews written with it (its section in
+// programs/README.md; the hand-off is docs/architecture/HANDOFF.md, part 3). Its functions (from
+// the function table), an input builder per function, decoders for its seven records, and
+// readers of one review, a business's reviews a page at a time, the count, the offer fee setting
+// and the partner list.
 //
 // What is and is not public, as the program does it:
-//   - `offer` takes only private inputs, and its on-chain code takes none. `accept` publishes one
-//     height (`valid_until`). The customer's account is never an input of on-chain code and never
-//     stored, and nothing is kept per offer or per customer.
+//   - `offer` takes only private inputs, and its on-chain code takes none. `extend` has no
+//     on-chain code. `accept` and `accept_extended` publish one height (`valid_until`). The
+//     acceptor's account is never an input of on-chain code and never stored, and nothing is kept
+//     per offer, per acceptance or per account.
 //   - A review is public under its job id: the business account, the heights, the revision, the
 //     status, the stars, the tags and the words. So is the business's reply. A per-business index
-//     (`business_count`, `business_at`) lets a page find them.
+//     (`business_count`, `business_at`) lets a page find them. The partner list (`partners`) is
+//     public, one entry per partner app.
 //
-// Three functions spend a record: `accept` a JobOffer, `review` a ReviewTicket, `revise` and
-// `withdraw` an Authored. Their builders take the record as the wallet's record reader lists it
+// Six functions spend a record: `extend` an OfferCopy, `accept` a JobOffer, `accept_extended` a
+// JobOffer and an Extension (a slip), `review` a ReviewTicket, `revise` and `withdraw` an
+// Authored. Their builders take each record as the wallet's record reader lists it
 // (`ListedRecord`, the members of the wallet's ShieldRecord) and put it in its place among the
-// inputs unchanged; the wallet sends only its plaintext, with a private fee.
+// inputs unchanged; the wallet sends only its plaintext, with a private fee. The wallet sends one
+// record a call today, so `accept_extended` cannot be sent until slice H6 of the hand-off.
 //
-// Nothing here computes an offer id or a job id: both are hashes the program computes in its
-// circuit, and each side reads them from its records.
+// Nothing here computes an offer id, a job id or a hand-off value: all three are hashes the
+// program computes in its circuit, and each side reads them from its records. The terms hash
+// (part 4 of the hand-off) is core's; this file takes it as a field.
 
 import { isAddress } from "../address";
 import type { Explorer, ReadFailure, ReadOptions } from "../explorer";
@@ -70,6 +77,18 @@ export const MIN_REVIEW_STARS = 1;
 export const MAX_REVIEW_STARS = 5;
 /** The key of `settings`. */
 export const SETTING_OFFER_FEE = 0;
+/** The kinds of offer: a business to a worker, to a customer, to another business. */
+export const OFFER_JOB = 1;
+export const OFFER_CUSTOMER_WORK = 2;
+export const OFFER_BUSINESS = 3;
+export type OfferKind = typeof OFFER_JOB | typeof OFFER_CUSTOMER_WORK | typeof OFFER_BUSINESS;
+/** The partner id of an offer with no partner app: never on the list, always acceptable. */
+export const NO_PARTNER = 0;
+/** The largest partner id: a u16. */
+export const MAX_PARTNER_ID = 0xffff;
+/** A partner's status in `partners`. Unset: never added. */
+export const PARTNER_ACTIVE = 1;
+export const PARTNER_RETIRED = 2;
 /** A job offer's nonce: 31 bytes, one field. */
 export const OFFER_NONCE_BYTES = FIELD_BYTES;
 /** The salt the customer's app makes for one acceptance: 31 bytes, one field. */
@@ -108,6 +127,7 @@ export const REVIEWS_MAPPINGS = {
   business_count: { key: "address", value: "u32" },
   business_at: { key: "Slot", value: "field" },
   settings: { key: "u8", value: "u64" },
+  partners: { key: "u16", value: "u8" },
 } as const satisfies Record<string, MappingSpec>;
 
 /** The program's structs: each member's name and Leo type, in the order the program declares them. */
@@ -115,23 +135,83 @@ export const REVIEW_STRUCT = { business: "address", reviewed_at: "u32", updated_
 export const REVIEW_TEXT_STRUCT = { length: "u16", words: `[field; ${REVIEWS_TEXT_FIELDS}]` } as const;
 export const REVIEW_REPLY_STRUCT = { revision: "u8", replied_at: "u32", status: "u8", length: "u16", words: `[field; ${REVIEWS_TEXT_FIELDS}]` } as const;
 export const REVIEW_SLOT_STRUCT = { business: "address", index: "u32" } as const;
-/** What the two ids are hashes of, in the program's circuit. Listed so the contract test holds them; nothing here hashes them. */
-export const OFFER_SEED_STRUCT = { tag: "field", nonce: "field", to: "address", business: "address" } as const;
+/**
+ * What the offer id, the job id and the hand-off value are hashes of, in the program's circuit.
+ * Listed so the contract test holds them; nothing here hashes them. The offer id binds everything
+ * the offer says but its deadline, which `extend` moves.
+ */
+export const OFFER_SEED_STRUCT = {
+  tag: "field",
+  nonce: "field",
+  to: "address",
+  business: "address",
+  about: "[field; 2]",
+  kind: "u8",
+  terms: "field",
+  partner: "u16",
+  ext: "field",
+} as const;
 export const JOB_SEED_STRUCT = { tag: "field", offer_id: "field", salt: "field" } as const;
+export const HANDOFF_SEED_STRUCT = { tag: "field", offer_id: "field", salt: "field", partner: "u16" } as const;
 
 /** The program's records: each member's name and Leo type, in order. The decoders read their shapes from here. */
-export const JOB_OFFER_FIELDS = { owner: "address", business: "address", offer_id: "field", accept_by: "u32", about: "[field; 2]" } as const;
-export const OFFER_COPY_FIELDS = { owner: "address", to: "address", offer_id: "field", accept_by: "u32", about: "[field; 2]" } as const;
+export const JOB_OFFER_FIELDS = {
+  owner: "address",
+  business: "address",
+  offer_id: "field",
+  accept_by: "u32",
+  about: "[field; 2]",
+  kind: "u8",
+  terms: "field",
+  partner: "u16",
+  ext: "field",
+} as const;
+export const OFFER_COPY_FIELDS = {
+  owner: "address",
+  to: "address",
+  offer_id: "field",
+  accept_by: "u32",
+  about: "[field; 2]",
+  kind: "u8",
+  terms: "field",
+  partner: "u16",
+  ext: "field",
+} as const;
+export const EXTENSION_FIELDS = { owner: "address", business: "address", offer_id: "field", accept_by: "u32" } as const;
 export const REVIEW_TICKET_FIELDS = { owner: "address", business: "address", offer_id: "field", job: "field", accept_by: "u32" } as const;
-export const JOB_ACCEPTED_FIELDS = { owner: "address", offer_id: "field", job: "field" } as const;
+export const JOB_ACCEPTED_FIELDS = {
+  owner: "address",
+  offer_id: "field",
+  job: "field",
+  onward: "address",
+  kind: "u8",
+  terms: "field",
+  partner: "u16",
+  handoff: "field",
+  accept_by: "u32",
+  ext: "field",
+} as const;
+export const ACCEPTED_FIELDS = {
+  owner: "address",
+  business: "address",
+  offer_id: "field",
+  kind: "u8",
+  terms: "field",
+  partner: "u16",
+  handoff: "field",
+  accept_by: "u32",
+  ext: "field",
+} as const;
 export const AUTHORED_FIELDS = { owner: "address", job: "field", revision: "u8" } as const;
 
-/** The records by name, as the program calls them. */
+/** The records by name, as the program calls them, in the program's order. */
 export const REVIEWS_RECORDS = {
   JobOffer: JOB_OFFER_FIELDS,
   OfferCopy: OFFER_COPY_FIELDS,
+  Extension: EXTENSION_FIELDS,
   ReviewTicket: REVIEW_TICKET_FIELDS,
   JobAccepted: JOB_ACCEPTED_FIELDS,
+  Accepted: ACCEPTED_FIELDS,
   Authored: AUTHORED_FIELDS,
 } as const;
 
@@ -167,18 +247,38 @@ export type RecordFailure =
   /** A member of another type, or one marked public or with no visibility. */
   | "wrong_type"
   | "bad_address"
-  /** A deadline above the most `offer` accepts. */
+  /** A deadline above the most `offer` and `extend` accept. */
   | "bad_accept_by"
   /** An `about` that is not 32 bytes packed as the app packs them. */
   | "bad_about"
-  /** An offer or ticket whose customer is the business itself, or the zero address: `offer` refuses both. */
+  /** An offer, copy, slip or ticket whose acceptor is the business itself, or the zero address: `offer` refuses both. */
   | "to_self"
+  /** A kind other than 1, 2 or 3: `offer` refuses it. */
+  | "bad_kind"
+  /** A terms hash of 0: `offer` refuses it. */
+  | "bad_terms"
+  /** An `ext` other than 0: `offer` refuses it. */
+  | "bad_ext"
+  /** An onward account that is the business or the zero address: both acceptances refuse it. */
+  | "bad_onward"
   | "bad_revision";
 
-export type JobOfferRecord = { readonly owner: string; readonly business: string; readonly offerId: bigint; readonly acceptBy: number; readonly about: Uint8Array };
-export type OfferCopyRecord = { readonly owner: string; readonly to: string; readonly offerId: bigint; readonly acceptBy: number; readonly about: Uint8Array };
+/** What an offer says beside its accounts, its id and its deadline, as each record carrying it holds it. `ext` is always 0, so it is left out. */
+export type OfferTerms = { readonly kind: OfferKind; readonly terms: bigint; readonly partner: number };
+
+export type JobOfferRecord = { readonly owner: string; readonly business: string; readonly offerId: bigint; readonly acceptBy: number; readonly about: Uint8Array } & OfferTerms;
+export type OfferCopyRecord = { readonly owner: string; readonly to: string; readonly offerId: bigint; readonly acceptBy: number; readonly about: Uint8Array } & OfferTerms;
+export type ExtensionRecord = { readonly owner: string; readonly business: string; readonly offerId: bigint; readonly acceptBy: number };
 export type ReviewTicketRecord = { readonly owner: string; readonly business: string; readonly offerId: bigint; readonly job: bigint; readonly acceptBy: number };
-export type JobAcceptedRecord = { readonly owner: string; readonly offerId: bigint; readonly job: bigint };
+export type JobAcceptedRecord = {
+  readonly owner: string;
+  readonly offerId: bigint;
+  readonly job: bigint;
+  readonly onward: string;
+  readonly handoff: bigint;
+  readonly acceptBy: number;
+} & OfferTerms;
+export type AcceptedRecord = { readonly owner: string; readonly business: string; readonly offerId: bigint; readonly handoff: bigint; readonly acceptBy: number } & OfferTerms;
 export type AuthoredRecord = { readonly owner: string; readonly job: bigint; readonly revision: 0 | 1 };
 
 /** Every data member of a record is private, as Shield writes it; a member with no visibility is not a record's. */
@@ -238,54 +338,97 @@ function aboutIn(v: AleoValue | undefined): Result<Uint8Array, RecordFailure> {
   return bytes.ok ? ok(bytes.value) : fail("bad_about");
 }
 
+const isOfferKind = (n: number): n is OfferKind => n === OFFER_JOB || n === OFFER_CUSTOMER_WORK || n === OFFER_BUSINESS;
+
+/** `kind`, `terms`, `partner` and `ext` as `offer` writes them: a kind of 1 to 3, a terms hash not 0, any u16 partner, `ext` 0. */
+function offerTermsIn(m: Map<string, AleoValue>): Result<OfferTerms, RecordFailure> {
+  const kind = smallIn(m.get("kind"), "u8", PRIVATE);
+  const terms = numberIn(m.get("terms"), "field", PRIVATE);
+  const partner = smallIn(m.get("partner"), "u16", PRIVATE);
+  const ext = numberIn(m.get("ext"), "field", PRIVATE);
+  if (kind === null || terms === null || partner === null || ext === null) return fail("wrong_type");
+  if (!isOfferKind(kind)) return fail("bad_kind");
+  if (terms === 0n) return fail("bad_terms");
+  if (ext !== 0n) return fail("bad_ext");
+  return ok({ kind, terms, partner });
+}
+
+/** Two accounts of a record, each an address of the right visibility: `wrong_type` when either is not one, `bad_address` when either is not a valid address. */
+function twoAccounts(m: Map<string, AleoValue>, a: string, b: string): Result<[string, string], RecordFailure> {
+  const [x, y] = [accountIn(m.get(a)), accountIn(m.get(b))];
+  if (x !== null && y !== null) return ok([x, y]);
+  return fail(addressIn(m.get(a), PRIVATE) === null || addressIn(m.get(b), PRIVATE) === null ? "wrong_type" : "bad_address");
+}
+
 /**
- * The customer's JobOffer. Refuses, beyond the shape: an owner that is the business or the zero
- * address (`offer` refuses both), a deadline above the most `offer` accepts, and an `about` that
- * is not 32 bytes as the app packs them (one field of 31 bytes, then one byte): the app ties an
- * offer to its conversation by `about`, and an offer it cannot tie is no offer to it.
+ * The acceptor's JobOffer. Refuses, beyond the shape: an owner that is the business or the zero
+ * address (`offer` refuses both), a deadline above the most `offer` accepts, an `about` that is
+ * not 32 bytes as the app packs them (one field of 31 bytes, then one byte): the app ties an
+ * offer to its conversation by `about`, and an offer it cannot tie is no offer to it; and a kind,
+ * terms hash or `ext` that `offer` refuses. The partner id is not checked here: the list is read
+ * apart (`readPartners`).
  */
 export function decodeJobOfferRecord(raw: unknown): Result<JobOfferRecord, RecordFailure> {
   const m = recordMembers(raw, "JobOffer");
   if (!m.ok) return m;
-  const owner = accountIn(m.value.get("owner"));
-  const business = accountIn(m.value.get("business"));
+  const accounts = twoAccounts(m.value, "owner", "business");
+  if (!accounts.ok) return accounts;
+  const [owner, business] = accounts.value;
   const offerId = numberIn(m.value.get("offer_id"), "field", PRIVATE);
-  if (owner === null || business === null) return fail(addressIn(m.value.get("owner"), PRIVATE) === null || addressIn(m.value.get("business"), PRIVATE) === null ? "wrong_type" : "bad_address");
   if (offerId === null) return fail("wrong_type");
   const acceptBy = acceptByIn(m.value.get("accept_by"));
   if (!acceptBy.ok) return acceptBy;
   const about = aboutIn(m.value.get("about"));
   if (!about.ok) return about;
+  const terms = offerTermsIn(m.value);
+  if (!terms.ok) return terms;
   if (owner === business || owner === ZERO_ADDRESS) return fail("to_self");
-  return ok({ owner, business, offerId, acceptBy: acceptBy.value, about: about.value });
+  return ok({ owner, business, offerId, acceptBy: acceptBy.value, about: about.value, ...terms.value });
 }
 
-/** The business's OfferCopy. As the JobOffer: `to` is the customer, never the owner or the zero address. */
+/** The business's OfferCopy, from `offer` or `extend`. As the JobOffer: `to` is the acceptor, never the owner or the zero address. */
 export function decodeOfferCopyRecord(raw: unknown): Result<OfferCopyRecord, RecordFailure> {
   const m = recordMembers(raw, "OfferCopy");
   if (!m.ok) return m;
-  const owner = accountIn(m.value.get("owner"));
-  const to = accountIn(m.value.get("to"));
+  const accounts = twoAccounts(m.value, "owner", "to");
+  if (!accounts.ok) return accounts;
+  const [owner, to] = accounts.value;
   const offerId = numberIn(m.value.get("offer_id"), "field", PRIVATE);
-  if (owner === null || to === null) return fail(addressIn(m.value.get("owner"), PRIVATE) === null || addressIn(m.value.get("to"), PRIVATE) === null ? "wrong_type" : "bad_address");
   if (offerId === null) return fail("wrong_type");
   const acceptBy = acceptByIn(m.value.get("accept_by"));
   if (!acceptBy.ok) return acceptBy;
   const about = aboutIn(m.value.get("about"));
   if (!about.ok) return about;
+  const terms = offerTermsIn(m.value);
+  if (!terms.ok) return terms;
   if (owner === to || to === ZERO_ADDRESS) return fail("to_self");
-  return ok({ owner, to, offerId, acceptBy: acceptBy.value, about: about.value });
+  return ok({ owner, to, offerId, acceptBy: acceptBy.value, about: about.value, ...terms.value });
 }
 
-/** The customer's ReviewTicket. Refuses an owner that is the business, and a deadline above the most `offer` accepts. */
+/** The acceptor's Extension, a slip from `extend`. Refuses an owner that is the business or the zero address, and a deadline above the most `extend` accepts. */
+export function decodeExtensionRecord(raw: unknown): Result<ExtensionRecord, RecordFailure> {
+  const m = recordMembers(raw, "Extension");
+  if (!m.ok) return m;
+  const accounts = twoAccounts(m.value, "owner", "business");
+  if (!accounts.ok) return accounts;
+  const [owner, business] = accounts.value;
+  const offerId = numberIn(m.value.get("offer_id"), "field", PRIVATE);
+  if (offerId === null) return fail("wrong_type");
+  const acceptBy = acceptByIn(m.value.get("accept_by"));
+  if (!acceptBy.ok) return acceptBy;
+  if (owner === business || owner === ZERO_ADDRESS) return fail("to_self");
+  return ok({ owner, business, offerId, acceptBy: acceptBy.value });
+}
+
+/** The acceptor's ReviewTicket. Refuses an owner that is the business, and a deadline above the most `offer` and `extend` accept. */
 export function decodeReviewTicketRecord(raw: unknown): Result<ReviewTicketRecord, RecordFailure> {
   const m = recordMembers(raw, "ReviewTicket");
   if (!m.ok) return m;
-  const owner = accountIn(m.value.get("owner"));
-  const business = accountIn(m.value.get("business"));
+  const accounts = twoAccounts(m.value, "owner", "business");
+  if (!accounts.ok) return accounts;
+  const [owner, business] = accounts.value;
   const offerId = numberIn(m.value.get("offer_id"), "field", PRIVATE);
   const job = numberIn(m.value.get("job"), "field", PRIVATE);
-  if (owner === null || business === null) return fail(addressIn(m.value.get("owner"), PRIVATE) === null || addressIn(m.value.get("business"), PRIVATE) === null ? "wrong_type" : "bad_address");
   if (offerId === null || job === null) return fail("wrong_type");
   const acceptBy = acceptByIn(m.value.get("accept_by"));
   if (!acceptBy.ok) return acceptBy;
@@ -293,16 +436,49 @@ export function decodeReviewTicketRecord(raw: unknown): Result<ReviewTicketRecor
   return ok({ owner, business, offerId, job, acceptBy: acceptBy.value });
 }
 
-/** The business's JobAccepted: how it learns which job id its accepted offer got. */
+/**
+ * The business's JobAccepted: how it learns its offer was accepted, which job id it got, and its
+ * side of the hand-off. Refuses an onward account that is the business (the owner) or the zero
+ * address, and a kind, terms hash, `ext` or deadline the program could not have written.
+ */
 export function decodeJobAcceptedRecord(raw: unknown): Result<JobAcceptedRecord, RecordFailure> {
   const m = recordMembers(raw, "JobAccepted");
   if (!m.ok) return m;
-  const owner = accountIn(m.value.get("owner"));
+  const accounts = twoAccounts(m.value, "owner", "onward");
+  if (!accounts.ok) return accounts;
+  const [owner, onward] = accounts.value;
   const offerId = numberIn(m.value.get("offer_id"), "field", PRIVATE);
   const job = numberIn(m.value.get("job"), "field", PRIVATE);
-  if (owner === null) return fail(addressIn(m.value.get("owner"), PRIVATE) === null ? "wrong_type" : "bad_address");
-  if (offerId === null || job === null) return fail("wrong_type");
-  return ok({ owner, offerId, job });
+  const handoff = numberIn(m.value.get("handoff"), "field", PRIVATE);
+  if (offerId === null || job === null || handoff === null) return fail("wrong_type");
+  const terms = offerTermsIn(m.value);
+  if (!terms.ok) return terms;
+  const acceptBy = acceptByIn(m.value.get("accept_by"));
+  if (!acceptBy.ok) return acceptBy;
+  if (onward === owner || onward === ZERO_ADDRESS) return fail("bad_onward");
+  return ok({ owner, offerId, job, onward, ...terms.value, handoff, acceptBy: acceptBy.value });
+}
+
+/**
+ * The onward account's Accepted: the hand-off. No job id, and no member naming the acceptor.
+ * Refuses an owner that is the business or the zero address, and a kind, terms hash, `ext` or
+ * deadline the program could not have written.
+ */
+export function decodeAcceptedRecord(raw: unknown): Result<AcceptedRecord, RecordFailure> {
+  const m = recordMembers(raw, "Accepted");
+  if (!m.ok) return m;
+  const accounts = twoAccounts(m.value, "owner", "business");
+  if (!accounts.ok) return accounts;
+  const [owner, business] = accounts.value;
+  const offerId = numberIn(m.value.get("offer_id"), "field", PRIVATE);
+  const handoff = numberIn(m.value.get("handoff"), "field", PRIVATE);
+  if (offerId === null || handoff === null) return fail("wrong_type");
+  const terms = offerTermsIn(m.value);
+  if (!terms.ok) return terms;
+  const acceptBy = acceptByIn(m.value.get("accept_by"));
+  if (!acceptBy.ok) return acceptBy;
+  if (owner === business || owner === ZERO_ADDRESS) return fail("bad_onward");
+  return ok({ owner, business, offerId, ...terms.value, handoff, acceptBy: acceptBy.value });
 }
 
 /** The author's Authored. Refuses a revision other than 0 or 1, the only two the program writes. */
@@ -329,8 +505,20 @@ export type ReviewsInputFailure =
   | "zero_address"
   | "bad_nonce"
   | "bad_salt"
+  /** A partner id that is not a u16, or 0 where a listed id is needed (`add_partner`, `retire_partner`). */
+  | "bad_partner"
+  /** The onward account is the offer's business: both acceptances refuse it. */
+  | "onward_business"
+  /** A deadline for `extend` not later than the copy's, or a slip not later than the offer's: the circuit refuses both. */
+  | "not_later"
+  /** A slip for another offer id: `accept_extended` refuses it. */
+  | "other_offer"
+  /** A slip from another business: `accept_extended` refuses it. */
+  | "other_business"
+  /** A slip and an offer of two owners: one signer cannot spend both. */
+  | "other_owner"
   | "bad_valid_until"
-  /** `valid_until` past the offer's deadline: the circuit refuses it. */
+  /** `valid_until` past the deadline the acceptance uses (the offer's, or the slip's): the circuit refuses it. */
   | "past_accept_by"
   /** `valid_until` past the deadline plus REVIEW_WINDOW: the circuit refuses it. */
   | "past_review_window"
@@ -379,27 +567,35 @@ function listed<T>(record: unknown, decode: (raw: unknown) => Result<T, RecordFa
 export type OfferRequest = {
   /** The business's own account: the one that signs, which the program sets as the offer's business. */
   readonly business: string;
-  /** The customer's account. */
+  /** The acceptor's account. */
   readonly to: string;
   /** 31 random bytes, not all zero, kept in the business's vault before Shield is asked. */
   readonly nonce: Uint8Array;
-  /** The last height the offer can be accepted at. */
+  /** The last height the offer can be accepted at without a slip. */
   readonly acceptBy: number;
   /** 32 bytes tying the offer to its conversation. */
   readonly about: Uint8Array;
+  /** 1 a business to a worker, 2 to a customer, 3 to another business. */
+  readonly kind: number;
+  /** The terms hash (core's, part 4 of the hand-off): a field from 1 to 2^248 - 1. */
+  readonly terms: bigint;
+  /** The partner app's id, 0 for none. The list is the app's to check (`readPartners`); the program does not read it. */
+  readonly partner: number;
 };
 
 /**
- * `offer(to, nonce, accept_by, about)`, every input private. Refuses an address that is not one,
- * `to` the zero address or the business itself, a nonce that is not 31 bytes or is all zeros (so
- * the field is from 1 to 2^248 - 1, as the circuit checks), a deadline that is not a u32 or is
- * above REVIEW_MAX_ACCEPT_BY, and an `about` that is not 32 bytes. The deadline the app picks (a
- * whole day, 7, 14 or 30 days ahead) is core's rule, not the program's. On chain only: the offer
- * fee setting not 0. A program in the middle is refused by the circuit; the wallet always calls
- * directly.
+ * `offer(to, nonce, accept_by, about, kind, terms, partner, ext)`, every input private, `ext`
+ * always 0. Refuses an address that is not one, `to` the zero address or the business itself, a
+ * nonce that is not 31 bytes or is all zeros (so the field is from 1 to 2^248 - 1, as the circuit
+ * checks), a deadline that is not a u32 or is above REVIEW_MAX_ACCEPT_BY, an `about` that is not
+ * 32 bytes, a kind other than 1 to 3, a terms hash that is 0 (the circuit's check) or not below
+ * 2^248 (the app's rule: a terms hash is 31 bytes), and a partner id that is not a u16. The
+ * deadline the app picks (a whole number of days) is core's rule, not the program's. On chain
+ * only: the offer fee setting not 0. A program in the middle is refused by the circuit; the wallet
+ * always calls directly.
  */
 export function offerInputs(request: OfferRequest): Result<ReviewsCall, ReviewsInputFailure> {
-  const { business, to, nonce, acceptBy, about } = request;
+  const { business, to, nonce, acceptBy, about, kind, terms, partner } = request;
   if (!isAddress(business) || !isAddress(to)) return fail("bad_address");
   if (to === ZERO_ADDRESS) return fail("zero_address");
   if (to === business) return fail("to_self");
@@ -409,26 +605,87 @@ export function offerInputs(request: OfferRequest): Result<ReviewsCall, ReviewsI
   if (!(about instanceof Uint8Array) || about.length !== OFFER_ABOUT_BYTES) return fail("bad_about");
   const aboutFields = lookupIdToFields(about);
   if (!aboutFields.ok) return fail("bad_about");
-  return ok(call("offer", [to, lit("field", n), lit("u32", acceptBy), fieldArray(aboutFields.value)]));
+  if (typeof kind !== "number" || !isOfferKind(kind)) return fail("bad_kind");
+  if (typeof terms !== "bigint" || terms <= 0n || terms >= CHUNK_LIMIT) return fail("bad_terms");
+  if (!isWhole(partner, NO_PARTNER, MAX_PARTNER_ID)) return fail("bad_partner");
+  return ok(
+    call("offer", [to, lit("field", n), lit("u32", acceptBy), fieldArray(aboutFields.value), lit("u8", kind), lit("field", terms), lit("u16", partner), lit("field", 0n)]),
+  );
 }
 
 /**
- * `accept(offer, salt, valid_until)`: spends the customer's JobOffer. `offer` is the record as
- * the wallet listed it (`spendableRecords`), passed on unchanged. `salt` is 31 random bytes the
- * customer's app makes for this acceptance (not all zero; the program takes any field, and this
- * binding sends one from 1 to 2^248 - 1). `validUntil` is the last block the acceptance may land
- * in, public, and must be no later than the offer's deadline (the circuit's check, made here
- * from the record). On chain only: the height past `valid_until`. The network refuses a record
+ * `extend(copy, accept_by)`: spends the business's OfferCopy, as the wallet listed it, and gives
+ * the acceptor a slip (`Extension`) and the business a new copy with the later deadline. Refuses
+ * a deadline that is not a u32 or is above REVIEW_MAX_ACCEPT_BY, and one not later than the
+ * copy's (`not_later`), as the circuit does. No on-chain code: it reads no height and not the
+ * offer fee setting, so it also runs after the deadline has passed. The network refuses a record
  * that is spent or not the signer's.
  */
-export function acceptInputs(offer: ListedRecord, salt: Uint8Array, validUntil: number): Result<ReviewsCall, ReviewsInputFailure> {
+export function extendInputs(copy: ListedRecord, acceptBy: number): Result<ReviewsCall, ReviewsInputFailure> {
+  const c = listed(copy, decodeOfferCopyRecord);
+  if (!c.ok) return c;
+  if (!isWhole(acceptBy, 0, REVIEW_MAX_ACCEPT_BY)) return fail("bad_accept_by");
+  if (acceptBy <= c.value.value.acceptBy) return fail("not_later");
+  return ok(call("extend", [c.value.given, lit("u32", acceptBy)]));
+}
+
+/** The onward account, as both acceptances check it: an address, not the zero address, not the offer's business. */
+function onwardFor(onward: unknown, business: string): Result<string, ReviewsInputFailure> {
+  if (typeof onward !== "string" || !isAddress(onward)) return fail("bad_address");
+  if (onward === ZERO_ADDRESS) return fail("zero_address");
+  if (onward === business) return fail("onward_business");
+  return ok(onward);
+}
+
+/**
+ * `accept(offer, salt, onward, valid_until)`: spends the acceptor's JobOffer. `offer` is the
+ * record as the wallet listed it (`spendableRecords`), passed on unchanged. `salt` is 31 random
+ * bytes the acceptor's app makes for this acceptance (not all zero; the program takes any field,
+ * and this binding sends one from 1 to 2^248 - 1). `onward` is the account that gets the
+ * `Accepted` record, the acceptor's own by default; it may not be the zero address or the
+ * offer's business. `validUntil` is the last block the acceptance may land in, public, and must
+ * be no later than the offer's deadline (the circuit's check, made here from the record). On
+ * chain only: the height past `valid_until`. The network refuses a record that is spent or not
+ * the signer's.
+ */
+export function acceptInputs(offer: ListedRecord, salt: Uint8Array, onward: string, validUntil: number): Result<ReviewsCall, ReviewsInputFailure> {
   const o = listed(offer, decodeJobOfferRecord);
   if (!o.ok) return o;
   const s = oneField(salt);
   if (s === null) return fail("bad_salt");
+  const to = onwardFor(onward, o.value.value.business);
+  if (!to.ok) return to;
   if (!isWhole(validUntil, 0, U32_MAX)) return fail("bad_valid_until");
   if (validUntil > o.value.value.acceptBy) return fail("past_accept_by");
-  return ok(call("accept", [o.value.given, lit("field", s), lit("u32", validUntil)]));
+  return ok(call("accept", [o.value.given, lit("field", s), to.value, lit("u32", validUntil)]));
+}
+
+/**
+ * `accept_extended(offer, slip, salt, onward, valid_until)`: spends the acceptor's JobOffer and
+ * one slip, both as the wallet listed them, passed on unchanged. As `accept`, and refuses, as the
+ * circuit does: a slip for another offer id (`other_offer`), from another business
+ * (`other_business`), or not later than the offer's own deadline (`not_later`), and a
+ * `validUntil` past the slip's deadline. Also a slip and an offer with two owners, which no one
+ * signer can spend. The wallet sends one record a call today, so this call is refused there until
+ * slice H6 of the hand-off.
+ */
+export function acceptExtendedInputs(offer: ListedRecord, slip: ListedRecord, salt: Uint8Array, onward: string, validUntil: number): Result<ReviewsCall, ReviewsInputFailure> {
+  const o = listed(offer, decodeJobOfferRecord);
+  if (!o.ok) return o;
+  const e = listed(slip, decodeExtensionRecord);
+  if (!e.ok) return e;
+  const [offered, extended] = [o.value.value, e.value.value];
+  if (extended.owner !== offered.owner) return fail("other_owner");
+  if (extended.offerId !== offered.offerId) return fail("other_offer");
+  if (extended.business !== offered.business) return fail("other_business");
+  if (extended.acceptBy <= offered.acceptBy) return fail("not_later");
+  const s = oneField(salt);
+  if (s === null) return fail("bad_salt");
+  const to = onwardFor(onward, offered.business);
+  if (!to.ok) return to;
+  if (!isWhole(validUntil, 0, U32_MAX)) return fail("bad_valid_until");
+  if (validUntil > extended.acceptBy) return fail("past_accept_by");
+  return ok(call("accept_extended", [o.value.given, e.value.given, lit("field", s), to.value, lit("u32", validUntil)]));
 }
 
 export type ReviewWords = {
@@ -509,10 +766,23 @@ export function removeReplyInputs(job: bigint): Result<ReviewsCall, ReviewsInput
   return isReviewField(job) ? ok(call("remove_reply", [lit("field", job)])) : fail("bad_job");
 }
 
-/** `set_offer_fee(fee)`, the admin's: any u64. Anything but 0 stops new offers. */
+/** `set_offer_fee(fee)`, the admin's: any u64. Anything but 0 stops new offers; not `extend` or an acceptance. */
 export function setOfferFeeInputs(fee: bigint | number): Result<ReviewsCall, ReviewsInputFailure> {
   const n = typeof fee === "number" ? (Number.isSafeInteger(fee) ? BigInt(fee) : -1n) : fee;
   return typeof n === "bigint" && n >= 0n && n <= U64_MAX ? ok(call("set_offer_fee", [lit("u64", n)])) : fail("bad_fee");
+}
+
+/** A partner id the list can hold: 1 to 65535. 0 means no partner app and is never added. */
+const isListedId = (id: unknown): id is number => isWhole(id, NO_PARTNER + 1, MAX_PARTNER_ID);
+
+/** `add_partner(id)`, the admin's, public. Refuses 0 and an id that is not a u16. On chain only: a call that is not the admin's own, an id added before (active or retired). */
+export function addPartnerInputs(id: number): Result<ReviewsCall, ReviewsInputFailure> {
+  return isListedId(id) ? ok(call("add_partner", [lit("u16", id)])) : fail("bad_partner");
+}
+
+/** `retire_partner(id)`, the admin's, public. Refuses 0 and an id that is not a u16. On chain only: a call that is not the admin's own, an id that is not active (never added, or retired already). */
+export function retirePartnerInputs(id: number): Result<ReviewsCall, ReviewsInputFailure> {
+  return isListedId(id) ? ok(call("retire_partner", [lit("u16", id)])) : fail("bad_partner");
 }
 
 // Reading
@@ -785,7 +1055,7 @@ export type ReviewSettings = {
   readonly offersAllowed: boolean;
 };
 
-/** `settings`: the offer fee (unset: 0). */
+/** `settings`: the offer fee (unset: 0). `offer` reads it; `extend` and the acceptances do not. */
 export async function readReviewSettings(context: ChainContext, options?: ReadOptions): Promise<ReaderResult<ReviewSettings>> {
   const u64 = (v: AleoValue): Result<bigint, string> => {
     const n = numberIn(v, "u64");
@@ -795,4 +1065,44 @@ export async function readReviewSettings(context: ChainContext, options?: ReadOp
   if (!fee.ok) return fee;
   const offerFee = fee.value ?? 0n;
   return ok({ offerFee, offersAllowed: offerFee === 0n });
+}
+
+/** A partner id's status in `partners`: listed and active, retired for good, or never added (unset). */
+export type PartnerStatus = "active" | "retired" | "never_added";
+
+const partnerValue = (v: AleoValue): Result<PartnerStatus, string> => {
+  const n = smallIn(v, "u8");
+  if (n === null) return fail("wrong_type");
+  if (n === PARTNER_ACTIVE) return ok("active");
+  if (n === PARTNER_RETIRED) return ok("retired");
+  return fail("bad_partner_status");
+};
+
+/** One partner id's status. Refuses 0 (no partner app: never on the list, always acceptable) and an id that is not a u16. */
+export async function readPartner(context: ChainContext, id: number, options?: ReadOptions): Promise<ReaderResult<PartnerStatus, "bad_partner">> {
+  const key: Result<string, "bad_partner"> = isListedId(id) ? ok(lit("u16", id)) : fail("bad_partner");
+  const r = await readMapping(context, REVIEWS_PROGRAM, "partners", key, partnerValue, options);
+  return r.ok ? ok(r.value ?? "never_added") : r;
+}
+
+/**
+ * The status of every id given, read together in the order given, and answered in that order.
+ * The app passes every id in its partner table, in the table's order, whatever partner an offer
+ * names (part 9 of the hand-off), so the reads never tell the explorer's operator which partner,
+ * if any, an offer uses. Refuses an empty list, a repeated id, 0 and an id that is not a u16,
+ * before any read. One failed read fails the whole.
+ */
+export async function readPartners(
+  context: ChainContext,
+  ids: readonly number[],
+  options?: ReadOptions,
+): Promise<ReaderResult<readonly { readonly id: number; readonly status: PartnerStatus }[], "bad_partner">> {
+  if (!Array.isArray(ids) || ids.length === 0 || !ids.every(isListedId) || new Set(ids).size !== ids.length) return badInput("bad_partner");
+  const read = await Promise.all(ids.map((id) => readPartner(context, id, options)));
+  const out: { readonly id: number; readonly status: PartnerStatus }[] = [];
+  for (const [i, r] of read.entries()) {
+    if (!r.ok) return r;
+    out.push({ id: ids[i]!, status: r.value });
+  }
+  return ok(out);
 }

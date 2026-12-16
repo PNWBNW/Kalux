@@ -80,9 +80,29 @@ async function samples(): Promise<Record<string, unknown>> {
     resume: { v: 2, facts: [{ kind: "skill", fields: { name: "Roofing" } }], commitment: { seed: localId(), places: [37] } },
     setup: { v: 1, recovery: "made", wallet: WALLET, walletLater: false, nameLater: true },
     jobs: {
-      v: 1,
-      offered: [{ ref: localId(), conversationId: convId, customer: WALLET, nonce: b64(31, 9), about: b64(32, 3), days: 14, acceptBy: 28_800 * 200, job: "77", accepted: true, at: 6 }],
-      received: [{ job: "78", conversationId: localId(), business: WALLET, about: b64(32, 4), acceptBy: 28_800 * 201, stage: "accepted", at: 7 }],
+      v: 2,
+      offered: [
+        {
+          ref: localId(),
+          conversationId: convId,
+          customer: WALLET,
+          nonce: b64(31, 9),
+          about: b64(32, 3),
+          kind: 1,
+          partner: 0,
+          terms: toBase64Url(new Uint8Array(64).fill(1)),
+          days: 14,
+          acceptBy: 28_800 * 200,
+          earlier: [],
+          offerId: null,
+          job: "77",
+          accepted: true,
+          onward: null,
+          handoff: null,
+          at: 6,
+        },
+      ],
+      received: [{ job: "78", conversationId: localId(), business: WALLET, about: b64(32, 4), acceptBy: 28_800 * 201, stage: "accepted", kind: null, partner: null, terms: null, slip: null, onward: null, handoff: null, at: 7 }],
     },
     reviews: {
       v: 1,
@@ -382,14 +402,16 @@ describe("migrations", () => {
     expect(readWith(dropped, { v: 1, title: "x" })).toEqual({ ok: false, reason: "unknown_version" });
   });
 
-  it("every collection is at its first version, with no steps yet, but the resume (version 2, one step)", () => {
+  it("every collection is at its first version, with no steps yet, but the resume (version 2, one step) and jobs (version 2, no step: version 1 was never written on a real build)", () => {
     for (const [name, s] of Object.entries(SCHEMAS)) {
-      if (name === "resume") continue;
+      if (name === "resume" || name === "jobs") continue;
       expect(s.version, name).toBe(1);
       expect(s.migrations, name).toEqual({});
     }
     expect(SCHEMAS.resume.version).toBe(2);
     expect(Object.keys(SCHEMAS.resume.migrations)).toEqual(["1"]);
+    expect(SCHEMAS.jobs.version).toBe(2);
+    expect(SCHEMAS.jobs.migrations).toEqual({});
     expect(firstVersion(parseV3).version).toBe(1);
   });
 });

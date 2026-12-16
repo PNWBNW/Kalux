@@ -6,7 +6,7 @@
 // never know which.
 
 import { REVIEWS_PROGRAM } from "@kalux/chain";
-import type { AccountKind, LocalId, Name, OfferDays } from "@kalux/core";
+import type { AccountKind, LocalId, Name } from "@kalux/core";
 import { type UseWriteStage, useShield, useWrite } from "@kalux/wallet";
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { holdLock } from "../../locks/hold";
@@ -27,7 +27,6 @@ import {
   loadStore,
   offersOpen,
   retryOffer,
-  sendOffer,
 } from "../../reviews/service";
 import { useAccount } from "../app/session";
 import { walletFor } from "../messages/model";
@@ -58,7 +57,6 @@ export type OffersModel = {
   readonly found: FoundState;
   readonly checking: boolean;
   readonly parties: readonly Party[];
-  send(conversationId: LocalId, days: OfferDays): Promise<ActResult>;
   retry(ref: LocalId): Promise<ActResult>;
   giveUp(ref: LocalId): Promise<ActResult>;
   checkSent(): Promise<ActResult>;
@@ -218,7 +216,6 @@ export function LiveOffers({ children }: { children: ReactNode }) {
     found,
     checking,
     parties,
-    send: (id, days) => guarded(async (d) => offerLine(await sendOffer(d, id, days))),
     retry: (ref) => guarded(async (d) => offerLine(await retryOffer(d, ref))),
     giveUp: (ref) =>
       guarded(async (d) => {
