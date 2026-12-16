@@ -1107,10 +1107,11 @@ SHA-256 of the text: f1a7c4f30f2f8a0b7df80afdb07b08667b474d9c7f509a682ef7b78963a
 
 AES-256-GCM gives one output for one key, nonce, associated data and plaintext, so a reader
 builds the file from these inputs and compares its SHA-256; the whole file is in the fixtures
-that landed with slice H5 (`packages/crypto/src/handoff_export.vectors.json`). The script also checks: the code typed as `7k3m-9qwx-yz8p-2r4t` and with
-spaces opens the file; `7K3M-9QWX-YZ8P-2R40` does not; a code with a U is not a code; another
-hand-off value, or one changed byte of `file_salt`, fails at the locator; one changed byte of
-`file_nonce` or of `sealed` fails to open; a file one byte short is refused by its size.
+that landed with slice H5 (`packages/crypto/src/handoff_export.vectors.json`). The script also
+checks: the code typed as `7k3m-9qwx-yz8p-2r4t` and with spaces opens the file;
+`7K3M-9QWX-YZ8P-2R40` does not; a code with a U is not a code; another hand-off value, or one
+changed byte of `file_salt`, fails at the locator; one changed byte of `file_nonce` or of `sealed`
+fails to open; a file one byte short is refused by its size.
 
 The padding at its boundaries, each file opened again: terms of 1,022 bytes give a 1,085-byte
 file and terms of 1,023 bytes a 4,157-byte one; 4,094 and 4,095 give 4,157 and 8,253; 8,190 and

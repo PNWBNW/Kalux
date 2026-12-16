@@ -42,7 +42,7 @@ BLAKE3 `taggedHash`:
 | Tag | What it makes | Hash | Where |
 |---|---|---|---|
 | `KALUX::NAME_KEY::v1` | A name's key | SHA3-256 | `kalux_names_v1`; chain's `name_key.ts` |
-| `KALUX::REQUEST_ID::v1` | A posting's request id | SHA3-256 | `kalux_jobs_v1`; chain's `requests.ts` |
+| `KALUX::REQUEST_ID::v1` | A customer request's id | SHA3-256 | `kalux_requests_v1`; chain's `requests.ts` |
 | `KALUX::OFFER_ID::v1`, `KALUX::JOB_ID::v1` | An offer id and a job id | Poseidon2, the tag as a field | `kalux_reviews_v1` |
 | `KALUX::MARK_EVIDENCE::v1` | A business mark's evidence commitment | SHA3-256 | crypto's registry; core's `business_mark.ts` |
 | `KALUX::TERMS::v1` | An offer's terms hash (`docs/architecture/HANDOFF.md`, part 4) | SHA3-256 | crypto's registry; core's `terms.ts` |

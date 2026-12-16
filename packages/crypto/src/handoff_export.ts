@@ -54,9 +54,9 @@ export const HANDOFF_LOCATOR_BYTES = 8;
 export const HANDOFF_EXPORT_HEADER_BYTES = 45;
 const GCM_TAG = 16;
 /** The four sizes the padded terms come in. */
-export const HANDOFF_PADDED_SIZES = [1_024, 4_096, 8_192, 20_480] as const;
-/** The four sizes a file comes in: 1,085, 4,157, 8,253 and 20,541 bytes. */
-export const HANDOFF_EXPORT_SIZES = HANDOFF_PADDED_SIZES.map((n) => HANDOFF_EXPORT_HEADER_BYTES + n + GCM_TAG) as readonly number[];
+export const HANDOFF_PADDED_SIZES = Object.freeze([1_024, 4_096, 8_192, 20_480] as const);
+/** The four sizes a file comes in: 1,085, 4,157, 8,253 and 20,541 bytes. Frozen, like the list above: opening checks against them. */
+export const HANDOFF_EXPORT_SIZES: readonly number[] = Object.freeze(HANDOFF_PADDED_SIZES.map((n) => HANDOFF_EXPORT_HEADER_BYTES + n + GCM_TAG));
 /** The longest terms the largest size holds, with their two length bytes. */
 export const MAX_HANDOFF_TERMS_BYTES = HANDOFF_PADDED_SIZES[HANDOFF_PADDED_SIZES.length - 1]! - 2;
 /** What the text form starts with. */
@@ -143,13 +143,21 @@ export function handoffLocator(handoff: bigint, fileSalt: Uint8Array): Bytes {
   return sha3_256(concatBytes(tagBytes(TAGS.HANDOFF_LOCATOR), fieldLe(handoff), fileSalt)).slice(0, HANDOFF_LOCATOR_BYTES);
 }
 
+/** The PBKDF2 password and salt of part 7. The caller overwrites the password once it is imported. */
+function handoffKdfInputs(handoff: bigint, code: string, fileSalt: Uint8Array): { password: Bytes; salt: Bytes } {
+  return {
+    password: concatBytes(fieldLe(handoff), Uint8Array.from(code, (c) => c.charCodeAt(0))),
+    salt: concatBytes(tagBytes(TAGS.HANDOFF_EXPORT), new Uint8Array([0x00]), fileSalt),
+  };
+}
+
 /**
- * The key's 32 bytes, from a canonical code. Internal: exported from this module for the test
- * vector only, never from the package. Callers get a key that cannot be read out.
+ * The key's 32 bytes, from a canonical code. For the test vector only: exported from this module,
+ * never from the package, and used by nothing here. Sealing and opening derive the key with
+ * `handoffKey`, so it never exists as bytes in this code.
  */
 export async function handoffKeyBytes(handoff: bigint, code: string, fileSalt: Uint8Array): Promise<Bytes> {
-  const password = concatBytes(fieldLe(handoff), Uint8Array.from(code, (c) => c.charCodeAt(0)));
-  const salt = concatBytes(tagBytes(TAGS.HANDOFF_EXPORT), new Uint8Array([0x00]), fileSalt);
+  const { password, salt } = handoffKdfInputs(handoff, code, fileSalt);
   try {
     const material = await subtle().importKey("raw", password, "PBKDF2", false, ["deriveBits"]);
     return new Uint8Array(await subtle().deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: HANDOFF_EXPORT_ROUNDS }, material, 256));
@@ -158,12 +166,14 @@ export async function handoffKeyBytes(handoff: bigint, code: string, fileSalt: U
   }
 }
 
+/** The AES-256-GCM key, derived straight into a key that cannot be read out (as the vault derives its own). */
 async function handoffKey(handoff: bigint, code: string, fileSalt: Uint8Array): Promise<CryptoKey> {
-  const raw = await handoffKeyBytes(handoff, code, fileSalt);
+  const { password, salt } = handoffKdfInputs(handoff, code, fileSalt);
   try {
-    return await subtle().importKey("raw", raw, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+    const material = await subtle().importKey("raw", password, "PBKDF2", false, ["deriveKey"]);
+    return await subtle().deriveKey({ name: "PBKDF2", hash: "SHA-256", salt, iterations: HANDOFF_EXPORT_ROUNDS }, material, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
   } finally {
-    raw.fill(0);
+    password.fill(0);
   }
 }
 

@@ -503,8 +503,9 @@ code's length is `HANDOFF_CODE_LENGTH`, the one place it is set: the specificati
 (2^80 codes), and Joshua may put ten back (part 14, question 6), which changes that number and
 the vector and nothing else. A typed code is made canonical as the recovery key is read: upper
 case, white space and dashes dropped, I and L read as 1, O as 0, then exactly sixteen characters
-of the alphabet (a U is refused). The key is derived as bytes, imported as an AES-GCM key that
-cannot be read out, and the bytes are overwritten.
+of the alphabet (a U is refused). Sealing and opening derive the key straight into an AES-GCM
+key that cannot be read out, as the vault derives its own; the password's bytes are overwritten
+once imported. The key as bytes is made only for the test vector, inside the module.
 
 `openHandoffExport` checks, in this order, and stops at the first that fails:
 

@@ -132,6 +132,23 @@ describe("the constants of part 7", () => {
     expect(readFileSync(join(vault, "sealed.ts"), "utf8")).toContain("export const KDF_ITERATIONS = 600_000;");
   });
 
+  it("the sizes an export is held to cannot be changed by a caller", () => {
+    expect(Object.isFrozen(HANDOFF_PADDED_SIZES)).toBe(true);
+    expect(Object.isFrozen(HANDOFF_EXPORT_SIZES)).toBe(true);
+    expect(() => (HANDOFF_EXPORT_SIZES as number[]).push(2000)).toThrow(TypeError);
+  });
+
+  it("sealing and opening derive the key straight into a key that cannot be read out; the key's bytes are for the vector only", () => {
+    const source = readFileSync(join(SRC, "handoff_export.ts"), "utf8");
+    // handoffKeyBytes appears once, where it is defined, and nothing in the module calls it.
+    expect(source.match(/handoffKeyBytes\(/g)).toHaveLength(1);
+    expect(source).toMatch(/deriveKey\(\{ name: "PBKDF2"[^;]*false, \["encrypt", "decrypt"\]\)/);
+    // And the package does not export it, nor the sealer that takes a chosen code, salt and nonce.
+    const index = readFileSync(join(SRC, "index.ts"), "utf8");
+    const block = index.slice(index.indexOf("// The hand-off export"), index.indexOf('} from "./handoff_export";'));
+    expect(block).not.toMatch(/\bhandoffKeyBytes\b|\bsealHandoffExportWith\b/);
+  });
+
   it("the three tags are in the registry (tags.test.ts holds each to the shape of its name)", () => {
     expect(Object.keys(TAGS)).toEqual(expect.arrayContaining(["TERMS", "HANDOFF_EXPORT", "HANDOFF_LOCATOR"]));
   });
