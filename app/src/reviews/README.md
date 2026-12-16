@@ -1,11 +1,12 @@
 # Job offers and reviews
 
-A business sends a job offer from a conversation; the customer finds it, checks it and accepts
-it. Accepting is what will later let the customer review the business (`kalux_reviews_v1`,
-decision 18 in `docs/plan/PLAN.md`). Kalux never moves the money for a job: accepting gives each
-side a private hand-off record, and making the agreement and paying from it in a partner app (Hewn
-is the first) is being built (decision 17). The program is not deployed, so on the real
-build every page says job offers are being built and nothing is sent.
+A business sends a job offer from a conversation; the account it is made to finds it, checks it
+and accepts it. Accepting is what will later let that account review the business
+(`kalux_reviews_v1`, decision 18 in `docs/plan/PLAN.md`). Kalux never moves the money for a job:
+accepting gives each side a private hand-off record, and making the agreement and paying, from
+that record, in a partner app is being built (decision 17; the format is
+`docs/architecture/HANDOFF.md`). The program is not deployed, so on the real build every page says
+job offers are being built and nothing is sent.
 
 The customer of an accepted job then reviews it, revises the review once and may withdraw it; the
 business replies once to each version; a business's profile shows its reviews. That is below,
@@ -232,8 +233,9 @@ core's table, never linked; no partner app reads an export yet, and the page say
 
 ## What is public
 
-For an offer, only that the function was called, and before it that a message was sent in
-the letters program (a long letter as several, so their number shows its size roughly). For an acceptance, `valid_until`. An export is made in the browser and sends nothing; reading the records goes through Shield as any read does. The fee is
+For an offer and for an extension, only that the function was called. For an acceptance,
+`valid_until` and which of the two acceptances it was. Before an offer, that a message was sent in
+the letters program (a long letter as several, so their number shows its size roughly). An export is made in the browser and sends nothing; reading the records goes through Shield as any read does. The fee is
 always private; if Shield cannot pay it privately, nothing is sent. Shield's proving service sees
 the inputs while it proves.
 

@@ -77,6 +77,16 @@ count a person's activity (`CLAUDE.md`, K-03).
 Amounts other than the cent are not set. For reference, Hewn charges $1 a job posting and $5 a day
 to feature one.
 
+## Paying for the work (Joshua)
+
+Kalux never moves money for a job (decision 17 in `docs/plan/PLAN.md`). Accepting a job offer in
+Kalux gives each side a private hand-off record. The agreement, the payment and the channels after
+them are for a partner app (Hewn is the first) to make from that record; taking a hand-off to a
+partner app is being built. No Kalux program or page has a payment path. Kalux's side of the
+hand-off (the offer with its terms, the acceptance and the export) is built and not deployed;
+`docs/architecture/HANDOFF.md` is the format a partner app reads, and no partner app reads it yet.
+The fees above are a separate matter.
+
 ## Where it lives (Joshua)
 
 `kalux.hewnaccounting.com` (Joshua, 2026-12-03), with `www.hewnaccounting.com/kalux` sending people
@@ -109,8 +119,9 @@ The current list, with a proposal for each, is in `docs/plan/PLAN.md`. Two were 
 3. **The one-cent fee: on which transactions, and how.** A fee paid as a public transfer shows
    who paid it. On a posting that costs nothing (the posting is public anyway). On a private
    message it would put the sender's account on public view each time, which works against
-   private messaging. *Proposal:* charge the cent on postings, applications and payments, and
-   leave plain messages free until a private way to collect it is proven.
+   private messaging. *Proposal:* charge the cent on postings and applications, and leave plain
+   messages free until a private way to collect it is proven. (The proposal also named payments;
+   Kalux makes none, decision 17.)
 4. **Moderation:** a public chain keeps a posting forever. The app can decline to show one; that
    needs a rule and someone to apply it.
 5. **Which selective disclosure feature comes first** (`docs/product/PRIVACY_MODEL.md`).

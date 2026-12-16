@@ -256,8 +256,8 @@ export type OfferDone = { readonly ok: true; readonly ref: LocalId; readonly sta
 export type AcceptDone = { readonly ok: true; readonly offerId: string; readonly outcome: SendOutcome } | { readonly ok: false; readonly reason: AcceptRefusal };
 
 /** The lines this app keeps in a conversation once an offer is on chain. Plain words, no product name. */
-export const NOTE_OFFER_SENT = (days: number): string => `You sent a job offer. It can be accepted for ${days} days. Paying for the work happens in Hewn once it is accepted, not here.`;
-export const NOTE_OFFER_ACCEPTED = "You accepted the job offer. Paying for the work happens in Hewn, not here.";
+export const NOTE_OFFER_SENT = (days: number): string => `You sent a job offer. It can be accepted for ${days} days. Accepting gives each side a private hand-off record; this app moves no money.`;
+export const NOTE_OFFER_ACCEPTED = "You accepted the job offer. Accepting gives each side a private hand-off record; this app moves no money.";
 
 export async function held<T, R extends string>(deps: Pick<OffersDeps, "lock">, name: string, run: () => Promise<T>): Promise<T | { ok: false; reason: R | "in_progress" }> {
   if (!deps.lock) return run();

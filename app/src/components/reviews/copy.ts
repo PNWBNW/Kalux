@@ -2,14 +2,15 @@
 // offer form, or find, check and accept one) and the "Job offers" page. Plain and direct, no dashes
 // for pauses, nothing from fishing. What is not live says so (rule K-04): the reviews program is not
 // deployed, so no offer is sent or accepted until it is, and taking a hand-off to a partner app is
-// being built. The form's words (`form`) say what docs/architecture/HANDOFF.md, part 10, allows once
-// sending is built (slice H7); the accept side's (`accept`, `extend`) what it allows once receiving
-// is built (slice H8): each failed check of part 5 with its own words, the onward choice and its
-// notice, extending; the export's (`export`) what part 7 says once the export is built (slice H9):
-// the code shown once and kept nowhere, the warning for an offer accepted twice, and that no partner
-// app reads the file yet. Nothing of what later slices build.
+// being built. The words say what docs/architecture/HANDOFF.md, part 10, allows now that slices H2
+// to H9 are built: the form's (`form`) for sending, the accept side's (`accept`, `extend`) for
+// receiving, each failed check of part 5 with its own words, the onward choice and its notice,
+// extending; the export's (`export`) what part 7 says: the code shown once and kept nowhere, the
+// warning for an offer accepted twice, and that no partner app reads the file yet. Paying for the
+// work is never said to happen anywhere today (slice H10): accepting gives each side a hand-off
+// record, and this app moves no money.
 
-import { MAX_OFFER_DAYS, MIN_OFFER_DAYS, PRODUCT_NAME } from "@kalux/core";
+import { MAX_OFFER_DAYS, MIN_OFFER_DAYS, PRODUCT_NAME, partnerApp } from "@kalux/core";
 import type { OutboxProblem } from "../../messages/outbox";
 import type { ExportRefusal } from "../../reviews/export";
 import type { ExtendRefusal } from "../../reviews/extend";
@@ -22,6 +23,15 @@ import { DAY_WORDS, blocksTime, cap, realDays, withPace } from "../when/days_cop
 const LAST_STRETCH = blocksTime(ACCEPT_WINDOW_BLOCKS);
 
 export const OFFERS_PATHS = { home: "/offers/" } as const;
+
+/** The first partner app, by its id in core's table (part 9), named in words only. */
+const FIRST_PARTNER = partnerApp(1)?.name ?? "a partner app";
+
+/** What this app does with money for a job, as docs/architecture/HANDOFF.md, part 10, allows. Exactly as written. */
+export const MONEY = `Accepting gives each side a private hand-off record. ${PRODUCT_NAME} moves no money. The agreement and the payment are for a partner app to make from that record; taking a hand-off to ${FIRST_PARTNER} is being built.`;
+
+/** Part 10's line on the fee, said beside each private fee: moving credits just before sending ties the two together. */
+const CREDITS_AHEAD = "Move credits to private ahead of time. Doing it just before you send points at what you send.";
 
 /** How long is left to accept here (until ACCEPT_WINDOW_BLOCKS before the deadline, window.ts beforeBound): at the chain's measured pace, or in days of 28,800 blocks with the pace measured on testnet. */
 const leftToAccept = (until: Until): string => withPace(until, `${cap(until.words)} left to accept`);
@@ -36,7 +46,7 @@ export const OFFERS = {
   sampleNote: "Sample offers, to show how these pages will look when job offers are live. Nothing here was sent or accepted.",
   notLive: "Job offers open when the reviews program is live. Nothing is sent until then.",
   notLiveSend: "Sending opens when the reviews program is live. Nothing was sent.",
-  money: `${PRODUCT_NAME} never moves the money for a job. Once the offer is accepted, paying for the work happens in Hewn, not here.`,
+  money: MONEY,
   wallet: {
     none: "Connect Shield to the account linked to this one to send or check job offers. Nothing was sent.",
     other: "Shield is connected to another account than this one's. Nothing is sent or read.",
@@ -61,6 +71,8 @@ export const OFFERS = {
     partnersNotLive: "The list of partner apps is read on chain once the reviews program is live.",
     partnersUnread: "The list of partner apps could not be read on chain, so no offer can be sent now. Close the form and open it again in a moment.",
     earlier: "A new offer does not cancel an earlier one. The earlier offer can still be accepted until its deadline, and a changed app on the other side could accept both.",
+    /** Part 10, said to the business before it sends. */
+    final: `Once sent, an offer cannot be withdrawn or shortened on chain. You can move its deadline later. This app stops showing Accept while your business does not hold its name, or while the partner app the offer names is not on ${PRODUCT_NAME}'s list.`,
     kindLegend: "What kind of offer",
     kinds: {
       1: { label: "A job", line: "They work for your business." },
@@ -116,6 +128,7 @@ export const OFFERS = {
       "Public: that a message was sent, and that an offer was made through the reviews program. A long letter goes as several messages, so their number shows its size roughly. No account, term, deadline or partner app is shown.",
       "Shield's proving service sees both accounts, the kind, the deadline, the terms hash and the partner app while it proves. It never sees the terms.",
       "The fee is paid privately. If Shield cannot pay it privately, nothing is sent.",
+      CREDITS_AHEAD,
     ],
     approvals: "Two approvals in Shield: the words first, then the offer. A long letter takes one more for each extra page. The offer is never sent before its words.",
     button: "Send the job offer",
@@ -157,6 +170,7 @@ export const OFFERS = {
       "A deadline can only move later. Once sent, an offer cannot be withdrawn or shortened on chain.",
       "To the other account, privately: a slip with the new deadline. Public: that some offer's deadline was moved later, and when. Not which offer, to when, or by whom.",
       "One approval in Shield. The fee is paid privately. If Shield cannot pay it privately, nothing is sent.",
+      CREDITS_AHEAD,
     ],
     button: "Extend the offer",
     sending: "Extending",
@@ -187,7 +201,7 @@ export const OFFERS = {
     } satisfies Record<ExtendRefusal, string>,
   },
   find: {
-    lead: "This business may send you a job offer. Accept it before work starts.",
+    lead: "This business may send you a job offer. Accept it before work starts. Accept appears only when the terms you were sent match the offer.",
     button: "Check for job offers",
     checkLine: "Shield asks before it shows this app your records.",
     none: "No job offer yet. Ask for one before work starts; without it you cannot review this business.",
@@ -240,13 +254,14 @@ export const OFFERS = {
       `Public: the last block your acceptance can be added in, ${LAST_STRETCH} from now. Never the offer's deadline, not your account, not the business.`,
       `You can accept until ${LAST_STRETCH} before the deadline. After that this app does not send an acceptance.`,
       "When the business moved the deadline later, public too: that some offer had been extended. Not which, or whose.",
-      "Shield's proving service sees the offer while it proves, so it can tell this account accepted an offer from that business.",
+      "Shield's proving service sees both accounts, the account you name for the hand-off, the kind, the deadline, the terms hash, the partner and the hand-off value when it proves, and can tell which review is yours. It never sees the terms or the export code.",
       "The fee is paid privately. If Shield cannot pay it privately, nothing is sent.",
+      CREDITS_AHEAD,
     ],
     button: "Accept the offer",
     accepting: "Accepting",
     accepted: "Accepted",
-    acceptedLine: "You accepted this job offer. Paying for the work happens in Hewn, not here.",
+    acceptedLine: `You accepted this job offer. Accepting gives each side a private hand-off record. ${PRODUCT_NAME} moves no money.`,
     states: {
       open: "Open",
       second_copy: "A second copy",
@@ -385,6 +400,8 @@ export const OFFERS = {
   page: {
     title: "Job offers",
     lead: "Job offers sent and received in your conversations. An accepted offer is what lets a customer review a business.",
+    /** Part 10's first sentence, exactly as written. */
+    privacy: "A job offer, its terms, its deadline and its acceptance are private. The chain shows which step was taken and when (an offer made, a deadline moved later, an acceptance, an acceptance of an offer whose deadline was moved) and, for an acceptance, the last block it may land in.",
     sentTitle: "Offers you sent",
     receivedTitle: "Offers you received",
     acceptedTitle: "Jobs you accepted",

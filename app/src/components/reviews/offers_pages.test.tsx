@@ -12,14 +12,17 @@ import { describe, expect, it } from "vitest";
 import { type Conversation, type LocalId, PARTNER_APPS, PRODUCT_NAME, type Terms, decodeTerms } from "@kalux/core";
 import { termsFor } from "../../reviews/test_support";
 import { EM_DASH, FISHING, readable, spoken, strings } from "../copy_rules";
-import { ACCEPT_WINDOW_BLOCKS, type FoundOffer } from "../../reviews/service";
+import { ACCEPT_WINDOW_BLOCKS, type FoundOffer, NOTE_OFFER_ACCEPTED, NOTE_OFFER_SENT } from "../../reviews/service";
 import { buildBook } from "../messages/sample";
-import { CANNOT_ACCEPT, OFFERS, OFFERS_PATHS, outcomeLine, stateLine } from "./copy";
+import { CANNOT_ACCEPT, MONEY, OFFERS, OFFERS_PATHS, outcomeLine, stateLine } from "./copy";
 import { EMPTY_FORM_STATE, EMPTY_FOUND, type OfferFormState, type OffersModel, OffersModelProvider, acceptLine, exportShown, offerLine } from "./model";
 import { ExportView, type ExportViewProps } from "./ExportPanel";
 import { OfferForm } from "./OfferForm";
 import { AcceptForm, JobOfferPanel, OffersPage, sentState } from "./OfferPanel";
 import { termsRows } from "./TermsView";
+
+/** Words that say paying for the work happens somewhere, as a fact about today: "paying ... happens", "payment happens", "happens in Hewn". */
+const PAYS_TODAY = /\bpay(?:ing|ment)\b[^.;]*\bhappens\b|\bhappens in Hewn\b/i;
 
 const book = buildBook();
 const connected = [...book.conversations.values()].find((c) => c.hello.status === "connected") as Conversation;
@@ -113,10 +116,49 @@ describe("the words", () => {
   it("carry the offer screen's warning, the money line and the refused acceptance's line exactly", () => {
     // The review window is 365 days of 28,800 blocks, about 265 days at the pace measured 2026-12-08, never "a year".
     expect(OFFERS.send.warning).toBe("Accepting this lets the account review you until 365 days of 28,800 blocks after the deadline, about 265 days at today's pace, whether or not the job goes ahead.");
-    expect(OFFERS.money).toMatch(/never moves the money for a job\. Once the offer is accepted, paying for the work happens in Hewn, not here\.$/);
+    expect(OFFERS.money).toBe(MONEY);
+    expect(MONEY).toBe(`Accepting gives each side a private hand-off record. ${PRODUCT_NAME} moves no money. The agreement and the payment are for a partner app to make from that record; taking a hand-off to Hewn is being built.`);
     expect(CANNOT_ACCEPT).toBe("This offer can no longer be accepted; do not start work");
     expect(OFFERS.find.none).toBe("No job offer yet. Ask for one before work starts; without it you cannot review this business.");
     expect(OFFERS.accept.text).toBe("Accept it before work starts: accepting is what lets you review the job later, and the business cannot take that back.");
+  });
+
+  it("never say paying for the work happens anywhere today, and say what the hand-off's part 10 allows (slice H10)", () => {
+    // What slice H10 took out: each of these says it, so each must be caught.
+    const before = [
+      `${PRODUCT_NAME} never moves the money for a job. Once the offer is accepted, paying for the work happens in Hewn, not here.`,
+      "You accepted this job offer. Paying for the work happens in Hewn, not here.",
+      "You sent a job offer. It can be accepted for 14 days. Paying for the work happens in Hewn once it is accepted, not here.",
+      "You accepted the job offer. Paying for the work happens in Hewn, not here.",
+      "Once an offer is accepted, the payment happens in a partner app.",
+    ];
+    for (const s of before) expect(PAYS_TODAY.test(s), s).toBe(true);
+    // Their twins, as the pages and notes say it now, are not.
+    const now = [...all, NOTE_OFFER_SENT(14), NOTE_OFFER_SENT(1), NOTE_OFFER_ACCEPTED];
+    for (const s of now) expect(PAYS_TODAY.test(s), s).toBe(false);
+    expect(NOTE_OFFER_SENT(14)).toBe("You sent a job offer. It can be accepted for 14 days. Accepting gives each side a private hand-off record; this app moves no money.");
+    expect(NOTE_OFFER_ACCEPTED).toBe("You accepted the job offer. Accepting gives each side a private hand-off record; this app moves no money.");
+    for (const note of [NOTE_OFFER_SENT(14), NOTE_OFFER_ACCEPTED]) expect(note).not.toContain(PRODUCT_NAME);
+    expect(OFFERS.accept.acceptedLine).toBe(`You accepted this job offer. Accepting gives each side a private hand-off record. ${PRODUCT_NAME} moves no money.`);
+    // The partner side reads "being built" wherever a page names it.
+    for (const s of [MONEY, OFFERS.form.partnerHint, OFFERS.accept.partnerBeingBuilt, OFFERS.export.beingBuilt("Hewn")]) expect(s).toMatch(/is being built/);
+    // Part 10's sentences, exactly as written, where their slices built them.
+    expect(OFFERS.page.privacy).toBe(
+      "A job offer, its terms, its deadline and its acceptance are private. The chain shows which step was taken and when (an offer made, a deadline moved later, an acceptance, an acceptance of an offer whose deadline was moved) and, for an acceptance, the last block it may land in.",
+    );
+    expect(OFFERS.find.lead).toMatch(/ Accept appears only when the terms you were sent match the offer\.$/);
+    expect(OFFERS.accept.what).toContain(
+      "Shield's proving service sees both accounts, the account you name for the hand-off, the kind, the deadline, the terms hash, the partner and the hand-off value when it proves, and can tell which review is yours. It never sees the terms or the export code.",
+    );
+    const ahead = "Move credits to private ahead of time. Doing it just before you send points at what you send.";
+    for (const list of [OFFERS.form.what, OFFERS.accept.what, OFFERS.extend.lines]) expect(list).toContain(ahead);
+    expect(OFFERS.form.final).toBe(`Once sent, an offer cannot be withdrawn or shortened on chain. You can move its deadline later. This app stops showing Accept while your business does not hold its name, or while the partner app the offer names is not on ${PRODUCT_NAME}'s list.`);
+    // What part 10 says the pages may not say.
+    for (const s of all) {
+      expect(s, s).not.toMatch(/endorse|checked by|vouch(es)? for the partner/i);
+      expect(s, s).not.toMatch(/sees only one record|only (?:this|one) record/i);
+      expect(s, s).not.toMatch(/cannot be guessed/i);
+    }
   });
 
   it("a refused acceptance says not to start work; a refused offer does not", () => {
@@ -195,7 +237,7 @@ describe("the offer form (H7)", () => {
   it("a person's account: a job or customer work, the job's fields, the days, the partners active on chain and No partner app, then send", () => {
     const html = form(model({ kind: "business", form: listed("active") }));
     const t = text(html);
-    for (const w of [OFFERS.form.kinds[1].label, OFFERS.form.kinds[2].label, OFFERS.form.employmentType, OFFERS.form.rate, OFFERS.form.startDate, OFFERS.form.hoursLegend, OFFERS.form.workDaysLegend, OFFERS.form.letter, OFFERS.form.daysLabel, OFFERS.form.noPartner, ...PARTNER_APPS.map((p) => p.name), OFFERS.send.warning, OFFERS.form.approvals, ...OFFERS.form.what]) expect(t).toContain(w);
+    for (const w of [OFFERS.form.kinds[1].label, OFFERS.form.kinds[2].label, OFFERS.form.employmentType, OFFERS.form.rate, OFFERS.form.startDate, OFFERS.form.hoursLegend, OFFERS.form.workDaysLegend, OFFERS.form.letter, OFFERS.form.daysLabel, OFFERS.form.noPartner, ...PARTNER_APPS.map((p) => p.name), OFFERS.send.warning, OFFERS.form.approvals, OFFERS.form.money, OFFERS.form.final, ...OFFERS.form.what]) expect(t).toContain(w);
     expect(t).not.toContain(OFFERS.form.kinds[3].label);
     expect(html).toContain('value="14"');
     expect(submit(html)).toBe("enabled");
@@ -265,6 +307,8 @@ describe("the panel, a customer", () => {
   it("with no offer: says to ask for one, and offers to check", () => {
     const t = text(render(<JobOfferPanel conversation={connected} />, model()));
     expect(t).toContain(OFFERS.find.none);
+    expect(t).toContain(OFFERS.find.lead);
+    expect(t).not.toContain(MONEY);
     expect(t).toContain(OFFERS.find.button);
   });
 
@@ -273,6 +317,7 @@ describe("the panel, a customer", () => {
     const t = text(html);
     expect(t).toContain(OFFERS.accept.text);
     expect(t).toContain(OFFERS.accept.button);
+    expect(t).toContain(MONEY);
     for (const w of OFFERS.accept.what) expect(t).toContain(w);
     expect(t).not.toContain(OFFERS.find.none);
   });
@@ -317,7 +362,9 @@ describe("the page", () => {
     expect(t).toContain(OFFERS.find.ignored(2));
     expect(html).toMatch(new RegExp(`href="/messages/thread/?#id=${connected.id}"`));
     expect(spoken(html).every((s) => !s.includes(EM_DASH))).toBe(true);
+    for (const w of [OFFERS.page.lead, OFFERS.page.privacy, MONEY]) expect(t).toContain(w);
     const biz = text(render(<OffersPage />, model({ kind: "business" })));
+    for (const w of [OFFERS.page.privacy, MONEY]) expect(biz).toContain(w);
     expect(biz).toContain(OFFERS.page.sentTitle);
     expect(biz).toContain(OFFERS.page.noneSent);
   });
