@@ -70,6 +70,12 @@ export const TAGS = {
   OPPORTUNITY_LOOKUP: "KALUX::OPPORTUNITY_LOOKUP::v1",
   /** A responder's own note that it responded to an opportunity. */
   RESPONDED_MARKER: "KALUX::RESPONDED_MARKER::v1",
+  /** Prefix of an offer's terms hash, hashed with SHA3-256 (not `taggedHash`): `@kalux/core`, terms.ts. */
+  TERMS: "KALUX::TERMS::v1",
+  /** The PBKDF2 salt of a hand-off export's key, before a zero byte and the file's salt (handoff_export.ts). */
+  HANDOFF_EXPORT: "KALUX::HANDOFF_EXPORT::v1",
+  /** Prefix of a hand-off export's locator, hashed with SHA3-256 (not `taggedHash`): handoff_export.ts. */
+  HANDOFF_LOCATOR: "KALUX::HANDOFF_LOCATOR::v1",
 } as const;
 
 export type TagName = keyof typeof TAGS;

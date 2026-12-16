@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TAG_SHAPE, fromHex, sha3_256, toHex } from "@kalux/crypto";
+import { TAGS, TAG_SHAPE, fromHex, sha3_256, toHex } from "@kalux/crypto";
 import { describe, expect, it } from "vitest";
 import { MAX_PAY_CENTS } from "./pay";
 import {
@@ -125,6 +125,8 @@ describe("the test vectors of part 4", () => {
     expect(termsHash(B1) >> 240n).toBe(BigInt(digest[30]!));
     expect(termsHash(B1) & 0xffn).toBe(BigInt(digest[0]!));
     expect(TERMS_TAG).toMatch(TAG_SHAPE);
+    // One registration: crypto's, which the export's tags sit beside.
+    expect(TERMS_TAG).toBe(TAGS.TERMS);
   });
 });
 

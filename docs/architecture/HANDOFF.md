@@ -1,10 +1,11 @@
 # The hand-off
 
-**Status: designed 2026-12-13; slices H3 and H4 built in core.** Core holds the terms format of
-part 4 with its hash, the partner table of part 9 and the deadlines of part 5
+**Status: designed 2026-12-13; slices H3 and H4 built in core, H5 in crypto.** Core holds the
+terms format of part 4 with its hash, the partner table of part 9 and the deadlines of part 5
 (`packages/core/src/terms.ts`, `partners.ts`, `review.ts`), and the `offer` message of part 5
 with the `accept` message deleted and "accepted" read from the chain (`message.ts`,
-`application_flow.ts`, `conversation.ts`); no page uses them yet. Nothing
+`application_flow.ts`, `conversation.ts`). Crypto holds the three tags of part 12 and the export
+of part 7 (`packages/crypto/src/handoff_export.ts`). No page uses them yet. Nothing
 else in this document is in the code yet and no program is deployed. The Leo change to
 `kalux_reviews_v1`, the rest of core, the app and the partner side each come in their own pull
 requests (the slices of part 13). The partner side (Hewn is the first partner) is not started;
@@ -1106,10 +1107,11 @@ SHA-256 of the text: f1a7c4f30f2f8a0b7df80afdb07b08667b474d9c7f509a682ef7b78963a
 
 AES-256-GCM gives one output for one key, nonce, associated data and plaintext, so a reader
 builds the file from these inputs and compares its SHA-256; the whole file is in the fixtures
-that land with slice H5. The script also checks: the code typed as `7k3m-9qwx-yz8p-2r4t` and with
-spaces opens the file; `7K3M-9QWX-YZ8P-2R40` does not; a code with a U is not a code; another
-hand-off value, or one changed byte of `file_salt`, fails at the locator; one changed byte of
-`file_nonce` or of `sealed` fails to open; a file one byte short is refused by its size.
+that landed with slice H5 (`packages/crypto/src/handoff_export.vectors.json`). The script also
+checks: the code typed as `7k3m-9qwx-yz8p-2r4t` and with spaces opens the file;
+`7K3M-9QWX-YZ8P-2R40` does not; a code with a U is not a code; another hand-off value, or one
+changed byte of `file_salt`, fails at the locator; one changed byte of `file_nonce` or of `sealed`
+fails to open; a file one byte short is refused by its size.
 
 The padding at its boundaries, each file opened again: terms of 1,022 bytes give a 1,085-byte
 file and terms of 1,023 bytes a 4,157-byte one; 4,094 and 4,095 give 4,157 and 8,253; 8,190 and

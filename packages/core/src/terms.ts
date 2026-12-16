@@ -56,7 +56,7 @@
 //   draws nothing; the salt is an argument.
 // ---------------------------------------------------------------------------
 
-import { sha3_256 } from "@kalux/crypto";
+import { TAGS, sha3_256 } from "@kalux/crypto";
 import { closedList } from "./codes";
 import { MAX_PAY_CENTS } from "./pay";
 import { type Result, fail, ok } from "./result";
@@ -83,8 +83,8 @@ export const TERMS_MAX_WARRANTY_DAYS = 3_650;
 export const TERMS_MAX_NET_DAYS = 365;
 export const TERMS_FIRST_YEAR = 2000;
 export const TERMS_LAST_YEAR = 2199;
-/** The domain tag of the terms hash. Crypto's registry gains it with the export (slice H5). */
-export const TERMS_TAG = "KALUX::TERMS::v1";
+/** The domain tag of the terms hash: crypto's registry holds it (`TAGS.TERMS`), beside the export's two. */
+export const TERMS_TAG = TAGS.TERMS;
 /** Bytes of the digest that make the hash: a field holds 31 whole bytes. */
 export const TERMS_HASH_BYTES = 31;
 
