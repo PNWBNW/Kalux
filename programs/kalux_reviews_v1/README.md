@@ -50,8 +50,10 @@ No payment of any kind: the program imports no token program and moves no money.
 - Admin (by direct call only): `remove` a review, `remove_reply`, `set_offer_fee`, `add_partner`
   (once per id, ever) and `retire_partner` (for good), which keep the public list `partners`.
 
-Compiled size 14.98 KB (`leo build`, Leo 4.4.6, 2026-12-16). Constraints per function and record:
-`../README.md`, Deployment sizes. No fee measured.
+Compiled size 15,343 bytes; 948,268 constraints over its thirteen functions and seven record
+translations (`programs/measure.py`, Leo 4.4.6, 2026-12-16): `offer` 103,427, `extend` 96,614,
+`accept` 143,642, `accept_extended` 164,501. Per function and record: `../README.md`, Deployment
+sizes. No fee measured.
 
 ## Files
 
