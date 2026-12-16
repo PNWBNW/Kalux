@@ -4,9 +4,10 @@
 //
 // It can hold records (`held` in the script, or `hold`). A held record is listed by
 // requestRecords for its program to the account that owns it, and an executeTransaction whose
-// input is a held record's plaintext spends it, once: a second spend, a record held under another
-// program than the one called, a record of another account and a record it does not hold are
-// each refused with an error, before any scripted answer is used. That is this fake's rule, made
+// inputs are held records' plaintexts spends each of them, once, and all of them or none (an offer
+// and a slip, say, in one call): a second spend, a record held under another program than the one
+// called, a record of another account and a record it does not hold are each refused with an
+// error, before any scripted answer is used and before anything is spent. That is this fake's rule, made
 // to match what the chain allows; what Shield itself answers in each case has not been seen.
 
 import type { Account, Network as WalletNetwork, TransactionOptions, TransactionStatusResponse } from "@provablehq/aleo-types";

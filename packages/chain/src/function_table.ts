@@ -22,10 +22,9 @@ export type InputShape =
  * program that defines the record and must be the function's own; `members` are the record's
  * members after `owner`, in the order the program declares them, every one private (Leo's
  * default). A function takes two record inputs at most (`accept_extended` takes a `JobOffer` and
- * an `Extension`). The wallet sends one a call today and refuses a function listed with more, so
- * `accept_extended` cannot be sent yet (slice H6 of docs/architecture/HANDOFF.md makes it two).
- * The wallet takes each record's plaintext for its input and sends such a call with a private fee
- * only.
+ * an `Extension`); the wallet sends up to two in one call and refuses a function listed with
+ * more. The wallet takes each record's plaintext for its input and sends such a call with a
+ * private fee only.
  */
 export type RecordShape = {
   readonly record: string;
@@ -52,6 +51,12 @@ export type FunctionSpec = {
   readonly admin: boolean;
   /** Other programs whose state this function reads or calls, so their editions are checked too. */
   readonly touches: readonly ProgramName[];
+  /**
+   * The wallet sends it with a private fee only, though it takes no record: a public fee would
+   * name the signer beside the call. A function that takes a record is sent with a private fee
+   * only whether or not it is marked. Left out, either fee may be chosen.
+   */
+  readonly privateFeeOnly?: true;
 };
 
 /** One input of a function as the program writes it: its name, its Leo type, and whether it is public. */
@@ -291,6 +296,8 @@ const REVIEWS = {
     visibility: "private",
     admin: false,
     touches: [],
+    // A public fee would name the business beside each offer (docs/architecture/HANDOFF.md, part 3, "Fees").
+    privateFeeOnly: true,
   },
   extend: { inputs: [["copy", OFFER_COPY_RECORD], ["accept_by", "u32"]], visibility: "private", admin: false, touches: [] },
   accept: { inputs: [["offer", JOB_OFFER_RECORD], ["salt", "field"], ["onward", "address"], ["valid_until", "u32", "public"]], visibility: "private", admin: false, touches: [] },

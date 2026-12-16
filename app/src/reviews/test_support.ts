@@ -12,7 +12,7 @@
 // partner). `accept` is refused on chain when the height is past its `valid_until`, the record is
 // spent, or the onward account is the business or the zero address; `offer` when the fee setting
 // is not 0 or its kind, terms or `ext` are ones the program refuses. `extend` and
-// `accept_extended` are not faked: no app path sends them until slices H6 and H8. The explorer answers the height, `name_of`, `account_kind`, `settings` and
+// `accept_extended` are not faked: the wallet can send them (slice H6), and no app path does until slice H8. The explorer answers the height, `name_of`, `account_kind`, `settings` and
 // the transactions the fake has seen.
 
 import { createHash } from "node:crypto";

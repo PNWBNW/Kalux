@@ -113,9 +113,8 @@ an `Extension` (a slip), `review` a `ReviewTicket`, `revise` and `withdraw` an `
 such input is a `RecordShape` (`OFFER_COPY_RECORD`, `JOB_OFFER_RECORD`, `EXTENSION_RECORD`,
 `REVIEW_TICKET_RECORD`, `AUTHORED_RECORD`): the record's name, its program, and its members after
 `owner` in order. The records come first among a function's inputs, two at most, and each is
-private whatever the function's visibility. The wallet sends one record a call today and refuses a
-function listed with two (`more_than_one_record`), so `accept_extended` cannot be sent until slice
-H6 of `docs/architecture/HANDOFF.md`. The
+private whatever the function's visibility. The wallet sends up to two records in one call and
+refuses a function listed with more (`more_than_two_records`). The
 builder puts the record among the inputs as the wallet's record reader listed it (`programName`,
 `recordName`, `recordPlaintext`), so the wallet can check it again and send only its plaintext.
 

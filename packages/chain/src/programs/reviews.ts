@@ -19,8 +19,9 @@
 // JobOffer and an Extension (a slip), `review` a ReviewTicket, `revise` and `withdraw` an
 // Authored. Their builders take each record as the wallet's record reader lists it
 // (`ListedRecord`, the members of the wallet's ShieldRecord) and put it in its place among the
-// inputs unchanged; the wallet sends only its plaintext, with a private fee. The wallet sends one
-// record a call today, so `accept_extended` cannot be sent until slice H6 of the hand-off.
+// inputs unchanged; the wallet sends only its plaintext, with a private fee, and up to two records
+// in one call. `offer` spends none and is sent with a private fee only too (the function table's
+// `privateFeeOnly`).
 //
 // Nothing here computes an offer id, a job id or a hand-off value: all three are hashes the
 // program computes in its circuit, and each side reads them from its records. The terms hash
@@ -666,8 +667,7 @@ export function acceptInputs(offer: ListedRecord, salt: Uint8Array, onward: stri
  * circuit does: a slip for another offer id (`other_offer`), from another business
  * (`other_business`), or not later than the offer's own deadline (`not_later`), and a
  * `validUntil` past the slip's deadline. Also a slip and an offer with two owners, which no one
- * signer can spend. The wallet sends one record a call today, so this call is refused there until
- * slice H6 of the hand-off.
+ * signer can spend. The wallet sends both records in one call, with a private fee.
  */
 export function acceptExtendedInputs(offer: ListedRecord, slip: ListedRecord, salt: Uint8Array, onward: string, validUntil: number): Result<ReviewsCall, ReviewsInputFailure> {
   const o = listed(offer, decodeJobOfferRecord);

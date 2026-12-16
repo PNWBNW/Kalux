@@ -1686,8 +1686,9 @@ Nothing counts anything: no number of marks per marker or per business (K-03).
 The app must send every function a person signs with a private fee and never fall back to a public
 one: a public fee names the account that paid it, so it would name the customer beside the review,
 or the business beside each offer, or the acceptor beside the acceptance. The wallet refuses a
-public fee on a call that spends a record (`extend`, both acceptances); for `offer`, which spends
-none, the rule is the app's until slice H6 of the hand-off makes it the wallet's too. The admin's
+public fee on a call that spends a record (`extend`, both acceptances), and on `offer`, which
+spends none, since chain's function table marks it private fee only (slice H6 of the hand-off);
+the app keeps the rule too. The admin's
 functions pay a public fee: they name the admin anyway.
 
 ## The admin
@@ -1902,8 +1903,9 @@ only").
    call from the owner and once from another account, `add_partner` before any offer names a
    partner. Before deploying it, the wallet must have spent one of this app's records through
    Shield (the reviews design's slice R3, a testnet probe Joshua sends with `credits.aleo`
-   `transfer_private` to himself), and two in one call for `accept_extended` (the hand-off's slice
-   H6): no Kalux record has been spent through Shield yet, and `extend`, `accept`,
+   `transfer_private` to himself), and two in one call for `accept_extended` (the probe's step 9,
+   `credits.aleo` `join`, written in the hand-off's slice H6): no Kalux record has been spent
+   through Shield yet, and `extend`, `accept`,
    `accept_extended`, `review`, `revise` and `withdraw` all take one or two.
 11. **Measure, then deploy what was measured.** `python3 -I programs/measure.py --leo <the Leo
    that will deploy>` on the commit being deployed (Deployment sizes, measured): every program

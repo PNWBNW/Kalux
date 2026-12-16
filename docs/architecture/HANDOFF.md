@@ -578,9 +578,10 @@ same public parts.
 
 **Fees.** Every call a person signs goes with a private fee, and the app never falls back to a
 public one. The wallet refuses a public fee on any call that spends a record (`extend`, both
-acceptances; `private_fee_only` in `packages/wallet/src/send.ts`). For `offer`, which spends none,
-the rule is the app's, and `app/src/reviews/fee_rule.test.ts` holds it; slice H6 makes it the
-wallet's too. A public fee would name the business beside each offer, or the acceptor beside the
+acceptances; `private_fee_only` in `packages/wallet/src/send.ts`). `offer`, which spends none, is
+marked private fee only in chain's function table (`privateFeeOnly`), so the wallet refuses a
+public fee for it too (slice H6); the app's rule, which `app/src/reviews/fee_rule.test.ts` holds,
+stays beside it. A public fee would name the business beside each offer, or the acceptor beside the
 acceptance. A private fee needs private credits already in the account: moving public credits to
 private is a public transfer that names the account, so doing it just before a call points at
 that call. The admin's two functions pay a public fee: they name the admin anyway.
@@ -610,11 +611,11 @@ Constraints by function: `offer` 103,427 (was 78,303), `accept` 143,642 (was 84,
 rest as measured before. Not tried: the size of an execution transaction on a real network, and
 fees.
 
-One thing is not known: `accept_extended` spends two records in one call, and Kalux's wallet path
-sends one record a call today. Shield has not been seen to do either (the record probe,
-`docs/operations/RECORD_PROBE.md`). The probe gains that step before the program is deployed
-(part 14): `join` of `credits.aleo`, two records of the account in one call, with a private fee
-from a third record. If Shield cannot do it, no offer can be accepted past its first deadline, so
+One thing is not known: `accept_extended` spends two records in one call. Kalux's wallet path
+sends up to two since slice H6, tested with the fake Shield only; Shield has not been seen to
+spend one record from it, or two (the record probe, `docs/operations/RECORD_PROBE.md`). The
+probe's step 9 is the two-record step, to run before the program is deployed (part 14): `join` of
+`credits.aleo`, two records of the account in one call, with a private fee from a third record. If Shield cannot do it, no offer can be accepted past its first deadline, so
 the probe has to pass before the shape freezes. Outside Shield the call is sound: an offer, an
 `extend` and an `accept_extended` were proven and accepted in one test on Leo's own ledger
 (`leo test --prove`, 2026-12-13).
