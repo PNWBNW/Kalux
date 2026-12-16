@@ -47,7 +47,9 @@ given (ids, times, the number of messages) and gives back only a value the vault
 | `collections.ts` | Every vault collection, its parser, and `readCollection` |
 | `result.ts` | `Result`, `ok`, `fail`, form problems |
 | `reservation_order.ts` | Every name the admin reserves on chain, in order: the app's own 52 words, then the business list; `appReservationOrder`, `appReservationBatches`, `checkReservationOrder` (`docs/policy/RESERVED_NAMES.md`) |
-| `review.ts` | A review's stars and tags, review and reply words as bytes (`packReviewWords`, `readReviewWords`, `packReplyWords`, `readReplyWords`), `validateReview`, `validateReply`, a job offer's deadline (`acceptByFor`) |
+| `review.ts` | A review's stars and tags, review and reply words as bytes (`packReviewWords`, `readReviewWords`, `packReplyWords`, `readReplyWords`), `validateReview`, `validateReply`, a job offer's deadline (`acceptByFor`, any whole number of days from 1 to 365) and whether a deadline read from a record counts (`deadlineCounts`) |
+| `terms.ts` | The terms of a job offer (`docs/architecture/HANDOFF.md`, part 4): the three forms (`JobTerms`, `CustomerTerms`, `BusinessTerms`), their code tables, `encodeTerms`, the strict reader `decodeTerms`, the format rule for text (`readTermsText`), the hash (`termsHash`). The vectors are `terms.vectors.json`, written by `scripts/terms_vectors.py` |
+| `partners.ts` | The partner apps in words (part 9): `PARTNER_APPS` (id, name, one line), `NO_PARTNER` (0, never in the table), `partnerApp`, `partnerIdsToRead` |
 | `personal_details.ts` | `findPersonalDetail`: a street address, email address or phone number in public words |
 | `review_vault.ts` | The `jobs` and `reviews` vault collections: `parseJobs`, `parseReviews` |
 | `opportunity.ts` | An opportunity on `kalux_opportunities_v1`'s board: its closed lists (kind, direction, place, value type), the body's bytes (`packOpportunityBody`, `readOpportunityBody`), `validateOpportunity`, its facts as codes and back (`opportunityFactCodes`, `parseOpportunityFacts`), the field code, its id |
@@ -515,11 +517,49 @@ chain package cuts the bytes into fields. Reading refuses anything this app woul
 some text, and words holding a personal detail as `personal_detail`, so a page can say why it
 shows a gap. Another encoder's deflate stream for the same text reads the same.
 
-**A job offer's deadline** (`accept_by`) is a whole day (a multiple of 28,800 blocks) 7, 14 or 30
-days ahead: `acceptByFor(height, days)` gives the first whole day at least that many days after
-the height. A review can be written up to 365 days of blocks after the deadline
+**A job offer's deadline** (`accept_by`) is a whole day (a multiple of 28,800 blocks) any whole
+number of days from 1 to 365 ahead: `acceptByFor(height, days)` gives the first whole day at least
+that many days after the height, so at most 10,540,799 blocks ahead for 365. The offer form still
+offers 7, 14 or 30 (`OFFER_DAYS`) until it asks for the days (`docs/architecture/HANDOFF.md`,
+slice H7). A deadline read from a record counts (`deadlineCounts`, part 5, check 7) when it is a
+whole day and less than 366 days (10,540,800 blocks) ahead of the height read; one already passed
+still counts. A review can be written up to 365 days of blocks after the deadline
 (`reviewOpenUntil`). `MAX_ACCEPT_BY` (4,284,455,295) is the program's, so the window cannot pass
 a u32; this app sets nothing past `LAST_ACCEPT_BY`, the whole day before it.
+
+## The terms of a job offer
+
+The words of an offer are one byte string, published for partner apps to read
+(`docs/architecture/HANDOFF.md`, part 4, is the format; `terms.ts` builds it). **The fields are
+not frozen:** they wait on Joshua's read of part 4 (part 14, question 2) and may change until an
+offer has been sent on a live build. No page writes or reads terms yet: the offer form and the
+acceptor's check come with later slices.
+
+```
+terms = format (01) ‖ kind (1 a job, 2 customer work, 3 business to business) ‖ salt (32 bytes)
+        ‖ the kind's fields, every one present, in part 4's order
+        ‖ letter (u16 length, 0 to 16,000 bytes of UTF-8)
+terms hash = the first 31 bytes of SHA3-256( utf8("KALUX::TERMS::v1") ‖ terms ), little-endian
+```
+
+`decodeTerms` refuses exactly what part 4's "Reading is strict" lists, each with its own reason
+(`TermsFailure`), and nothing else, so one byte string has one reading. Its text rule is the
+format rule's code point lists alone: UTF-8 is decoded by hand and nothing calls the engine's
+normaliser, white-space list or character classes (`terms.test.ts` reads the source to hold that),
+so two readers on different engines agree on the same bytes. `encodeTerms` writes the bytes and
+reads them back, so it never gives bytes a reader refuses; it does not normalise (the form applies
+core's text rule first). The salt is an argument: this package draws nothing. A hash of 0 means
+draw another salt.
+
+`scripts/terms_vectors.py` derives the three vectors, the 34 byte strings a reader must refuse
+(with the reason) and the two it must read from part 4 alone, on Python's own SHA3-256, and writes
+`src/terms.vectors.json`; `--check` (in CI) fails when the file or the values printed in part 4
+differ from what it derives.
+
+**The partner apps** (`partners.ts`, part 9) are a table of words: an id, a name and one line. The
+truth is the reviews program's `partners` mapping; 0 means no partner app and is never in the
+table. The first entry is id 1, the bookkeeping and payroll app part 9 names. The app names a
+partner in words only, and reads the mapping for every id in the table whatever an offer names.
 
 ## Personal details in public words
 

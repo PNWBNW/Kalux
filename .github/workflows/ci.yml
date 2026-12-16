@@ -32,6 +32,8 @@ jobs:
         run: python3 -I scripts/check_docs.py
       - name: The credential format's known answers, derived without any package, match the tests
         run: python3 -I packages/core/scripts/credential_known_answers.py --check
+      - name: The terms vectors, derived from the hand-off specification without any package, match the fixture and the document
+        run: python3 -I packages/core/scripts/terms_vectors.py --check
       - uses: pnpm/action-setup@v6 # version comes from package.json "packageManager"
       - uses: actions/setup-node@v7
         with:
