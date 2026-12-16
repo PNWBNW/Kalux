@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { REVIEWS_PROGRAM, type ReviewsCall, buildProgramTable, nameKey } from "@kalux/chain";
-import { type AccountKind, JOB_DAY_BLOCKS, type LocalId, MAX_OFFER_DAYS, MIN_OFFER_DAYS, type Message, acceptByFor, offerTerms, partnerIdsToRead, termsHash } from "@kalux/core";
+import { type AccountKind, JOB_DAY_BLOCKS, type LocalId, MAX_OFFER_DAYS, MIN_OFFER_DAYS, type Message, acceptByFor, decodeTerms, encodeTerms, offerTerms, partnerIdsToRead, termsHash } from "@kalux/core";
 import { fromBase64Url, toBase64Url } from "@kalux/crypto";
 import { type VaultSession, createAccount } from "@kalux/vault";
 import { createFakeShield, readRecords, sendWrite } from "@kalux/wallet";
@@ -35,6 +35,7 @@ import {
   retryOffer,
   sendOffer,
   termsHashOf,
+  theirKind,
 } from "./service";
 import { ACCEPT_FN, type FakeReviews, OFFER_FN, fakeReviews, idOf, offerOf, plaintext, reviewsText, termsFor } from "./test_support";
 
@@ -219,7 +220,7 @@ describe("a job offer from the conversation's business", () => {
     expect(one.ben.port.sent).toHaveLength(counts.length * 2);
     const t = await connected();
     // Each fails as a number of days: none a whole number from 1 to 365.
-    for (const days of [0, MAX_OFFER_DAYS + 1, 7.5, -7, Number.NaN, Number.POSITIVE_INFINITY, "14" as unknown as number]) {
+    for (const days of [0, MAX_OFFER_DAYS + 1, 1.5, 7.5, -7, Number.NaN, Number.POSITIVE_INFINITY, "14" as unknown as number]) {
       expect(await sendOffer(t.ben.offers, t.benId, offerOf(days))).toEqual({ ok: false, reason: "bad_days" });
     }
     expect(t.ben.port.sent).toEqual([]);
@@ -448,6 +449,73 @@ describe("the message, then the offer (slice H7)", () => {
     expect(t.ben.port.sent).toHaveLength(1);
     expect(t.ben.port.sent[0]!.inputs[1]).toBe(fieldOf(fromBase64Url(nonce)!));
     expect(await offerWords(t.ben, t.benId)).toHaveLength(1);
+  });
+
+  it("the other side opens, sealed, the very terms bytes whose hash the offer carries; nothing of them goes plain", async () => {
+    const t = await connected();
+    // A long letter goes as pages, each its own approval, and the offer still goes after all of them.
+    const job = decodeTerms(termsFor(1, 60));
+    if (!job.ok) throw new Error(job.reason);
+    const long = encodeTerms({ ...job.value, letter: `L${Array.from(randomBytes(12_000), (b) => "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ."[b % 64]).join("")}L` });
+    if (!long.ok) throw new Error(long.reason);
+    const sent: Uint8Array[] = [termsFor(1, 61), termsFor(2, 62), long.value];
+    for (const [i, terms] of sent.entries()) {
+      const before = t.ben.words.sent.length;
+      const r = await sendOffer(t.ben.offers, t.benId, { days: 14, kind: i === 1 ? 2 : 1, partner: i === 1 ? 1 : 0, terms });
+      expect(r).toMatchObject({ ok: true, stage: "offer", outcome: { kind: "on_chain" } });
+      expect(t.ben.port.sent.at(-1)!.inputs[5]).toBe(`${termsHash(terms)}field`);
+      // Neither the salt nor the title is in the clear in what the letters program is given.
+      const given = JSON.stringify(t.ben.words.sent.slice(before).map((c) => c.inputs));
+      expect(given).not.toContain(Buffer.from(terms.slice(2, 34)).toString("hex"));
+      expect(given).not.toMatch(/carpenter|Kitchen/i);
+      expect(t.ben.words.sent.length - before).toBe(i === 2 ? 2 : 1);
+    }
+    expect((await refresh(t.ana.deps)).ok).toBe(true);
+    const b = await loadBook(t.ana.session);
+    if (!b.ok) throw new Error();
+    const read = (b.book.conversations.get(t.anaId)?.messages ?? []).flatMap((m) => (!m.mine && m.message.kind === "offer" ? [offerTerms(m.message as Message<"offer">)] : []));
+    expect(read.map((r) => (r.ok ? Buffer.from(r.value.bytes).toString("hex") : r.reason))).toEqual(sent.map((s) => Buffer.from(s).toString("hex")));
+
+    // Kind 3: the business on the other side opens the same bytes.
+    const two = await businesses();
+    const terms3 = termsFor(3, 63);
+    expect(await sendOffer(two.ben.offers, two.benId, { days: 1, kind: 3, partner: 0, terms: terms3 })).toMatchObject({ ok: true, stage: "offer" });
+    expect(two.ben.port.sent[0]!.inputs[5]).toBe(`${termsHash(terms3)}field`);
+    expect((await refresh(two.cedar.deps)).ok).toBe(true);
+    const c = await loadBook(two.cedar.session);
+    if (!c.ok) throw new Error();
+    const theirs = [...c.book.conversations.values()].flatMap((x) => x.messages).flatMap((m) => (!m.mine && m.message.kind === "offer" ? [offerTerms(m.message as Message<"offer">)] : []));
+    expect(theirs.map((r) => (r.ok ? Buffer.from(r.value.bytes).toString("hex") : r.reason))).toEqual([Buffer.from(terms3).toString("hex")]);
+  }, 60_000);
+
+  it("uses the kind of account the other side's hello carried and reads none on chain (HANDOFF.md, part 2, step 3)", async () => {
+    const t = await connected();
+    t.fake.asked.length = 0;
+    expect((await sendOffer(t.ben.offers, t.benId, offerOf(14))).ok).toBe(true);
+    const kindReads = (address: string) => t.fake.asked.filter((p) => p.includes("/mapping/account_kind/") && p.endsWith(address));
+    expect(kindReads(ADDRESS_A)).toEqual([]);
+    // The business's own kind is still read, as before every offer: the read path is the one watched.
+    expect(kindReads(ADDRESS_B).length).toBeGreaterThan(0);
+  });
+
+  it("reads the other side's kind on chain only when none is kept, and refuses when it cannot be told; each beside its twin", async () => {
+    const fake = fakeReviews();
+    const chain = { explorer: fake.explorer };
+    fake.setName(ADDRESS_A, "ana-k", "person");
+    fake.setName(ADDRESS_C, "cedar-roofing", "business");
+    const reads = () => fake.asked.filter((p) => p.includes("/mapping/account_kind/"));
+    // Kept: no read at all, whatever the chain says.
+    expect(await theirKind(chain, "business", ADDRESS_A)).toEqual({ ok: true, kind: "business" });
+    expect(reads()).toEqual([]);
+    // None kept: read, and the chain's answer is the kind.
+    expect(await theirKind(chain, null, ADDRESS_A)).toEqual({ ok: true, kind: "person" });
+    expect(await theirKind(chain, null, ADDRESS_C)).toEqual({ ok: true, kind: "business" });
+    expect(reads()).toHaveLength(2);
+    // An account with no kind on chain, and a kind that cannot be read.
+    fake.setName(ADDRESS_A, null, null);
+    expect(await theirKind(chain, null, ADDRESS_A)).toEqual({ ok: false, reason: "kind_unknown" });
+    fake.failing.add("mapping/account_kind");
+    expect(await theirKind(chain, null, ADDRESS_C)).toEqual({ ok: false, reason: "chain_unreadable" });
   });
 
   it("giving up an offer whose words wait gives the words up too: they never go without the offer", async () => {

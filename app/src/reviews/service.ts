@@ -385,8 +385,8 @@ async function partnerStanding(chain: ChainContext, partner: number): Promise<Of
 /** The kinds of offer an account of this kind may be sent (HANDOFF.md, part 5, check 4): a job or customer work to a person's account, business to business to a business's. */
 export const kindsFor = (account: AccountKind): readonly TermsKind[] => (account === "business" ? [3] : [1, 2]);
 
-/** The other side's kind of account: the one its hello carried, kept with the conversation; otherwise read on chain now. */
-async function theirKind(chain: ChainContext, kept: AccountKind | null, account: string): Promise<{ ok: true; kind: AccountKind } | { ok: false; reason: OfferRefusal }> {
+/** The other side's kind of account: the one its hello carried, kept with the conversation; otherwise read on chain now. Exported for its test only. */
+export async function theirKind(chain: ChainContext, kept: AccountKind | null, account: string): Promise<{ ok: true; kind: AccountKind } | { ok: false; reason: OfferRefusal }> {
   if (kept !== null) return { ok: true, kind: kept };
   const read = await readAccountKind(chain, account, { fresh: true });
   if (!read.ok) return { ok: false, reason: read.reason === "not_deployed" ? "not_live" : "chain_unreadable" };

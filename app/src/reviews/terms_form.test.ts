@@ -54,6 +54,8 @@ describe("the terms form", () => {
       ["a title of 120 bytes", 1, { title: "é".repeat(60) }, "ok"],
       ["a flag core's text rule lets through and the format refuses", 1, { title: `Crew ${ENGLAND}` }, "title"],
       ["the same title without it", 1, { title: "Crew" }, "ok"],
+      ["the flag in the letter", 3, { letter: `Welcome ${ENGLAND}` }, "letter"],
+      ["the letter without it", 3, { letter: "Welcome" }, "ok"],
       ["a control character in the letter", 2, { letter: "Thanks\u0007" }, "letter"],
       ["a letter of two lines", 2, { letter: "Thanks.\nSee you Monday." }, "ok"],
       ["0 days", 1, { days: "0" }, "days"],
@@ -92,6 +94,17 @@ describe("the terms form", () => {
       ["no scope", 3, { scope: "" }, "scope"],
     ];
     for (const [why, kind, over, field] of cases) expect([why, verdict(kind, { ...FILLED[kind], ...over })]).toEqual([why, field]);
+  });
+
+  it("the format rule is checked on the field itself, not left to the writer's read-back", () => {
+    // Core's text rule takes the flag; the format rule on top refuses it, in that field's own words.
+    for (const [kind, field, over] of [[1, "title", { title: `Crew ${ENGLAND}` }], [2, "scope", { scope: `Walls ${ENGLAND}` }], [3, "letter", { letter: `Welcome ${ENGLAND}` }]] as const) {
+      const r = checkTermsForm(kind, { ...FILLED[kind], ...over });
+      expect(r.ok).toBe(false);
+      if (r.ok) continue;
+      expect([field, Object.keys(r.problems)]).toEqual([field, [field]]);
+      expect(r.problems[field]).toMatch(/holds a character an offer's terms cannot carry/);
+    }
   });
 
   it("ignores the fields a kind does not have", () => {
