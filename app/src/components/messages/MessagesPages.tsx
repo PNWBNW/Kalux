@@ -3,7 +3,7 @@
 import { ArrowLeft, Ban, MessageSquarePlus, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
-import { type Conversation, type LocalId, type StoredMessage, byteLength, cleanLine, MAX_HELLO_LINE_BYTES, parseLocalId } from "@kalux/core";
+import { type Conversation, type LocalId, type Message, type StoredMessage, byteLength, cleanLine, MAX_HELLO_LINE_BYTES, parseLocalId } from "@kalux/core";
 import type { OutboxEntry } from "../../messages/outbox";
 import { countText } from "../../messages/composer";
 import { type ListRow, type Thread, listRows, previewOf, threadOf } from "../../messages/view";
@@ -17,6 +17,7 @@ import { MESSAGES, MESSAGES_PATHS, threadHref } from "./copy";
 import { type MessagesModel, useMessages } from "./model";
 import { ChainName, RefusedLine, shownText, useShownName } from "../names/ChainName";
 import { credentialMessageText } from "../credentials/copy";
+import { InterviewForm, InterviewShown, interviewPending } from "../apply/Interview";
 import { JobOfferPanel } from "../reviews/OfferPanel";
 import { MarkPanel } from "../marks/MarkPanel";
 
@@ -253,7 +254,8 @@ export function StartConversation() {
 function MessageItem({ item, them }: { item: StoredMessage; them: string }) {
   const p = previewOf(item);
   const isHello = item.message.kind === "hello";
-  const body = p.kind === "other" ? (credentialMessageText(item.message) ?? MESSAGES.thread.unknownKind) : p.text;
+  const interview = item.message.kind === "interview" ? (item.message as Message<"interview">).body : null;
+  const body = interview ? null : p.kind === "other" ? (credentialMessageText(item.message) ?? MESSAGES.thread.unknownKind) : p.text;
   return (
     <li className={`flex ${item.mine ? "justify-end" : "justify-start"}`}>
       <div className={`max-w-[85%] rounded-md border p-3 sm:max-w-[70%] ${item.mine ? "border-primary bg-surface" : "border-line bg-sunk"}`}>
@@ -262,6 +264,7 @@ function MessageItem({ item, them }: { item: StoredMessage; them: string }) {
           {isHello ? ` · ${MESSAGES.thread.helloMessage}` : ""}
         </p>
         {body ? <p className="mt-1 whitespace-pre-wrap break-words text-text">{body}</p> : null}
+        {interview ? <InterviewShown body={interview} /> : null}
         {item.conflict ? <p className="mt-1 text-step--1 text-muted">{MESSAGES.thread.crossed}</p> : null}
         {item.mine ? (
           <p className="mt-2">
@@ -291,7 +294,14 @@ export function PendingList({ pending, model }: { pending: readonly OutboxEntry[
   return (
     <ul className="mt-4 grid gap-3" aria-live="polite">
       {pending.map((entry) => {
-        const text = entry.message.kind === "text" ? entry.message.body.text : entry.message.kind === "hello" ? MESSAGES.thread.helloMessage : (credentialMessageText(entry.message) ?? "");
+        const text =
+          entry.message.kind === "text"
+            ? entry.message.body.text
+            : entry.message.kind === "hello"
+              ? MESSAGES.thread.helloMessage
+              : entry.message.kind === "interview"
+                ? interviewPending((entry.message as Message<"interview">).body)
+                : (credentialMessageText(entry.message) ?? "");
         const stopped = entry.status === "failed" || ((entry.status === "asking" || entry.status === "sent" || entry.status === "waiting") && !running);
         return (
           <li key={entry.id} className="flex justify-end">
@@ -555,6 +565,7 @@ export function ThreadView({ id, credentials }: { id: LocalId | null; credential
           ))}
         </ol>
         <PendingList pending={thread.pending} model={model} />
+        <InterviewForm conversation={c} model={model} />
         {credentials && c.hello.status === "connected" ? credentials(c) : null}
         {c.hello.status === "connected" || blocked ? <Composer id={c.id} model={model} blocked={blocked} /> : null}
       </section>

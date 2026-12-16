@@ -11,10 +11,12 @@ for resume facts in `facts_copy.ts` and for credentials in `credentials_copy.ts`
 | `view.ts` | Rows for "Your applications" and for the applications received on one posting, each received one with its attached facts checked by the reader's check and the other applications on the posting under the same root |
 | `room.ts` | How much room one hello record has left, in bytes, before anything is sealed: what each resume fact costs, what the attached credentials take, how many more facts fit, and what to leave off when it does not fit |
 | `credentials.ts` | Credentials in an application: the kept ones to pick from, their bound presentations made from the vault, and the business's check of each against the hello's sender |
+| `interview.ts` | The interview message (the hand-off's part 6): `sendInterview` from the business's side of a conversation an application began, `interviewOpen`, `interviewProblems` (core's text rules: when and where one line of 200 bytes, the note 2,000), `interviewGoes` (one letter, or maybe pages) |
 | `test_support.ts` | Tests only: a business with a posting and its hiring key, a worker, over the messages' fake chain |
 | `apply.test.ts` | The logic over the fake chain and the fake wallet |
 | `facts.test.ts` | Applying with 0, 1 and many resume facts over the fake chain: the business checks them, the same root links two applications, a changed disclosure shows as failed, the room is refused before sealing, lock and reopen |
 | `credentials.test.ts` | Applying with credentials over the fake chain and a scripted explorer: checked against the sender, set apart when bound to another account or none, a fifth refused, too long refused with what to drop, the room equal to the draft, lock and reopen, credentials that do not read, one credential sent twice |
+| `interview.test.ts` | The interview over the fake chain: one approval, sealed, read back exactly by the applicant, the application at "interview" on both sides; each field refused beside a twin that goes; only the business's side of an open application |
 | `damaged_rows.test.ts` | The page data with one row that will not open (the resume, the credentials, an applicant list, a conversation; DAMAGED and ROLLED_BACK): the rest still reads, and any other error still throws |
 | `facts_shield.test.ts` | Facts and credentials through the wallet's real write path and fake Shield, with the letters program put in chain's table for that test only |
 
@@ -115,6 +117,18 @@ vouch. On the applicant's side, credentials that do not read are said not to rea
 none is kept.
 While the credentials or names program is absent from chain's table, each says the check cannot
 read yet, on both sides.
+
+## The interview message
+
+The business answers an application with a time, a place and a note: core's `interview` message,
+sent sealed in the conversation the application began, from the form on that conversation's page
+(`components/apply/Interview.tsx`). It is offered on the business's side only, while the two are
+connected and the application is sent, seen or already at an interview. One approval when the
+sealed message fits one letter, as a time, a place and a short note do; a long note may go as
+pages, one approval each, and the form says so before it is sent. The other side sees the three
+texts in the conversation, `where` as text with a button that copies it, never as a link, whatever
+it holds; the pages ask phones not to turn numbers or addresses into links. Kalux hosts nothing
+else: no call, no calendar entry, no reminder.
 
 ## What is not stopped (rule K-04)
 

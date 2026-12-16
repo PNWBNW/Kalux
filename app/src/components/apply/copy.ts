@@ -1,11 +1,14 @@
 // Every word the application pages show: the Apply panel on a posting, "Your applications" and
 // the applications a business received. Plain and direct, no dashes for pauses, nothing from
 // fishing. What is not live says so (rule K-04): the letters program is not deployed, so nothing
-// is sent until it is.
+// is sent until it is. The interview message (`interview`, slice H9) says what
+// docs/architecture/HANDOFF.md, part 6, builds: a time, a place and a note, sent sealed in the
+// conversation an application began; the place shown as text to copy, never as a link.
 
-import { APPLICATION_STATE_LABELS, type ApplicationState, MAX_APPLICATION_CREDENTIALS, MAX_NOTE_BYTES } from "@kalux/core";
+import { APPLICATION_STATE_LABELS, type ApplicationState, MAX_APPLICATION_CREDENTIALS, MAX_INTERVIEW_LINE_BYTES, MAX_NOTE_BYTES, PRODUCT_NAME } from "@kalux/core";
 import type { OutboxProblem } from "../../messages/outbox";
 import type { ApplyingStatus } from "../../apply/applying";
+import type { InterviewRefusal } from "../../apply/interview";
 import type { DraftRefusal } from "../../apply/service";
 import { HIRING_KEY } from "../jobs/currency_copy";
 
@@ -191,6 +194,52 @@ export const APPLY = {
         "Each account can apply once from this app. Someone with a second account, or another app, can apply again.",
       ],
     },
+  },
+
+  /** The interview message (HANDOFF.md, part 6): the business's form in a conversation an application began, and the message as either side sees it. */
+  interview: {
+    title: "Propose an interview",
+    lead: `${PRODUCT_NAME} hosts no interview: it sends your time and place to the other side, sealed.`,
+    nothing: "No call, no calendar entry and no reminder. They answer in this conversation.",
+    when: "When",
+    whenHint: "The day and time, written out. One line.",
+    where: "Where",
+    whereHint: "An address, a phone number or the address of a video call. The other side sees it as text to copy, never as a link. One line.",
+    note: "Note",
+    noteHint: "Optional. What to bring, or who to ask for.",
+    count: (used: number, most: number) => `${n(used)} of ${n(most)} bytes`,
+    oneApproval: "One approval in Shield.",
+    pages: "With a note this long it may go as several messages, one approval each. Shorten the note to send it as one.",
+    send: "Send the interview",
+    sending: "Sending",
+    sent: "Sent. It is in the conversation below.",
+    fix: "Some fields need a change. Nothing was sent.",
+    problems: {
+      required: "This is needed.",
+      one_line: "One line only.",
+      bad_characters: "This holds a control, direction or invisible character. Remove it and try again.",
+      tooLongLine: `At most ${n(MAX_INTERVIEW_LINE_BYTES)} bytes.`,
+      tooLongNote: `At most ${n(MAX_NOTE_BYTES)} bytes.`,
+    },
+    refusal: {
+      no_conversation: "This conversation is not kept on this device. Nothing was sent.",
+      not_open: "An interview can be proposed only by the business, in a conversation an application began, while that application is open. Nothing was sent.",
+      bad_input: "Some fields need a change. Nothing was sent.",
+      damaged: "What this account keeps for messages did not read. Nothing was sent.",
+      closed: "Sending opens when the letters program is live and Shield is connected to this account. Nothing was sent.",
+    } satisfies Record<InterviewRefusal | "closed", string>,
+    /** The message as either side sees it in the conversation. */
+    shown: {
+      title: "Interview proposed",
+      when: "When",
+      where: "Where",
+      note: "Note",
+      copy: "Copy the place",
+      copied: "Copied.",
+      copyFailed: "Could not copy. Select the text and copy it yourself.",
+      asText: "Shown as text, never as a link. Check where it leads before you open it anywhere.",
+    },
+    pending: (when: string) => `Interview proposed: ${when}`,
   },
 
   limits: {

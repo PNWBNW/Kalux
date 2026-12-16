@@ -1,7 +1,7 @@
 # The hand-off
 
 **Status: designed 2026-12-13; slice H2 built in the program, H3 and H4 in core, H5 in
-crypto, H7 and H8 in the app.** Slice H2 built the program of part 3 (`programs/kalux_reviews_v1`, tested
+crypto, H7, H8 and H9 in the app.** Slice H2 built the program of part 3 (`programs/kalux_reviews_v1`, tested
 with `leo test` and `leo run` only, not deployed), chain's bindings for it and the app's existing
 offer and accept path. Slice H7 built sending from the conversation page: the terms form for each
 kind, the partner choice read on chain, the deadline in whole days, the `offer` message then the
@@ -12,12 +12,22 @@ the onward choice with its notice and a typed address shown again before signing
 by a business; `accept` and `accept_extended` with the slip and copy check 7 gives; Extend for the
 business; copies matched by `to` and `about` (`app/src/reviews/service.ts`, `deadline.ts`,
 `extend.ts`, `app/src/components/reviews/OfferPanel.tsx`), tested over the scripted chain only; on
-the real build every write stops before Shield. Core holds
+the real build every write stops before Shield. Slice H9 built the export of part 7 on a side that
+holds a hand-off record (`app/src/reviews/export.ts`, `app/src/components/reviews/ExportPanel.tsx`):
+the business always, the acceptor when the onward account is its own, nothing for partner 0; the
+words checked against the record's terms hash and kind before they are sealed, the code shown
+once and kept nowhere, and the warning of this part before an offer accepted twice is exported.
+It also built the interview message of part 6 (`app/src/apply/interview.ts`,
+`app/src/components/apply/Interview.tsx`): the business's form in a conversation an application
+began, one approval for a message that fits one letter, and `where` shown as text to copy, never
+as a link. Both are tested over the scripted chain only, with a test reader that runs the seven
+checks of part 7 on the file; on the real build the export reads nothing, since the program is not
+deployed, and the interview stops before Shield. Core holds
 the terms format of part 4 with its hash, the partner table of part 9 and the deadlines of part 5
 (`packages/core/src/terms.ts`, `partners.ts`, `review.ts`), and the `offer` message of part 5
 with the `accept` message deleted and "accepted" read from the chain (`message.ts`,
 `application_flow.ts`, `conversation.ts`). Crypto holds the three tags of part 12 and the export
-of part 7 (`packages/crypto/src/handoff_export.ts`), which no page uses yet. Nothing else in this document
+of part 7 (`packages/crypto/src/handoff_export.ts`), which the export uses. Nothing else in this document
 is in the code yet and no program is deployed. The rest of core, the app and the partner side
 each come in their own pull requests (the slices of part 13). The partner side (Hewn is the first
 partner) is not started; until it exists, Kalux's pages say "being built" about it (K-04).
@@ -1017,7 +1027,10 @@ body: { postingId: PostingId, when: string, where: string, note: string }
 ```
 
 `when` and `where` are lines of at most 200 bytes; `note` is at most 2,000 bytes. The business
-sends it from a conversation that began with an application: one sealed message, one approval.
+sends it from a conversation that began with an application: one sealed message, one approval
+when it fits one letter of 992 bytes, as a time and a place of 200 bytes each with a note of up
+to about 350 bytes do. A longer note may not fit one letter: it then goes as pages, one approval
+each, as a long text message does, and the form says so before it is sent (corrected in slice H9).
 The other side sees the three texts. `where` is shown as text to copy, never as a link, whatever
 it holds.
 

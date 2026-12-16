@@ -13,6 +13,9 @@ export const metadata: Metadata = {
   title: SITE.title,
   description: SITE.description,
   applicationName: SITE.name,
+  // A phone may turn a number or an address in a page into a link by itself. The interview's place
+  // is shown as text to copy, never as a link (docs/architecture/HANDOFF.md, part 6), so no page asks for that.
+  formatDetection: { telephone: false, address: false, email: false },
   icons: {
     icon: [
       { url: "/favicon.svg", type: "image/svg+xml" },

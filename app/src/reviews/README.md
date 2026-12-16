@@ -12,7 +12,7 @@ business replies once to each version; a business's profile shows its reviews. T
 under "Reviews".
 
 The pages are in `components/reviews`: the panel in each conversation (`OfferPanel.tsx`, with the
-offer form in `OfferForm.tsx`) and the "Job offers" page at `/offers/`, with their words in
+offer form in `OfferForm.tsx` and "Export for the partner app" in `ExportPanel.tsx`) and the "Job offers" page at `/offers/`, with their words in
 `copy.ts`; the "Reviews" page at `/reviews/`
 (`ReviewsPage.tsx`) and the reviews on a profile (`ProfileReviews.tsx`, drawn by
 `components/directory/ProfilePage.tsx`), with their words in `review_copy.ts`.
@@ -22,6 +22,7 @@ offer form in `OfferForm.tsx`) and the "Job offers" page at `/offers/`, with the
 | `service.ts` | `sendOffer`, `retryOffer`, `giveUpOffer`, `checkOffersSent` for the business; `findOffers` (the acceptor's check), `acceptOffer`, `giveUpAccept` for the account an offer was made to; every refusal (`OfferRefusal`, `AcceptRefusal`) and every state an offer is found in (`OfferState`) |
 | `deadline.ts` | Check 7 of the hand-off's part 5 on numbers alone (`chooseDeadline`): the deadline of an offer from every copy and slip, and which copy and slip an acceptance sends |
 | `extend.ts` | `extendOffer`, `retryExtend`, `giveUpExtend` for the business: the deadline moved later with `extend` |
+| `export.ts` | `exportHandoff`: the terms of an accepted job sealed for the partner app its hand-off record names (the hand-off's part 7), on a side that holds the record; `businessCanExport` and `acceptorCanExport` for the pages; every refusal (`ExportRefusal`) and `accepted_twice` with the hand-offs to choose from. Writes nothing |
 | `window.ts` | `ACCEPT_WINDOW_BLOCKS` (1,200) and `beforeBound`: the last stretch before a deadline in which this app sends nothing. No imports, so the pages' words load without the service; `service.ts` re-exports both |
 | `port.ts` | The one door to the chain: an offer or an acceptance made into the wallet's write request, always with a private fee |
 | `about.ts` | The `about` code that ties an offer to its conversation: 16 random bytes and the first 16 bytes of an HMAC-SHA256 of them under the conversation's pair key (`KALUX::JOB_ABOUT::v1`) |
@@ -33,6 +34,7 @@ offer form in `OfferForm.tsx`) and the "Job offers" page at `/offers/`, with the
 | `test_support.ts` | A scripted chain that runs the program's offer, extend, accept, accept_extended, review, revise, withdraw and reply checks, and a port over it, for the tests |
 | `offers.test.ts` | Send, find, accept; whole-day deadlines of 1 to 365 days; the message then the offer, in two approvals, for each kind; the vault before Shield; the partner list read whole; every refusal; retry and give-up at either stage; the real write path through the fake Shield |
 | `receiving.test.ts` | The acceptor's check, each failure beside a twin that passes; kind 3 for a business; extending and accepting with a slip; copies and slips in any order; `valid_until`; an offer extended on another device; the onward account |
+| `export.test.ts` | Exports from either side opened by a test reader that runs the seven checks of part 7, each refusal beside a twin that opens; the vault unchanged and holding no file, text or code; two `JobAccepted` with one offer id; partner 0; another onward account; words kept from the conversation |
 | `deadline.test.ts` | Check 7 on numbers: each deadline ignored or refused beside a twin that counts |
 | `terms_form.test.ts` | The form for each kind gives core's terms byte for byte; each input the reader would not take refused on its field beside a twin that passes |
 | `kept.test.ts` | An offer entry with its stage and message, and one kept before them |
@@ -204,10 +206,34 @@ offer id. **Give up** removes the entry, unless the last try may still land. One
 acceptance runs at a time (`kalux-offer-<ref>`, `kalux-accept-<offer id>`, through
 `locks/hold.ts`).
 
+## Exporting for the partner app
+
+The hand-off record holds only the hash of the terms; the export carries the words to the partner
+app (the hand-off's part 7). "Export for the partner app" shows on an accepted job on a side that
+holds its hand-off record: the business always (its `JobAccepted`), the acceptor when the onward
+account it named is its own (its `Accepted`). When it named another account, that account holds
+the hand-off and the business gives it the terms in the partner app, so the acceptor's page says so
+and exports nothing. An offer that names no partner app (partner 0) has nothing to export.
+
+Each export reads this account's records through Shield (Shield asks before it shows them, as for any read; nothing is signed), takes the hand-off value
+from its own record, and seals only words that read strictly, carry the record's kind and hash to
+its terms: checks 6 and 7 of part 7, made here first so a file the partner app would refuse is
+never made. The words come from the job kept in the vault, or, for an acceptor whose job was kept
+from its ticket alone, from the other side's `offer` messages in the conversation. Crypto's
+`sealHandoffExport` draws a new code, salt and nonce each time.
+
+The page shows the code once, as `XXXX-XXXX-XXXX-XXXX`, with the file to save and its text form to
+copy. They live only in the open panel: nothing is written to the vault, and closing the panel or
+leaving the page forgets them. A lost file or code is exported again. When the account holds two
+`JobAccepted` records with one offer id, the offer was accepted twice: the page says "This offer
+was sent twice and accepted twice. One agreement is enough; a second is your choice." before
+anything is sealed, and exports each hand-off on its own. The partner app is named in words from
+core's table, never linked; no partner app reads an export yet, and the page says so.
+
 ## What is public
 
 For an offer, only that the function was called, and before it that a message was sent in
-the letters program (a long letter as several, so their number shows its size roughly). For an acceptance, `valid_until`. The fee is
+the letters program (a long letter as several, so their number shows its size roughly). For an acceptance, `valid_until`. An export is made in the browser and sends nothing; reading the records goes through Shield as any read does. The fee is
 always private; if Shield cannot pay it privately, nothing is sent. Shield's proving service sees
 the inputs while it proves.
 

@@ -23,6 +23,10 @@ import {
   setKeys,
   startWithHello,
   changeHello,
+  parsePostingId,
+  recordApplicationSent,
+  startApplication,
+  startFromApplication,
 } from "@kalux/core";
 import type { UseWriteStage } from "@kalux/wallet";
 import { type ReactNode, Suspense, useEffect, useState } from "react";
@@ -72,7 +76,35 @@ function connected(id: number, name: string, kind: "person" | "business", starte
   return must(setKeys(c, { mySide: "low", pairKeyRef: lid(id) }));
 }
 
-export function buildBook(): Book {
+/** A sample posting id, and the interview the sample's application conversations carry (HANDOFF.md, part 6). */
+const POSTING = must(parsePostingId("5a".repeat(31)));
+const INTERVIEW = {
+  postingId: POSTING,
+  when: "Sample: Thursday 14 January, 10:00",
+  where: "Sample: 1200 Sample Street, Unit 4, or https://meet.example/sample-room",
+  note: "Sample note. Bring your work boots; ask for the site lead at the gate.",
+};
+const applicationMessage = (n: number) => must(makeMessage(mid(n), "application", { postingId: POSTING, name: nm("sample-ana"), note: "Sample: I can start next week.", disclosure: null }));
+
+/**
+ * A conversation an application began, for the interview message: "business" is the side that
+ * received it and sent an interview (the form stays, to propose another); "applicant" the side
+ * that sent it and received one.
+ */
+function applicationConversation(side: "business" | "applicant"): Conversation {
+  if (side === "business") {
+    const applicant = { name: nm("sample-ana"), address: ADDRESS_THEM };
+    const c = must(startFromApplication({ id: lid(5), application: applicationMessage(501), openedFor: POSTING, keys: { mySide: "high", pairKeyRef: lid(5) }, them: applicant, at: T0 }));
+    return must(recordSent(c, must(makeMessage(mid(502), "interview", INTERVIEW)), 0, T0 + 600_000));
+  }
+  let c = must(startApplication(lid(6), POSTING, { name: nm("cedar-roofing"), address: ADDRESS_THEM }));
+  c = must(recordApplicationSent(c, applicationMessage(601), { mySide: "low", pairKeyRef: lid(6) }, T0));
+  return receive(c, 0, must(makeMessage(mid(602), "interview", INTERVIEW)), T0 + 600_000).conversation;
+}
+
+export type SampleExtra = "none" | "business" | "applicant";
+
+export function buildBook(extra: SampleExtra = "none"): Book {
   let book = EMPTY_BOOK;
   let outbox = EMPTY_OUTBOX;
 
@@ -117,6 +149,8 @@ export function buildBook(): Book {
   d = must(changeHello(d, "block"));
   book = putConversation(book, d, 0, T0);
 
+  if (extra !== "none") book = putConversation(book, applicationConversation(extra), 0, T0);
+
   return { ...book, outbox };
 }
 
@@ -146,18 +180,22 @@ const STAGES: readonly UseWriteStage[] = ["idle", "checking", "asking_wallet", "
 
 export function SampleMessages({ children }: { children: ReactNode }) {
   const [stage, setStage] = useState<UseWriteStage>("idle");
+  const [extra, setExtra] = useState<SampleExtra>("none");
   const [absent, setAbsent] = useState(false);
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
     const found = STAGES.find((s) => s === query.get("stage"));
     if (found) setStage(found);
+    // "?application=business" or "?application=applicant": a conversation an application began, with an interview in it.
+    const side = query.get("application");
+    if (side === "business" || side === "applicant") setExtra(side);
     // "?programs=absent": the programs as they are on the real build today.
     setAbsent(query.get("programs") === "absent");
   }, []);
   const no = async () => ({ ok: false as const, reason: "sample" });
   const model: MessagesModel = {
     sample: true,
-    book: buildBook(),
+    book: buildBook(extra),
     problem: null,
     lettersOpen: !absent,
     namesOpen: !absent,
@@ -167,6 +205,7 @@ export function SampleMessages({ children }: { children: ReactNode }) {
     check: { busy: false, report: null, failed: false },
     start: no,
     sayHello: no,
+    interview: no,
     send: no,
     retry: no,
     giveUp: no,
