@@ -107,11 +107,15 @@ against this table, and each binding's builders take their function names from i
 `REQUESTS_FUNCTIONS`, `CARDS_FUNCTIONS`, `REVIEWS_FUNCTIONS`, `CREDENTIALS_FUNCTIONS`,
 `MARKS_FUNCTIONS` and `OPPORTUNITIES_FUNCTIONS` are its entries for the ten programs).
 
-Four functions of the reviews program spend a record, and they are the only ones in the table
-that do: `accept` takes a `JobOffer`, `review` a `ReviewTicket`, `revise` and `withdraw` an
-`Authored`. Each such input is a `RecordShape` (`JOB_OFFER_RECORD`, `REVIEW_TICKET_RECORD`,
-`AUTHORED_RECORD`): the record's name, its program, and its members after `owner` in order. It is
-always the function's first input, and it is private whatever the function's visibility. The
+Six functions of the reviews program spend a record, and they are the only ones in the table
+that do: `extend` takes an `OfferCopy`, `accept` a `JobOffer`, `accept_extended` a `JobOffer` and
+an `Extension` (a slip), `review` a `ReviewTicket`, `revise` and `withdraw` an `Authored`. Each
+such input is a `RecordShape` (`OFFER_COPY_RECORD`, `JOB_OFFER_RECORD`, `EXTENSION_RECORD`,
+`REVIEW_TICKET_RECORD`, `AUTHORED_RECORD`): the record's name, its program, and its members after
+`owner` in order. The records come first among a function's inputs, two at most, and each is
+private whatever the function's visibility. The wallet sends one record a call today and refuses a
+function listed with two (`more_than_one_record`), so `accept_extended` cannot be sent until slice
+H6 of `docs/architecture/HANDOFF.md`. The
 builder puts the record among the inputs as the wallet's record reader listed it (`programName`,
 `recordName`, `recordPlaintext`), so the wallet can check it again and send only its plaintext.
 
@@ -493,7 +497,7 @@ type changed in the Leo fails the test instead of turning every value into a `wr
 | `listings.ts` | The listings program |
 | `requests.ts` | The requests program, and a request's id from its secret |
 | `cards.ts` | The cards program |
-| `reviews.ts` | The reviews program: offers, tickets, reviews, replies, and a business's reviews a page at a time |
+| `reviews.ts` | The reviews program: offers, extensions, acceptances and their hand-off records, tickets, reviews, replies, a business's reviews a page at a time, and the partner list |
 | `credentials.ts` | The credentials program: issue, revoke, and one credential's public entry |
 | `marks.ts` | The marks program, the codec of a mark's domain, and `markStanding`, the rule for whether a mark shows |
 | `opportunities.ts` | The opportunities program: the facts codec, the board, a field merged with field 0, a business's own |
@@ -863,36 +867,48 @@ another type, is `bad_value`.
 ### kalux_reviews_v1
 
 A business offers a job to one account; that account accepts it; a review comes only from an
-account that accepted. Kalux never moves the job's money: the offer is a record, not a payment.
+account that accepted. Accepting also gives each side a private hand-off record, `JobAccepted` to
+the business and `Accepted` to the onward account, from which a partner app would make the
+agreement (`docs/architecture/HANDOFF.md`; the partner side is being built). Kalux never moves the
+job's money: the offer is a record, not a payment.
 
 | Builder | Inputs | Refuses |
 |---|---|---|
-| `offerInputs({ business, to, nonce, acceptBy, about })` | `to`, `nonce`, `accept_by`, `about` | `bad_address`, `zero_address`, `to_self` (the business itself), `bad_nonce` (not 31 bytes, or all zero), `bad_accept_by` (not a whole number from 0 to `REVIEW_MAX_ACCEPT_BY`), `bad_about` (not 32 bytes) |
-| `acceptInputs(offer, salt, validUntil)` | the `JobOffer` record, `salt`, public `valid_until` | `not_listed`, any record failure, `spent`, `bad_salt`, `bad_valid_until`, `past_accept_by` |
+| `offerInputs({ business, to, nonce, acceptBy, about, kind, terms, partner })` | `to`, `nonce`, `accept_by`, `about`, `kind`, `terms`, `partner`, `ext` (always 0), all private | `bad_address`, `zero_address`, `to_self` (the business itself), `bad_nonce` (not 31 bytes, or all zero), `bad_accept_by` (not a whole number from 0 to `REVIEW_MAX_ACCEPT_BY`), `bad_about` (not 32 bytes), `bad_kind` (not 1 to 3), `bad_terms` (not a field from 1 to 2^248 - 1), `bad_partner` (not a u16) |
+| `extendInputs(copy, acceptBy)` | the `OfferCopy` record, `accept_by` | `not_listed`, any record failure, `spent`, `bad_accept_by`, `not_later` (not later than the copy's) |
+| `acceptInputs(offer, salt, onward, validUntil)` | the `JobOffer` record, `salt`, `onward`, public `valid_until` | `not_listed`, any record failure, `spent`, `bad_salt`, `bad_address`, `zero_address` and `onward_business` (the onward account), `bad_valid_until`, `past_accept_by` |
+| `acceptExtendedInputs(offer, slip, salt, onward, validUntil)` | the `JobOffer` and `Extension` records, `salt`, `onward`, public `valid_until` | as `accept`, and `other_owner`, `other_offer`, `other_business` (the slip is not this offer's from this business), `not_later` (the slip is not later than the offer); `past_accept_by` against the slip's deadline |
 | `reviewInputs(ticket, { stars, tags, words, validUntil })` | the `ReviewTicket` record; public `stars`, `tags`, `text`, `valid_until` | `not_listed`, any record failure, `spent`, `bad_stars` (not 1 to 5), `bad_tags` (not one byte), `text_too_long` (over 992 bytes), `bad_text`, `bad_valid_until`, `past_review_window` |
 | `reviseInputs(authored, { stars, tags, words })` | the `Authored` record; public `stars`, `tags`, `text` | as `review`, and `already_revised` (an `Authored` of revision 1) |
 | `withdrawReviewInputs(authored)` | the `Authored` record | `not_listed`, any record failure, `spent` |
 | `replyInputs(job, words)` | `job`, `text` (public) | `bad_job`, `text_too_short` (empty), `text_too_long`, `bad_text` |
 | `removeReviewInputs(job)`, `removeReplyInputs(job)` | `job` (public; admin only) | `bad_job` |
 | `setOfferFeeInputs(fee)` | `fee` (public; admin only) | `bad_fee` (not a u64) |
+| `addPartnerInputs(id)`, `retirePartnerInputs(id)` | `id` (public; admin only) | `bad_partner` (0, or not a u16) |
 
 `business` in `offerInputs` is the signer's own account; it is not sent, it is there so the
-builder can refuse an offer to oneself. The offer id and the job id are made in the circuit (a
-Poseidon2 hash of the seed structs `OfferSeed` and `JobSeed`); the app never computes either, and
+builder can refuse an offer to oneself. `terms` is core's terms hash (part 4 of the hand-off),
+which is 31 bytes; the program checks only that it is not 0. `partner` is not checked against the
+list here or in the program: the app reads `partners` itself (`readPartners`). The offer id, the
+job id and the hand-off value are made in the circuit (Poseidon2 hashes of the seed structs
+`OfferSeed`, with nine members, `JobSeed` and `HandoffSeed`); the app never computes them, and
 reads them from the records. A review's text is 0 to 992 bytes (a rating alone has none), a
 reply's 1 to 992, packed 31 bytes to a field into 32 fields (Packed bytes, above).
 
-Records, read with `decodeJobOfferRecord`, `decodeOfferCopyRecord`, `decodeReviewTicketRecord`,
-`decodeJobAcceptedRecord` and `decodeAuthoredRecord`, from a plaintext or a record as listed: the
-record's name must match; a listing's program must be this one. The members are read as the
-wallet's `checkRecordText` reads them: `owner` first, then the record's other members in the
-program's order, each private (a member marked public or with no visibility is `wrong_type`),
-then `_nonce` (a public group) and, when present, `_version` (a public u8) after it; `_nonce` or
-`_version` anywhere else is `not_a_record`. Every account is checked with `isAddress`. An offer or
-ticket to the business itself is `to_self`, and an `Authored` of a revision other than 0 or 1 is
-`bad_revision`. A builder also refuses a record its listing does not mark unspent (`spent`):
-only `spent` absent or false, with `status` absent or "unspent", passes, as in the wallet's
-`checkRecordInput`.
+Records, read with `decodeJobOfferRecord`, `decodeOfferCopyRecord`, `decodeExtensionRecord`,
+`decodeReviewTicketRecord`, `decodeJobAcceptedRecord`, `decodeAcceptedRecord` and
+`decodeAuthoredRecord`, from a plaintext or a record as listed: the record's name must match; a
+listing's program must be this one. The members are read as the wallet's `checkRecordText` reads
+them: `owner` first, then the record's other members in the program's order, each private (a
+member marked public or with no visibility is `wrong_type`), then `_nonce` (a public group) and,
+when present, `_version` (a public u8) after it; `_nonce` or `_version` anywhere else is
+`not_a_record`. Every account is checked with `isAddress`. An offer, copy, slip or ticket to the
+business itself is `to_self`; a hand-off record whose onward account is the business or the zero
+address is `bad_onward`; a kind other than 1 to 3, a terms hash of 0 or an `ext` other than 0 is
+`bad_kind`, `bad_terms` or `bad_ext`, since `offer` writes none of them; and an `Authored` of a
+revision other than 0 or 1 is `bad_revision`. A builder also refuses a record its listing does not
+mark unspent (`spent`): only `spent` absent or false, with `status` absent or "unspent", passes,
+as in the wallet's `checkRecordInput`.
 
 | Reader | Answers |
 |---|---|
@@ -900,7 +916,9 @@ only `spent` absent or false, with `status` absent or "unspent", passes, as in t
 | `readReviewCount(ctx, business)` | How many reviews were ever written about the account, withdrawn and removed ones included |
 | `readBusinessReviews(ctx, business, { size, before, concurrency })` | A page of the account's reviews, newest first |
 | `reviewTally(entries)` | `{ shown, withdrawn, removed, gaps, shownStars }` for a page |
-| `readReviewSettings(ctx)` | `{ offerFee, offersAllowed }`: `offer` runs only while the fee is 0 |
+| `readReviewSettings(ctx)` | `{ offerFee, offersAllowed }`: `offer` runs only while the fee is 0; `extend` and the acceptances do not read it |
+| `readPartner(ctx, id)` | `active`, `retired` or `never_added` for one partner id (1 to 65535) |
+| `readPartners(ctx, ids)` | The same for every id given, read together in the order given: the app passes its whole partner table, whatever partner an offer names |
 
 A review's `state` is `shown`, `withdrawn` or `removed` (status 1, 2, 3); the plan's "kept" is
 `shown` here. A withdrawn or removed review keeps its place in a page with its state, and its

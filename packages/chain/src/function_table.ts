@@ -21,8 +21,11 @@ export type InputShape =
  * A record input: one of the called program's own records, which the call spends. `program` is the
  * program that defines the record and must be the function's own; `members` are the record's
  * members after `owner`, in the order the program declares them, every one private (Leo's
- * default). A function takes one record input at most. The wallet takes the record's plaintext
- * for this input and sends such a call with a private fee only.
+ * default). A function takes two record inputs at most (`accept_extended` takes a `JobOffer` and
+ * an `Extension`). The wallet sends one a call today and refuses a function listed with more, so
+ * `accept_extended` cannot be sent yet (slice H6 of docs/architecture/HANDOFF.md makes it two).
+ * The wallet takes each record's plaintext for its input and sends such a call with a private fee
+ * only.
  */
 export type RecordShape = {
   readonly record: string;
@@ -221,7 +224,7 @@ const REVIEW_TEXT = {
   ],
 } as const satisfies InputShape;
 
-/** The reviews program's three records a function spends: each one's members after `owner`, in order. */
+/** The reviews program's records a function spends: each one's members after `owner`, in order. */
 export const JOB_OFFER_RECORD = {
   record: "JobOffer",
   program: "kalux_reviews_v1",
@@ -230,6 +233,35 @@ export const JOB_OFFER_RECORD = {
     ["offer_id", "field"],
     ["accept_by", "u32"],
     ["about", field2],
+    ["kind", "u8"],
+    ["terms", "field"],
+    ["partner", "u16"],
+    ["ext", "field"],
+  ],
+} as const satisfies RecordShape;
+
+export const OFFER_COPY_RECORD = {
+  record: "OfferCopy",
+  program: "kalux_reviews_v1",
+  members: [
+    ["to", "address"],
+    ["offer_id", "field"],
+    ["accept_by", "u32"],
+    ["about", field2],
+    ["kind", "u8"],
+    ["terms", "field"],
+    ["partner", "u16"],
+    ["ext", "field"],
+  ],
+} as const satisfies RecordShape;
+
+export const EXTENSION_RECORD = {
+  record: "Extension",
+  program: "kalux_reviews_v1",
+  members: [
+    ["business", "address"],
+    ["offer_id", "field"],
+    ["accept_by", "u32"],
   ],
 } as const satisfies RecordShape;
 
@@ -254,8 +286,20 @@ export const AUTHORED_RECORD = {
 } as const satisfies RecordShape;
 
 const REVIEWS = {
-  offer: { inputs: [["to", "address"], ["nonce", "field"], ["accept_by", "u32"], ["about", field2]], visibility: "private", admin: false, touches: [] },
-  accept: { inputs: [["offer", JOB_OFFER_RECORD], ["salt", "field"], ["valid_until", "u32", "public"]], visibility: "private", admin: false, touches: [] },
+  offer: {
+    inputs: [["to", "address"], ["nonce", "field"], ["accept_by", "u32"], ["about", field2], ["kind", "u8"], ["terms", "field"], ["partner", "u16"], ["ext", "field"]],
+    visibility: "private",
+    admin: false,
+    touches: [],
+  },
+  extend: { inputs: [["copy", OFFER_COPY_RECORD], ["accept_by", "u32"]], visibility: "private", admin: false, touches: [] },
+  accept: { inputs: [["offer", JOB_OFFER_RECORD], ["salt", "field"], ["onward", "address"], ["valid_until", "u32", "public"]], visibility: "private", admin: false, touches: [] },
+  accept_extended: {
+    inputs: [["offer", JOB_OFFER_RECORD], ["slip", EXTENSION_RECORD], ["salt", "field"], ["onward", "address"], ["valid_until", "u32", "public"]],
+    visibility: "private",
+    admin: false,
+    touches: [],
+  },
   review: {
     inputs: [["ticket", REVIEW_TICKET_RECORD], ["stars", "u8", "public"], ["tags", "u8", "public"], ["text", REVIEW_TEXT, "public"], ["valid_until", "u32", "public"]],
     visibility: "private",
@@ -268,6 +312,8 @@ const REVIEWS = {
   remove: { inputs: [["job", "field"]], visibility: "public", admin: true, touches: [] },
   remove_reply: { inputs: [["job", "field"]], visibility: "public", admin: true, touches: [] },
   set_offer_fee: { inputs: [["fee", "u64"]], visibility: "public", admin: true, touches: [] },
+  add_partner: { inputs: [["id", "u16"]], visibility: "public", admin: true, touches: [] },
+  retire_partner: { inputs: [["id", "u16"]], visibility: "public", admin: true, touches: [] },
 } as const satisfies Record<string, FunctionSpec>;
 
 const CREDENTIALS = {
