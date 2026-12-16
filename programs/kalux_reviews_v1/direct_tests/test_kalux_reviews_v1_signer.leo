@@ -44,10 +44,10 @@ program test_kalux_reviews_v1_signer.aleo {
     fn test_other_customer() -> Final {
         let me: address = std::ctx::addr();
         let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
-        let (o1, c1, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
-        let (o2, c2, f2): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(DEV, 1field, AB, [5field, 6field]);
+        let (o1, c1, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field], 1u8, 7field, 1u16, 0field);
+        let (o2, c2, f2): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(DEV, 1field, AB, [5field, 6field], 1u8, 7field, 1u16, 0field);
         assert_neq(c1.offer_id, c2.offer_id);
-        let (t, a, f3): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o1, 11field, VU);
+        let (t, a, ah, f3): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, kalux_reviews_v1.aleo::Accepted, Final) = kalux_reviews_v1.aleo::accept(o1, 11field, std::ctx::signer(), VU);
         let (w, f4): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t, 4u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] }, VU);
         assert_eq(t.owner, std::ctx::signer());
         assert_neq(t.owner, DEV);
@@ -65,8 +65,8 @@ program test_kalux_reviews_v1_signer.aleo {
     @should_fail
     fn test_accept_others_offer_fails() -> Final {
         let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
-        let (o, c, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(DEV, 1field, AB, [5field, 6field]);
-        let (t, a, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(o, 11field, VU);
+        let (o, c, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(DEV, 1field, AB, [5field, 6field], 1u8, 7field, 1u16, 0field);
+        let (t, a, ah, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, kalux_reviews_v1.aleo::Accepted, Final) = kalux_reviews_v1.aleo::accept(o, 11field, std::ctx::signer(), VU);
         return final {
             f0.run(); f1.run(); f2.run();
         };
@@ -77,7 +77,7 @@ program test_kalux_reviews_v1_signer.aleo {
     @should_fail
     fn test_offer_relayed_fails() -> Final {
         let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
-        let (o, c, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_relay_reviews.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
+        let (o, c, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_relay_reviews.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field], 1u8, 7field, 1u16, 0field);
         return final {
             f0.run(); f1.run();
         };

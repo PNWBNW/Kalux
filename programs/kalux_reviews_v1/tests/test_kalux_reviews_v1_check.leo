@@ -54,7 +54,7 @@ program test_kalux_reviews_v1_check.aleo {
     @should_fail
     fn test_offer_fails() -> Final {
         let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
-        let (o, c, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
+        let (o, c, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field], 1u8, 7field, 1u16, 0field);
         return final {
             f0.run(); f1.run();
         };
@@ -64,7 +64,7 @@ program test_kalux_reviews_v1_check.aleo {
     @should_fail
     fn test_offer_party_fails() -> Final {
         let f0: Final = kalux_party_reviews.aleo::register(RIVAL, 1u8, 7u8);
-        let (o, c, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_party_reviews.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
+        let (o, c, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_party_reviews.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field], 1u8, 7field, 1u16, 0field);
         return final {
             f0.run(); f1.run();
         };
@@ -74,7 +74,7 @@ program test_kalux_reviews_v1_check.aleo {
     @should_fail
     fn test_offer_relay_fails() -> Final {
         let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
-        let (o, c, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_relay_reviews.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field]);
+        let (o, c, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_relay_reviews.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field], 1u8, 7field, 1u16, 0field);
         return final {
             f0.run(); f1.run();
         };

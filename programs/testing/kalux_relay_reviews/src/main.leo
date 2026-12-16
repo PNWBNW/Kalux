@@ -6,14 +6,24 @@
 import kalux_reviews_v1.aleo;
 
 program kalux_relay_reviews.aleo {
-    fn offer(to: address, nonce: field, accept_by: u32, about: [field; 2]) -> (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) {
-        let (o, c, f): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(to, nonce, accept_by, about);
+    fn offer(to: address, nonce: field, accept_by: u32, about: [field; 2], kind: u8, terms: field, partner: u16, ext: field) -> (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) {
+        let (o, c, f): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(to, nonce, accept_by, about, kind, terms, partner, ext);
         return (o, c, final { f.run(); });
     }
 
-    fn accept(offer: kalux_reviews_v1.aleo::JobOffer, salt: field, public valid_until: u32) -> (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) {
-        let (t, a, f): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, Final) = kalux_reviews_v1.aleo::accept(offer, salt, valid_until);
-        return (t, a, final { f.run(); });
+    fn extend(copy: kalux_reviews_v1.aleo::OfferCopy, accept_by: u32) -> (kalux_reviews_v1.aleo::Extension, kalux_reviews_v1.aleo::OfferCopy) {
+        let (x, c): (kalux_reviews_v1.aleo::Extension, kalux_reviews_v1.aleo::OfferCopy) = kalux_reviews_v1.aleo::extend(copy, accept_by);
+        return (x, c);
+    }
+
+    fn accept(offer: kalux_reviews_v1.aleo::JobOffer, salt: field, onward: address, public valid_until: u32) -> (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, kalux_reviews_v1.aleo::Accepted, Final) {
+        let (t, a, h, f): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, kalux_reviews_v1.aleo::Accepted, Final) = kalux_reviews_v1.aleo::accept(offer, salt, onward, valid_until);
+        return (t, a, h, final { f.run(); });
+    }
+
+    fn accept_extended(offer: kalux_reviews_v1.aleo::JobOffer, slip: kalux_reviews_v1.aleo::Extension, salt: field, onward: address, public valid_until: u32) -> (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, kalux_reviews_v1.aleo::Accepted, Final) {
+        let (t, a, h, f): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, kalux_reviews_v1.aleo::Accepted, Final) = kalux_reviews_v1.aleo::accept_extended(offer, slip, salt, onward, valid_until);
+        return (t, a, h, final { f.run(); });
     }
 
     fn review(ticket: kalux_reviews_v1.aleo::ReviewTicket, public stars: u8, public tags: u8, public text: kalux_reviews_v1.aleo::Text, public valid_until: u32) -> (kalux_reviews_v1.aleo::Authored, Final) {
