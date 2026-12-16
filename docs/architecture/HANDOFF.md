@@ -1,9 +1,12 @@
 # The hand-off
 
-**Status: designed 2026-12-13, not built.** Nothing in this document is in the code yet and no
-program is deployed. The Leo change to `kalux_reviews_v1`, core, the app and the partner side each
-come in their own pull requests (the slices of part 13). The partner side (Hewn is the first
-partner) is not started; until it exists, Kalux's pages say "being built" about it (K-04).
+**Status: designed 2026-12-13; slice H3 built in core.** Core holds the terms format of part 4
+with its hash, the partner table of part 9 and the deadlines of part 5
+(`packages/core/src/terms.ts`, `partners.ts`, `review.ts`), and no page uses them yet. Nothing
+else in this document is in the code yet and no program is deployed. The Leo change to
+`kalux_reviews_v1`, the rest of core, the app and the partner side each come in their own pull
+requests (the slices of part 13). The partner side (Hewn is the first partner) is not started;
+until it exists, Kalux's pages say "being built" about it (K-04).
 
 This is the specification of how an accepted job offer in Kalux becomes a private hand-off that a
 partner app makes an agreement from. It is written for two readers: the person changing
@@ -799,8 +802,9 @@ to whoever sees the hash.
 
 Computed with SHA3-256, read back through a strict reader written apart from the writer, and
 re-derived on 2026-12-13 by a second implementation written from this text alone. The script that
-makes them lands in `packages/core` as test fixtures with slice H3; until then the bytes printed
-here are the reference.
+makes them is `packages/core/scripts/terms_vectors.py`: it writes them as core's test fixtures
+(`packages/core/src/terms.vectors.json`) and checks them against the bytes printed here, which
+stay the reference.
 
 **Kind 1.** Salt `00 01 … 1f`; title "Finish carpenter"; full-time (1); by the hour (1); US
 dollars (1); rate 3250 ($32.50); every two weeks (2); starts 2027-01-04; 2,400 minutes a week;

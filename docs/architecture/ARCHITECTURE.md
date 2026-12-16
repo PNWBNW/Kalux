@@ -307,6 +307,12 @@ on a business's profile. The program is `kalux_reviews_v1`; its bindings are cha
   (`KALUX::JOB_ABOUT::v1`), so the customer's app takes only offers that belong to one of its own
   conversations. Kalux moves no money: once an offer is accepted, paying for the work happens in
   Hewn.
+- **The terms, being built** (decision 23, `docs/architecture/HANDOFF.md`). An offer will carry
+  its terms: one byte string whose salted hash (the first 31 bytes of SHA3-256 under
+  `KALUX::TERMS::v1`, as a name's key is made) goes in the offer's private records, and the
+  partner app the business picks, by id. Core holds the format, its strict reader, the hash and
+  the partner table of names (`packages/core/src/terms.ts`, `partners.ts`); no page writes or
+  reads terms yet, and the offer above carries none.
 - **Accepting.** The customer's app lists the account's JobOffer records through Shield, checks
   each against the chain (sender, business account, whole-day deadline, more than
   `ACCEPT_WINDOW_BLOCKS` left: 1,200 blocks, about 45 minutes at the measured pace)

@@ -35,9 +35,13 @@
 // ignores a bit it does not know. A writer sets only bits in the list.
 //
 // The heights: a job offer's deadline (`accept_by`) is a whole day (a
-// multiple of 28,800 blocks), 7, 14 or 30 days ahead, so one business's
-// offers do not stand out by their deadlines. A review can be written up to
-// REVIEW_WINDOW_BLOCKS after it. These numbers are the reviews program's
+// multiple of 28,800 blocks), any whole number of days from 1 to 365 ahead
+// (docs/architecture/HANDOFF.md, part 5; the offer form offers OFFER_DAYS
+// until slice H7 gives it the deadline in days). A deadline read from a record
+// counts when it is a whole day and less than 366 days ahead of the height
+// read (`deadlineCounts`): the app never writes another, and the acceptor's
+// check ignores one it would never have written. A review can be written up
+// to REVIEW_WINDOW_BLOCKS after it. These numbers are the reviews program's
 // (`kalux_reviews_v1`: REVIEW_WINDOW, MAX_ACCEPT_BY, TEXT_BYTES).
 // ---------------------------------------------------------------------------
 
@@ -237,7 +241,13 @@ export function validateReply(raw: { readonly words?: unknown }): Checked<{ read
 
 /** Blocks in a day, as the reviews program counts them (one block about every 3 seconds). */
 export const JOB_DAY_BLOCKS = 28_800;
-/** How many days ahead an offer's deadline may be. */
+/** The fewest days ahead an offer's deadline may be. */
+export const MIN_OFFER_DAYS = 1;
+/** The most days ahead an offer's deadline may be: a year, the review window. */
+export const MAX_OFFER_DAYS = 365;
+/** A deadline counts when it is less than this many blocks ahead of the height read: 366 days, 10,540,800. */
+export const DEADLINE_HORIZON_BLOCKS = (MAX_OFFER_DAYS + 1) * JOB_DAY_BLOCKS;
+/** The days the offer form offers today, until slice H7 gives it any number from 1 to 365. */
 export const OFFER_DAYS = [7, 14, 30] as const;
 export type OfferDays = (typeof OFFER_DAYS)[number];
 /** The offer's days the app chooses unless the business picks another. */
@@ -251,19 +261,35 @@ export const LAST_ACCEPT_BY = Math.floor(MAX_ACCEPT_BY / JOB_DAY_BLOCKS) * JOB_D
 
 export const isOfferDays = (v: unknown): v is OfferDays => (OFFER_DAYS as readonly unknown[]).includes(v);
 
+/** Whether a value is a number of days an offer's deadline may be ahead: a whole number, 1 to 365. */
+export const isOfferDayCount = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= MIN_OFFER_DAYS && v <= MAX_OFFER_DAYS;
+
 /** Whether a height is a deadline this app sets: a whole day, above 0, at most LAST_ACCEPT_BY. */
 export const isAcceptBy = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0 && v <= LAST_ACCEPT_BY && v % JOB_DAY_BLOCKS === 0;
 
 /**
  * The deadline of an offer made at `height`, `days` ahead: the first whole day at least that many
- * days of blocks after the height. Null for a height that is not one, days not in the set, or a
- * deadline past LAST_ACCEPT_BY.
+ * days of blocks after the height. So it is `days` days ahead and up to one day less one block
+ * more: at most 10,540,799 blocks for 365, always under DEADLINE_HORIZON_BLOCKS. Null for a height
+ * that is not one, days that are not a whole number from 1 to 365, or a deadline past
+ * LAST_ACCEPT_BY.
  */
-export function acceptByFor(height: number, days: OfferDays): number | null {
-  if (!Number.isSafeInteger(height) || height < 0 || !isOfferDays(days)) return null;
+export function acceptByFor(height: number, days: number): number | null {
+  if (!Number.isSafeInteger(height) || height < 0 || !isOfferDayCount(days)) return null;
   const at = Math.ceil((height + days * JOB_DAY_BLOCKS) / JOB_DAY_BLOCKS) * JOB_DAY_BLOCKS;
   return isAcceptBy(at) ? at : null;
+}
+
+/**
+ * Whether a deadline read from a record counts, at the height the app read (HANDOFF.md, part 5,
+ * check 7): a whole day this app could set (`isAcceptBy`) and less than 366 days of blocks ahead of
+ * the height. A deadline already passed still counts; whether it leaves time to accept is a
+ * separate test (ACCEPT_WINDOW_BLOCKS, the app's). False for a height that is not one.
+ */
+export function deadlineCounts(acceptBy: unknown, height: number): boolean {
+  if (!Number.isSafeInteger(height) || height < 0 || !isAcceptBy(acceptBy)) return false;
+  return acceptBy - height < DEADLINE_HORIZON_BLOCKS;
 }
 
 /** The last height a review of a job with this deadline can be written at. */
