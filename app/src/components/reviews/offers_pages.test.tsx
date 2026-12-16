@@ -9,12 +9,13 @@ import { fileURLToPath } from "node:url";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { Conversation, LocalId } from "@kalux/core";
+import { type Conversation, type LocalId, PARTNER_APPS } from "@kalux/core";
 import { EM_DASH, FISHING, readable, spoken, strings } from "../copy_rules";
 import { ACCEPT_WINDOW_BLOCKS, type FoundOffer } from "../../reviews/service";
 import { buildBook } from "../messages/sample";
 import { CANNOT_ACCEPT, OFFERS, OFFERS_PATHS, outcomeLine, stateLine } from "./copy";
-import { EMPTY_FOUND, type OffersModel, OffersModelProvider, acceptLine, offerLine } from "./model";
+import { EMPTY_FORM_STATE, EMPTY_FOUND, type OfferFormState, type OffersModel, OffersModelProvider, acceptLine, offerLine } from "./model";
+import { OfferForm } from "./OfferForm";
 import { JobOfferPanel, OffersPage, sentState } from "./OfferPanel";
 
 const book = buildBook();
@@ -43,6 +44,9 @@ function model(over: Partial<OffersModel> = {}): OffersModel {
     find: async () => {},
     accept: nope,
     giveUpAccept: nope,
+    form: EMPTY_FORM_STATE,
+    prepare: async () => {},
+    send: nope,
     ...over,
   };
 }
@@ -93,42 +97,49 @@ describe("the words", () => {
     expect(acceptLine({ ok: true, offerId: "1", outcome: { kind: "not_sent", problem: "rejected", detail: "rejected" } })).toEqual({ ok: false, line: CANNOT_ACCEPT });
     expect(acceptLine({ ok: false, reason: "past_accept_by" })).toEqual({ ok: false, line: CANNOT_ACCEPT });
     expect(stateLine("past_accept_by")).toBe(CANNOT_ACCEPT);
-    expect(offerLine({ ok: true, ref: connected.id, outcome: { kind: "not_sent", problem: "rejected", detail: "rejected" } }).line).not.toBe(CANNOT_ACCEPT);
+    expect(offerLine({ ok: true, ref: connected.id, stage: "offer", outcome: { kind: "not_sent", problem: "rejected", detail: "rejected" } }).line).not.toBe(CANNOT_ACCEPT);
+    // An offer whose words did not go says so first: the offer itself was never asked for.
+    expect(offerLine({ ok: true, ref: connected.id, stage: "message", outcome: { kind: "not_sent", problem: "declined", detail: "declined" } }).line).toBe(`${OFFERS.outcome.wordsFirst} ${OFFERS.outcome.declined}`);
+    expect(offerLine({ ok: true, ref: connected.id, stage: "offer", outcome: { kind: "not_sent", problem: "declined", detail: "declined" } }).line).toBe(OFFERS.outcome.declined);
     expect(acceptLine({ ok: true, offerId: "1", outcome: { kind: "not_sent", problem: "declined", detail: "declined" } }).line).toBe(OFFERS.outcome.declined);
   });
 });
 
 describe("the panel, a business", () => {
-  it("sends no new offer while job offers are being rebuilt: no form, no days, no send button, and the line that says so", () => {
+  it("a connected conversation: Make an offer, and the form stays closed until it is opened", () => {
     const html = render(<JobOfferPanel conversation={connected} />, model({ kind: "business" }));
     const t = text(html);
-    expect(t).toContain(OFFERS.rebuilding);
-    expect(OFFERS.rebuilding).toBe("Job offers are being rebuilt. Until that is done, no offer can be sent from here.");
-    for (const w of [OFFERS.send.button, OFFERS.send.warning, OFFERS.send.lead, OFFERS.send.daysLegend, ...OFFERS.send.what]) expect(t).not.toContain(w);
+    expect(t).toContain(OFFERS.form.open);
+    expect(t).not.toContain(OFFERS.form.earlier);
     expect(html).not.toContain("<form");
-    expect(html).not.toContain('type="radio"');
-    expect(html).not.toContain('type="submit"');
     expect(html).toMatch(new RegExp(`href="${OFFERS_PATHS.home.replace(/\/$/, "")}/?"`));
   });
 
-  it("the customer's side of the same conversation still finds and checks offers: the rebuilding line is the business's only", () => {
+  it("with an earlier offer here, says a new offer does not cancel it", () => {
+    const base = { conversationId: connected.id, customer: OTHER, nonce: "AQ", about: "AQ", days: 14, acceptBy, job: null, accepted: false, at: 1, ref: "0".repeat(31) + "1" };
+    const t = text(render(<JobOfferPanel conversation={connected} />, model({ kind: "business", store: { jobs: { v: 2, offered: [base] as never[], received: [] }, sends: { v: 1, offers: [], accepts: [] } } })));
+    expect(t).toContain(OFFERS.form.earlier);
+    expect(OFFERS.form.earlier).toBe("A new offer does not cancel an earlier one. The earlier offer can still be accepted until its deadline, and a changed app on the other side could accept both.");
+    expect(t).toContain(OFFERS.form.open);
+  });
+
+  it("the customer's side of the same conversation finds and checks offers, and makes none", () => {
     const t = text(render(<JobOfferPanel conversation={connected} />, model({ kind: "person" })));
-    expect(t).not.toContain(OFFERS.rebuilding);
+    expect(t).not.toContain(OFFERS.form.open);
     expect(t).toContain(OFFERS.find.button);
   });
 
-  it("with the program absent: being built, and still no form", () => {
+  it("with the program absent: being built, and Make an offer still opens the form, which stops before Shield", () => {
     const html = render(<JobOfferPanel conversation={connected} />, model({ kind: "business", live: false }));
     expect(text(html)).toContain(OFFERS.beingBuilt);
-    expect(text(html)).toContain(OFFERS.rebuilding);
-    expect(html).not.toContain("<form");
+    expect(text(html)).toContain(OFFERS.form.open);
   });
 
-  it("in a conversation not connected yet: the same line, no form", () => {
+  it("in a conversation not connected yet: no offer can be made", () => {
     const html = render(<JobOfferPanel conversation={waiting} />, model({ kind: "business" }));
-    expect(text(html)).toContain(OFFERS.rebuilding);
+    expect(text(html)).toContain(OFFERS.panel.notConnected);
+    expect(text(html)).not.toContain(OFFERS.form.open);
     expect(html).not.toContain("<form");
-    expect(html).not.toContain('type="radio"');
   });
 
   it("shows its offers here with their states, and Try again only where a try failed", () => {
@@ -148,15 +159,62 @@ describe("the panel, a business", () => {
   });
 });
 
+describe("the offer form (H7)", () => {
+  const listed = (status: "active" | "retired" | "never_added"): OfferFormState => ({ reading: false, partners: PARTNER_APPS.map((p) => ({ ...p, status })), theirKind: "person", line: null });
+  const form = (m: OffersModel, earlier = false) => render(<OfferForm conversation={connected} model={m} earlier={earlier} onSent={() => {}} onClose={() => {}} />, m);
+  /** Whether the form's send button carries the disabled attribute (its class names a disabled: style either way). */
+  const submit = (html: string) => (/\sdisabled=""/.test(html.match(/<button[^>]*type="submit"[^>]*>/)?.[0] ?? "") ? "disabled" : "enabled");
+
+  it("a person's account: a job or customer work, the job's fields, the days, the partners active on chain and No partner app, then send", () => {
+    const html = form(model({ kind: "business", form: listed("active") }));
+    const t = text(html);
+    for (const w of [OFFERS.form.kinds[1].label, OFFERS.form.kinds[2].label, OFFERS.form.employmentType, OFFERS.form.rate, OFFERS.form.startDate, OFFERS.form.hoursLegend, OFFERS.form.workDaysLegend, OFFERS.form.letter, OFFERS.form.daysLabel, OFFERS.form.noPartner, ...PARTNER_APPS.map((p) => p.name), OFFERS.send.warning, OFFERS.form.approvals, ...OFFERS.form.what]) expect(t).toContain(w);
+    expect(t).not.toContain(OFFERS.form.kinds[3].label);
+    expect(html).toContain('value="14"');
+    expect(submit(html)).toBe("enabled");
+    expect(t).not.toContain(OFFERS.form.earlier);
+  });
+
+  it("a partner retired or never added is not offered; No partner app always is", () => {
+    for (const status of ["retired", "never_added"] as const) {
+      const t = text(form(model({ kind: "business", form: listed(status) })));
+      for (const p of PARTNER_APPS) expect(t).not.toContain(p.name);
+      expect(t).toContain(OFFERS.form.noPartner);
+    }
+  });
+
+  it("a business's account: business to business only, with its fields", () => {
+    const t = text(form(model({ kind: "business", form: { ...listed("active"), theirKind: "business" } })));
+    for (const w of [OFFERS.form.kindBusiness, OFFERS.form.relationship, OFFERS.form.provider, OFFERS.form.scope, OFFERS.form.netDays]) expect(t).toContain(w);
+    expect(t).not.toContain(OFFERS.form.employmentType);
+  });
+
+  it("says a new offer does not cancel an earlier one when there is one", () => {
+    expect(text(form(model({ kind: "business", form: listed("active") }), true))).toContain(OFFERS.form.earlier);
+  });
+
+  it("cannot send while the programs are absent, while the list is unread, or while Shield is not connected; each beside the form that can", () => {
+    const off: [string, Partial<OffersModel>][] = [
+      ["programs absent", { live: false, form: { ...EMPTY_FORM_STATE, line: OFFERS.form.partnersNotLive } }],
+      ["list being read", { form: { ...EMPTY_FORM_STATE, reading: true } }],
+      ["list not read", { form: { ...EMPTY_FORM_STATE, line: OFFERS.form.partnersUnread } }],
+      ["Shield not connected", { connected: false, form: listed("active") }],
+    ];
+    for (const [why, over] of off) expect([why, submit(form(model({ kind: "business", ...over })))]).toEqual([why, "disabled"]);
+    expect(text(form(model({ kind: "business", live: false, form: { ...EMPTY_FORM_STATE, line: OFFERS.form.partnersNotLive } })))).toContain(OFFERS.notLiveSend);
+    expect(submit(form(model({ kind: "business", form: listed("active") })))).toBe("enabled");
+  });
+});
+
 describe("the time to accept (C1)", () => {
   it("ends 1,200 blocks before the deadline, about 45 minutes at the measured pace, and the pages say so", () => {
     expect(ACCEPT_WINDOW_BLOCKS).toBe(1_200);
     expect(OFFERS.accept.what).toContain("You can accept until about 45 minutes (1,200 blocks) before the deadline. After that this app does not send an acceptance.");
     expect(OFFERS.accept.what).toContain("Public: the last block your acceptance can be added in, about 45 minutes (1,200 blocks) from now. Never the offer's deadline, not your account, not the business.");
-    expect(OFFERS.send.daysLine).toMatch(/accepted until about 45 minutes \(1,200 blocks\) before it\. /);
+    expect(OFFERS.form.daysHint).toMatch(/accepted until about 45 minutes \(1,200 blocks\) before it\. /);
     expect(OFFERS.sent.closing).toBe("About 45 minutes (1,200 blocks) or less to the deadline. An acceptance already sent can still arrive until then.");
     // Never "about an hour": at the measured pace 1,200 blocks is 43.6 minutes, said as about 45 (rounded to 5 minutes).
-    for (const line of [...OFFERS.accept.what, OFFERS.send.daysLine, OFFERS.sent.closing]) expect(line).not.toMatch(/an hour/);
+    for (const line of [...OFFERS.accept.what, OFFERS.form.daysHint, OFFERS.sent.closing]) expect(line).not.toMatch(/an hour/);
   });
 
   it("a business's sent offer in its last stretch: an acceptance can still arrive, so the deadline is not called passed", () => {

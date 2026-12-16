@@ -17,7 +17,7 @@ import { ADDRESS_C, type FakeChain, fakeChain, me, namesTable, randomBytes } fro
 import { reviewsPort } from "./port";
 import { REVIEWS_PAGE_SIZE, readAccountReviews, readProfileReviews, summarize } from "./profile";
 import { REVIEW_SENDS_COLLECTION, parseReviewSends } from "./review_sends";
-import { ACCEPT_WINDOW_BLOCKS, type OffersDeps, RESEND_WAIT_MS, acceptOffer, findOffers, loadStore, sendOffer } from "./service";
+import { ACCEPT_WINDOW_BLOCKS, type OffersDeps, RESEND_WAIT_MS, type SendDeps, acceptOffer, findOffers, loadStore, sendOffer } from "./service";
 import { CLEARED_TEXT, type FakeReviews, REPLY_FN, REVIEW_FN, REVISE_FN, WITHDRAW_FN, fakeReviews, idOf, namesText, offerOf, reviewsText } from "./test_support";
 import { REVIEWS_COLLECTION, checkReviews, giveUpReply, giveUpReview, loadReviewStore, replyToReview, retryReply, retryReview, reviseReview, withdrawReview, writeReview } from "./writing";
 
@@ -33,14 +33,14 @@ const NAMES = namesTable({ "ana-k": { address: ADDRESS_A, kind: "person" }, "ben
 let clock = 1_900_000_000_000;
 const tick = () => (clock += 1000);
 
-type Party = { session: VaultSession; deps: Deps; offers: OffersDeps; port: ReturnType<FakeReviews["port"]> };
+type Party = { session: VaultSession; deps: Deps; offers: SendDeps; port: ReturnType<FakeReviews["port"]> };
 
 async function party(letters: FakeChain, fake: FakeReviews, address: string, username: string, kind: AccountKind): Promise<Party> {
   const made = await createAccount(memoryVault(), { username, role: kind === "business" ? "business" : "worker", passphrase: PASSPHRASE });
   if (!made.ok) throw new Error(made.reason);
   const deps: Deps = { session: made.session, me: me(address, username, kind), letters: letters.port(address), lookup: NAMES, now: tick, random: randomBytes, refused: new Set() };
   const port = fake.port(address);
-  const offers: OffersDeps = { session: made.session, chain: { explorer: fake.explorer }, port, me: deps.me, now: () => clock, random: randomBytes };
+  const offers: SendDeps = { session: made.session, chain: { explorer: fake.explorer }, port, me: deps.me, now: () => clock, random: randomBytes, messages: deps };
   return { session: made.session, deps, offers, port };
 }
 
@@ -485,7 +485,7 @@ describe("a device restored from a file saved before accepting", () => {
     if (!made.ok) throw new Error(made.reason);
     const anaDeps: Deps = { session: made.session, me: me(ADDRESS_A, "ana-k", "person"), letters: letters.port(ADDRESS_A), lookup: NAMES, now: tick, random: randomBytes, refused: new Set() };
     const anaPort = fake.port(ADDRESS_A);
-    const ana: Party = { session: made.session, deps: anaDeps, offers: { session: made.session, chain: { explorer: fake.explorer }, port: anaPort, me: anaDeps.me, now: () => clock, random: randomBytes }, port: anaPort };
+    const ana: Party = { session: made.session, deps: anaDeps, offers: { session: made.session, chain: { explorer: fake.explorer }, port: anaPort, me: anaDeps.me, now: () => clock, random: randomBytes, messages: anaDeps }, port: anaPort };
     const ben = await party(letters, fake, ADDRESS_B, "ben-works", "business");
     const started = await startConversation(ana.deps, "ben-works");
     if (!started.ok) throw new Error(started.reason);

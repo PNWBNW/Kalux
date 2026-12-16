@@ -100,7 +100,7 @@ export function termsFor(kind: TermsKind = 1, seed = 1): Uint8Array {
 }
 
 /** What a caller gives sendOffer in the tests: a job offer `days` ahead with no partner app, unless told otherwise. */
-export const offerOf = (days: 7 | 14 | 30 = 14, over: { kind?: TermsKind; partner?: number; seed?: number; terms?: Uint8Array } = {}) => {
+export const offerOf = (days = 14, over: { kind?: TermsKind; partner?: number; seed?: number; terms?: Uint8Array } = {}) => {
   const kind = over.kind ?? 1;
   return { days, kind, partner: over.partner ?? 0, terms: over.terms ?? termsFor(kind, over.seed ?? 1) };
 };
@@ -139,6 +139,8 @@ export type FakeReviews = {
   readonly index: Map<string, string[]>;
   /** `released`, by name key (decimal text). */
   readonly released: Map<string, { by: string; height: number }>;
+  /** `partners`, by partner id: the u8 on chain (1 active, 2 retired); an id not here was never added. Partner 1 starts active. */
+  readonly partners: Map<number, number>;
   /** Reads that fail, by a part of their path: the explorer answers 500. */
   readonly failing: Set<string>;
   /** Runs a call as its signer would: the records it makes, or "rejected". */
@@ -185,6 +187,9 @@ export function fakeReviews(height = 2_000_000): FakeReviews {
             if (reviewSlotText(business, i) === key) body = `${j}field`;
           });
         }
+      } else if (mapping === "partners") {
+        const status = fake.partners.get(Number(key.replace(/u16$/, "")));
+        body = status === undefined ? null : `${status}u8`;
       } else if (mapping === "settings" && key === "0u8") body = fake.offerFee === 0n ? null : `${fake.offerFee}u64`;
       return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
     }
@@ -231,6 +236,7 @@ export function fakeReviews(height = 2_000_000): FakeReviews {
     reviews: new Map(),
     index: new Map(),
     released: new Map(),
+    partners: new Map([[1, 1]]),
     failing: new Set(),
     setName(address: string, name: string | null, kind: AccountKind | null) {
       const key = name === null ? null : nameKey(name);

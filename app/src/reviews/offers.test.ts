@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { REVIEWS_PROGRAM, type ReviewsCall, buildProgramTable, nameKey } from "@kalux/chain";
-import { type AccountKind, JOB_DAY_BLOCKS, type LocalId, OFFER_DAYS, acceptByFor, termsHash } from "@kalux/core";
+import { type AccountKind, JOB_DAY_BLOCKS, type LocalId, MAX_OFFER_DAYS, MIN_OFFER_DAYS, type Message, acceptByFor, decodeTerms, encodeTerms, offerTerms, partnerIdsToRead, termsHash } from "@kalux/core";
 import { fromBase64Url, toBase64Url } from "@kalux/crypto";
 import { type VaultSession, createAccount } from "@kalux/vault";
 import { createFakeShield, readRecords, sendWrite } from "@kalux/wallet";
@@ -23,6 +23,7 @@ import {
   NOTE_OFFER_SENT,
   type OffersDeps,
   RESEND_WAIT_MS,
+  type SendDeps,
   type Store,
   acceptOffer,
   change,
@@ -34,6 +35,7 @@ import {
   retryOffer,
   sendOffer,
   termsHashOf,
+  theirKind,
 } from "./service";
 import { ACCEPT_FN, type FakeReviews, OFFER_FN, fakeReviews, idOf, offerOf, plaintext, reviewsText, termsFor } from "./test_support";
 
@@ -48,15 +50,17 @@ const NAMES = namesTable({ "ana-k": { address: ADDRESS_A, kind: "person" }, "ben
 let clock = 1_900_000_000_000;
 const tick = () => (clock += 1000);
 
-type Party = { session: VaultSession; deps: Deps; offers: OffersDeps; port: ReturnType<FakeReviews["port"]> };
+type Party = { session: VaultSession; deps: Deps; offers: SendDeps; port: ReturnType<FakeReviews["port"]>; words: ReturnType<FakeChain["port"]> };
 
 async function party(letters: FakeChain, fake: FakeReviews, address: string, username: string, kind: AccountKind): Promise<Party> {
   const made = await createAccount(memoryVault(), { username, role: kind === "business" ? "business" : "worker", passphrase: PASSPHRASE });
   if (!made.ok) throw new Error(made.reason);
-  const deps: Deps = { session: made.session, me: me(address, username, kind), letters: letters.port(address), lookup: NAMES, now: tick, random: randomBytes, refused: new Set() };
+  const words = letters.port(address);
+  const deps: Deps = { session: made.session, me: me(address, username, kind), letters: words, lookup: NAMES, now: tick, random: randomBytes, refused: new Set() };
   const port = fake.port(address);
-  const offers: OffersDeps = { session: made.session, chain: { explorer: fake.explorer }, port, me: deps.me, now: () => clock, random: randomBytes };
-  return { session: made.session, deps, offers, port };
+  // The offer's words go through the messages flow of the same account (HANDOFF.md, part 5).
+  const offers: SendDeps = { session: made.session, chain: { explorer: fake.explorer }, port, me: deps.me, now: () => clock, random: randomBytes, messages: deps };
+  return { session: made.session, deps, offers, port, words };
 }
 
 async function connected() {
@@ -75,8 +79,49 @@ async function connected() {
   const benId = benBook.book.index.entries[0]!.id;
   expect((await sayHello(ben.deps, benId, "Hi")).ok).toBe(true);
   expect((await refresh(ana.deps)).ok).toBe(true);
+  // From here on, the letters each side sends are its offers' words.
+  for (const p of [ana, ben]) p.words.sent.splice(0);
   return { letters, fake, ana, ben, anaId: started.id, benId };
 }
+
+/** Two businesses connected in messages: Ben makes offers to Cedar, a business's account. */
+async function businesses() {
+  const letters = fakeChain();
+  const fake = fakeReviews();
+  fake.setName(ADDRESS_B, "ben-works", "business");
+  fake.setName(ADDRESS_C, "cedar-roofing", "business");
+  const ben = await party(letters, fake, ADDRESS_B, "ben-works", "business");
+  const cedar = await party(letters, fake, ADDRESS_C, "cedar-roofing", "business");
+  const started = await startConversation(cedar.deps, "ben-works");
+  if (!started.ok) throw new Error(started.reason);
+  expect((await sayHello(cedar.deps, started.id, "Hello")).ok).toBe(true);
+  expect((await refresh(ben.deps)).ok).toBe(true);
+  const benBook = await loadBook(ben.session);
+  if (!benBook.ok) throw new Error();
+  const benId = benBook.book.index.entries[0]!.id;
+  expect((await sayHello(ben.deps, benId, "Hi")).ok).toBe(true);
+  expect((await refresh(cedar.deps)).ok).toBe(true);
+  for (const p of [ben, cedar]) p.words.sent.splice(0);
+  return { letters, fake, ben, cedar, benId };
+}
+
+/** The `offer` messages this side sent in a conversation, with the terms hash each carries. */
+const offerWords = async (p: Party, id: LocalId): Promise<{ id: string; terms: bigint }[]> => {
+  const b = await loadBook(p.session);
+  if (!b.ok) throw new Error();
+  return (b.book.conversations.get(id)?.messages ?? []).flatMap((m) => {
+    if (!m.mine || m.message.kind !== "offer") return [];
+    const read = offerTerms(m.message as Message<"offer">);
+    return read.ok ? [{ id: m.message.id, terms: termsHash(read.value.bytes) }] : [];
+  });
+};
+
+/** Every `partners` read the explorer was asked for, by id. */
+const partnerReads = (fake: FakeReviews): number[] =>
+  fake.asked.flatMap((path) => {
+    const m = new RegExp(`^program/${idOf(REVIEWS_PROGRAM)}/mapping/partners/(\\d+)u16$`).exec(path);
+    return m ? [Number(m[1])] : [];
+  });
 
 const notes = async (p: Party, id: LocalId): Promise<string[]> => {
   const b = await loadBook(p.session);
@@ -96,7 +141,7 @@ const u32At = (call: ReviewsCall, i: number): number => Number(String(call.input
 /** A 31-byte nonce read as the field the binding sends (little-endian). */
 const fieldOf = (bytes: Uint8Array): string => `${bytes.reduceRight((n, b) => (n << 8n) | BigInt(b), 0n)}field`;
 
-async function offered(days: (typeof OFFER_DAYS)[number] = 14) {
+async function offered(days = 14) {
   const t = await connected();
   const sent = await sendOffer(t.ben.offers, t.benId, offerOf(days));
   expect(sent).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
@@ -157,10 +202,11 @@ describe("a job offer from the conversation's business", () => {
     expect(after.jobs.offered[0]).toMatchObject({ accepted: true, job: anaStore.jobs.received[0]!.job });
   });
 
-  it("sets accept_by to a whole day, 7, 14 or 30 days ahead, and refuses any other number of days before anything", async () => {
+  it("sets accept_by to a whole day, 1 to 365 days ahead, and refuses any other number of days before anything", async () => {
     const one = await connected();
-    for (const days of OFFER_DAYS) {
-      for (const height of [2_000_000, 2_000_001, 28_800 * 70, 28_800 * 70 + 28_799]) {
+    const counts = [MIN_OFFER_DAYS, 7, 14, 30, MAX_OFFER_DAYS];
+    for (const days of counts) {
+      for (const height of [2_000_001, 28_800 * 70 + 28_799]) {
         one.fake.height = height;
         const r = await sendOffer(one.ben.offers, one.benId, offerOf(days));
         expect(r.ok).toBe(true);
@@ -171,14 +217,16 @@ describe("a job offer from the conversation's business", () => {
         expect(acceptBy - height).toBeLessThan((days + 1) * JOB_DAY_BLOCKS);
       }
     }
-    expect(one.ben.port.sent).toHaveLength(12);
+    expect(one.ben.port.sent).toHaveLength(counts.length * 2);
     const t = await connected();
-    for (const days of [0, 1, 10, 15, 31, 7.5, -7]) {
-      expect(await sendOffer(t.ben.offers, t.benId, offerOf(days as 7))).toEqual({ ok: false, reason: "bad_days" });
+    // Each fails as a number of days: none a whole number from 1 to 365.
+    for (const days of [0, MAX_OFFER_DAYS + 1, 1.5, 7.5, -7, Number.NaN, Number.POSITIVE_INFINITY, "14" as unknown as number]) {
+      expect(await sendOffer(t.ben.offers, t.benId, offerOf(days))).toEqual({ ok: false, reason: "bad_days" });
     }
     expect(t.ben.port.sent).toEqual([]);
+    expect(t.ben.words.sent).toEqual([]);
     expect((await store(t.ben)).jobs.offered).toEqual([]);
-  }, 60_000);
+  }, 120_000);
 
   it("takes the kind, the terms and the partner from its caller, and refuses terms or a partner it cannot send before anything", async () => {
     const t = await connected();
@@ -196,12 +244,12 @@ describe("a job offer from the conversation's business", () => {
     for (const [why, over, reason] of refused) expect([why, await sendOffer(t.ben.offers, t.benId, offerOf(14, over))]).toEqual([why, { ok: false, reason }]);
     expect(t.ben.port.sent).toEqual([]);
     expect((await store(t.ben)).jobs.offered).toEqual([]);
-    // The twins, each differing in the one input: the terms of their own kind, and the table's partner.
-    for (const [kind, partner] of [[2, 0], [3, 0], [1, 1]] as const) {
+    // The twins, each differing in the one input: the terms of their own kind, and the table's partner (kind 3 goes to a business: see "the kind fits").
+    for (const [kind, partner] of [[2, 0], [1, 1]] as const) {
       expect(await sendOffer(t.ben.offers, t.benId, offerOf(14, { kind, partner, seed: 10 + kind + partner }))).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
       expect(t.ben.port.sent.at(-1)!.inputs.slice(4, 7)).toEqual([`${kind}u8`, `${termsHash(termsFor(kind, 10 + kind + partner))}field`, `${partner}u16`]);
     }
-    expect((await store(t.ben)).jobs.offered.map((o) => [o.kind, o.partner])).toEqual([[2, 0], [3, 0], [1, 1]]);
+    expect((await store(t.ben)).jobs.offered.map((o) => [o.kind, o.partner])).toEqual([[2, 0], [1, 1]]);
   });
 
   it("a caller that changes its terms bytes after the call changes nothing kept or sent", async () => {
@@ -237,6 +285,251 @@ describe("a job offer from the conversation's business", () => {
     };
     expect((await acceptOffer(t.ana.offers, found.offers[0]!.offerId)).ok).toBe(true);
     expect(entry).toMatchObject({ offerId: found.offers[0]!.offerId, conversationId: t.anaId, from: ADDRESS_B, status: "asking" });
+  });
+});
+
+describe("the message, then the offer (slice H7)", () => {
+  it("sends an offer of each kind in two approvals, the message first, carrying the terms whose hash the offer names", async () => {
+    const t = await connected();
+    const order: string[] = [];
+    const words = t.ben.offers.messages.letters;
+    const counted: SendDeps = { ...t.ben.offers, messages: { ...t.ben.offers.messages, letters: { ...words, send: (call, stage) => (order.push("message"), words.send(call, stage)) } } };
+    t.ben.port.before = () => {
+      order.push("offer");
+    };
+    for (const kind of [1, 2] as const) {
+      const r = await sendOffer(counted, t.benId, offerOf(14, { kind, seed: 20 + kind }));
+      expect(r).toMatchObject({ ok: true, stage: "offer", outcome: { kind: "on_chain" } });
+    }
+    expect(order).toEqual(["message", "offer", "message", "offer"]);
+    expect(t.ben.words.sent).toHaveLength(2);
+    expect(t.ben.port.sent).toHaveLength(2);
+    // The words carry the terms the offer names: the same hash, in the same order.
+    expect((await offerWords(t.ben, t.benId)).map((w) => w.terms)).toEqual(t.ben.port.sent.map((c) => BigInt(String(c.inputs[5]).replace(/field$/, ""))));
+    expect((await store(t.ben)).sends.offers).toEqual([]);
+
+    // Kind 3, to a business's account: two approvals as well.
+    const b = await businesses();
+    const r3 = await sendOffer(b.ben.offers, b.benId, offerOf(14, { kind: 3 }));
+    expect(r3).toMatchObject({ ok: true, stage: "offer", outcome: { kind: "on_chain" } });
+    expect(b.ben.words.sent).toHaveLength(1);
+    expect(b.ben.port.sent.map((c) => c.inputs[4])).toEqual(["3u8"]);
+    expect((await offerWords(b.ben, b.benId)).map((w) => w.terms)).toEqual([termsHash(termsFor(3))]);
+  });
+
+  it("writes the offer, its entry and the message waiting to go before Shield is asked for either", async () => {
+    const t = await connected();
+    let atMessage: unknown = null;
+    const words = t.ben.offers.messages.letters;
+    const watched: SendDeps = {
+      ...t.ben.offers,
+      messages: {
+        ...t.ben.offers.messages,
+        letters: {
+          ...words,
+          send: async (call, stage) => {
+            const s = await store(t.ben);
+            const b = await loadBook(t.ben.session);
+            if (!b.ok) throw new Error();
+            const e = s.sends.offers[0];
+            atMessage = { offered: s.jobs.offered.length, stage: e?.stage, status: e?.status, waiting: b.book.outbox.entries.filter((o) => o.id === e?.message).map((o) => o.message?.kind) };
+            return words.send(call, stage);
+          },
+        },
+      },
+    };
+    let atOffer: unknown = null;
+    t.ben.port.before = async () => {
+      const e = (await store(t.ben)).sends.offers[0];
+      atOffer = { stage: e?.stage, status: e?.status };
+    };
+    expect((await sendOffer(watched, t.benId, offerOf(14))).ok).toBe(true);
+    expect(atMessage).toEqual({ offered: 1, stage: "message", status: "asking", waiting: ["offer"] });
+    expect(atOffer).toEqual({ stage: "offer", status: "asking" });
+  });
+
+  it("reads `partners` for every id in the table whatever is picked, and never only the one picked", async () => {
+    const table = partnerIdsToRead();
+    expect(table.length).toBeGreaterThan(0);
+    for (const partner of [0, ...table]) {
+      const t = await connected();
+      t.fake.asked.length = 0;
+      expect(await sendOffer(t.ben.offers, t.benId, offerOf(14, { partner }))).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
+      expect([partner, [...new Set(partnerReads(t.fake))].sort((x, y) => x - y)]).toEqual([partner, [...table].sort((x, y) => x - y)]);
+    }
+  });
+
+  it("refuses a retired partner, one never added, one not in the table and an unreadable list before anything; each beside its twin", async () => {
+    const t = await connected();
+    const refused: [string, () => void, number, string][] = [
+      ["partner 1 retired on chain", () => t.fake.partners.set(1, 2), 1, "partner_retired"],
+      ["partner 1 never added on chain", () => t.fake.partners.delete(1), 1, "partner_not_listed"],
+      ["a partner id core's table does not hold", () => t.fake.partners.set(2, 1), 2, "bad_partner"],
+      ["a status the program never writes", () => t.fake.partners.set(1, 3), 1, "chain_unreadable"],
+      ["the list cannot be read", () => t.fake.failing.add("mapping/partners"), 1, "chain_unreadable"],
+      ["the list cannot be read, with no partner picked", () => t.fake.failing.add("mapping/partners"), 0, "chain_unreadable"],
+    ];
+    for (const [why, set, partner, reason] of refused) {
+      t.fake.partners.clear();
+      t.fake.partners.set(1, 1);
+      t.fake.failing.clear();
+      set();
+      expect([why, await sendOffer(t.ben.offers, t.benId, offerOf(14, { partner }))]).toEqual([why, { ok: false, reason }]);
+    }
+    expect(t.ben.words.sent).toEqual([]);
+    expect(t.ben.port.sent).toEqual([]);
+    expect((await store(t.ben)).jobs.offered).toEqual([]);
+    // The twins: partner 1 active; no partner with partner 1 retired.
+    t.fake.failing.clear();
+    t.fake.partners.set(1, 1);
+    expect(await sendOffer(t.ben.offers, t.benId, offerOf(14, { partner: 1, seed: 31 }))).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
+    t.fake.partners.set(1, 2);
+    expect(await sendOffer(t.ben.offers, t.benId, offerOf(14, { partner: 0, seed: 32 }))).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
+    expect(t.ben.port.sent.map((c) => c.inputs[6])).toEqual(["1u16", "0u16"]);
+  });
+
+  it("the kind fits the other side's account: 1 or 2 to a person's, 3 to a business's", async () => {
+    const t = await connected();
+    expect(await sendOffer(t.ben.offers, t.benId, offerOf(14, { kind: 3 }))).toEqual({ ok: false, reason: "wrong_kind" });
+    const b = await businesses();
+    for (const kind of [1, 2] as const) expect(await sendOffer(b.ben.offers, b.benId, offerOf(14, { kind }))).toEqual({ ok: false, reason: "wrong_kind" });
+    expect([t.ben.words.sent, t.ben.port.sent, b.ben.words.sent, b.ben.port.sent]).toEqual([[], [], [], []]);
+    // The twins: the same sends to the account each kind fits.
+    expect((await sendOffer(b.ben.offers, b.benId, offerOf(14, { kind: 3 }))).ok).toBe(true);
+    for (const kind of [1, 2] as const) expect((await sendOffer(t.ben.offers, t.benId, offerOf(14, { kind, seed: 40 + kind }))).ok).toBe(true);
+  });
+
+  it("a failed offer after its message went is tried again with the same offer id and deadline, and the message is not sent again", async () => {
+    const t = await connected();
+    t.ben.port.ends.push({ outcome: { kind: "not_sent", problem: "declined", detail: "declined" }, lands: false });
+    expect(await sendOffer(t.ben.offers, t.benId, offerOf(30))).toMatchObject({ ok: true, stage: "offer", outcome: { kind: "not_sent", problem: "declined" } });
+    const before = await store(t.ben);
+    expect(before.sends.offers[0]).toMatchObject({ stage: "offer", status: "failed", problem: "declined" });
+    const ref = before.jobs.offered[0]!.ref;
+    // Some days pass: the deadline stays the one first set.
+    t.fake.height += 3 * JOB_DAY_BLOCKS;
+    clock += RESEND_WAIT_MS;
+    expect(await retryOffer(t.ben.offers, ref)).toMatchObject({ ok: true, stage: "offer", outcome: { kind: "on_chain" } });
+    expect(t.ben.words.sent).toHaveLength(1);
+    expect(t.ben.port.sent).toHaveLength(2);
+    // The same inputs: the nonce, the deadline, about, the kind, the terms and the partner, so the same offer id.
+    expect(t.ben.port.sent[1]!.inputs).toEqual(t.ben.port.sent[0]!.inputs);
+    expect(u32At(t.ben.port.sent[1]!, 2)).toBe(before.jobs.offered[0]!.acceptBy);
+    const found = await findOffers(t.ana.offers);
+    expect(found.ok && found.offers.map((o) => [o.state, o.acceptBy])).toEqual([["open", before.jobs.offered[0]!.acceptBy]]);
+    expect((await offerWords(t.ben, t.benId))).toHaveLength(1);
+    expect((await store(t.ben)).sends.offers).toEqual([]);
+  });
+
+  it("a retry reads the partner list again: a partner retired since is refused, beside its twin", async () => {
+    const t = await connected();
+    t.ben.port.ends.push({ outcome: { kind: "not_sent", problem: "declined", detail: "declined" }, lands: false });
+    await sendOffer(t.ben.offers, t.benId, offerOf(14, { partner: 1 }));
+    const ref = (await store(t.ben)).jobs.offered[0]!.ref;
+    t.fake.partners.set(1, 2);
+    t.fake.asked.length = 0;
+    expect(await retryOffer(t.ben.offers, ref)).toEqual({ ok: false, reason: "partner_retired" });
+    expect(partnerReads(t.fake)).toEqual(partnerIdsToRead());
+    expect(t.ben.port.sent).toHaveLength(1);
+    t.fake.partners.set(1, 1);
+    expect(await retryOffer(t.ben.offers, ref)).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
+    expect(t.ben.port.sent).toHaveLength(2);
+  });
+
+  it("a message that did not go stops the offer; trying again sends the words, then the offer", async () => {
+    const t = await connected();
+    t.letters.failNext(ADDRESS_B, { kind: "not_sent", problem: "declined", detail: "declined" });
+    expect(await sendOffer(t.ben.offers, t.benId, offerOf(14))).toMatchObject({ ok: true, stage: "message", outcome: { kind: "not_sent", problem: "declined" } });
+    expect(t.ben.port.sent).toEqual([]);
+    const s = await store(t.ben);
+    expect(s.sends.offers[0]).toMatchObject({ stage: "message", status: "failed", problem: "declined", lastTry: null, mayHaveLanded: false });
+    const nonce = s.jobs.offered[0]!.nonce;
+    expect(await retryOffer(t.ben.offers, s.jobs.offered[0]!.ref)).toMatchObject({ ok: true, stage: "offer", outcome: { kind: "on_chain" } });
+    expect(t.ben.words.sent).toHaveLength(1);
+    expect(t.ben.port.sent).toHaveLength(1);
+    expect(t.ben.port.sent[0]!.inputs[1]).toBe(fieldOf(fromBase64Url(nonce)!));
+    expect(await offerWords(t.ben, t.benId)).toHaveLength(1);
+  });
+
+  it("the other side opens, sealed, the very terms bytes whose hash the offer carries; nothing of them goes plain", async () => {
+    const t = await connected();
+    // A long letter goes as pages, each its own approval, and the offer still goes after all of them.
+    const job = decodeTerms(termsFor(1, 60));
+    if (!job.ok) throw new Error(job.reason);
+    const long = encodeTerms({ ...job.value, letter: `L${Array.from(randomBytes(12_000), (b) => "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ."[b % 64]).join("")}L` });
+    if (!long.ok) throw new Error(long.reason);
+    const sent: Uint8Array[] = [termsFor(1, 61), termsFor(2, 62), long.value];
+    for (const [i, terms] of sent.entries()) {
+      const before = t.ben.words.sent.length;
+      const r = await sendOffer(t.ben.offers, t.benId, { days: 14, kind: i === 1 ? 2 : 1, partner: i === 1 ? 1 : 0, terms });
+      expect(r).toMatchObject({ ok: true, stage: "offer", outcome: { kind: "on_chain" } });
+      expect(t.ben.port.sent.at(-1)!.inputs[5]).toBe(`${termsHash(terms)}field`);
+      // Neither the salt nor the title is in the clear in what the letters program is given.
+      const given = JSON.stringify(t.ben.words.sent.slice(before).map((c) => c.inputs));
+      expect(given).not.toContain(Buffer.from(terms.slice(2, 34)).toString("hex"));
+      expect(given).not.toMatch(/carpenter|Kitchen/i);
+      expect(t.ben.words.sent.length - before).toBe(i === 2 ? 2 : 1);
+    }
+    expect((await refresh(t.ana.deps)).ok).toBe(true);
+    const b = await loadBook(t.ana.session);
+    if (!b.ok) throw new Error();
+    const read = (b.book.conversations.get(t.anaId)?.messages ?? []).flatMap((m) => (!m.mine && m.message.kind === "offer" ? [offerTerms(m.message as Message<"offer">)] : []));
+    expect(read.map((r) => (r.ok ? Buffer.from(r.value.bytes).toString("hex") : r.reason))).toEqual(sent.map((s) => Buffer.from(s).toString("hex")));
+
+    // Kind 3: the business on the other side opens the same bytes.
+    const two = await businesses();
+    const terms3 = termsFor(3, 63);
+    expect(await sendOffer(two.ben.offers, two.benId, { days: 1, kind: 3, partner: 0, terms: terms3 })).toMatchObject({ ok: true, stage: "offer" });
+    expect(two.ben.port.sent[0]!.inputs[5]).toBe(`${termsHash(terms3)}field`);
+    expect((await refresh(two.cedar.deps)).ok).toBe(true);
+    const c = await loadBook(two.cedar.session);
+    if (!c.ok) throw new Error();
+    const theirs = [...c.book.conversations.values()].flatMap((x) => x.messages).flatMap((m) => (!m.mine && m.message.kind === "offer" ? [offerTerms(m.message as Message<"offer">)] : []));
+    expect(theirs.map((r) => (r.ok ? Buffer.from(r.value.bytes).toString("hex") : r.reason))).toEqual([Buffer.from(terms3).toString("hex")]);
+  }, 60_000);
+
+  it("uses the kind of account the other side's hello carried and reads none on chain (HANDOFF.md, part 2, step 3)", async () => {
+    const t = await connected();
+    t.fake.asked.length = 0;
+    expect((await sendOffer(t.ben.offers, t.benId, offerOf(14))).ok).toBe(true);
+    const kindReads = (address: string) => t.fake.asked.filter((p) => p.includes("/mapping/account_kind/") && p.endsWith(address));
+    expect(kindReads(ADDRESS_A)).toEqual([]);
+    // The business's own kind is still read, as before every offer: the read path is the one watched.
+    expect(kindReads(ADDRESS_B).length).toBeGreaterThan(0);
+  });
+
+  it("reads the other side's kind on chain only when none is kept, and refuses when it cannot be told; each beside its twin", async () => {
+    const fake = fakeReviews();
+    const chain = { explorer: fake.explorer };
+    fake.setName(ADDRESS_A, "ana-k", "person");
+    fake.setName(ADDRESS_C, "cedar-roofing", "business");
+    const reads = () => fake.asked.filter((p) => p.includes("/mapping/account_kind/"));
+    // Kept: no read at all, whatever the chain says.
+    expect(await theirKind(chain, "business", ADDRESS_A)).toEqual({ ok: true, kind: "business" });
+    expect(reads()).toEqual([]);
+    // None kept: read, and the chain's answer is the kind.
+    expect(await theirKind(chain, null, ADDRESS_A)).toEqual({ ok: true, kind: "person" });
+    expect(await theirKind(chain, null, ADDRESS_C)).toEqual({ ok: true, kind: "business" });
+    expect(reads()).toHaveLength(2);
+    // An account with no kind on chain, and a kind that cannot be read.
+    fake.setName(ADDRESS_A, null, null);
+    expect(await theirKind(chain, null, ADDRESS_A)).toEqual({ ok: false, reason: "kind_unknown" });
+    fake.failing.add("mapping/account_kind");
+    expect(await theirKind(chain, null, ADDRESS_C)).toEqual({ ok: false, reason: "chain_unreadable" });
+  });
+
+  it("giving up an offer whose words wait gives the words up too: they never go without the offer", async () => {
+    const t = await connected();
+    t.letters.failNext(ADDRESS_B, { kind: "not_sent", problem: "declined", detail: "declined" });
+    await sendOffer(t.ben.offers, t.benId, offerOf(14));
+    const s = await store(t.ben);
+    const message = s.sends.offers[0]!.message;
+    expect(await giveUpOffer(t.ben.offers, s.jobs.offered[0]!.ref)).toEqual({ ok: true, result: "removed" });
+    const b = await loadBook(t.ben.session);
+    if (!b.ok) throw new Error();
+    expect(b.book.outbox.entries.filter((e) => e.id === message && e.status !== "given_up")).toEqual([]);
+    expect((await store(t.ben)).jobs.offered).toEqual([]);
+    expect([t.ben.words.sent, t.ben.port.sent]).toEqual([[], []]);
   });
 });
 

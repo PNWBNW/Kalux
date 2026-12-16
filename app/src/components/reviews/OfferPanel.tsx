@@ -1,10 +1,10 @@
 "use client";
 
 // The job offer panel in a conversation, and the "Job offers" page. A business sees the offers it
-// sent and where each stands; it sends no new one here while job offers are being rebuilt for the
-// hand-off (the terms form is slice H7 of docs/architecture/HANDOFF.md). A customer checks for
-// offers, sees each one's checks, and accepts an open one. Every action goes through the offers
-// model (model.tsx).
+// sent and where each stands, and makes a new one from "Make an offer": the terms form of
+// OfferForm.tsx (docs/architecture/HANDOFF.md, slice H7), which reads the partner list each time it
+// opens. A customer checks for offers, sees each one's checks, and accepts an open one. Every
+// action goes through the offers model (model.tsx).
 
 import { BriefcaseBusiness, RefreshCw } from "lucide-react";
 import Link from "next/link";
@@ -22,6 +22,7 @@ import { Card } from "../ui/Card";
 import { CheckList } from "../ui/CheckList";
 import { SampleTag, StateTag, StatusTag } from "../ui/Tag";
 import { OFFERS, OFFERS_PATHS, outcomeLine, stateLine } from "./copy";
+import { OfferForm } from "./OfferForm";
 import { useUntil } from "../when/When";
 import { REVIEWS, REVIEWS_PATHS } from "./review_copy";
 import { type ActResult, LiveOffers, type OffersModel, useOffers, useOffersIfAny } from "./model";
@@ -133,7 +134,9 @@ function SentRow({ o, model }: { o: OfferedJob; model: OffersModel }) {
         <span className="text-step--1 text-muted">{OFFERS.send.days(o.days)}</span>
         {left && state !== "accepted" ? <span className="text-step--1 text-muted">{left}</span> : null}
       </div>
-      {send?.problem && state === "failed" ? <p className="mt-2 max-w-text text-step--1">{OFFERS.outcome[send.problem]}</p> : null}
+      {send?.problem && state === "failed" ? (
+        <p className="mt-2 max-w-text text-step--1">{send.stage === "message" ? `${OFFERS.outcome.wordsFirst} ${OFFERS.outcome[send.problem]}` : OFFERS.outcome[send.problem]}</p>
+      ) : null}
       {state === "uncertain" ? <p className="mt-2 max-w-text text-step--1">{OFFERS.outcome.uncertain}</p> : null}
       {state === "failed" || state === "uncertain" ? (
         <div className="mt-3 flex flex-wrap gap-3">
@@ -153,7 +156,10 @@ function SentRow({ o, model }: { o: OfferedJob; model: OffersModel }) {
 
 function BusinessSide({ conversation: c, model }: { conversation: Conversation; model: OffersModel }) {
   const [checked, setChecked] = useState<ActResult | null>(null);
+  const [open, setOpen] = useState(false);
+  const [sent, setSent] = useState<ActResult | null>(null);
   const mine = (model.store?.jobs.offered ?? []).filter((o) => o.conversationId === c.id);
+  const connected = c.hello.status === "connected";
 
   return (
     <div>
@@ -176,7 +182,34 @@ function BusinessSide({ conversation: c, model }: { conversation: Conversation; 
           ) : null}
         </div>
       ) : null}
-      <p className="mt-4 max-w-text text-muted">{OFFERS.rebuilding}</p>
+      {!connected ? (
+        <p className="mt-4 max-w-text text-muted">{OFFERS.panel.notConnected}</p>
+      ) : open ? (
+        <OfferForm
+          conversation={c}
+          model={model}
+          earlier={mine.length > 0}
+          onClose={() => setOpen(false)}
+          onSent={(r) => {
+            setSent(r);
+            setOpen(false);
+          }}
+        />
+      ) : (
+        <div className="mt-4">
+          {mine.length > 0 ? <p className="mb-3 max-w-text text-step--1 text-muted">{OFFERS.form.earlier}</p> : null}
+          <Button
+            onClick={() => {
+              setSent(null);
+              setOpen(true);
+              void model.prepare(c);
+            }}
+          >
+            {OFFERS.form.open}
+          </Button>
+          <Line result={sent} />
+        </div>
+      )}
     </div>
   );
 }

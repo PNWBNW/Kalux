@@ -5,19 +5,23 @@
 // pages added for screenshots, never by a route of the app) builds it from fixed data. The pages
 // never know which.
 
-import { REVIEWS_PROGRAM } from "@kalux/chain";
-import type { AccountKind, LocalId, Name } from "@kalux/core";
+import { LETTERS_PROGRAM, REVIEWS_PROGRAM, readAccountKind } from "@kalux/chain";
+import { type AccountKind, type Conversation, type LocalId, type Name, type TermsKind, theirHello } from "@kalux/core";
 import { type UseWriteStage, useShield, useWrite } from "@kalux/wallet";
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { holdLock } from "../../locks/hold";
-import { loadBook } from "../../messages/service";
+import type { Me, Remembered } from "../../messages/incoming";
+import { chainLookup } from "../../messages/names_lookup";
+import { type Deps as MessagesDeps, loadBook } from "../../messages/service";
+import { lettersPort } from "../../messages/wallet_port";
 import { reviewsPort } from "../../reviews/port";
 import {
   type AcceptDone,
   type FoundOffer,
+  type ListedPartner,
   type OfferDone,
-  type OffersDeps,
   type OffersMe,
+  type SendDeps,
   type Store,
   acceptOffer,
   checkOffersSent,
@@ -26,8 +30,11 @@ import {
   giveUpOffer,
   loadStore,
   offersOpen,
+  readOfferPartners,
   retryOffer,
+  sendOffer,
 } from "../../reviews/service";
+import { type TermsDraft, termsBytesOf } from "../../reviews/terms_form";
 import { useAccount } from "../app/session";
 import { walletFor } from "../messages/model";
 import { OFFERS, outcomeLine } from "./copy";
@@ -36,6 +43,24 @@ import { OFFERS, outcomeLine } from "./copy";
 export type ActResult = { readonly ok: boolean; readonly line: string };
 
 export type FoundState = { readonly busy: boolean; readonly offers: readonly FoundOffer[] | null; readonly ignored: number; readonly line: string | null };
+
+/**
+ * What the offer form reads when it opens (HANDOFF.md, parts 2 and 9): the partner list, read on
+ * chain for every id in core's table whatever is picked, and the other side's kind of account (the
+ * one their hello carried, or read on chain when the conversation holds none). `partners` is null
+ * until read, or when it could not be; `line` then says why.
+ */
+export type OfferFormState = {
+  readonly reading: boolean;
+  readonly partners: readonly ListedPartner[] | null;
+  readonly theirKind: AccountKind | null;
+  readonly line: string | null;
+};
+
+export const EMPTY_FORM_STATE: OfferFormState = { reading: false, partners: null, theirKind: null, line: null };
+
+/** What the form gives to send: the kind, the terms without their salt (drawn when sent), the days and the partner id. */
+export type OfferRequest = { readonly kind: TermsKind; readonly draft: TermsDraft; readonly days: number; readonly partner: number };
 
 /** A conversation of this account, as the job offers page lists it: its id, the name it is with (shown through the chain-name check) and the account. */
 export type Party = { readonly name: Name | null; readonly account: string | null; readonly id: LocalId };
@@ -57,6 +82,11 @@ export type OffersModel = {
   readonly found: FoundState;
   readonly checking: boolean;
   readonly parties: readonly Party[];
+  readonly form: OfferFormState;
+  /** Reads what the offer form needs, each time it opens. */
+  prepare(conversation: Conversation): Promise<void>;
+  /** The message then the offer: two approvals in Shield (more for a long letter's pages). */
+  send(conversationId: LocalId, request: OfferRequest): Promise<ActResult>;
   retry(ref: LocalId): Promise<ActResult>;
   giveUp(ref: LocalId): Promise<ActResult>;
   checkSent(): Promise<ActResult>;
@@ -82,12 +112,13 @@ export function useOffers(): OffersModel {
 
 export const EMPTY_FOUND: FoundState = { busy: false, offers: null, ignored: 0, line: null };
 
-/** The words for how sending an offer ended. */
+/** The words for how sending an offer ended: when the words did not go, the line says nothing of the offer was sent. */
 export function offerLine(done: OfferDone): ActResult {
   if (!done.ok) return { ok: false, line: OFFERS.refusal[done.reason] };
   const o = done.outcome;
   if (o.kind === "on_chain") return { ok: true, line: OFFERS.outcome.sentOffer };
-  return { ok: false, line: o.kind === "not_sent" ? outcomeLine(o.problem, "offer") : OFFERS.outcome.uncertain };
+  const why = o.kind === "not_sent" ? outcomeLine(o.problem, "offer") : OFFERS.outcome.uncertain;
+  return { ok: false, line: done.stage === "message" ? `${OFFERS.outcome.wordsFirst} ${why}` : why };
 }
 
 /** The words for how an acceptance ended: a refusal on chain, or one made before signing for a passed deadline, says not to start work. */
@@ -112,6 +143,9 @@ export function LiveOffers({ children }: { children: ReactNode }) {
   const [found, setFound] = useState<FoundState>(EMPTY_FOUND);
   const [checking, setChecking] = useState(false);
   const [parties, setParties] = useState<readonly Party[]>([]);
+  const [form, setForm] = useState<OfferFormState>(EMPTY_FORM_STATE);
+  const refused = useRef(new Set<string>());
+  const remembered = useRef<Remembered>(new Map());
 
   const live = offersOpen(chain);
   const wallet = walletFor(shield.state, state?.setup.wallet ?? null);
@@ -124,8 +158,21 @@ export function LiveOffers({ children }: { children: ReactNode }) {
 
   const { send: writeSend } = write;
   const { readRecords } = shield;
-  const deps: OffersDeps | null = useMemo(() => {
-    if (!session || !me) return null;
+  const deps: SendDeps | null = useMemo(() => {
+    // The messages flow needs this account's name; an account with none has no conversation to offer in.
+    if (!session || !me || me.name === null) return null;
+    const lettersMe: Me = { address: me.address, name: me.name, kind: me.kind };
+    const messages: MessagesDeps = {
+      session,
+      me: lettersMe,
+      letters: lettersPort({ write: (r) => writeSend(r), records: () => readRecords(LETTERS_PROGRAM) }),
+      lookup: chainLookup(chain),
+      now: () => Date.now(),
+      random: randomBytes,
+      refused: refused.current,
+      remembered: remembered.current,
+      lock: holdLock(session),
+    };
     return {
       session,
       chain,
@@ -134,6 +181,7 @@ export function LiveOffers({ children }: { children: ReactNode }) {
       now: () => Date.now(),
       random: randomBytes,
       lock: holdLock(session),
+      messages,
     };
   }, [session, me, chain, writeSend, readRecords]);
 
@@ -173,7 +221,7 @@ export function LiveOffers({ children }: { children: ReactNode }) {
   }, [reload, write.stage]);
 
   const guarded = useCallback(
-    async (run: (d: OffersDeps) => Promise<ActResult>): Promise<ActResult> => {
+    async (run: (d: SendDeps) => Promise<ActResult>): Promise<ActResult> => {
       if (!deps) return { ok: false, line: OFFERS.refusal.damaged };
       // Nothing is made or kept while the programs are absent or Shield is not the linked account.
       if (!live) return { ok: false, line: OFFERS.notLiveSend };
@@ -203,6 +251,29 @@ export function LiveOffers({ children }: { children: ReactNode }) {
     }
   }, [deps, live, connected, reload]);
 
+  const prepare = useCallback(
+    async (c: Conversation) => {
+      const kept = theirHello(c)?.body.accountKind ?? null;
+      // On the real build the programs are absent: nothing is read, and the form says sending opens when they are live.
+      if (!live) {
+        setForm({ reading: false, partners: null, theirKind: kept, line: OFFERS.form.partnersNotLive });
+        return;
+      }
+      setForm((f) => ({ ...f, reading: true, line: null }));
+      try {
+        const [partners, kind] = await Promise.all([
+          readOfferPartners(chain),
+          kept !== null || c.them.address === null ? Promise.resolve(null) : readAccountKind(chain, c.them.address, { fresh: true }),
+        ]);
+        const theirKind = kept ?? (kind !== null && kind.ok ? kind.value : null);
+        setForm({ reading: false, partners: partners.ok ? partners.partners : null, theirKind, line: partners.ok ? null : OFFERS.form.partnersUnread });
+      } catch {
+        setForm({ reading: false, partners: null, theirKind: kept, line: OFFERS.form.partnersUnread });
+      }
+    },
+    [chain, live],
+  );
+
   const model: OffersModel = {
     sample: false,
     live,
@@ -216,6 +287,15 @@ export function LiveOffers({ children }: { children: ReactNode }) {
     found,
     checking,
     parties,
+    form,
+    prepare,
+    send: (conversationId, request) =>
+      guarded(async (d) => {
+        // A new salt for each offer, drawn here; the terms bytes are what is hashed and sealed.
+        const terms = termsBytesOf(request.draft, randomBytes);
+        if (!terms) return { ok: false, line: OFFERS.refusal.bad_input };
+        return offerLine(await sendOffer(d, conversationId, { days: request.days, kind: request.kind, terms, partner: request.partner }));
+      }),
     retry: (ref) => guarded(async (d) => offerLine(await retryOffer(d, ref))),
     giveUp: (ref) =>
       guarded(async (d) => {
