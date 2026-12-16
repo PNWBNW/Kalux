@@ -1,12 +1,15 @@
 import { deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import {
+  DEADLINE_HORIZON_BLOCKS,
   DEFAULT_OFFER_DAYS,
   JOB_DAY_BLOCKS,
   KNOWN_TAG_BITS,
   LAST_ACCEPT_BY,
   MAX_ACCEPT_BY,
+  MAX_OFFER_DAYS,
   MAX_REVIEW_WORDS_ENCODED,
+  MIN_OFFER_DAYS,
   OFFER_DAYS,
   REVIEW_TAGS,
   REVIEW_TEXT_BYTES,
@@ -14,9 +17,11 @@ import {
   REVIEW_WORDS_ALWAYS_FIT_BYTES,
   REVIEW_WORDS_MAX_BYTES,
   acceptByFor,
+  deadlineCounts,
   decodeReviewWords,
   encodeReviewWords,
   isAcceptBy,
+  isOfferDayCount,
   isStars,
   isWrittenTagByte,
   packReplyWords,
@@ -275,7 +280,7 @@ describe("heights", () => {
     expect(reviewOpenUntil(LAST_ACCEPT_BY)).toBeLessThanOrEqual(0xffff_ffff);
   });
 
-  it("a deadline is always a whole day, at least the days chosen ahead and less than one more", () => {
+  it("the form's days today: a deadline is always a whole day, at least the days chosen ahead and less than one more", () => {
     expect(OFFER_DAYS).toEqual([7, 14, 30]);
     expect(DEFAULT_OFFER_DAYS).toBe(14);
     for (const height of [0, 1, 28_799, 28_800, 28_801, 9_999_999])
@@ -289,8 +294,60 @@ describe("heights", () => {
     expect(acceptByFor(28_800, 7)).toBe(8 * 28_800);
   });
 
-  it("refuses days outside the set, a height that is not one, and a deadline past the last", () => {
-    expect(acceptByFor(100, 10 as never)).toBeNull();
+  it("takes any whole number of days from 1 to 365: a multiple of 28,800, never 366 days or more ahead", () => {
+    expect([MIN_OFFER_DAYS, MAX_OFFER_DAYS]).toEqual([1, 365]);
+    expect(DEADLINE_HORIZON_BLOCKS).toBe(10_540_800);
+    // Heights at, just after and just before a whole day, and far along.
+    for (const height of [0, 1, 28_799, 28_800, 28_801, 9_999_999, 1_000_000_000]) {
+      for (let days = MIN_OFFER_DAYS; days <= MAX_OFFER_DAYS; days++) {
+        const at = acceptByFor(height, days);
+        if (at === null) throw new Error(`none for ${days} days at ${height}`);
+        expect(at % JOB_DAY_BLOCKS).toBe(0);
+        expect(isAcceptBy(at)).toBe(true);
+        expect(at - height).toBeGreaterThanOrEqual(days * JOB_DAY_BLOCKS);
+        expect(at - height).toBeLessThan((days + 1) * JOB_DAY_BLOCKS);
+        expect(at - height).toBeLessThan(DEADLINE_HORIZON_BLOCKS);
+        expect(deadlineCounts(at, height)).toBe(true);
+      }
+    }
+    // The farthest a deadline the app writes can be: 365 days and one day less one block.
+    expect(acceptByFor(1, 365)! - 1).toBe(10_540_799);
+    expect(acceptByFor(28_800, 1)).toBe(2 * 28_800);
+    expect(acceptByFor(28_800, 365)).toBe(366 * 28_800);
+  });
+
+  it("refuses days that are not a whole number from 1 to 365; 365 and 1 pass beside them", () => {
+    for (const days of [0, 366, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, "7", null]) {
+      expect(isOfferDayCount(days), String(days)).toBe(false);
+      expect(acceptByFor(100, days as number), String(days)).toBeNull();
+    }
+    for (const days of [1, 2, 10, 364, 365]) {
+      expect(isOfferDayCount(days)).toBe(true);
+      expect(acceptByFor(100, days)).not.toBeNull();
+    }
+  });
+
+  it("a deadline counts when it is a whole day less than 366 days ahead of the height read", () => {
+    const h = 1_000 * JOB_DAY_BLOCKS;
+    // At the edge: 365 days ahead counts, 366 does not; one block either side of the edge.
+    expect(deadlineCounts(h + 365 * JOB_DAY_BLOCKS, h)).toBe(true);
+    expect(deadlineCounts(h + 366 * JOB_DAY_BLOCKS, h)).toBe(false);
+    expect(deadlineCounts(h + 366 * JOB_DAY_BLOCKS, h + 1)).toBe(true);
+    expect(deadlineCounts(h + 366 * JOB_DAY_BLOCKS, h - 1)).toBe(false);
+    // Not a whole day: refused, while the whole day beside it counts.
+    expect(deadlineCounts(h + 30 * JOB_DAY_BLOCKS + 1, h)).toBe(false);
+    expect(deadlineCounts(h + 30 * JOB_DAY_BLOCKS, h)).toBe(true);
+    // Already passed: it still counts (whether it leaves time to accept is another test).
+    expect(deadlineCounts(h - JOB_DAY_BLOCKS, h)).toBe(true);
+    // Far ahead, past the last the program takes, 0, or not a number: never.
+    for (const v of [LAST_ACCEPT_BY + JOB_DAY_BLOCKS, 0, -JOB_DAY_BLOCKS, String(h), null]) expect(deadlineCounts(v, h)).toBe(false);
+    expect(deadlineCounts(LAST_ACCEPT_BY, LAST_ACCEPT_BY - 365 * JOB_DAY_BLOCKS)).toBe(true);
+    expect(deadlineCounts(LAST_ACCEPT_BY, LAST_ACCEPT_BY - 366 * JOB_DAY_BLOCKS)).toBe(false);
+    // A height that is not one: never.
+    for (const height of [-1, 1.5, Number.NaN]) expect(deadlineCounts(h, height)).toBe(false);
+  });
+
+  it("refuses a height that is not one, and a deadline past the last", () => {
     expect(acceptByFor(-1, 7)).toBeNull();
     expect(acceptByFor(1.5, 7)).toBeNull();
     expect(acceptByFor(LAST_ACCEPT_BY, 7)).toBeNull();

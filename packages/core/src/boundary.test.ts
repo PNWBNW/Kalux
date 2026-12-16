@@ -81,8 +81,10 @@ describe("the words", () => {
     const other = new RegExp(word("p", "n", "w"), "i");
     const sibling = word("h", "e", "w", "n");
     // The sibling's name is allowed as a reserved word (quoted, and in a test showing the English
-    // word is still fair in a business name), and in this app's own web address.
-    const allowed = new RegExp(`["\`]${sibling}["\`]|hand-${sibling}-tables|kalux\\.${sibling}accounting\\.com`, "g");
+    // word is still fair in a business name), in this app's own web address, and as the name of
+    // the first partner app in the partner table (partners.ts; docs/architecture/HANDOFF.md, part 9).
+    const partner = `name: "${sibling[0]?.toUpperCase()}${sibling.slice(1)}"`;
+    const allowed = new RegExp(`["\`]${sibling}["\`]|hand-${sibling}-tables|kalux\\.${sibling}accounting\\.com|${partner}`, "g");
     for (const [f, text] of everything) {
       expect(text.match(other)?.[0], f).toBeUndefined();
       expect(text.replace(allowed, "").match(new RegExp(sibling, "i"))?.[0], f).toBeUndefined();

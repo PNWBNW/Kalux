@@ -1,9 +1,15 @@
 # The hand-off
 
-**Status: designed 2026-12-13, not built.** Nothing in this document is in the code yet and no
-program is deployed. The Leo change to `kalux_reviews_v1`, core, the app and the partner side each
-come in their own pull requests (the slices of part 13). The partner side (Hewn is the first
-partner) is not started; until it exists, Kalux's pages say "being built" about it (K-04).
+**Status: designed 2026-12-13; slices H3 and H4 built in core, H5 in crypto.** Core holds the
+terms format of part 4 with its hash, the partner table of part 9 and the deadlines of part 5
+(`packages/core/src/terms.ts`, `partners.ts`, `review.ts`), and the `offer` message of part 5
+with the `accept` message deleted and "accepted" read from the chain (`message.ts`,
+`application_flow.ts`, `conversation.ts`). Crypto holds the three tags of part 12 and the export
+of part 7 (`packages/crypto/src/handoff_export.ts`). No page uses them yet. Nothing
+else in this document is in the code yet and no program is deployed. The Leo change to
+`kalux_reviews_v1`, the rest of core, the app and the partner side each come in their own pull
+requests (the slices of part 13). The partner side (Hewn is the first partner) is not started;
+until it exists, Kalux's pages say "being built" about it (K-04).
 
 This is the specification of how an accepted job offer in Kalux becomes a private hand-off that a
 partner app makes an agreement from. It is written for two readers: the person changing
@@ -799,8 +805,9 @@ to whoever sees the hash.
 
 Computed with SHA3-256, read back through a strict reader written apart from the writer, and
 re-derived on 2026-12-13 by a second implementation written from this text alone. The script that
-makes them lands in `packages/core` as test fixtures with slice H3; until then the bytes printed
-here are the reference.
+makes them is `packages/core/scripts/terms_vectors.py`: it writes them as core's test fixtures
+(`packages/core/src/terms.vectors.json`) and checks them against the bytes printed here, which
+stay the reference.
 
 **Kind 1.** Salt `00 01 … 1f`; title "Finish carpenter"; full-time (1); by the hour (1); US
 dollars (1); rate 3250 ($32.50); every two weeks (2); starts 2027-01-04; 2,400 minutes a week;
@@ -890,15 +897,25 @@ The reader rebuilds `terms bytes = fields ‖ u16(length of letter in bytes) ‖
 letter travels as text because the message is deflated before it is sealed and text deflates well;
 base64 of it would not.
 
+Core reads an `offer` message only when its rebuilt bytes read strictly by part 4 (the format
+rule, not core's writing rule) and read back to the same letter: `fields` in canonical base64url
+(no padding, spare bits zero), a letter that is well-formed text, and no split but the one the
+bytes give, so one byte string has one message body. Any other `offer` message is refused as a
+bad body. In a conversation that began with an application the offer names that posting; in one
+that began with a hello, `postingId` is null and the message moves no application.
+
 It is sent as every message is: sealed under the conversation's key, as one `send` of
 `kalux_letters_v1` when the packed message is at most 963 bytes, and otherwise as pages of 7,936
-bytes with `send_page`, one approval a page. By the sizes of part 4 the largest terms should need
-three pages; slice H4 measures it and writes the number here.
+bytes with `send_page`, one approval a page. Measured in slice H4 (`message.test.ts`): the
+largest terms (20,182 bytes) of random text sealed to at most 19,481 bytes, which is three pages;
+a short offer of each kind (the vectors' fields with a random salt), with no letter, packs to at
+most 250 bytes, one `send`.
 
 The `accept` message kind is deleted (`MESSAGE_KINDS`, `MessageBody`, its body check, `offerOf`).
 The on-chain acceptance is the acceptance. Core's application flow moves to "accepted" when the
-app reads the ticket (the acceptor) or the `JobAccepted` record (the business). `decline` keeps
-its `offerId`, which names an `offer` message.
+app reads the ticket (the acceptor) or the `JobAccepted` record (the business), from any state
+but the draft: an offer cannot be withdrawn, so a decline, a withdrawal or a close sent before
+does not undo it. `decline` keeps its `offerId`, which names an `offer` message.
 
 ### The acceptor's check
 
@@ -1090,10 +1107,11 @@ SHA-256 of the text: f1a7c4f30f2f8a0b7df80afdb07b08667b474d9c7f509a682ef7b78963a
 
 AES-256-GCM gives one output for one key, nonce, associated data and plaintext, so a reader
 builds the file from these inputs and compares its SHA-256; the whole file is in the fixtures
-that land with slice H5. The script also checks: the code typed as `7k3m-9qwx-yz8p-2r4t` and with
-spaces opens the file; `7K3M-9QWX-YZ8P-2R40` does not; a code with a U is not a code; another
-hand-off value, or one changed byte of `file_salt`, fails at the locator; one changed byte of
-`file_nonce` or of `sealed` fails to open; a file one byte short is refused by its size.
+that landed with slice H5 (`packages/crypto/src/handoff_export.vectors.json`). The script also
+checks: the code typed as `7k3m-9qwx-yz8p-2r4t` and with spaces opens the file;
+`7K3M-9QWX-YZ8P-2R40` does not; a code with a U is not a code; another hand-off value, or one
+changed byte of `file_salt`, fails at the locator; one changed byte of `file_nonce` or of `sealed`
+fails to open; a file one byte short is refused by its size.
 
 The padding at its boundaries, each file opened again: terms of 1,022 bytes give a 1,085-byte
 file and terms of 1,023 bytes a 4,157-byte one; 4,094 and 4,095 give 4,157 and 8,253; 8,190 and
@@ -1836,7 +1854,9 @@ The eight decisions of 2026-12-13 are settled and are not asked again. These are
 2. **The terms fields.** This document adds, beyond the lists in the brief: a title in every
    kind; the day the pay week starts and the work days (kind 1); warranty days (kind 2); payment
    days and a price per unit (kind 3); and a letter of at most 16,000 bytes. It takes US dollars
-   only; USDCx waits for a format `02`. A read of part 4 before slice H3 freezes the vectors.
+   only; USDCx waits for a format `02`. Slice H3 built part 4 as written, with its vectors, before
+   this read; a change after it means new vectors, which is free until an offer is sent on a live
+   build.
    The program sees only the hash.
 3. **How long Hewn takes a hand-off after the deadline.** It is the partner's choice; this
    document suggests 90 days. Kalux's pages need the true number to say it.
