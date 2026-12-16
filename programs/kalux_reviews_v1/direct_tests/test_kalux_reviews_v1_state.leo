@@ -1,4 +1,4 @@
-// Tests for kalux_reviews_v1 called directly, part 3 of 4: what must fail on what the chain holds, on who calls, and through a program in the
+// Tests for kalux_reviews_v1 called directly, part 3 of 5: what must fail on what the chain holds, on who calls, and through a program in the
 // middle, the admin's functions included (with two controls). run_tests.py runs direct_tests/ in a
 // pass of its own, against a copy in which the line `assert_eq(std::ctx::caller(), std::ctx::signer());`
 // in each function a person signs also lets this folder's test programs and kalux_party_reviews

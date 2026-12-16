@@ -1,4 +1,4 @@
-// Tests for kalux_reviews_v1 called directly, part 1 of 4: what must work, with what the mappings hold read back at the end. run_tests.py runs direct_tests/ in a
+// Tests for kalux_reviews_v1 called directly, part 1 of 5: what must work, with what the mappings hold read back at the end. run_tests.py runs direct_tests/ in a
 // pass of its own, against a copy in which the line `assert_eq(std::ctx::caller(), std::ctx::signer());`
 // in each function a person signs also lets this folder's test programs and kalux_party_reviews
 // call: in `leo test` every call comes from a program, so they stand in for accounts that sign for
@@ -386,8 +386,9 @@ program test_kalux_reviews_v1_direct.aleo {
     }
 
     // A later job whose offer repeats the nonce of a job already reviewed: a business cannot make
-    // the new ticket useless that way. The second offer has another deadline and other `about`
-    // bytes, and is made after the first review; its review goes in at index 1.
+    // the new ticket useless that way. The second offer says the same but for another deadline,
+    // which is not in the offer id, so the two share an offer id; it is made after the first
+    // review, and its review goes in at index 1.
     @test
     fn test_later_job_same_nonce() -> Final {
         let me: address = std::ctx::addr();
@@ -395,7 +396,7 @@ program test_kalux_reviews_v1_direct.aleo {
         let (o1, c1, f1): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, AB, [5field, 6field], 1u8, 7field, 1u16, 0field);
         let (t1, a1, a1h, f2): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, kalux_reviews_v1.aleo::Accepted, Final) = kalux_reviews_v1.aleo::accept(o1, 11field, std::ctx::signer(), VU);
         let (w1, f3): (kalux_reviews_v1.aleo::Authored, Final) = kalux_reviews_v1.aleo::review(t1, 5u8, 5u8, kalux_reviews_v1.aleo::Text { length: 10u16, words: [7field; 32] }, VU);
-        let (o2, c2, f4): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, 806400u32, [8field, 9field], 1u8, 7field, 1u16, 0field);
+        let (o2, c2, f4): (kalux_reviews_v1.aleo::JobOffer, kalux_reviews_v1.aleo::OfferCopy, Final) = kalux_reviews_v1.aleo::offer(std::ctx::signer(), 1field, 806400u32, [5field, 6field], 1u8, 7field, 1u16, 0field);
         assert_eq(c1.offer_id, c2.offer_id);
         let (t2, a2, a2h, f5): (kalux_reviews_v1.aleo::ReviewTicket, kalux_reviews_v1.aleo::JobAccepted, kalux_reviews_v1.aleo::Accepted, Final) = kalux_reviews_v1.aleo::accept(o2, 12field, std::ctx::signer(), VU);
         assert_neq(t2.job, t1.job);

@@ -1,4 +1,4 @@
-// Tests for kalux_reviews_v1's admin functions, part 1 of 2. run_tests.py runs admin_tests/ against
+// Tests for kalux_reviews_v1's admin functions, part 1 of 3. run_tests.py runs admin_tests/ against
 // a copy in which the admin check reads the signer (`std::ctx::signer()`) in place of the caller,
 // so the development account, the program's owner, passes it from a test program, and in which
 // the direct-call check also lets this folder's test programs and kalux_party_reviews call, as in

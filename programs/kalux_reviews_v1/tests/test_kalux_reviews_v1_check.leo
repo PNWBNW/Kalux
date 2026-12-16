@@ -3,9 +3,12 @@
 // from the test program and through a program in the middle. The control shows the test
 // program's calls to kalux_names_v1 work.
 //
-// What each refusal proves. `offer` and `set_offer_fee` need nothing on chain, so here only the
-// caller check can refuse them: `offer` because the caller is not the signer, `set_offer_fee`
-// because the caller is not the owner (the development account, the owner in `leo test`, signs).
+// What each refusal proves. `offer`, `set_offer_fee` and `add_partner` need nothing on chain, so
+// here only the caller check can refuse them: `offer` because the caller is not the signer,
+// `set_offer_fee` and `add_partner` because the caller is not the owner (the development account,
+// the owner in `leo test`, signs). `retire_partner` needs an id `add_partner` added, which as
+// deployed no test can add, so its two tests show only that the calls do not go through; its
+// admin check runs first, and admin_tests/ has the rest of it.
 // `reply`, `remove` and `remove_reply` are called on a job with no review, because as deployed no
 // review can be made (`offer` refuses every call), so they would be refused here whatever their
 // caller checks did: these six tests show only that the calls do not go through. Their caller
@@ -13,7 +16,8 @@
 // exist: `reply` through kalux_relay_reviews, `remove` and `remove_reply` from a program in the
 // middle while the owner signs. `accept`, `review`, `revise` and `withdraw` spend records that
 // only `offer` makes, so as deployed they cannot be reached at all; direct_tests/ refuses them
-// through a program in the middle.
+// through a program in the middle. So do `extend` and `accept_extended`, which spend records too;
+// extension_tests/ refuses them through a program in the middle.
 import kalux_names_v1.aleo;
 import kalux_reviews_v1.aleo;
 import kalux_party_reviews.aleo;
@@ -158,6 +162,48 @@ program test_kalux_reviews_v1_check.aleo {
     fn test_set_offer_fee_party_fails() -> Final {
         let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
         let f1: Final = kalux_party_reviews.aleo::set_offer_fee(0u64);
+        return final {
+            f0.run(); f1.run();
+        };
+    }
+
+    @test
+    @should_fail
+    fn test_add_partner_fails() -> Final {
+        let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
+        let f1: Final = kalux_reviews_v1.aleo::add_partner(1u16);
+        return final {
+            f0.run(); f1.run();
+        };
+    }
+
+    // Through a program in the middle, even when the owner signs.
+    @test
+    @should_fail
+    fn test_add_partner_party_fails() -> Final {
+        let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
+        let f1: Final = kalux_party_reviews.aleo::add_partner(1u16);
+        return final {
+            f0.run(); f1.run();
+        };
+    }
+
+    @test
+    @should_fail
+    fn test_retire_partner_fails() -> Final {
+        let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
+        let f1: Final = kalux_reviews_v1.aleo::retire_partner(1u16);
+        return final {
+            f0.run(); f1.run();
+        };
+    }
+
+    // Through a program in the middle, even when the owner signs.
+    @test
+    @should_fail
+    fn test_retire_partner_party_fails() -> Final {
+        let f0: Final = kalux_names_v1.aleo::register(ACME, 1u8, 7u8);
+        let f1: Final = kalux_party_reviews.aleo::retire_partner(1u16);
         return final {
             f0.run(); f1.run();
         };
