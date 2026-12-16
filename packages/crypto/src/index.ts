@@ -101,6 +101,32 @@ export {
   sealResponse,
 } from "./opportunity";
 
+// The hand-off export: an accepted offer's terms, sealed for a partner app
+export {
+  HANDOFF_CODE_ALPHABET,
+  HANDOFF_CODE_LENGTH,
+  HANDOFF_EXPORT_HEADER_BYTES,
+  HANDOFF_EXPORT_ROUNDS,
+  HANDOFF_EXPORT_SIZES,
+  HANDOFF_EXPORT_VERSION,
+  HANDOFF_FILE_NONCE_BYTES,
+  HANDOFF_FILE_SALT_BYTES,
+  HANDOFF_LOCATOR_BYTES,
+  HANDOFF_PADDED_SIZES,
+  HANDOFF_TEXT_PREFIX,
+  MAX_HANDOFF_TERMS_BYTES,
+  type OpenHandoffFailure,
+  canonicalHandoffCode,
+  handoffExportText,
+  handoffLocator,
+  newHandoffCode,
+  openHandoffExport,
+  readHandoffExportText,
+  sealHandoffExport,
+  showHandoffCode,
+} from "./handoff_export";
+// handoffKeyBytes and sealHandoffExportWith stay inside the package: only the test vector names a code, salt or nonce.
+
 // Canonical records, Merkle trees and selective disclosure
 export { type FactRecord, type FactValue, MAX_RECORD_BYTES, MAX_RECORD_FIELDS, MAX_VALUE_BYTES, decodeRecord, encodeRecord } from "./canonical";
 export { HASH_BYTES, MAX_LEAVES, MAX_PROOF_STEPS, merkleProof, merkleRoot, verifyMerkleProof } from "./merkle";

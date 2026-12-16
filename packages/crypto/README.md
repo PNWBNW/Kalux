@@ -29,11 +29,13 @@ It has not been reviewed by anyone outside the project.
 | `canonical.ts` | Canonical bytes of a small typed record |
 | `merkle.ts` | Merkle root, proof and verification |
 | `disclosure.ts` | Committing to a list of facts and showing some of them |
+| `handoff_export.ts` | The hand-off export: an accepted offer's terms sealed into a file for a partner app, its code, its locator and its text form |
 | `errors.ts` | `Result` and `CryptoError` |
 
 Outside `src`, and used by nothing in it: `test-support/eager_inflate.ts` is a stand-in
 decompression stream for the tests (see Tests), `scripts/known_answers.py` derives the known
-answers without this package, and `scripts/response_keys.measure.ts` (with
+answers without this package, `scripts/handoff_export_vectors.py` derives the hand-off export's
+vectors (`src/handoff_export.vectors.json`) the same way, and `scripts/response_keys.measure.ts` (with
 `scripts/measure.config.ts`) times trying response keys, outside `pnpm test`.
 
 ## Notation
@@ -84,6 +86,9 @@ a value is built gets a new tag, never an edit under the old one.
 | `OPPORTUNITY_KEY` | HKDF salt for the key a response to an opportunity is sealed under |
 | `OPPORTUNITY_LOOKUP` | The lookup id every response to one poster's opportunities is sent under |
 | `RESPONDED_MARKER` | A responder's own "I have responded" marker |
+| `TERMS` | The prefix of an offer's terms hash, hashed with `sha3_256`, not `taggedHash` (`@kalux/core`, `terms.ts`) |
+| `HANDOFF_EXPORT` | The start of a hand-off export's PBKDF2 salt, before a zero byte and the file's salt |
+| `HANDOFF_LOCATOR` | The prefix of a hand-off export's locator, hashed with `sha3_256`, not `taggedHash` |
 
 ### SHA3-256
 
@@ -460,6 +465,65 @@ for a second list (which it should not be: see Known limits).
 list of facts with one. A hole can survive a structured clone, so a proof that came through
 `postMessage` or IndexedDB can have one.
 
+### The hand-off export
+
+The words of an accepted offer's terms, sealed into a small file the person carries to a partner
+app (`docs/architecture/HANDOFF.md`, part 7, is the format, published for partner apps to read).
+The file is opened with the hand-off value of the reader's own record and a code shown once.
+This package seals and opens it and knows nothing of the terms format; `@kalux/core` reads the
+terms. Nothing here keeps a file or a code, and nothing sends one anywhere.
+
+| Export | For |
+|---|---|
+| `sealHandoffExport(handoff, terms)` | The file and a fresh canonical code. Draws a new code, file salt and nonce every time |
+| `openHandoffExport(handoff, typedCode, file)` | Checks 2 to 5 of part 7, in order; the terms bytes, or a reason. Never throws |
+| `newHandoffCode()`, `canonicalHandoffCode(typed)`, `showHandoffCode(code)` | A code: drawn, made canonical from what was typed (or null), shown in groups of four |
+| `handoffLocator(handoff, fileSalt)` | The 8-byte locator a partner app finds the record a file belongs to by |
+| `handoffExportText(file)`, `readHandoffExportText(text)` | The text form, and the file back from it (or null) |
+| `OpenHandoffFailure` | Its reasons |
+| `HANDOFF_CODE_LENGTH` (16), `HANDOFF_CODE_ALPHABET` | The code: sixteen characters of the recovery key's alphabet |
+| `HANDOFF_EXPORT_VERSION` (1), `HANDOFF_EXPORT_ROUNDS` (600,000), `HANDOFF_EXPORT_HEADER_BYTES` (45), `HANDOFF_FILE_SALT_BYTES` (16), `HANDOFF_FILE_NONCE_BYTES` (12), `HANDOFF_LOCATOR_BYTES` (8) | The layout |
+| `HANDOFF_PADDED_SIZES` (1,024, 4,096, 8,192, 20,480), `HANDOFF_EXPORT_SIZES` (1,085, 4,157, 8,253, 20,541), `MAX_HANDOFF_TERMS_BYTES` (20,478), `HANDOFF_TEXT_PREFIX` | The four sizes and the text form |
+
+```
+code     = HANDOFF_CODE_LENGTH characters of 0123456789ABCDEFGHJKMNPQRSTVWXYZ, drawn at random
+password = hand-off value as 32 bytes, little-endian ‖ the canonical code as ASCII
+key      = PBKDF2-HMAC-SHA256(password, utf8(tag(HANDOFF_EXPORT)) ‖ 0x00 ‖ file_salt, 600,000 rounds, 32 bytes)
+locator  = first 8 bytes of SHA3-256( utf8(tag(HANDOFF_LOCATOR)) ‖ hand-off value as 32 bytes LE ‖ file_salt )
+padded   = u16be(len terms) ‖ terms ‖ zero bytes, to the smallest of 1,024, 4,096, 8,192 and 20,480
+           that is at least len terms + 2
+head     = "KALUX-HO" ‖ 0x01 ‖ locator(8) ‖ file_salt(16) ‖ file_nonce(12)
+file     = head ‖ AES-256-GCM(key, file_nonce, padded, aad = head), the 16-byte tag at the end
+text     = "kalux-handoff:" ‖ base64url(file), no padding
+```
+
+A file is 1,085, 4,157, 8,253 or 20,541 bytes: its size says which of four ranges the terms are
+in, and nothing finer. The rounds are fixed by the version byte and are not in the file. The
+code's length is `HANDOFF_CODE_LENGTH`, the one place it is set: the specification says sixteen
+(2^80 codes), and Joshua may put ten back (part 14, question 6), which changes that number and
+the vector and nothing else. A typed code is made canonical as the recovery key is read: upper
+case, white space and dashes dropped, I and L read as 1, O as 0, then exactly sixteen characters
+of the alphabet (a U is refused). The key is derived as bytes, imported as an AES-GCM key that
+cannot be read out, and the bytes are overwritten.
+
+`openHandoffExport` checks, in this order, and stops at the first that fails:
+
+| Reason | Check of part 7 | When |
+|---|---|---|
+| `bad_arguments` | | The hand-off value is not a field element |
+| `bad_size` | 2 | Not bytes, or a size that is not one of the four |
+| `bad_header` | 2 | The magic or the version byte is not this format's |
+| `other_handoff` | 3 | The locator is not the one this hand-off value and the file's salt make: another hand-off, or a changed locator or salt |
+| `not_a_code` | 4 | What was typed is not a code |
+| `does_not_open` | 4 | GCM's tag fails: the wrong code, or a changed nonce, sealed byte or tag |
+| `bad_padding` | 5 | The stated length fits a smaller size or none, or a byte after the terms is not 0 |
+
+Checks 6 and 7 are the caller's: the terms bytes must hash to the record's `terms` (core's
+`termsHash`) before they are read strictly and their kind held to the record's (core's
+`decodeTerms`). Until check 6 passes, what `openHandoffExport` returns is not to be trusted:
+anyone who knows the hand-off value can make a file that opens under a code of their own. The
+encryption only keeps the words private on the way.
+
 ### Small utilities
 
 | Export | For |
@@ -586,8 +650,18 @@ bombs, messages nested too deep or carrying a `__proto__` key, the application e
 hostile parcels built from a posting's public values alone, responses to an opportunity (the right
 key among ten, a replaced key kept, another poster, another id, an application parcel and the
 reverse, a parcel built by hand from the written construction), Merkle proofs with changed leaves,
-salts and roots, leaf-as-node forgeries and sparse lists, a seed used for two lists, and the
-uniqueness and shape of every tag.
+salts and roots, leaf-as-node forgeries and sparse lists, a seed used for two lists, the hand-off
+export (below), and the uniqueness and shape of every tag.
+
+`handoff_export.test.ts` reproduces the vector of part 7 (the locator, the key, the file and its
+SHA-256, the text) and the seven boundary files, from 1,022 bytes of terms in a 1,085-byte file to
+the longest terms, 20,182 bytes, in a 20,541-byte one, and opens each again. It refuses a wrong
+code, a code with a U, another hand-off value, every byte of the head changed, a changed nonce,
+sealed byte and tag, every size that is not one of the four, and the three bad paddings of part 7
+(sealed under the right key), each beside a twin that differs only there and is taken. The files
+were sealed by `scripts/handoff_export_vectors.py`, written from part 7 alone with Python's
+hashes and the `cryptography` package's AES-GCM; `--check` derives them again and looks for the
+values part 7 prints in the document. CI does not run it.
 
 The decompression limit is tested by counting bytes. Node's own `DecompressionStream` stops
 inflating by itself when nobody reads, so a test against it passes whether or not this package

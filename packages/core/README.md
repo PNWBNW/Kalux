@@ -557,7 +557,9 @@ normaliser, white-space list or character classes (`terms.test.ts` reads the sou
 so two readers on different engines agree on the same bytes. `encodeTerms` writes the bytes and
 reads them back, so it never gives bytes a reader refuses; it does not normalise (the form applies
 core's text rule first). The salt is an argument: this package draws nothing. A hash of 0 means
-draw another salt.
+draw another salt. The tag is crypto's `TAGS.TERMS` (`TERMS_TAG`), registered there with the
+export's two; the export itself, which carries these bytes to a partner app, is crypto's
+(`packages/crypto/README.md`, "The hand-off export").
 
 The `offer` message carries the terms cut in two: the fields (the bytes before the letter's
 length, at most 4,180, `TERMS_FIELDS_MAX_BYTES`) and the letter as text. `splitTerms` cuts them;

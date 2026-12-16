@@ -34,6 +34,26 @@ checks made of it on 2026-12-03 say which pieces those are.
 Because the tags and programs differ, a Kalux message can never be mistaken for a Hewn one, and a
 hello in one app can never reset a conversation in the other.
 
+The tags live in crypto's registry (`packages/crypto/src/tags.ts`), except a few that are
+computed beside one program or page and named there. Those that other code must compute the same,
+a program in its circuit or a partner app reading the hand-off, are not hashed with crypto's
+BLAKE3 `taggedHash`:
+
+| Tag | What it makes | Hash | Where |
+|---|---|---|---|
+| `KALUX::NAME_KEY::v1` | A name's key | SHA3-256 | `kalux_names_v1`; chain's `name_key.ts` |
+| `KALUX::REQUEST_ID::v1` | A posting's request id | SHA3-256 | `kalux_jobs_v1`; chain's `requests.ts` |
+| `KALUX::OFFER_ID::v1`, `KALUX::JOB_ID::v1` | An offer id and a job id | Poseidon2, the tag as a field | `kalux_reviews_v1` |
+| `KALUX::MARK_EVIDENCE::v1` | A business mark's evidence commitment | SHA3-256 | crypto's registry; core's `business_mark.ts` |
+| `KALUX::TERMS::v1` | An offer's terms hash (`docs/architecture/HANDOFF.md`, part 4) | SHA3-256 | crypto's registry; core's `terms.ts` |
+| `KALUX::HANDOFF_EXPORT::v1` | The salt of a hand-off export's key (part 7) | PBKDF2-HMAC-SHA256 | crypto's registry and `handoff_export.ts` |
+| `KALUX::HANDOFF_LOCATOR::v1` | A hand-off export's locator (part 7) | SHA3-256 | crypto's registry and `handoff_export.ts` |
+
+`KALUX::HANDOFF::v1`, the hand-off value, will be the program's, beside the offer id and job id
+tags, when `kalux_reviews_v1` gains the hand-off (slice H2 of `docs/architecture/HANDOFF.md`);
+it is designed, not built. `KALUX::JOB_ABOUT::v1` (an offer's `about`) starts an HMAC-SHA256 input
+only the app computes (`app/src/reviews/about.ts`).
+
 ## Layout
 
 ```
@@ -311,8 +331,10 @@ on a business's profile. The program is `kalux_reviews_v1`; its bindings are cha
   its terms: one byte string whose salted hash (the first 31 bytes of SHA3-256 under
   `KALUX::TERMS::v1`, as a name's key is made) goes in the offer's private records, and the
   partner app the business picks, by id. Core holds the format, its strict reader, the hash and
-  the partner table of names (`packages/core/src/terms.ts`, `partners.ts`); no page writes or
-  reads terms yet, and the offer above carries none.
+  the partner table of names (`packages/core/src/terms.ts`, `partners.ts`); crypto holds the
+  export that carries the words to a partner app, sealed under the hand-off value and a code shown
+  once (`packages/crypto/src/handoff_export.ts`, part 7). No page writes or reads terms or makes
+  an export yet, and the offer above carries none.
 - **Accepting.** The customer's app lists the account's JobOffer records through Shield, checks
   each against the chain (sender, business account, whole-day deadline, more than
   `ACCEPT_WINDOW_BLOCKS` left: 1,200 blocks, about 45 minutes at the measured pace)
