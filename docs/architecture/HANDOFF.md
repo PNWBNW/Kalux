@@ -1840,7 +1840,9 @@ The eight decisions of 2026-12-13 are settled and are not asked again. These are
 2. **The terms fields.** This document adds, beyond the lists in the brief: a title in every
    kind; the day the pay week starts and the work days (kind 1); warranty days (kind 2); payment
    days and a price per unit (kind 3); and a letter of at most 16,000 bytes. It takes US dollars
-   only; USDCx waits for a format `02`. A read of part 4 before slice H3 freezes the vectors.
+   only; USDCx waits for a format `02`. Slice H3 built part 4 as written, with its vectors, before
+   this read; a change after it means new vectors, which is free until an offer is sent on a live
+   build.
    The program sees only the hash.
 3. **How long Hewn takes a hand-off after the deadline.** It is the partner's choice; this
    document suggests 90 days. Kalux's pages need the true number to say it.

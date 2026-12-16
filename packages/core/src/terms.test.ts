@@ -304,6 +304,31 @@ describe("the format rule", () => {
   const EDGE: [number, number][] = [[0x0020, 0x0020], [0x00a0, 0x00a0], [0x1680, 0x1680], [0x2000, 0x200a], [0x202f, 0x202f], [0x205f, 0x205f], [0x3000, 0x3000]];
   const isRefused = (c: number) => REFUSED.some(([a, b]) => c >= a && c <= b);
 
+  it("the lists above are part 4's own words, so they cannot drift from the document with the reader", () => {
+    const doc = readFileSync(join(SRC, "..", "..", "..", "docs", "architecture", "HANDOFF.md"), "utf8").replace(/\s+/g, " ");
+    // The code points named, in order, neighbours joined ("U+115F, U+1160" is one range, as above).
+    const ranges = (words: string): [number, number][] => {
+      const out: [number, number][] = [];
+      for (const m of words.matchAll(/U\+([0-9A-F]{4,5})(?: to U\+([0-9A-F]{4,5}))?/g)) {
+        const [a, b] = [parseInt(m[1]!, 16), parseInt(m[2] ?? m[1]!, 16)];
+        const last = out[out.length - 1];
+        if (last && last[1] + 1 === a) last[1] = b;
+        else out.push([a, b]);
+      }
+      return out;
+    };
+    const edge = /does not start or end with (.*?) or, in a block, U\+000A\./.exec(doc);
+    const none = /And it holds none of: (.*?), and all of U\+E0000 to U\+E0FFF except U\+E0100 to U\+E01EF\./.exec(doc);
+    expect(edge, "the edge sentence").not.toBeNull();
+    expect(none, "the refused sentence").not.toBeNull();
+    expect(ranges(edge![1]!)).toEqual(EDGE);
+    // "U+0000 to U+001F (but U+000A in a block)": the exception is the line break, not a range of its own.
+    const refused = ranges(none![1]!.replace(" (but U+000A in a block)", ""));
+    expect([...refused, [0xe0000, 0xe00ff], [0xe01f0, 0xe0fff]]).toEqual(REFUSED);
+    // The parse sees what it looks for: a list one code point off is not the document's.
+    expect(ranges("U+2000 to U+2009, U+202F")).not.toEqual(EDGE.slice(3, 5));
+  });
+
   it("refuses every refused code point inside a line and a block, each list's ends and each range whole", () => {
     for (const [a, b] of REFUSED) {
       for (let c = a; c <= b; c++) {
