@@ -1,15 +1,17 @@
 # The hand-off
 
-**Status: designed 2026-12-13; slices H3 and H4 built in core, H5 in crypto.** Core holds the
-terms format of part 4 with its hash, the partner table of part 9 and the deadlines of part 5
-(`packages/core/src/terms.ts`, `partners.ts`, `review.ts`), and the `offer` message of part 5
-with the `accept` message deleted and "accepted" read from the chain (`message.ts`,
-`application_flow.ts`, `conversation.ts`). Crypto holds the three tags of part 12 and the export
-of part 7 (`packages/crypto/src/handoff_export.ts`). No page uses them yet. Nothing
-else in this document is in the code yet and no program is deployed. The Leo change to
-`kalux_reviews_v1`, the rest of core, the app and the partner side each come in their own pull
-requests (the slices of part 13). The partner side (Hewn is the first partner) is not started;
-until it exists, Kalux's pages say "being built" about it (K-04).
+**Status: designed 2026-12-13; slice H2 built in the program, H3 and H4 in core, H5 in
+crypto.** Slice H2 built the program of part 3 (`programs/kalux_reviews_v1`, tested with `leo
+test` and `leo run` only, not deployed), chain's bindings for it and the app's existing offer and
+accept path; no page sends an offer until H7. Core holds the terms format of part 4 with its
+hash, the partner table of part 9 and the deadlines of part 5 (`packages/core/src/terms.ts`,
+`partners.ts`, `review.ts`), and the `offer` message of part 5 with the `accept` message deleted
+and "accepted" read from the chain (`message.ts`, `application_flow.ts`, `conversation.ts`).
+Crypto holds the three tags of part 12 and the export of part 7
+(`packages/crypto/src/handoff_export.ts`). No page uses them yet. Nothing else in this document
+is in the code yet and no program is deployed. The rest of core, the app and the partner side
+each come in their own pull requests (the slices of part 13). The partner side (Hewn is the first
+partner) is not started; until it exists, Kalux's pages say "being built" about it (K-04).
 
 This is the specification of how an accepted job offer in Kalux becomes a private hand-off that a
 partner app makes an agreement from. It is written for two readers: the person changing
@@ -1681,8 +1683,15 @@ named by their row, since line numbers move:
     deadline moved later, or was accepted, and whether the accepted offer had been extended. Not
     who or to whom, when the fee is private. Anyone can count each across all of Kalux; while few
     accounts use it, the time of a call can point to a business known to be hiring | Everyone".
-  - "The customer's account", who knows: add "and whoever holds the onward account: the network
-    seals the signer's address into every record for its owner".
+  - "The customer's account", who knows: "The business (it made the offer), Shield's proving
+    service while it proves, a partner app either side opens its account in (the business's
+    `JobAccepted` holds the onward account, the acceptor's own unless it names another, beside
+    the job id), and whoever holds the onward account: the network seals the signer's address
+    into every record for its owner. Someone who knows when the customer hired the business may
+    match the review's height".
+  - "That two reviews share a customer", who knows: "The business, Shield's proving service, and
+    a partner app either side opens its account in: the business's `JobAccepted` pairs each job
+    id with an onward account, and the acceptor's tickets carry their job ids".
   - "Offers, tickets, authored records" becomes: "Offers, copies, slips, tickets, hand-off
     records, authored records | Private records | Nothing | Their owners, through their view
     keys, and any app an owner connects with a grant on this program's records, a partner app
@@ -1834,6 +1843,13 @@ first line, and each `@should_fail` among them passed for that wrong reason. So 
    belong to the signer": the network's rule, not a line of the program); `extend` and
    `accept_extended` through `kalux_relay_reviews` (`assert.eq self.caller self.signer`); and
    `review` with a ticket at `MAX_ACCEPT_BY` and `valid_until` 4,294,967,295, which must run.
+3. A retire pass (`admin_retire_tests/`, added in H2's review): `retire_partner` needs an id that
+   was added, and only the owner can add one, so "not the admin" would otherwise be refused for
+   want of an id whatever the admin check did. The admin pass's copy with `add_partner`'s admin
+   check removed, found exactly once there: a signer who is not the owner adds an id, and
+   `retire_partner`'s admin check alone refuses its retiring it, beside the same two calls signed
+   by the owner. A program in the middle is refused in the admin pass, whose admin check reads
+   the signer only for its own test programs, with the id active.
 
 A review after `accept_extended` cannot land in any pass where the business is the signer:
 `kalux_names_v1`'s `register` names its caller, which in `leo test` is a program. So the

@@ -333,8 +333,9 @@ on a business's profile. The program is `kalux_reviews_v1`; its bindings are cha
   block of a whole day. The offer carries `about`, 16 random bytes and the first 16 bytes of an
   HMAC-SHA256 of them under the conversation's pair key (`KALUX::JOB_ABOUT::v1`), so the
   customer's app takes only offers that belong to one of its own conversations, and the kind, the
-  terms hash and the partner id its caller gives. Kalux moves no money: once an offer is accepted,
-  paying for the work happens in Hewn.
+  terms hash and the partner id its caller gives. Kalux moves no money: accepting gives each side
+  a private hand-off record, and making the agreement and paying from it in a partner app (Hewn
+  is the first) is being built (decision 17).
 - **The terms, being built** (decision 23, `docs/architecture/HANDOFF.md`). An offer carries its
   terms: one byte string whose salted hash (the first 31 bytes of SHA3-256 under
   `KALUX::TERMS::v1`, as a name's key is made) goes in the offer's private records, and the

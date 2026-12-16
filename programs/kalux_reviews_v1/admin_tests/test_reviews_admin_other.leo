@@ -1,15 +1,17 @@
 // Tests for kalux_reviews_v1's admin functions, part 2 of 3: signed by an account that is not the owner. programs/run_tests.py makes a
 // throwaway account for each run and writes its private key in place of OTHER_SIGNER_PRIVATE_KEY
 // in a temporary copy of this file; no key is kept in the repository. run_tests.py runs admin_tests/ against
-// a copy in which the admin check reads the signer (`std::ctx::signer()`) in place of the caller,
-// so the development account, the program's owner, passes it from a test program, and in which
+// a copy in which the admin check reads the signer (`std::ctx::signer()`) in place of the caller
+// when the caller is one of that folder's test programs (run_tests.py, ADMIN_LINE_MARKER), so the
+// development account, the program's owner, passes it from a test program, and in which
 // the direct-call check also lets this folder's test programs and kalux_party_reviews call, as in
 // direct_tests/ (see test_kalux_reviews_v1_direct.leo for who is who). Nothing else changes.
 // That the admin functions refuse a call through a program, even when the owner signs, is
 // tested where the check reads the caller, as committed: for `remove` and `remove_reply` in
 // direct_tests/test_kalux_reviews_v1_state.leo (a review and a reply exist there, so only the
-// admin check can refuse), for `set_offer_fee`, `add_partner` and `retire_partner` as deployed, in
-// tests/test_kalux_reviews_v1_check.leo.
+// admin check can refuse), for `set_offer_fee` and `add_partner` as deployed, in
+// tests/test_kalux_reviews_v1_check.leo, and for `add_partner` and `retire_partner` in this pass,
+// in test_reviews_partners.leo (through kalux_party_reviews, with the id active).
 import kalux_names_v1.aleo;
 import kalux_reviews_v1.aleo;
 
@@ -96,8 +98,9 @@ program test_reviews_admin_other.aleo {
         };
     }
 
-    // No id can be added by this signer, so this shows only that the call does not go through; the
-    // admin check is the first line of its on-chain code.
+    // No id can be added by this signer, so this shows only that the call does not go through. That
+    // `retire_partner` refuses this signer by its admin check alone, with the id active, is shown in
+    // the retire pass (../admin_retire_tests/test_reviews_retire_other.leo).
     @test(private_key = "OTHER_SIGNER_PRIVATE_KEY")
     @should_fail
     fn test_retire_partner_other_fails() -> Final {

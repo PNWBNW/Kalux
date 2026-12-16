@@ -72,13 +72,16 @@ until `open_registration` runs. The runner fails unless it finds GATE_LINE exact
      as deployed (tests/, signer_tests/); called directly (direct_tests/), against a copy in which
      that line also lets the folder's test programs and DIRECT_ACCOUNTS[program] call
      (DIRECT_STAND_IN); its admin functions the same way (admin_tests/), with the admin check also
-     reading the signer; and `leo run` of DIRECT_RUN's function on the committed program, directly
-     (it must work) and through a program in the middle (refused by the caller check). The runner
+     reading the signer only when the caller is one of that folder's test programs
+     (ADMIN_LINE_MARKER), so an admin call through kalux_party_reviews keeps that program as its
+     caller and must be refused by the admin check; and `leo run` of DIRECT_RUN's function on the
+     committed program, directly (it must work) and through a program in the middle (refused by
+     the caller check). The runner
      fails unless it finds DIRECT_LINE exactly DIRECT_FUNCTIONS[program] times. `leo run` also
      prints what a call hands to its on-chain code, which `leo test` cannot read: for each call in
      DIRECT_PUBLIC the runner fails unless those arguments are the ones written there and none of
      the records' private values named there is among them.
-     For kalux_reviews_v1 (docs/architecture/HANDOFF.md, part 13), three more things. First,
+     For kalux_reviews_v1 (docs/architecture/HANDOFF.md, part 13), four more things. First,
      programs/tags.py, which reproduces the program's domain tags from their bytes. Second, the
      extension pass (extension_tests/), whose copy is the direct-call copy with EXTENSION_LINES
      also changed, each found exactly once in `offer`: the business is the signer, and an offer
@@ -93,7 +96,11 @@ until `open_registration` runs. The runner fails unless it finds GATE_LINE exact
      function named. And from the built program it reads PUBLIC_SHAPE: `offer` hands its on-chain
      code nothing, `extend` has none, each acceptance hands exactly `valid_until`, no input of
      the four is public but `valid_until`, they make 2, 2, 3 and 3 records, and no function calls
-     another program.
+     another program. Fourth, the retire pass (admin_retire_tests/, exactly the files
+     RETIRE_LINES names): the admin pass's copy with RETIRE_LINES' line, the admin check of
+     `add_partner`, removed there only (found exactly once in that function), so a signer who is
+     not the owner can add an id and only `retire_partner`'s admin check can refuse that signer
+     retiring it, beside the same two calls signed by the owner, which work.
   9. Called by the signer, if the program has direct_tests/ (kalux_credentials_v1): `issue` and
      `revoke` refuse any caller but the signer (`assert_eq(issuer, std::ctx::signer());`,
      SIGNER_LINE, once in each), so as deployed every call from `leo test` is refused (tests/
@@ -306,6 +313,14 @@ EXTENSION_LINES = {
         ("assert_neq(to, business);", None),
     ]),
 }
+# The retire pass: the file it runs, and the function whose lines change (None: the line goes).
+# `retire_partner` needs an id `add_partner` added, and only the owner can add one, so in this
+# copy `add_partner` has no admin check: a signer who is not the owner adds an id, and only
+# `retire_partner`'s admin check can refuse that signer retiring it.
+RETIRE_LINES = {
+    "kalux_reviews_v1": ("admin_retire_tests", ["test_reviews_retire_other.leo"],
+                         "add_partner", [(ADMIN_CHECK, None)]),
+}
 # The public shape of the hand-off's functions, read from the built program: for each, the
 # arguments handed to its on-chain code by input name (None: it has no on-chain code), the inputs
 # that may be public, and how many records it makes. The record count is a property of the
@@ -359,6 +374,7 @@ def not_signers(record: str) -> tuple:
 # The middle program's refusal: the reviews function's own first line, the caller check.
 BY_CALLER = ("caller", "assert.eq self.caller self.signer")
 WIDE = "452312848583266388373324160190187140051835877600158453279131187530910662656field"
+TOP = "7237005577332262213973186563042994240829374041602535252466099000494570602496field"
 # `leo run` on the committed program (no line changed) with hand-written records, the
 # development account signing: (label, folder, function, arguments, what must happen).
 # docs/architecture/HANDOFF.md, part 3, "What was tried", and part 13.
@@ -386,6 +402,9 @@ RUN_CASES = {
         ("offer, nonce 0", "", "offer", offer_args(nonce="0field"), refused_by("assert.neq nonce 0field")),
         ("offer, nonce wider than 31 bytes", "", "offer", offer_args(nonce=WIDE),
          refused_by("assert.eq not(serialize.bits.raw(nonce, (field))[248u32]) true")),
+        # The highest bit a field below the modulus can set with no bit from 248 to 251: 2^252.
+        ("offer, nonce with bit 252 set", "", "offer", offer_args(nonce=TOP),
+         refused_by("assert.eq not(serialize.bits.raw(nonce, (field))[252u32]) true")),
         ("offer, through a program in the middle", RELAY, "offer", offer_args(), BY_CALLER),
         # accept: the job id and the hand-off value of part 3, three records whatever the partner.
         ("accept, offer id 42, salt 11, partner 1", "", "accept",
@@ -705,11 +724,14 @@ def direct_lines_once(name: str, text: str) -> bool:
         return False
     return True
 
-def run_stand_in(leo: str, name: str, folder: str, admin: bool, extension: bool = False) -> bool:
-    """`leo test` on `folder` (direct_tests/, admin_tests/ or extension_tests/) against a copy in
-    which DIRECT_LINE also lets that folder's test programs and DIRECT_ACCOUNTS[name] call; with
-    `admin`, the admin check reads the signer (as in run_admin); with `extension`, the lines of
-    EXTENSION_LINES change too. A file with OTHER_SIGNER_PRIVATE_KEY gets a throwaway key."""
+def run_stand_in(leo: str, name: str, folder: str, admin: bool, extension: bool = False,
+                 retire: bool = False) -> bool:
+    """`leo test` on `folder` (direct_tests/, admin_tests/, extension_tests/ or
+    admin_retire_tests/) against a copy in which DIRECT_LINE also lets that folder's test programs
+    and DIRECT_ACCOUNTS[name] call; with `admin`, the admin check reads the signer when the caller
+    is one of that folder's test programs (ADMIN_LINE_MARKER), and the caller otherwise; with
+    `extension`, the lines of EXTENSION_LINES change too; with `retire`, those of RETIRE_LINES. A
+    file with OTHER_SIGNER_PRIVATE_KEY gets a throwaway key."""
     with tempfile.TemporaryDirectory(prefix="kalux-leo-") as tmp:
         tmp_path = Path(tmp)
         program = copy_programs(tmp_path) / name
@@ -725,9 +747,19 @@ def run_stand_in(leo: str, name: str, folder: str, admin: bool, extension: bool 
         allowed = "".join(f" || std::ctx::caller() == {n}.aleo" for n in names + DIRECT_ACCOUNTS[name])
         text = text.replace(DIRECT_LINE, DIRECT_STAND_IN.format(programs=allowed))
         if admin:
-            text = text.replace(ADMIN_LINE, ADMIN_LINE_TEST)
+            is_test = " || ".join(f"std::ctx::caller() == {n}.aleo" for n in names)
+            text = text.replace(ADMIN_LINE, ADMIN_LINE_MARKER.format(tests=is_test))
         if extension:
             text = extension_copy(name, text)
+            if text is None:
+                return False
+        if retire:
+            _, files, function, lines = RETIRE_LINES[name]
+            held = sorted(p.name for p in source.glob("*.leo"))
+            if held != sorted(files):
+                print(f"{name}: FAIL - {folder}/ holds {held}; expected exactly {sorted(files)}")
+                return False
+            text = function_copy(name, text, function, lines)
             if text is None:
                 return False
         main.write_text(text)
@@ -735,7 +767,8 @@ def run_stand_in(leo: str, name: str, folder: str, admin: bool, extension: bool 
         for old in tests.glob("*.leo"):
             old.unlink()
         fill_signer(leo, source, tests, tmp_path)
-        what = "admin functions, called directly" if admin else "the extension pass" if extension else "called directly"
+        what = ("the retire pass" if retire else "admin functions, called directly" if admin
+                else "the extension pass" if extension else "called directly")
         return leo_test(leo, f"{name} ({what})", program)
 
 def run_direct_leo(leo: str, name: str) -> bool:
@@ -911,7 +944,10 @@ def public_shape(name: str, aleo: str, source: str) -> bool:
             handed = [names[int(r[1:])] if re.fullmatch(r"r\d+", r) and int(r[1:]) < len(names) else r for r in regs]
             chain_ok = found is not None and finalize and handed == onchain
         good = every and pubs == public and made == records and chain_ok
-        where = "no on-chain code" if handed is None else f"on-chain arguments {handed}"
+        if handed is None:
+            where = "on-chain code found" if asyncs or finalize else "no on-chain code"
+        else:
+            where = f"on-chain arguments {handed}"
         print(f"{'ok  ' if good else 'FAIL'} {function}: {where}, public inputs {pubs}, {made} records made")
         ok = ok and good
     calls = re.findall(r"^\s*call (\S+\.aleo/\S+)", aleo, re.M)
@@ -931,6 +967,12 @@ def extension_copy(name: str, text: str) -> str | None:
     """The program's text with EXTENSION_LINES[name] changed in its function only, or None when a
     line is not found exactly once there."""
     function, lines = EXTENSION_LINES[name]
+    return function_copy(name, text, function, lines)
+
+
+def function_copy(name: str, text: str, function: str, lines: list) -> str | None:
+    """The program's text with each (line, what it becomes) of `lines` changed in `function` only,
+    or None when a line is not found exactly once there (None as what it becomes: the line goes)."""
     start = text.find(f"\n    fn {function}(")
     end = text.find("\n    fn ", start + 1)
     if start < 0 or end < 0:
@@ -960,6 +1002,8 @@ def run_direct_program(leo: str, name: str) -> bool:
         ok = run_stand_in(leo, name, "admin_tests", admin=True) and ok
     if name in EXTENSION_LINES:
         ok = run_stand_in(leo, name, "extension_tests", admin=False, extension=True) and ok
+    if name in RETIRE_LINES:
+        ok = run_stand_in(leo, name, RETIRE_LINES[name][0], admin=True, retire=True) and ok
     return run_direct_leo(leo, name) and ok
 
 def signer_lines_ok(name: str, text: str) -> bool:

@@ -7,8 +7,10 @@
 // here only the caller check can refuse them: `offer` because the caller is not the signer,
 // `set_offer_fee` and `add_partner` because the caller is not the owner (the development account,
 // the owner in `leo test`, signs). `retire_partner` needs an id `add_partner` added, which as
-// deployed no test can add, so its two tests show only that the calls do not go through; its
-// admin check runs first, and admin_tests/ has the rest of it.
+// deployed no test can add, so its two tests show only that the calls do not go through. Its
+// admin check alone refuses a program in the middle in admin_tests/test_reviews_partners.leo
+// (test_retire_party_fails) and another signer in the retire pass
+// (admin_retire_tests/test_reviews_retire_other.leo), each with the id active.
 // `reply`, `remove` and `remove_reply` are called on a job with no review, because as deployed no
 // review can be made (`offer` refuses every call), so they would be refused here whatever their
 // caller checks did: these six tests show only that the calls do not go through. Their caller

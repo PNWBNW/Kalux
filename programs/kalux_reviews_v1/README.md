@@ -61,7 +61,7 @@ sizes. No fee measured.
 |---|---|
 | `src/main.leo` | The program; imports `kalux_names_v1` |
 | `program.json` | Leo 4.4.6 manifest; `kalux_party_reviews` and `kalux_relay_reviews` are test-only dependencies |
-| `tests/test_kalux_reviews_v1_check.leo` | As deployed: a control, and every function reachable without a record refused from the test program and through a program in the middle (15 must fail). Only `offer`, `set_offer_fee`, `add_partner` and `retire_partner` are refused there by their caller check alone; its header says where the others' are proven |
+| `tests/test_kalux_reviews_v1_check.leo` | As deployed: a control, and every function reachable without a record refused from the test program and through a program in the middle (15 must fail). Only `offer`, `set_offer_fee` and `add_partner` are refused there by their caller check alone; `retire_partner`'s two there only show the call does not go through (an id that was never added); its header says where the others' are proven |
 | `signer_tests/test_kalux_reviews_v1_signer.leo` | As deployed, as a throwaway signer: a control, `offer` and `set_offer_fee` refused |
 | `direct_tests/test_kalux_reviews_v1_direct.leo` | Called directly (the stand-in pass): 21 that must work, with the mappings read back |
 | `direct_tests/test_kalux_reviews_v1_input.leo` | Called directly: a control and 21 that must fail on their inputs, the bounds of `valid_until` among them |
@@ -70,9 +70,10 @@ sizes. No fee measured.
 | `direct_tests/test_reviews_handoff.leo` | Called directly: the hand-off's cases that need no slip, 11 that must work and 8 that must fail, each beside its twin (the three records, onward, kind, terms, `ext`, partner 0 and an unlisted one, an offer sent twice, two copies with their own deadlines) |
 | `extension_tests/test_reviews_extend.leo` | The extension pass (`../run_tests.py`): `extend`, 4 that must work and 5 that must fail |
 | `extension_tests/test_reviews_slips.leo` | The extension pass: `accept_extended` and slips, 12 that must work and 15 that must fail |
-| `admin_tests/test_kalux_reviews_v1_admin.leo` | The admin's functions called directly: 6 that must work and 10 that must fail |
+| `admin_tests/test_kalux_reviews_v1_admin.leo` | The admin's functions called directly (the admin check reads the signer for this folder's test programs only, the caller otherwise): 6 that must work and 10 that must fail |
 | `admin_tests/test_reviews_admin_other.leo` | The admin's functions signed by an account that is not the owner: a control and 5 that must fail |
-| `admin_tests/test_reviews_partners.leo` | The partner list: 4 that must work and 5 that must fail |
+| `admin_tests/test_reviews_partners.leo` | The partner list: 4 that must work and 7 that must fail, `add_partner` and `retire_partner` through `kalux_party_reviews` while the owner signs among them (the id active, so only the admin check refuses) |
+| `admin_retire_tests/test_reviews_retire_other.leo` | The retire pass (`../run_tests.py`, `RETIRE_LINES`): the admin pass's copy with `add_partner`'s admin check removed, so a signer who is not the owner adds an id and `retire_partner`'s admin check alone refuses its retiring it, beside the owner's twin: 2 that must work and 1 that must fail |
 
 The refusals that need a record of another account (someone else's slip, offer or copy, a slip
 from another business) and the vectors of `docs/architecture/HANDOFF.md`, part 3, are `leo run`

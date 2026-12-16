@@ -2,12 +2,16 @@
 // the owner. Run with the rest of admin_tests/ (see test_reviews_admin_other.leo for the pass):
 // the admin check reads the signer, the development account, which owns the program in
 // `leo test`. Each test that must fail stands beside a twin that passes and differs only in the
-// faulty call, named in its comment. That a program in the middle is refused, even when the owner
-// signs, is tested where the check reads the caller, as committed
-// (tests/test_kalux_reviews_v1_check.leo); a signer that is not the owner, in
-// test_reviews_admin_other.leo.
+// faulty call, named in its comment. In this pass the admin check reads the signer only when the
+// caller is one of admin_tests/' test programs (run_tests.py, ADMIN_LINE_MARKER), so a call through
+// kalux_party_reviews keeps that program as its caller and is refused by the admin check, even
+// though the owner signs: test_add_party_fails and test_retire_party_fails, where the id is
+// active, so nothing else could refuse it. A signer that is not the owner: `add_partner` in
+// test_reviews_admin_other.leo, `retire_partner` in the retire pass
+// (../admin_retire_tests/test_reviews_retire_other.leo).
 import kalux_names_v1.aleo;
 import kalux_reviews_v1.aleo;
+import kalux_party_reviews.aleo;
 
 // 14 days of blocks: a deadline the test ledger's height (below 100) is always before.
 const AB: u32 = 403200u32;
@@ -51,6 +55,14 @@ program test_reviews_partners.aleo {
         return final { f1.run(); };
     }
 
+    // Twin: test_add_partner_once, through a program in the middle while the owner signs.
+    @test
+    @should_fail
+    fn test_add_party_fails() -> Final {
+        let f1: Final = kalux_party_reviews.aleo::add_partner(65535u16);
+        return final { f1.run(); };
+    }
+
     // Twin: test_add_partner_once, the same id added a second time.
     @test
     @should_fail
@@ -60,7 +72,7 @@ program test_reviews_partners.aleo {
         return final { f1.run(); f2.run(); };
     }
 
-    // An id added and retired. The twin of the four below.
+    // An id added and retired. The twin of the five below.
     @test
     fn test_retire_once() -> Final {
         let f1: Final = kalux_reviews_v1.aleo::add_partner(1u16);
@@ -69,6 +81,16 @@ program test_reviews_partners.aleo {
             f1.run(); f2.run();
             assert_eq(kalux_reviews_v1.aleo::partners.get(1u16), 2u8);
         };
+    }
+
+    // Twin: test_retire_once, retired through a program in the middle while the owner signs. The
+    // id is active, so only the admin check can refuse it.
+    @test
+    @should_fail
+    fn test_retire_party_fails() -> Final {
+        let f1: Final = kalux_reviews_v1.aleo::add_partner(1u16);
+        let f2: Final = kalux_party_reviews.aleo::retire_partner(1u16);
+        return final { f1.run(); f2.run(); };
     }
 
     // Twin: test_retire_once, then added again: a retired id never becomes active again.

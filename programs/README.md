@@ -27,7 +27,7 @@ programs/
   kalux_opportunities_v1/  src/main.leo, program.json, tests/, direct_tests/, admin_tests/, time_tests/, README.md
   kalux_marks_v1/      src/main.leo, program.json, tests/, signer_tests/, admin_tests/, marker_tests/, expiry_tests/, README.md
   kalux_credentials_v1/ src/main.leo, program.json, tests/, direct_tests/, README.md
-  kalux_reviews_v1/    src/main.leo, program.json, tests/, signer_tests/, direct_tests/, admin_tests/, extension_tests/, README.md
+  kalux_reviews_v1/    src/main.leo, program.json, tests/, signer_tests/, direct_tests/, admin_tests/, extension_tests/, admin_retire_tests/, README.md
   testing/             programs for the tests only, never deployed (see Tests)
   run_tests.py         runs every program's tests; CI runs it
   measure.py           measures every program against the deployment limits; CI runs it
@@ -1236,8 +1236,14 @@ stand in for accounts that sign for themselves. In that pass the test program an
 `kalux_party_reviews` are the business accounts, and the signer, the development account, is the
 customer, whose calls the test program makes for it (only the signer can spend the records it
 owns). `kalux_relay_reviews`, a program in the middle, is never a stand-in, so it is refused there
-too. The admin's functions run the same way, with the admin check also reading the signer, as in
-the other programs' admin pass. And `leo run`, on the program as committed, runs `offer` directly
+too. The admin's functions run the same way, with the admin check also reading the signer when
+the caller is one of `admin_tests/`' test programs and the caller otherwise (`ADMIN_LINE_MARKER`,
+as in `kalux_marks_v1`'s), so an admin call through `kalux_party_reviews` is refused by the admin
+check while the owner signs. `retire_partner` needs an id that was added, and only the owner can
+add one, so a pass of its own, the retire pass (`admin_retire_tests/`, `RETIRE_LINES`), runs on the
+admin pass's copy with `add_partner`'s admin check removed, found exactly once there: a signer who
+is not the owner adds an id, and `retire_partner`'s admin check alone refuses its retiring it,
+beside the same two calls signed by the owner, which work. And `leo run`, on the program as committed, runs `offer` directly
 (the development account signs; the `JobOffer` names it as `business`) and through
 `kalux_relay_reviews` (refused by `assert.eq self.caller self.signer`).
 
@@ -1267,14 +1273,18 @@ caller check of the function named. That is how a refusal that needs two account
 copy of another business's, is shown: `leo test` has one signer.
 
 Where each refusal by caller is proven. As deployed no review can exist (`offer` refuses every
-call in `leo test`), so `tests/` shows the caller check alone only for `offer` and
-`set_offer_fee`; its calls to `reply`, `remove` and `remove_reply` are on a job with no review
-and would be refused anyway. With a review and a reply in place: `reply` through
+call in `leo test`), so `tests/` shows the caller check alone only for `offer`, `set_offer_fee`
+and `add_partner`; its calls to `reply`, `remove` and `remove_reply` are on a job with no review,
+and its two to `retire_partner` on an id that was never added, so they would be refused anyway. With a review and a reply in place: `reply` through
 `kalux_relay_reviews` (`test_reply_relayed_fails`), and `remove` and `remove_reply` from a
 program in the middle while the program's owner signs, in the direct-call pass, where the admin
 check is as committed (`test_remove_in_the_middle_fails`, `test_remove_reply_middle_fails`,
 `test_remove_party_middle_fails`, `test_reply_removal_party_fails`, with the control
-`test_review_and_reply_exist`). Another signer is refused in the admin pass.
+`test_review_and_reply_exist`). `add_partner` and `retire_partner` through `kalux_party_reviews`
+while the owner signs, with the id active, in the admin pass (`test_add_party_fails`,
+`test_retire_party_fails` in `admin_tests/test_reviews_partners.leo`). Another signer is refused
+in the admin pass (`admin_tests/test_reviews_admin_other.leo`), and for `retire_partner`, with the
+id active, in the retire pass (`admin_retire_tests/test_reviews_retire_other.leo`).
 
 ## Deployment sizes, measured
 
@@ -1668,8 +1678,8 @@ Nothing counts anything: no number of marks per marker or per business (K-03).
 | The last block an acceptance or a review may land in (`valid_until`) | The one on-chain argument of `accept` and of `accept_extended`; the first of `review`'s | What the acceptor's app named: always 1,200 blocks after the height it read, a little after the one the call landed in, which is public anyway. The app refuses before Shield is asked once that block would not be below the bound (the deadline the acceptance uses, which is the slip's when a slip is used, or the end of the review window), so it never names the bound | Everyone |
 | An offer's deadlines (`accept_by`): its first and each extension's | Nowhere on chain: a private member of the offer, its copy, each slip, the ticket and the two hand-off records | Nothing from the chain, since the app never names one as a `valid_until` | The two parties, whoever holds the onward account, a partner app either side opens its account in, and Shield's proving service |
 | That an `offer`, an `extend`, an `accept` or an `accept_extended` happened | The function name | That some offer was made, had its deadline moved later, or was accepted, and whether the accepted offer had been extended. Not who or to whom, when the fee is private. Anyone can count each across all of Kalux; while few accounts use it, the time of a call can point to a business known to be hiring | Everyone |
-| The customer's account | Nowhere on chain: the records' owners are encrypted; the offer id is a hash with a secret nonce and is never public; the job id is a hash of it with the customer's salt | Nothing from the chain | The business (it made the offer) and Shield's proving service while it proves, and whoever holds the onward account: the network seals the signer's address into every record for its owner. Someone who knows when the customer hired the business may match the review's height |
-| That two reviews share a customer | Nowhere | Nothing from the chain | The business and Shield's proving service |
+| The customer's account | Nowhere on chain: the records' owners are encrypted; the offer id is a hash with a secret nonce and is never public; the job id is a hash of it with the customer's salt | Nothing from the chain | The business (it made the offer), Shield's proving service while it proves, a partner app either side opens its account in (the business's `JobAccepted` holds the onward account, the acceptor's own unless it names another, beside the job id), and whoever holds the onward account: the network seals the signer's address into every record for its owner. Someone who knows when the customer hired the business may match the review's height |
+| That two reviews share a customer | Nowhere | Nothing from the chain | The business, Shield's proving service, and a partner app either side opens its account in: the business's `JobAccepted` pairs each job id with an onward account, and the acceptor's tickets carry their job ids |
 | Offers, copies, slips, tickets, hand-off records, authored records | Private records | Nothing | Their owners, through their view keys, and any app an owner connects with a grant on this program's records, a partner app included |
 | The partner list | `partners`, `add_partner`'s and `retire_partner`'s inputs | Which partner apps are listed and since when. Nothing about any offer | Everyone |
 
@@ -1943,8 +1953,9 @@ is tested").
 | `kalux_marks_v1` | A mark at its expiry | 5 | 4 | 1 |
 | `kalux_reviews_v1` | As deployed | 19 | 2 | 17 |
 | `kalux_reviews_v1` | Called directly | 91 | 36 | 55 |
-| `kalux_reviews_v1` | Admin functions, called directly | 31 | 11 | 20 |
+| `kalux_reviews_v1` | Admin functions, called directly | 33 | 11 | 22 |
 | `kalux_reviews_v1` | The extension pass | 36 | 16 | 20 |
+| `kalux_reviews_v1` | The retire pass | 3 | 2 | 1 |
 | `kalux_credentials_v1` | As deployed | 10 | 2 | 8 |
 | `kalux_credentials_v1` | Called by the signer | 31 | 8 | 23 |
 | All | | 372 | 104 | 268 |

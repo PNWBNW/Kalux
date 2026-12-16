@@ -2,8 +2,9 @@
 
 A business sends a job offer from a conversation; the customer finds it, checks it and accepts
 it. Accepting is what will later let the customer review the business (`kalux_reviews_v1`,
-decision 18 in `docs/plan/PLAN.md`). Kalux never moves the money for a job: once an offer is accepted,
-paying for the work happens in Hewn (decision 17). The program is not deployed, so on the real
+decision 18 in `docs/plan/PLAN.md`). Kalux never moves the money for a job: accepting gives each
+side a private hand-off record, and making the agreement and paying from it in a partner app (Hewn
+is the first) is being built (decision 17). The program is not deployed, so on the real
 build every page says job offers are being built and nothing is sent.
 
 The customer of an accepted job then reviews it, revises the review once and may withdraw it; the
