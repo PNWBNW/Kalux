@@ -457,3 +457,19 @@ describe("receiving (H8)", () => {
     });
   });
 });
+
+describe("the onward account typed in the accept form (the review of slice H8)", () => {
+  it("a typo, the zero address and the business's own account are each refused with their own words before the confirm step; a good address goes on to it", async () => {
+    const { onwardProblem } = await import("./OfferPanel");
+    const { ZERO_ADDRESS } = await import("@kalux/chain");
+    const last = ADDRESS.at(-1)!;
+    const typo = ADDRESS.slice(0, -1) + (last === "q" ? "p" : "q");
+    expect(onwardProblem(typo, OTHER)).toBe(OFFERS.accept.onward.bad);
+    expect(onwardProblem("aleo1", OTHER)).toBe(OFFERS.accept.onward.bad);
+    expect(onwardProblem(ZERO_ADDRESS, OTHER)).toBe(OFFERS.accept.onward.zero);
+    expect(onwardProblem(OTHER, OTHER)).toBe(OFFERS.accept.onward.business);
+    expect(onwardProblem(ADDRESS, OTHER)).toBeNull();
+    const words = [OFFERS.accept.onward.bad, OFFERS.accept.onward.zero, OFFERS.accept.onward.business];
+    expect(new Set(words).size).toBe(3);
+  });
+});

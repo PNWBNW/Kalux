@@ -12,10 +12,9 @@
 import { BriefcaseBusiness, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useId, useState } from "react";
-import { isAddress } from "@kalux/chain";
 import { type Conversation, type LocalId, NO_PARTNER, type OfferedJob, partnerApp, theirHello } from "@kalux/core";
 import type { ExtendSend, OfferSend } from "../../reviews/kept";
-import { ACCEPT_WINDOW_BLOCKS, type FoundOffer, beforeBound } from "../../reviews/service";
+import { ACCEPT_WINDOW_BLOCKS, type FoundOffer, beforeBound, onwardRefusal } from "../../reviews/service";
 import { EmptyState } from "../app/EmptyState";
 import { Banner, RadioGroup, TextField } from "../app/Field";
 import { useAccountIfAny } from "../app/session";
@@ -323,6 +322,17 @@ function PartnerWords({ partner }: { partner: number }) {
   );
 }
 
+/**
+ * What is wrong with a typed onward account, in the form's words, before the confirm step: not an
+ * address (a typo fails its checksum), the zero address, or the business's own. The service
+ * refuses the same before Shield (`onwardRefusal`); this only says so sooner.
+ */
+export function onwardProblem(address: string, business: string): string | null {
+  const why = onwardRefusal(address, business);
+  const A = OFFERS.accept.onward;
+  return why === null ? null : why === "onward_zero" ? A.zero : why === "onward_business" ? A.business : A.bad;
+}
+
 export type OnwardChoice = "mine" | "other";
 /** Where the accept form starts: this account, nothing typed, nothing to confirm. Tests and the sample start it elsewhere. */
 export type AcceptStart = { readonly choice: OnwardChoice; readonly typed: string; readonly confirming: string | null };
@@ -371,8 +381,8 @@ export function AcceptForm({ offer, model, onDone, start }: { offer: FoundOffer;
           return;
         }
         const address = typed.trim();
-        if (!isAddress(address)) return setError(A.bad);
-        if (address === offer.account) return setError(A.business);
+        const problem = onwardProblem(address, offer.account);
+        if (problem !== null) return setError(problem);
         setError(null);
         setConfirming(address);
       }}

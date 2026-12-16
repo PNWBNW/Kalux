@@ -233,8 +233,10 @@ export type AcceptRefusal =
   | "no_conversation"
   | Exclude<OfferState, "open" | "accepting" | "unchecked">
   | "already_accepted"
-  /** The account named for the hand-off is not an address, or is the zero address. */
+  /** The account named for the hand-off is not an address (a typo fails its checksum). */
   | "bad_onward"
+  /** The account named for the hand-off is the zero address, which no one holds: both acceptances refuse it. */
+  | "onward_zero"
   /** The account named for the hand-off is the business that made the offer: both acceptances refuse it. */
   | "onward_business"
   /** Another account was named for an offer that names no partner app: there is no hand-off to take, so it is always this account. */
@@ -1411,8 +1413,9 @@ async function keepTickets(deps: OffersDeps, tickets: ReadonlyMap<string, { job:
 }
 
 /** Whether an account may be named to take the hand-off of an offer from `business`: an address, not the zero address, not the business (both acceptances refuse those). */
-function onwardRefusal(onward: unknown, business: string): AcceptRefusal | null {
-  if (typeof onward !== "string" || !isAddress(onward) || onward === ZERO_ADDRESS) return "bad_onward";
+export function onwardRefusal(onward: unknown, business: string): "bad_onward" | "onward_zero" | "onward_business" | null {
+  if (typeof onward !== "string" || !isAddress(onward)) return "bad_onward";
+  if (onward === ZERO_ADDRESS) return "onward_zero";
   return onward === business ? "onward_business" : null;
 }
 
@@ -1483,7 +1486,10 @@ export async function acceptOffer(deps: OffersDeps, offerId: string, onward: str
     if (!salt || copyNonce === null) return { ok: false, reason: "bad_input" };
     const validUntil = found.height + ACCEPT_WINDOW_BLOCKS;
     const call = slip === null ? acceptInputs(copy.record, salt, to, validUntil) : acceptExtendedInputs(copy.record, slip.record, salt, to, validUntil);
-    if (!call.ok) return { ok: false, reason: call.reason === "past_accept_by" ? "past_accept_by" : call.reason === "onward_business" ? "onward_business" : "bad_input" };
+    if (!call.ok) {
+      const why = call.reason;
+      return { ok: false, reason: why === "past_accept_by" || why === "onward_business" ? why : why === "zero_address" ? "onward_zero" : why === "bad_address" ? "bad_onward" : "bad_input" };
+    }
     const kind = offer.kind as TermsKind;
     const at = deps.now();
     const asking = await change<AcceptSend, AcceptRefusal>(deps.session, at, (s) => {

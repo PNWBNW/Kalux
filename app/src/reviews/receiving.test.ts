@@ -448,7 +448,7 @@ describe("the onward account", () => {
     await raw(t, { partner: 1 });
     const id = (await found(t.them)).offers[0]!.offerId;
     await refused(t.them, id, "onward_business", ADDRESS_B);
-    await refused(t.them, id, "bad_onward", ZERO_ADDRESS);
+    await refused(t.them, id, "onward_zero", ZERO_ADDRESS);
     await refused(t.them, id, "bad_onward", "aleo1notanaddress");
     expect((await store(t.them)).sends.accepts).toEqual([]);
     expect(await acceptOffer(t.them.offers, id, ADDRESS_C)).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
@@ -491,3 +491,182 @@ describe("the onward account", () => {
   });
 });
 
+
+describe("attacks on the acceptor's check (the review of slice H8)", () => {
+  /** The slip Ben's last extend made for Ana, as held. */
+  const lastSlip = (t: Pair) => t.fake.held.filter((h) => h.recordName === "Extension").at(-1)!;
+  /** `extend` signed by hand from the copy of Ben's with this deadline. */
+  const extendFrom = (t: Pair, from: number, to: number) => {
+    const copy = copies(t).find((c) => {
+      const d = decodeOfferCopyRecord(c);
+      return d.ok && d.value.acceptBy === from;
+    })!;
+    const call = extendInputs(copy, to);
+    if (!call.ok) throw new Error(call.reason);
+    expect(t.fake.run(ADDRESS_B, call.value)).toBe("accepted");
+  };
+
+  it("a slip from another business is ignored: the offer keeps its own deadline and `accept`; the same slip from its business counts", async () => {
+    for (const from of [ADDRESS_C, ADDRESS_B]) {
+      const t = await pair();
+      await raw(t, { acceptBy: day(t, 7) });
+      rawExtend(t, day(t, 40));
+      // The slip as a changed program could mint it: the same offer id, another business.
+      const slip = lastSlip(t);
+      const at = t.fake.held.indexOf(slip);
+      t.fake.held[at] = { ...slip, plaintext: slip.plaintext.replace(`business: ${ADDRESS_B}`, `business: ${from}`) };
+      expect(t.fake.held[at]!.plaintext).toContain(`business: ${from}`);
+      const offer = (await found(t.them)).offers[0]!;
+      const counts = from === ADDRESS_B;
+      expect([from, offer]).toMatchObject([from, { state: "open", extended: counts, acceptBy: counts ? day(t, 40) : day(t, 7) }]);
+      expect((await acceptOffer(t.them.offers, offer.offerId)).ok).toBe(true);
+      expect(t.them.port.sent[0]!.function).toBe(counts ? ACCEPT_EXTENDED_FN : ACCEPT_FN);
+    }
+  });
+
+  it("a slip for another offer extends only that offer, whatever its deadline", async () => {
+    const t = await pair();
+    await raw(t, { acceptBy: day(t, 7), seed: 1 });
+    await raw(t, { acceptBy: day(t, 21), seed: 2 });
+    // copies(t)[0] is the latest: the second offer's.
+    rawExtend(t, day(t, 40));
+    const offers = (await found(t.them)).offers;
+    expect(offers).toHaveLength(2);
+    const first = offers.find((o) => o.terms?.salt[0] === (1 * 31) % 256)!;
+    const second = offers.find((o) => o !== first)!;
+    expect(first).toMatchObject({ state: "open", extended: false, acceptBy: day(t, 7) });
+    expect(second).toMatchObject({ state: "open", extended: true, acceptBy: day(t, 40) });
+  });
+
+  it("a slip not later than the latest copy that counts is ignored: `accept` with that copy; a later one is sent with it", async () => {
+    for (const [to, extended] of [
+      [14, false],
+      [21, false],
+      [28, true],
+    ] as const) {
+      const t = await pair();
+      const a = await raw(t, { acceptBy: day(t, 7) });
+      await raw(t, { acceptBy: day(t, 21), nonce: a.nonce, about: a.about, words: false });
+      // A slip made from the earlier copy, which the program takes: later than that copy, not than the other.
+      extendFrom(t, day(t, 7), day(t, to));
+      const offer = (await found(t.them)).offers[0]!;
+      expect([to, offer]).toMatchObject([to, { state: "open", extended, acceptBy: extended ? day(t, to) : day(t, 21) }]);
+      expect((await acceptOffer(t.them.offers, offer.offerId)).ok).toBe(true);
+      const call = t.them.port.sent[0]!;
+      expect(call.function).toBe(extended ? ACCEPT_EXTENDED_FN : ACCEPT_FN);
+      expect(deadlineOf(call.inputs[0])).toBe(day(t, 21));
+    }
+  });
+
+  it("a copy whose deadline does not count never hides Accept, in either order Shield lists the copies", async () => {
+    for (const order of ["as made", "reversed"] as const) {
+      for (const odd of [(t: Pair) => day(t, 21) + 7, (t: Pair) => day(t, 367)]) {
+        const t = await pair();
+        const a = await raw(t, { acceptBy: odd(t) });
+        await raw(t, { acceptBy: day(t, 7), nonce: a.nonce, about: a.about, words: false });
+        if (order === "reversed") t.fake.held.reverse();
+        expect([order, (await found(t.them)).offers[0]]).toMatchObject([order, { state: "open", acceptBy: day(t, 7), copies: 2 }]);
+      }
+    }
+  });
+
+  it("words that hash to another offer's terms are never drawn for this one: each offer shows only the words its record hashes to", async () => {
+    const t = await pair();
+    const x = termsFor(1, 7);
+    const y = termsFor(1, 8);
+    // Offer X's record lands with no words of its own; the words of Y are in the conversation.
+    await raw(t, { seed: 7, words: false });
+    await words(t, y);
+    let r = await found(t.them);
+    expect(r.offers.map((o) => o.state)).toEqual(["no_terms"]);
+    expect(r.offers[0]!.termsBytes).toBeNull();
+    expect(r.words).toHaveLength(1);
+    // Y's record lands: Y shows Y's words; X still shows none.
+    await raw(t, { seed: 8, words: false });
+    r = await found(t.them);
+    expect(r.words).toEqual([]);
+    const byTerms = new Map(r.offers.map((o) => [o.termsBytes, o.state]));
+    expect(byTerms.get(toBase64Url(y))).toBe("open");
+    expect(byTerms.get(null)).toBe("no_terms");
+    expect(byTerms.has(toBase64Url(x))).toBe(false);
+    // Now X's own words arrive: both open, each with its own.
+    await words(t, x);
+    r = await found(t.them);
+    expect(r.offers.map((o) => o.state)).toEqual(["open", "open"]);
+    expect(new Set(r.offers.map((o) => o.termsBytes))).toEqual(new Set([toBase64Url(x), toBase64Url(y)]));
+  });
+
+  it("an onward address with one character changed is refused before Shield; the address as given is taken", async () => {
+    const t = await pair();
+    await raw(t, { partner: 1 });
+    const id = (await found(t.them)).offers[0]!.offerId;
+    const last = ADDRESS_C.at(-1)!;
+    const typo = ADDRESS_C.slice(0, -1) + (last === "q" ? "p" : "q");
+    await refused(t.them, id, "bad_onward", typo);
+    await refused(t.them, id, "bad_onward", ` ${ADDRESS_C}`);
+    expect(await acceptOffer(t.them.offers, id, ADDRESS_C)).toMatchObject({ ok: true });
+    expect(t.them.port.sent[0]!.inputs[2]).toBe(ADDRESS_C);
+  });
+
+  it("valid_until at the edges: 1,199 and 1,200 blocks before the deadline are refused, 1,201 is sent with the height plus 1,200", async () => {
+    for (const [left, sends] of [
+      [1_199, false],
+      [1_200, false],
+      [1_201, true],
+    ] as const) {
+      const t = await pair();
+      const deadline = day(t, 2);
+      await raw(t, { acceptBy: deadline });
+      const id = (await found(t.them)).offers[0]!.offerId;
+      t.fake.height = deadline - left;
+      if (!sends) {
+        expect([left, (await found(t.them)).offers[0]!.state]).toEqual([left, "past_accept_by"]);
+        await refused(t.them, id, "past_accept_by");
+        continue;
+      }
+      expect((await acceptOffer(t.them.offers, id)).ok).toBe(true);
+      const until = u32(t.them.port.sent[0]!.inputs[3]);
+      expect(until).toBe(t.fake.height + ACCEPT_WINDOW_BLOCKS);
+      expect(until).toBe(deadline - 1);
+    }
+  });
+});
+
+describe("a try sent again while an earlier one may still land (the review of slice H8)", () => {
+  /** An offer accepted late, 2,500 blocks before its deadline, by a try that may have landed and did not; then extended by the business. */
+  async function late() {
+    const t = await pair();
+    const first = day(t, 2);
+    await raw(t, { acceptBy: first });
+    const id = (await found(t.them)).offers[0]!.offerId;
+    t.fake.height = first - 2_500;
+    t.them.port.ends.push({ outcome: { kind: "maybe", detail: "timeout", transactionId: null }, lands: false });
+    expect(await acceptOffer(t.them.offers, id)).toMatchObject({ ok: true, outcome: { kind: "maybe" } });
+    expect((await store(t.them)).sends.accepts[0]!.landBy).toBe(first - 1_300);
+    // Check 7 alone would now give the slip.
+    rawExtend(t, day(t, 9));
+    clock += RESEND_WAIT_MS;
+    return { t, id, first };
+  }
+
+  it("sends the earlier try's copy and no slip, with a fresh valid_until, while one block more than the window is left before that copy's deadline", async () => {
+    const { t, id, first } = await late();
+    t.fake.height = first - ACCEPT_WINDOW_BLOCKS - 1;
+    expect(await acceptOffer(t.them.offers, id)).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
+    const [a, b] = t.them.port.sent;
+    expect([a!.function, b!.function]).toEqual([ACCEPT_FN, ACCEPT_FN]);
+    expect(b!.inputs[0]).toEqual(a!.inputs[0]);
+    expect(u32(b!.inputs[3])).toBe(first - 1);
+  });
+
+  it("within the window of that copy's deadline it is refused before Shield, never moved to the slip nor shortened; once the earlier try is surely over, the slip is used", async () => {
+    const { t, id, first } = await late();
+    t.fake.height = first - ACCEPT_WINDOW_BLOCKS;
+    expect(await acceptOffer(t.them.offers, id)).toEqual({ ok: false, reason: "past_accept_by" });
+    expect(t.them.port.sent).toHaveLength(1);
+    // The first try's last block (first - 1,300) is 100 blocks behind, the margin: one block more and it is over.
+    t.fake.height += 1;
+    expect(await acceptOffer(t.them.offers, id)).toMatchObject({ ok: true, outcome: { kind: "on_chain" } });
+    expect(t.them.port.sent.at(-1)!.function).toBe(ACCEPT_EXTENDED_FN);
+  });
+});

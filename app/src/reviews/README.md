@@ -134,8 +134,9 @@ JobOffer of this account (nor to a job kept here) are listed apart as words with
 `acceptOffer(deps, offerId, onward)` runs the same check again just before signing, and also
 refuses `already_accepted`. `onward` is the account that gets the hand-off record (`Accepted`):
 null for this account; another address only when the offer names a partner app
-(`onward_no_partner`), never the business (`onward_business`) nor the zero address or something
-that is not an address (`bad_onward`). While an earlier try may still land, a try again keeps its
+(`onward_no_partner`), never the business (`onward_business`), the zero address (`onward_zero`) or
+something that is not an address, a typo among them since an address carries a checksum
+(`bad_onward`); the accept form says each in its own words before its confirm step. While an earlier try may still land, a try again keeps its
 onward account (`onward_changed`), its copy (by the record's `_nonce`) and its slip. The page shows
 a typed address again in full before Accept is sent.
 An offer shows as being accepted only while a try of it is with Shield, may have reached the chain,
