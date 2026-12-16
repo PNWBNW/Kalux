@@ -3,6 +3,7 @@
 
 import { generateKeyPair } from "@kalux/crypto";
 import { type LocalId, type MessageId, type PostingId, localIdFrom, postingIdFrom } from "./ids";
+import { type Terms, encodeTerms } from "./terms";
 
 /** Mulberry32: a small seeded generator of numbers in [0, 1). Not for anything secret. */
 export function seeded(seed: number): () => number {
@@ -53,4 +54,61 @@ export const BASE_POINT = Uint8Array.from(
 
 export async function publicKey(): Promise<Uint8Array> {
   return (await generateKeyPair("session")).publicKey;
+}
+
+/** Sample terms of each kind (part 4 of docs/architecture/HANDOFF.md), the vectors' values, with a letter of the caller's. */
+export function sampleTerms(kind: 1 | 2 | 3 = 1, letter = "Welcome to the crew.", salt: Uint8Array = new Uint8Array(32).fill(kind)): Terms {
+  if (kind === 1)
+    return {
+      kind,
+      salt,
+      title: "Finish carpenter",
+      employmentType: 1,
+      payType: 1,
+      currency: 1,
+      rate: 3250,
+      payFrequency: 2,
+      startDate: { year: 2027, month: 1, day: 4 },
+      minutesAWeek: 2400,
+      weekStart: 1,
+      workDays: 31,
+      letter,
+    };
+  if (kind === 2)
+    return {
+      kind,
+      salt,
+      title: "Kitchen repaint",
+      scope: "Café walls and ceiling, two coats. Paint included.",
+      priceType: 1,
+      currency: 1,
+      amount: 185000,
+      startDate: { year: 2027, month: 2, day: 1 },
+      endDate: { year: 2027, month: 2, day: 5 },
+      closes: 2,
+      warrantyDays: 0,
+      letter,
+    };
+  return {
+    kind,
+    salt,
+    title: "Framing subcontract",
+    relationship: 1,
+    provider: 2,
+    scope: "Frame two houses on Alder Street to the drawings of 3 March.",
+    priceType: 1,
+    currency: 1,
+    amount: 4200000,
+    startDate: { year: 2027, month: 3, day: 15 },
+    endDate: { year: 2027, month: 5, day: 28 },
+    netDays: 30,
+    letter,
+  };
+}
+
+/** Terms as bytes; throws on terms a reader refuses (a test's own mistake). */
+export function termsBytes(terms: Terms): Uint8Array {
+  const b = encodeTerms(terms);
+  if (!b.ok) throw new Error(`test terms: ${b.reason}`);
+  return b.value;
 }

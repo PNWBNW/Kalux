@@ -74,6 +74,8 @@ export const TERMS_SCOPE_MAX_BYTES = 4_000;
 export const TERMS_LETTER_MAX_BYTES = 16_000;
 /** The longest terms there are: kind 3 with every text at its most. */
 export const TERMS_MAX_BYTES = 20_182;
+/** The longest fields (the header and the body, the bytes before the letter's length): kind 3's. */
+export const TERMS_FIELDS_MAX_BYTES = TERMS_MAX_BYTES - 2 - TERMS_LETTER_MAX_BYTES;
 /** The largest amount: core's MAX_PAY_CENTS, 2^53 - 1. */
 export const TERMS_MAX_AMOUNT = MAX_PAY_CENTS;
 export const TERMS_MAX_MINUTES_A_WEEK = 10_080;
@@ -648,6 +650,49 @@ export function encodeTerms(terms: Terms): Result<Uint8Array, TermsFailure> {
   }
   const back = decodeTerms(bytes);
   return back.ok ? ok(bytes) : back;
+}
+
+// ---- the fields and the letter, as the offer message carries them (part 5) ---------------------
+
+/** Why fields and a letter do not make terms: a reader's refusal, or bytes that read to another letter. */
+export type JoinFailure = TermsFailure | "letter_mismatch";
+
+/**
+ * Terms bytes cut where the offer message cuts them: the fields, which are the bytes before the
+ * letter's length, and the letter as text. Refuses bytes a reader refuses. Never throws.
+ */
+export function splitTerms(bytes: unknown): Result<{ readonly fields: Uint8Array; readonly letter: string }, TermsFailure> {
+  const read = decodeTerms(bytes);
+  if (!read.ok) return read;
+  const b = bytes as Uint8Array;
+  // The letter was read from well-formed UTF-8, so it has code points, and they give back its bytes.
+  const letterBytes = utf8Of(codePointsOfText(read.value.letter) as number[]).length;
+  return ok({ fields: b.slice(0, b.length - 2 - letterBytes), letter: read.value.letter });
+}
+
+/**
+ * Terms bytes rebuilt from the fields and the letter, `fields ‖ u16(length of the letter in bytes)
+ * ‖ utf8(letter)`, read strictly, with what they read as. The letter must be the one the bytes
+ * read back to, so one byte string comes from one pair of fields and letter: fields that carry the
+ * start of the letter, with the rest as the letter, are refused (`letter_mismatch`) though the
+ * bytes they make would read. A letter that is not well-formed text (half of a surrogate pair) is
+ * `bad_utf8`. Never throws.
+ */
+export function joinTerms(fields: unknown, letter: unknown): Result<{ readonly bytes: Uint8Array; readonly terms: Terms }, JoinFailure> {
+  if (!(fields instanceof Uint8Array) || typeof letter !== "string") return fail("not_terms");
+  const points = codePointsOfText(letter);
+  if (points === null) return fail("bad_utf8");
+  const text = utf8Of(points);
+  if (text.length > 0xffff) return fail("text_size");
+  const bytes = new Uint8Array(fields.length + 2 + text.length);
+  bytes.set(fields, 0);
+  bytes[fields.length] = text.length >> 8;
+  bytes[fields.length + 1] = text.length & 0xff;
+  bytes.set(text, fields.length + 2);
+  const read = decodeTerms(bytes);
+  if (!read.ok) return read;
+  if (read.value.letter !== letter) return fail("letter_mismatch");
+  return ok({ bytes, terms: read.value });
 }
 
 // ---- the hash ----------------------------------------------------------------------------------

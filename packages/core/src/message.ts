@@ -14,11 +14,12 @@
 // place a message before one already read.
 // ---------------------------------------------------------------------------
 
-import { ENVELOPE_OVERHEAD, HYBRID_ANSWER_BYTES, HYBRID_OFFER_BYTES, type JsonObject, MAX_MESSAGE_BYTES, MAX_RECORD_BYTES, PUBLIC_KEY_BYTES, fromBase64Url, isPublicKey } from "@kalux/crypto";
+import { ENVELOPE_OVERHEAD, HYBRID_ANSWER_BYTES, HYBRID_OFFER_BYTES, type JsonObject, MAX_MESSAGE_BYTES, MAX_RECORD_BYTES, PUBLIC_KEY_BYTES, fromBase64Url, isPublicKey, toBase64Url } from "@kalux/crypto";
 import { CREDENTIAL_PLACES, type CredentialKind, isCredentialIdText, isCredentialKind } from "./credential";
 import { type MessageId, type PostingId, isMessageId, isPostingId } from "./ids";
 import { type Name, isName } from "./names";
 import { type Result, fail, hasOnlyKeys, isRecord, ok } from "./result";
+import { TERMS_FIELDS_MAX_BYTES, TERMS_LETTER_MAX_BYTES, type Terms, type TermsFailure, joinTerms, splitTerms } from "./terms";
 import { type TextRule, byteLength, isClean, textProblems } from "./text";
 import { ACCOUNT_KINDS, type AccountKind } from "./vocabulary";
 
@@ -31,10 +32,15 @@ export const MAX_TEXT_BYTES = 4_000;
  * them is the one signed hello the application goes in, measured in bytes before it is sealed.
  */
 export const MAX_APPLICATION_CREDENTIALS = 4;
-/** The note sent with an application, a reply, an acceptance, a refusal or a withdrawal. */
+/** The note sent with an application, a reply, an interview, a refusal or a withdrawal. */
 export const MAX_NOTE_BYTES = 2_000;
-/** The terms of an offer. */
-export const MAX_TERMS_BYTES = 4_000;
+/**
+ * An offer's fields as base64url without padding: the most characters the longest fields
+ * (TERMS_FIELDS_MAX_BYTES, 4,180) take, 5,574.
+ */
+export const MAX_OFFER_FIELDS_CHARS = Math.ceil((TERMS_FIELDS_MAX_BYTES * 4) / 3);
+/** An offer's letter, in bytes of UTF-8: the terms' own limit, 16,000. */
+export const MAX_OFFER_LETTER_BYTES = TERMS_LETTER_MAX_BYTES;
 /** When and where of an interview, each. */
 export const MAX_INTERVIEW_LINE_BYTES = 200;
 /** The one line a hello may carry. */
@@ -48,7 +54,6 @@ export const MESSAGE_KINDS = [
   "application_reply",
   "interview",
   "offer",
-  "accept",
   "decline",
   "withdraw",
   "hello",
@@ -88,10 +93,20 @@ export type MessageBody = {
   };
   application_reply: { readonly postingId: PostingId; readonly reply: ApplicationReply; readonly note: string };
   interview: { readonly postingId: PostingId; readonly when: string; readonly where: string; readonly note: string };
-  offer: { readonly postingId: PostingId; readonly terms: string };
-  /** `offerId` is the id of the offer being accepted: the latest one the applicant has read. */
-  accept: { readonly postingId: PostingId; readonly offerId: MessageId; readonly note: string };
-  /** `offerId` is the offer an applicant turns down; null for a decline that answers no offer. */
+  /**
+   * The words of a job offer (docs/architecture/HANDOFF.md, part 5). `postingId` is the posting
+   * the offer answers, or null for an offer outside a posting. `fields` is base64url, without
+   * padding, of the terms' fields (part 4: the bytes before the letter's length), at most
+   * MAX_OFFER_FIELDS_CHARS characters; `letter` is the letter as text, at most
+   * MAX_OFFER_LETTER_BYTES bytes of UTF-8. The terms bytes are `fields ‖ u16(length of the letter
+   * in bytes) ‖ utf8(letter)`, and an offer message is read only when they read strictly by part
+   * 4's format rule (not core's writing rule: Kalux reads what a partner app reads), to the same
+   * letter. `offerBody` makes one from terms bytes and `offerTerms` gives them back. The message
+   * is not the offer: the `JobOffer` record is, and the acceptor's app draws terms only when their
+   * hash is the record's. There is no `accept` message: the acceptance is on chain.
+   */
+  offer: { readonly postingId: PostingId | null; readonly fields: string; readonly letter: string };
+  /** `offerId` is the `offer` message an applicant turns down; null for a decline that answers no offer. */
   decline: { readonly postingId: PostingId; readonly offerId: MessageId | null; readonly note: string };
   withdraw: { readonly postingId: PostingId; readonly note: string };
   /** A public key as unpadded base64url of its 33 bytes. */
@@ -204,8 +219,7 @@ const BODY: { readonly [K in MessageKind]: (b: Record<string, unknown>) => boole
     isText(b.when, line(MAX_INTERVIEW_LINE_BYTES, true)) &&
     isText(b.where, line(MAX_INTERVIEW_LINE_BYTES, true)) &&
     isText(b.note, NOTE),
-  offer: (b) => hasOnlyKeys(b, ["postingId", "terms"]) && isPostingId(b.postingId) && isText(b.terms, block(MAX_TERMS_BYTES, true)),
-  accept: (b) => hasOnlyKeys(b, ["postingId", "offerId", "note"]) && isPostingId(b.postingId) && isMessageId(b.offerId) && isText(b.note, NOTE),
+  offer: (b) => hasOnlyKeys(b, ["postingId", "fields", "letter"]) && (b.postingId === null || isPostingId(b.postingId)) && termsOfBody(b.fields, b.letter) !== null,
   decline: (b) =>
     hasOnlyKeys(b, ["postingId", "offerId", "note"]) && isPostingId(b.postingId) && (b.offerId === null || isMessageId(b.offerId)) && isText(b.note, NOTE),
   withdraw: (b) => hasOnlyKeys(b, ["postingId", "note"]) && isPostingId(b.postingId) && isText(b.note, NOTE),
@@ -280,10 +294,42 @@ export function postingOf(message: Message): PostingId | null {
   return isPostingId(body.postingId) ? body.postingId : null;
 }
 
-/** The offer an accept or a decline answers, or null. */
-export function offerOf(message: Message): MessageId | null {
-  if (message.kind !== "accept" && message.kind !== "decline") return null;
-  return message.body.offerId;
+/**
+ * The terms an offer's `fields` and `letter` carry, or null: the limits first (the characters of
+ * `fields`, the bytes of `letter`), then canonical base64url, then the rebuilt bytes read strictly
+ * to the same letter (terms.ts, `joinTerms`).
+ */
+function termsOfBody(fields: unknown, letter: unknown): { readonly bytes: Uint8Array; readonly terms: Terms } | null {
+  if (typeof fields !== "string" || fields.length > MAX_OFFER_FIELDS_CHARS) return null;
+  // A UTF-16 unit is at least one byte of UTF-8, so more units than the limit is more bytes; the read checks the bytes.
+  if (typeof letter !== "string" || letter.length > MAX_OFFER_LETTER_BYTES) return null;
+  const bytes = fromBase64Url(fields);
+  if (bytes === null) return null;
+  const joined = joinTerms(bytes, letter);
+  return joined.ok ? joined.value : null;
+}
+
+/**
+ * The body of an `offer` message that carries these terms bytes, for the posting it answers or
+ * null. Refuses bytes a reader refuses, with the reader's reason. Never throws.
+ */
+export function offerBody(postingId: PostingId | null, terms: Uint8Array): Result<MessageBody["offer"], TermsFailure | "bad_posting"> {
+  if (postingId !== null && !isPostingId(postingId)) return fail("bad_posting");
+  const split = splitTerms(terms);
+  if (!split.ok) return split;
+  return ok({ postingId, fields: toBase64Url(split.value.fields), letter: split.value.letter });
+}
+
+/**
+ * The terms bytes an `offer` message carries, rebuilt as part 5 says, and what they read as. A
+ * message `parseMessage` gave back always has them; anything else is `bad_body`. The bytes are
+ * what the hash is taken of (`termsHash`).
+ */
+export function offerTerms(message: Message<"offer">): Result<{ readonly bytes: Uint8Array; readonly terms: Terms }, "bad_body"> {
+  const body: unknown = message?.body;
+  if (message?.kind !== "offer" || !isRecord(body)) return fail("bad_body");
+  const read = termsOfBody(body.fields, body.letter);
+  return read ? ok(read) : fail("bad_body");
 }
 
 /** A deep copy of plain JSON data, so what was parsed shares nothing with what came in. */
