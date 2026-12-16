@@ -257,11 +257,12 @@ describe("the pages that show a countdown use the measured pace", () => {
     connected: true,
     otherWallet: false,
     stage: "idle",
-    store: { jobs: { v: 2, offered: [], received: [] }, sends: { v: 1, offers: [], accepts: [] } },
+    store: { jobs: { v: 2, offered: [], received: [] }, sends: { v: 1, offers: [], accepts: [], extends: [] } },
     problem: null,
     height: HEIGHT,
     found: EMPTY_FOUND,
     checking: false,
+    twice: [],
     parties: [{ name: conversation.them.name, account: conversation.them.address, id: conversation.id }],
     retry: nope,
     giveUp: nope,
@@ -269,6 +270,9 @@ describe("the pages that show a countdown use the measured pace", () => {
     find: async () => {},
     accept: nope,
     giveUpAccept: nope,
+    extend: nope,
+    retryExtend: nope,
+    giveUpExtend: nope,
     form: EMPTY_FORM_STATE,
     prepare: async () => {},
     send: nope,
@@ -287,7 +291,7 @@ describe("the pages that show a countdown use the measured pace", () => {
 
   it("an offer a business sent: about 5 days left to accept, not 7", async () => {
     const offered = [{ conversationId: conversation.id, customer: OTHER, nonce: "AQ", about: "AQ", days: 7, acceptBy: HEIGHT + 7 * DAY, job: null, accepted: false, at: 1, ref: "0".repeat(31) + "1" }] as never[];
-    const m = offers({ kind: "business", store: { jobs: { v: 2, offered, received: [] }, sends: { v: 1, offers: [], accepts: [] } } });
+    const m = offers({ kind: "business", store: { jobs: { v: 2, offered, received: [] }, sends: { v: 1, offers: [], accepts: [], extends: [] } } });
     const t = panel(await paced(), m);
     expect(t).toContain("About 5 days left to accept");
     expect(t).not.toContain("About 7 days left to accept");
@@ -297,7 +301,7 @@ describe("the pages that show a countdown use the measured pace", () => {
   });
 
   it("an offer a customer found: about 5 days left to accept, not 7", async () => {
-    const found: FoundOffer = { offerId: "71", conversationId: conversation.id, account: OTHER, acceptBy: HEIGHT + 7 * DAY, about: "AA", state: "open", record: null };
+    const found: FoundOffer = { offerId: "71", conversationId: conversation.id, account: OTHER, acceptBy: HEIGHT + 7 * DAY, about: "AA", state: "open", kind: 1, partner: 0, terms: null, termsBytes: null, extended: false, copies: 1, record: null, slip: null };
     const t = panel(await paced(), offers({ found: { ...EMPTY_FOUND, offers: [found] } }));
     expect(t).toContain("About 5 days left to accept");
     expect(t).not.toContain("About 7 days left to accept");

@@ -9,19 +9,23 @@ import { fileURLToPath } from "node:url";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { type Conversation, type LocalId, PARTNER_APPS } from "@kalux/core";
+import { type Conversation, type LocalId, PARTNER_APPS, PRODUCT_NAME, type Terms, decodeTerms } from "@kalux/core";
+import { termsFor } from "../../reviews/test_support";
 import { EM_DASH, FISHING, readable, spoken, strings } from "../copy_rules";
 import { ACCEPT_WINDOW_BLOCKS, type FoundOffer } from "../../reviews/service";
 import { buildBook } from "../messages/sample";
 import { CANNOT_ACCEPT, OFFERS, OFFERS_PATHS, outcomeLine, stateLine } from "./copy";
 import { EMPTY_FORM_STATE, EMPTY_FOUND, type OfferFormState, type OffersModel, OffersModelProvider, acceptLine, offerLine } from "./model";
 import { OfferForm } from "./OfferForm";
-import { JobOfferPanel, OffersPage, sentState } from "./OfferPanel";
+import { AcceptForm, JobOfferPanel, OffersPage, sentState } from "./OfferPanel";
+import { termsRows } from "./TermsView";
 
 const book = buildBook();
 const connected = [...book.conversations.values()].find((c) => c.hello.status === "connected") as Conversation;
 const waiting = [...book.conversations.values()].find((c) => c.hello.status !== "connected" && c.hello.status !== "blocked") as Conversation;
 const OTHER = "aleo1lqmly7ez2k48ajf5hs92ulphaqr05qm4n8qwzj8v0yprmasgpqgsez59gg";
+/** Another account, as one an acceptor could type for the hand-off. */
+const ADDRESS = "aleo1qnr4dkkvkgfqph0vzc3y6z2eu975wnpz2925ntjccd5cfqxtyu8s7pyjh9";
 
 const nope = async () => ({ ok: false, line: "x" });
 function model(over: Partial<OffersModel> = {}): OffersModel {
@@ -32,11 +36,12 @@ function model(over: Partial<OffersModel> = {}): OffersModel {
     connected: true,
     otherWallet: false,
     stage: "idle",
-    store: { jobs: { v: 2, offered: [], received: [] }, sends: { v: 1, offers: [], accepts: [] } },
+    store: { jobs: { v: 2, offered: [], received: [] }, sends: { v: 1, offers: [], accepts: [], extends: [] } },
     problem: null,
     height: 2_000_000,
     found: EMPTY_FOUND,
     checking: false,
+    twice: [],
     parties: [{ name: connected.them.name, account: connected.them.address, id: connected.id }],
     retry: nope,
     giveUp: nope,
@@ -44,6 +49,9 @@ function model(over: Partial<OffersModel> = {}): OffersModel {
     find: async () => {},
     accept: nope,
     giveUpAccept: nope,
+    extend: nope,
+    retryExtend: nope,
+    giveUpExtend: nope,
     form: EMPTY_FORM_STATE,
     prepare: async () => {},
     send: nope,
@@ -54,7 +62,23 @@ function model(over: Partial<OffersModel> = {}): OffersModel {
 const render = (node: ReactNode, m: OffersModel) => renderToStaticMarkup(<OffersModelProvider value={m}>{node}</OffersModelProvider>);
 const text = (html: string) => readable(html);
 const acceptBy = 28_800 * 70;
-const offer = (state: FoundOffer["state"], at: LocalId = connected.id): FoundOffer => ({ offerId: `7${state.length}`, conversationId: at, account: OTHER, acceptBy, about: "AA", state, record: null });
+const offer = (state: FoundOffer["state"], at: LocalId = connected.id, over: Partial<FoundOffer> = {}): FoundOffer => ({
+  offerId: `7${state.length}`,
+  conversationId: at,
+  account: OTHER,
+  acceptBy,
+  about: "AA",
+  state,
+  kind: 1,
+  partner: 0,
+  terms: null,
+  termsBytes: null,
+  extended: false,
+  copies: 1,
+  record: null,
+  slip: null,
+  ...over,
+});
 
 function copyStrings(value: unknown): string[] {
   if (typeof value === "function") {
@@ -89,7 +113,7 @@ describe("the words", () => {
     expect(OFFERS.money).toMatch(/never moves the money for a job\. Once the offer is accepted, paying for the work happens in Hewn, not here\.$/);
     expect(CANNOT_ACCEPT).toBe("This offer can no longer be accepted; do not start work");
     expect(OFFERS.find.none).toBe("No job offer yet. Ask for one before work starts; without it you cannot review this business.");
-    expect(OFFERS.accept.text).toBe("This business offers to take this job. Accept it before work starts: accepting is what lets you review the job later, and the business cannot take that back.");
+    expect(OFFERS.accept.text).toBe("Accept it before work starts: accepting is what lets you review the job later, and the business cannot take that back.");
   });
 
   it("a refused acceptance says not to start work; a refused offer does not", () => {
@@ -117,7 +141,7 @@ describe("the panel, a business", () => {
 
   it("with an earlier offer here, says a new offer does not cancel it", () => {
     const base = { conversationId: connected.id, customer: OTHER, nonce: "AQ", about: "AQ", days: 14, acceptBy, job: null, accepted: false, at: 1, ref: "0".repeat(31) + "1" };
-    const t = text(render(<JobOfferPanel conversation={connected} />, model({ kind: "business", store: { jobs: { v: 2, offered: [base] as never[], received: [] }, sends: { v: 1, offers: [], accepts: [] } } })));
+    const t = text(render(<JobOfferPanel conversation={connected} />, model({ kind: "business", store: { jobs: { v: 2, offered: [base] as never[], received: [] }, sends: { v: 1, offers: [], accepts: [], extends: [] } } })));
     expect(t).toContain(OFFERS.form.earlier);
     expect(OFFERS.form.earlier).toBe("A new offer does not cancel an earlier one. The earlier offer can still be accepted until its deadline, and a changed app on the other side could accept both.");
     expect(t).toContain(OFFERS.form.open);
@@ -150,7 +174,7 @@ describe("the panel, a business", () => {
       { ...base, ref: "0".repeat(31) + "3" },
     ] as never[];
     const sends = [{ ref: "0".repeat(31) + "3", status: "failed", problem: "declined", mayHaveLanded: false, lastTry: null, txIds: [] }] as never[];
-    const html = render(<JobOfferPanel conversation={connected} />, model({ kind: "business", store: { jobs: { v: 2, offered, received: [] }, sends: { v: 1, offers: sends, accepts: [] } } }));
+    const html = render(<JobOfferPanel conversation={connected} />, model({ kind: "business", store: { jobs: { v: 2, offered, received: [] }, sends: { v: 1, offers: sends, accepts: [], extends: [] } } }));
     const t = text(html);
     for (const s of [OFFERS.sent.states.accepted, OFFERS.sent.states.sent, OFFERS.sent.states.failed, OFFERS.outcome.declined, OFFERS.sent.retry, OFFERS.sent.check]) expect(t).toContain(s);
     expect(t.split(OFFERS.sent.retry).length - 1).toBe(1);
@@ -219,7 +243,7 @@ describe("the time to accept (C1)", () => {
 
   it("a business's sent offer in its last stretch: an acceptance can still arrive, so the deadline is not called passed", () => {
     const base = { conversationId: connected.id, customer: OTHER, nonce: "AQ", about: "AQ", days: 14 as const, acceptBy, job: null, accepted: false, at: 1, ref: "0".repeat(31) + "2" };
-    const at = (height: number) => text(render(<JobOfferPanel conversation={connected} />, model({ kind: "business", height, store: { jobs: { v: 2, offered: [base] as never[], received: [] }, sends: { v: 1, offers: [], accepts: [] } } })));
+    const at = (height: number) => text(render(<JobOfferPanel conversation={connected} />, model({ kind: "business", height, store: { jobs: { v: 2, offered: [base] as never[], received: [] }, sends: { v: 1, offers: [], accepts: [], extends: [] } } })));
     for (const h of [acceptBy - 500, acceptBy - ACCEPT_WINDOW_BLOCKS, acceptBy]) {
       expect(at(h)).toContain(OFFERS.sent.closing);
       expect(at(h)).not.toContain(OFFERS.sent.deadlinePassed);
@@ -252,8 +276,8 @@ describe("the panel, a customer", () => {
 
   it("an open offer whose last acceptance was declined in Shield: why, under the row, and Accept again; never 'on its way'", () => {
     const o = offer("open");
-    const kept = { offerId: o.offerId, conversationId: connected.id, from: OTHER, about: "AA", acceptBy, status: "failed" as const, problem: "declined" as const, mayHaveLanded: false, lastTry: null, landBy: 2_001_200, txIds: [] };
-    const t = text(render(<JobOfferPanel conversation={connected} />, model({ found: { ...EMPTY_FOUND, offers: [o] }, store: { jobs: { v: 2, offered: [], received: [] }, sends: { v: 1, offers: [], accepts: [kept] } } })));
+    const kept = { offerId: o.offerId, conversationId: connected.id, from: OTHER, about: "AA", acceptBy, status: "failed" as const, problem: "declined" as const, mayHaveLanded: false, lastTry: null, landBy: 2_001_200, txIds: [], copy: "1group", slip: null, onward: connected.them.address ?? OTHER, kind: 1 as const, partner: 0, terms: "AQ" };
+    const t = text(render(<JobOfferPanel conversation={connected} />, model({ found: { ...EMPTY_FOUND, offers: [o] }, store: { jobs: { v: 2, offered: [], received: [] }, sends: { v: 1, offers: [], accepts: [kept], extends: [] } } })));
     expect(t).toContain(OFFERS.outcome.declined);
     expect(t).toContain(OFFERS.accept.button);
     expect(t).not.toContain(OFFERS.accept.lines.accepting);
@@ -267,7 +291,7 @@ describe("the panel, a customer", () => {
     expect(t).not.toContain(OFFERS.accept.button);
   });
 
-  it.each(["past_accept_by", "not_this_business", "person_account", "bad_offer"] as const)("a %s offer: refused, with no Accept", (state) => {
+  it.each(["past_accept_by", "not_this_business", "person_account", "bad_offer", "second_copy", "unknown_kind", "kind_mismatch", "partner_gone", "partner_unlisted", "partner_unknown", "no_terms", "accepting", "unchecked"] as const)("a %s offer: its own words, with no Accept", (state) => {
     const t = text(render(<JobOfferPanel conversation={connected} />, model({ found: { ...EMPTY_FOUND, offers: [offer(state)] } })));
     expect(t).toContain(OFFERS.accept.lines[state]);
     expect(t).not.toContain(OFFERS.accept.button);
@@ -276,9 +300,9 @@ describe("the panel, a customer", () => {
   it("offers of another conversation are not shown here; an accepted job is", () => {
     const other = (Object.keys(Object.fromEntries(book.conversations)).find((k) => k !== connected.id) ?? "") as LocalId;
     const received = [{ job: "9", conversationId: connected.id, business: OTHER, about: "AA", acceptBy, stage: "accepted" as const, kind: null, partner: null, terms: null, slip: null, onward: null, handoff: null, at: 1 }];
-    const t = text(render(<JobOfferPanel conversation={connected} />, model({ found: { ...EMPTY_FOUND, offers: [offer("open", other)] }, store: { jobs: { v: 2, offered: [], received }, sends: { v: 1, offers: [], accepts: [] } } })));
+    const t = text(render(<JobOfferPanel conversation={connected} />, model({ found: { ...EMPTY_FOUND, offers: [offer("open", other)] }, store: { jobs: { v: 2, offered: [], received }, sends: { v: 1, offers: [], accepts: [], extends: [] } } })));
     expect(t).not.toContain(OFFERS.accept.button);
-    expect(t).toContain(OFFERS.accept.lines.accepted);
+    expect(t).toContain(OFFERS.accept.acceptedLine);
   });
 });
 
@@ -327,5 +351,125 @@ describe("the sample never reaches the real build", () => {
       const t = readFileSync(path, "utf8");
       for (const mark of ["SAMPLE-FIXTURE-OFFERS", "Sample: nothing was sent."]) expect(t.includes(mark), `${path}: ${mark}`).toBe(false);
     }
+  });
+});
+
+describe("receiving (H8)", () => {
+  const read = (kind: 1 | 2 | 3, seed = 1): Terms => {
+    const r = decodeTerms(termsFor(kind, seed));
+    if (!r.ok) throw new Error(r.reason);
+    return r.value;
+  };
+  const open = (over: Partial<FoundOffer> = {}) => offer("open", connected.id, { terms: read(1), partner: 1, ...over });
+  const panel = (m: OffersModel, c: Conversation = connected) => render(<JobOfferPanel conversation={c} />, m);
+
+  it("every failed check has words of its own, and the second copy's and the partner's read exactly as part 5 and part 9 write them", () => {
+    const lines = Object.values(OFFERS.accept.lines);
+    expect(new Set(lines).size).toBe(lines.length);
+    expect(OFFERS.accept.lines.second_copy).toBe("A second copy of an offer you already accepted. Nothing new was accepted. For a new job, ask the business for a new offer.");
+    expect(OFFERS.accept.lines.partner_gone).toBe(`The partner app this offer names is no longer on ${PRODUCT_NAME}'s list. Ask for a new offer.`);
+    expect(OFFERS.accept.lines.partner_unlisted).toBe(`This offer names a partner app that is not on ${PRODUCT_NAME}'s list.`);
+    expect(OFFERS.accept.lines.partner_unknown).toBe(`This offer names a partner app this version of ${PRODUCT_NAME} does not know.`);
+    expect(OFFERS.accept.wordsOnly).toBe("The words of an offer arrived; the offer itself has not");
+    expect(OFFERS.sent.twice).toBe("This offer reached the chain twice. One acceptance is enough; a changed app on the other side could accept both.");
+    expect(OFFERS.accept.onward.confirm).toBe("This cannot be changed. If the address is wrong the hand-off is lost; only a new offer replaces it.");
+    expect(OFFERS.sent.otherOnward(OTHER)).toBe(`The other side named another account for the partner app: ${OTHER}. ${PRODUCT_NAME} cannot tell whose it is. Confirm it in the conversation before you sign anything there.`);
+  });
+
+  it("an open offer: the kind in words, every term, the line that the form's fields govern, the letter, the deadline, the partner, the onward choice and Accept", () => {
+    const t = text(panel(model({ found: { ...EMPTY_FOUND, offers: [open()] } })));
+    for (const w of [OFFERS.accept.kinds[1], OFFERS.accept.termsTitle, OFFERS.accept.governs, "Welcome to the crew.", OFFERS.accept.deadlineTitle, PARTNER_APPS[0]!.name, PARTNER_APPS[0]!.line, OFFERS.accept.partnerBeingBuilt, OFFERS.accept.onward.legend, OFFERS.accept.onward.mineLine, OFFERS.accept.onward.otherLine, OFFERS.accept.button])
+      expect(t).toContain(w);
+    for (const [label, words] of termsRows(read(1))) {
+      expect(t).toContain(label);
+      expect(t).toContain(words);
+    }
+    expect(t).not.toContain(OFFERS.accept.noPartner);
+    expect(t).not.toContain(OFFERS.accept.extended);
+  });
+
+  it("an open offer with no partner app does not ask for the onward account; one extended says the deadline moved", () => {
+    const t = text(panel(model({ found: { ...EMPTY_FOUND, offers: [open({ partner: 0, extended: true })] } })));
+    expect(t).toContain(OFFERS.accept.noPartner);
+    expect(t).toContain(OFFERS.accept.extended);
+    expect(t).not.toContain(OFFERS.accept.onward.legend);
+    expect(t).toContain(OFFERS.accept.button);
+  });
+
+  it("customer work and business to business are named as such above their terms", () => {
+    expect(text(panel(model({ found: { ...EMPTY_FOUND, offers: [open({ kind: 2, terms: read(2) })] } })))).toContain(OFFERS.accept.kinds[2]);
+    expect(text(panel(model({ found: { ...EMPTY_FOUND, offers: [open({ kind: 3, terms: read(3) })] } })))).toContain(OFFERS.accept.kinds[3]);
+  });
+
+  it("a typed onward address is shown again in full before signing, with the warning; this account's choice goes straight to Accept", () => {
+    const m = model();
+    const o = open();
+    const confirm = text(render(<AcceptForm offer={o} model={m} onDone={() => {}} start={{ choice: "other", typed: ADDRESS, confirming: ADDRESS }} />, m));
+    for (const w of [OFFERS.accept.onward.confirmTitle, ADDRESS, OFFERS.accept.onward.confirm, OFFERS.accept.onward.confirmButton, OFFERS.accept.onward.change]) expect(confirm).toContain(w);
+    expect(confirm).not.toContain(OFFERS.accept.button);
+    const typing = text(render(<AcceptForm offer={o} model={m} onDone={() => {}} start={{ choice: "other", typed: ADDRESS, confirming: null }} />, m));
+    expect(typing).toContain(OFFERS.accept.onward.address);
+    expect(typing).toContain(OFFERS.accept.button);
+    expect(typing).not.toContain(OFFERS.accept.onward.confirm);
+  });
+
+  it("words without an offer: shown with no terms and no Accept", () => {
+    const t = text(panel(model({ found: { ...EMPTY_FOUND, offers: [], words: [{ conversationId: connected.id, messageId: "m1" }] } })));
+    expect(t).toContain(OFFERS.accept.wordsOnly);
+    expect(t).not.toContain(OFFERS.accept.button);
+    expect(t).not.toContain(OFFERS.accept.termsTitle);
+  });
+
+  it("a business in a conversation with another business sees the offers made to it too; with a person, it does not", () => {
+    const as = (kind: "business" | "person") =>
+      ({ ...connected, messages: connected.messages.map((m) => (m.message.kind === "hello" && !m.mine ? { ...m, message: { ...m.message, body: { ...(m.message.body as object), accountKind: kind } } } : m)) }) as Conversation;
+    const asBusiness = model({ kind: "business", found: { ...EMPTY_FOUND, offers: [open({ kind: 3, terms: read(3) })] } });
+    const t = text(panel(asBusiness, as("business")));
+    expect(t).toContain(OFFERS.page.receivedBusinessTitle);
+    expect(t).toContain(OFFERS.accept.kinds[3]);
+    expect(text(panel(asBusiness, as("person")))).not.toContain(OFFERS.page.receivedBusinessTitle);
+  });
+
+  describe("the business's offers", () => {
+    const base = { conversationId: connected.id, customer: OTHER, nonce: "AQ", about: "AQ", kind: 1, partner: 1, terms: "AQ", days: 14 as const, acceptBy, earlier: [], offerId: "5", job: null, accepted: false, onward: null, handoff: null, at: 1, ref: ("0".repeat(31) + "7") as LocalId };
+    const biz = (offered: unknown[], over: Partial<OffersModel> = {}, extend: unknown[] = []) =>
+      text(panel(model({ kind: "business", store: { jobs: { v: 2, offered: offered as never[], received: [] }, sends: { v: 1, offers: [], accepts: [], extends: extend as never[] } }, ...over })));
+
+    it("on chain and not accepted: Extend; accepted: no Extend", () => {
+      expect(biz([base])).toContain(OFFERS.extend.open);
+      expect(biz([{ ...base, accepted: true, job: "9", onward: OTHER, handoff: "1" }])).not.toContain(OFFERS.extend.open);
+    });
+
+    it("reached the chain twice: the warning; once: none", () => {
+      expect(biz([base], { twice: [base.ref] })).toContain(OFFERS.sent.twice);
+      expect(biz([base])).not.toContain(OFFERS.sent.twice);
+    });
+
+    it("accepted with another onward account: the notice with that account; with the account the offer went to: none", () => {
+      expect(biz([{ ...base, accepted: true, job: "9", onward: ADDRESS, handoff: "1" }])).toContain(OFFERS.sent.otherOnward(ADDRESS));
+      expect(biz([{ ...base, accepted: true, job: "9", onward: OTHER, handoff: "1" }])).not.toContain(OFFERS.sent.otherOnward(OTHER));
+    });
+
+    it("an extension that did not go: why, Try again and Forget, and no second Extend", () => {
+      const t = biz([base], {}, [{ ref: base.ref, acceptBy: acceptBy + 28_800, status: "failed", problem: "declined", mayHaveLanded: false, lastTry: null, txIds: [] }]);
+      for (const w of [OFFERS.extend.states.failed, OFFERS.outcome.declined, OFFERS.extend.retry, OFFERS.extend.giveUp]) expect(t).toContain(w);
+      expect(t).not.toContain(OFFERS.extend.button);
+    });
+  });
+});
+
+describe("the onward account typed in the accept form (the review of slice H8)", () => {
+  it("a typo, the zero address and the business's own account are each refused with their own words before the confirm step; a good address goes on to it", async () => {
+    const { onwardProblem } = await import("./OfferPanel");
+    const { ZERO_ADDRESS } = await import("@kalux/chain");
+    const last = ADDRESS.at(-1)!;
+    const typo = ADDRESS.slice(0, -1) + (last === "q" ? "p" : "q");
+    expect(onwardProblem(typo, OTHER)).toBe(OFFERS.accept.onward.bad);
+    expect(onwardProblem("aleo1", OTHER)).toBe(OFFERS.accept.onward.bad);
+    expect(onwardProblem(ZERO_ADDRESS, OTHER)).toBe(OFFERS.accept.onward.zero);
+    expect(onwardProblem(OTHER, OTHER)).toBe(OFFERS.accept.onward.business);
+    expect(onwardProblem(ADDRESS, OTHER)).toBeNull();
+    const words = [OFFERS.accept.onward.bad, OFFERS.accept.onward.zero, OFFERS.accept.onward.business];
+    expect(new Set(words).size).toBe(3);
   });
 });

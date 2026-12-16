@@ -370,6 +370,26 @@ function twoAccounts(m: Map<string, AleoValue>, a: string, b: string): Result<[s
  * apart (`readPartners`).
  */
 export function decodeJobOfferRecord(raw: unknown): Result<JobOfferRecord, RecordFailure> {
+  const read = decodeJobOfferAnyKind(raw);
+  if (!read.ok) return read;
+  const { ext, kind, ...rest } = read.value;
+  if (!isOfferKind(kind)) return fail("bad_kind");
+  if (ext !== 0n) return fail("bad_ext");
+  return ok({ ...rest, kind });
+}
+
+/** A JobOffer whose kind and `ext` are kept as they are, whatever they are. */
+export type JobOfferAnyKind = Omit<JobOfferRecord, "kind"> & { readonly kind: number; readonly ext: bigint };
+
+/**
+ * The acceptor's JobOffer as decodeJobOfferRecord reads it, every check kept, but with the kind
+ * and `ext` as the record holds them, any u8 and any field: for the acceptor's check 3
+ * (docs/architecture/HANDOFF.md, part 5), so an offer of a kind or an `ext` this program does not
+ * write (one a later edition could) is still tied to its conversation and shown with its own
+ * words, rather than left out unseen. Nothing is built from it: every builder reads the record
+ * again with decodeJobOfferRecord.
+ */
+export function decodeJobOfferAnyKind(raw: unknown): Result<JobOfferAnyKind, RecordFailure> {
   const m = recordMembers(raw, "JobOffer");
   if (!m.ok) return m;
   const accounts = twoAccounts(m.value, "owner", "business");
@@ -381,10 +401,14 @@ export function decodeJobOfferRecord(raw: unknown): Result<JobOfferRecord, Recor
   if (!acceptBy.ok) return acceptBy;
   const about = aboutIn(m.value.get("about"));
   if (!about.ok) return about;
-  const terms = offerTermsIn(m.value);
-  if (!terms.ok) return terms;
+  const kind = smallIn(m.value.get("kind"), "u8", PRIVATE);
+  const terms = numberIn(m.value.get("terms"), "field", PRIVATE);
+  const partner = smallIn(m.value.get("partner"), "u16", PRIVATE);
+  const ext = numberIn(m.value.get("ext"), "field", PRIVATE);
+  if (kind === null || terms === null || partner === null || ext === null) return fail("wrong_type");
+  if (terms === 0n) return fail("bad_terms");
   if (owner === business || owner === ZERO_ADDRESS) return fail("to_self");
-  return ok({ owner, business, offerId, acceptBy: acceptBy.value, about: about.value, ...terms.value });
+  return ok({ owner, business, offerId, acceptBy: acceptBy.value, about: about.value, kind, terms, partner, ext });
 }
 
 /** The business's OfferCopy, from `offer` or `extend`. As the JobOffer: `to` is the acceptor, never the owner or the zero address. */

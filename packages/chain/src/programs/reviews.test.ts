@@ -46,6 +46,7 @@ import {
   decodeAuthoredRecord,
   decodeExtensionRecord,
   decodeJobAcceptedRecord,
+  decodeJobOfferAnyKind,
   decodeJobOfferRecord,
   decodeOfferCopyRecord,
   decodeReviewTicketRecord,
@@ -488,6 +489,18 @@ describe("records", () => {
       expect(read({ partner: "1u8" })).toEqual({ ok: false, reason: "wrong_type" });
       expect(read({ accept_by: `${REVIEW_MAX_ACCEPT_BY + 1}u32` })).toEqual({ ok: false, reason: "bad_accept_by" });
     }
+    // The acceptor's check 3 (HANDOFF.md, part 5): the JobOffer read with its kind and `ext` as they
+    // are, so the page can say why; every other refusal stays, each beside the twin that reads.
+    const anyKind = (over: Record<string, string>) => decodeJobOfferAnyKind(plaintext(offerMembers(over)));
+    expect(anyKind({})).toEqual({ ok: true, value: { owner: ANA, business: BEN, offerId: 77n, acceptBy: 403_200, about: ABOUT, kind: 1, terms: 99n, partner: 1, ext: 0n } });
+    expect(anyKind({ kind: "4u8" })).toMatchObject({ ok: true, value: { kind: 4, ext: 0n } });
+    expect(anyKind({ kind: "0u8" })).toMatchObject({ ok: true, value: { kind: 0 } });
+    expect(anyKind({ ext: "1field" })).toMatchObject({ ok: true, value: { kind: 1, ext: 1n } });
+    expect(anyKind({ terms: "0field" })).toEqual({ ok: false, reason: "bad_terms" });
+    expect(anyKind({ owner: BEN })).toEqual({ ok: false, reason: "to_self" });
+    expect(anyKind({ kind: "4u16" })).toEqual({ ok: false, reason: "wrong_type" });
+    expect(anyKind({ accept_by: `${REVIEW_MAX_ACCEPT_BY + 1}u32` })).toEqual({ ok: false, reason: "bad_accept_by" });
+    expect(decodeJobOfferAnyKind({ recordName: "OfferCopy", recordPlaintext: OFFER.recordPlaintext })).toEqual({ ok: false, reason: "other_record" });
     // The onward account: never the business, never the zero address.
     expect(decodeJobAcceptedRecord(plaintext(jobAcceptedMembers({ onward: BEN })))).toEqual({ ok: false, reason: "bad_onward" });
     expect(decodeJobAcceptedRecord(plaintext(jobAcceptedMembers({ onward: ZERO_ADDRESS })))).toEqual({ ok: false, reason: "bad_onward" });

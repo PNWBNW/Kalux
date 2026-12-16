@@ -27,32 +27,55 @@
 // same offer id; it first asks the records and the explorer whether an earlier try landed, as
 // app/src/post does.
 //
-// The customer asks Shield for its records of the reviews program. Each JobOffer is tied to the
-// conversation whose pair key its `about` checks against; one that checks against none is junk and
-// is ignored. A tied offer is checked before it may be accepted: the account it came from is the
-// conversation's (the address, and `name_of[account]` is the key of the conversation's name now),
-// it is a business account on chain (`account_kind`), and more than ACCEPT_WINDOW_BLOCKS are left
-// before its deadline (beforeBound). An offer whose id already has a ReviewTicket is accepted
-// already. Accepting keeps an entry in `job_offer_sends` first, then sends `accept` with a private
-// fee, a fresh salt and this account as the onward account (the one that gets the hand-off record;
-// choosing another is slice H8), `valid_until` always ACCEPT_WINDOW_BLOCKS past the height read,
-// so below the deadline and never equal to it. Once the ticket is read the job is kept in core's `jobs` by
-// its job id. An unspent ticket with no acceptance entry here (a device restored from a file saved
-// before accepting) is kept too, from the ticket's own job, business and deadline (`restorable`).
+// The business reads its records to follow its offers (checkOffersSent): an OfferCopy is matched to
+// a kept offer by `to` and `about` alone, never by its deadline, which `extend` changes (an offer
+// extended on another device is still found, and is not sent again); the offer id is kept once
+// read, and later copies and the JobAccepted are matched by it. A later deadline on a copy is kept
+// as the offer's, the earlier one beside it. Extending is extend.ts.
+//
+// The account an offer was made to (a person's for a job or customer work, a business's for
+// business to business) asks Shield for its records of the reviews program and runs the acceptor's
+// check of docs/architecture/HANDOFF.md, part 5, on each offer: its unspent JobOffer records are
+// grouped by offer id (one offer can land twice) and judged as one, never by the first copy Shield
+// lists. Check 1 ties a group to the conversation whose pair key its `about` checks against; one
+// that checks against none is junk and is ignored. Then, in order: the business holds the
+// conversation's name now and is a business on chain; the kind and `ext` are ones this app knows;
+// the kind fits this account; the partner is 0, or in core's table and active on chain (the list
+// read for every id of the table); an `offer` message from the other side in that conversation
+// reads strictly and hashes to the record's terms; and the deadline (check 7, deadline.ts) among
+// every copy and slip. An offer whose id already has a ReviewTicket, or whose job is kept, is a
+// second copy and nothing is signed for it (check 8). Each failure is a state with its own words.
+// Accepting keeps an entry in `job_offer_sends` first, then sends `accept`, or `accept_extended`
+// with the slip check 7 chose, with a private fee, a fresh salt and the onward account (this
+// account unless the person names another; never the business), `valid_until` always
+// ACCEPT_WINDOW_BLOCKS past the height read and refused, not shortened, unless below the deadline
+// it uses. Once the ticket is read the job is kept in core's `jobs` by its job id, with the kind,
+// the partner, the terms bytes, the slip, the onward account and, when this account holds the
+// Accepted record, the hand-off value. An unspent ticket with no acceptance entry here (a device
+// restored from a file saved before accepting) is kept too, from the ticket's own job, business and
+// deadline (`restorable`).
 
 import {
   type ChainContext,
+  EXTENSION_RECORD,
   JOB_OFFER_RECORD,
-  type JobOfferRecord,
+  type JobOfferAnyKind,
   type ListedRecord,
   NAMES_PROGRAM,
+  OFFER_COPY_RECORD,
   REVIEWS_PROGRAM,
   REVIEW_TICKET_RECORD,
+  ZERO_ADDRESS,
+  acceptExtendedInputs,
   acceptInputs,
+  decodeAcceptedRecord,
+  decodeExtensionRecord,
   decodeJobAcceptedRecord,
+  decodeJobOfferAnyKind,
   decodeJobOfferRecord,
   decodeOfferCopyRecord,
   decodeReviewTicketRecord,
+  isAddress,
   nameKey,
   offerInputs,
   programTable,
@@ -63,10 +86,12 @@ import {
 } from "@kalux/chain";
 import {
   type AccountKind,
+  type Conversation,
   EMPTY_JOBS,
   JOBS_VERSION,
   type Jobs,
   type LocalId,
+  MAX_EARLIER_DEADLINES,
   MAX_OFFERED_JOBS,
   MAX_RECEIVED_JOBS,
   type Message,
@@ -77,6 +102,7 @@ import {
   type PartnerApp,
   type PostingId,
   type ReceivedJob,
+  type Terms,
   type TermsKind,
   acceptByFor,
   decodeTerms,
@@ -84,6 +110,7 @@ import {
   isOfferDayCount,
   localIdFrom,
   offerBody,
+  offerTerms,
   parseJobs,
   partnerApp,
   partnerIdsToRead,
@@ -100,8 +127,9 @@ import { readBook } from "../messages/book";
 import { pairKeyOf } from "../messages/keys";
 import type { SendOutcome as LetterOutcome } from "../messages/letters";
 import type { OutboxProblem } from "../messages/outbox";
-import { type Delivery, type Deps as MessagesDeps, deliver, giveUp as giveUpMessage, loadBook, sendMessage } from "../messages/service";
+import { type Delivery, type Deps as MessagesDeps, deliver, giveUp as giveUpMessage, loadBook, refresh as refreshMessages, sendMessage } from "../messages/service";
 import { aboutFor, aboutMatches } from "./about";
+import { chooseDeadline } from "./deadline";
 import {
   type AcceptSend,
   EMPTY_SENDS,
@@ -113,12 +141,14 @@ import {
   SENDS_COLLECTION,
   type Sends,
   acceptSendOf,
+  extendSendOf,
   offerSendOf,
   parseSends,
   withAcceptSend,
   withOfferSend,
   withTxId,
   withoutAcceptSend,
+  withoutExtendSend,
   withoutOfferSend,
 } from "./kept";
 import type { ReviewsPort, SendOutcome, SendStage } from "./port";
@@ -193,7 +223,7 @@ export type OfferRefusal =
   | "past_accept_by"
   | "too_many_tries";
 
-/** Why an offer cannot be accepted, decided before Shield is asked. */
+/** Why an offer cannot be accepted, decided before Shield is asked: each failed check of part 5 (OfferState), and these. */
 export type AcceptRefusal =
   | "not_live"
   | "chain_unreadable"
@@ -201,11 +231,18 @@ export type AcceptRefusal =
   | "damaged"
   | "no_offer"
   | "no_conversation"
-  | "bad_offer"
-  | "not_this_business"
-  | "person_account"
-  | "past_accept_by"
+  | Exclude<OfferState, "open" | "accepting" | "unchecked">
   | "already_accepted"
+  /** The account named for the hand-off is not an address (a typo fails its checksum). */
+  | "bad_onward"
+  /** The account named for the hand-off is the zero address, which no one holds: both acceptances refuse it. */
+  | "onward_zero"
+  /** The account named for the hand-off is the business that made the offer: both acceptances refuse it. */
+  | "onward_business"
+  /** Another account was named for an offer that names no partner app: there is no hand-off to take, so it is always this account. */
+  | "onward_no_partner"
+  /** Another onward account than the one an earlier try, which may still land, named. */
+  | "onward_changed"
   | "bad_input"
   | "full"
   | "in_progress"
@@ -286,7 +323,7 @@ export function offersOpen(chain: ChainContext): boolean {
   return table[REVIEWS_PROGRAM].present && table[NAMES_PROGRAM].present;
 }
 
-const withOffered = (jobs: Jobs, o: OfferedJob): Jobs => ({ ...jobs, offered: [...jobs.offered.filter((x) => x.ref !== o.ref), o] });
+export const withOffered = (jobs: Jobs, o: OfferedJob): Jobs => ({ ...jobs, offered: [...jobs.offered.filter((x) => x.ref !== o.ref), o] });
 const withoutOffered = (jobs: Jobs, ref: LocalId): Jobs => ({ ...jobs, offered: jobs.offered.filter((x) => x.ref !== ref) });
 const withReceived = (jobs: Jobs, r: ReceivedJob): Jobs => ({ ...jobs, received: [...jobs.received.filter((x) => x.job !== r.job), r] });
 
@@ -600,23 +637,67 @@ const offerCallOf = (deps: OffersDeps, o: OfferedJob) => {
   return call.ok ? call.value : null;
 };
 
-/** The OfferCopy records this business holds, decoded, owned by it. */
-async function readCopies(deps: Pick<OffersDeps, "port" | "me">): Promise<{ ok: true; copies: { to: string; offerId: bigint; acceptBy: number; about: string }[]; accepted: { offerId: bigint; job: bigint }[] } | { ok: false }> {
+/** An OfferCopy this business holds: `record` and `unspent` say whether `extend` can spend it (a copy `extend` spent still shows the offer landed). */
+export type HeldCopy = { readonly to: string; readonly offerId: string; readonly acceptBy: number; readonly about: string; readonly record: ListedRecord; readonly unspent: boolean };
+/** A JobAccepted this business holds: its offer accepted, with the job id, the onward account and the hand-off value. */
+export type HeldAcceptance = { readonly offerId: string; readonly job: string; readonly onward: string; readonly handoff: string };
+
+/** The OfferCopy and JobAccepted records this business holds, decoded, owned by it. Exported for extend.ts. */
+export async function readCopies(deps: Pick<OffersDeps, "port" | "me" | "chain">): Promise<{ ok: true; copies: HeldCopy[]; accepted: HeldAcceptance[] } | { ok: false }> {
   const read = await deps.port.records();
   if (!read.ok) return { ok: false };
-  const copies: { to: string; offerId: bigint; acceptBy: number; about: string }[] = [];
-  const accepted: { offerId: bigint; job: bigint }[] = [];
+  const me = deps.me.address;
+  // Shield may list one record twice: each plaintext is one copy. A copy Shield can spend is passed on as spendableRecords gives it.
+  const spendable = new Map(spendableRecords(read.records, OFFER_COPY_RECORD, me, deps.chain.explorer.network).map((r) => [r.recordPlaintext.replace(/\s+/g, ""), r as unknown as ListedRecord]));
+  const seen = new Set<string>();
+  const copies: HeldCopy[] = [];
+  const accepted: HeldAcceptance[] = [];
   for (const raw of read.records) {
+    const text = (raw as { recordPlaintext?: unknown } | null)?.recordPlaintext;
+    const key = typeof text === "string" ? text.replace(/\s+/g, "") : null;
     const c = decodeOfferCopyRecord(raw);
-    if (c.ok && c.value.owner === deps.me.address) copies.push({ to: c.value.to, offerId: c.value.offerId, acceptBy: c.value.acceptBy, about: toBase64Url(c.value.about) });
+    if (c.ok && c.value.owner === me && key !== null && !seen.has(key)) {
+      seen.add(key);
+      const usable = spendable.get(key);
+      copies.push({ to: c.value.to, offerId: c.value.offerId.toString(), acceptBy: c.value.acceptBy, about: toBase64Url(c.value.about), record: usable ?? (raw as ListedRecord), unspent: usable !== undefined });
+    }
     const a = decodeJobAcceptedRecord(raw);
-    if (a.ok && a.value.owner === deps.me.address) accepted.push({ offerId: a.value.offerId, job: a.value.job });
+    if (a.ok && a.value.owner === me && !accepted.some((x) => x.job === a.value.job.toString())) accepted.push({ offerId: a.value.offerId.toString(), job: a.value.job.toString(), onward: a.value.onward, handoff: a.value.handoff.toString() });
   }
   return { ok: true, copies, accepted };
 }
 
-function copyOf<C extends { readonly to: string; readonly acceptBy: number; readonly about: string }>(copies: readonly C[], o: OfferedJob): C | null {
-  return copies.find((c) => c.to === o.customer && c.acceptBy === o.acceptBy && c.about === o.about) ?? null;
+/**
+ * The copies of a kept offer (HANDOFF.md, part 12, "The app"): by the offer id once it is kept;
+ * before that by `to` and `about` alone, never by the deadline, which `extend` changes. Exported
+ * for extend.ts.
+ */
+export function copiesOf<C extends { readonly to: string; readonly offerId: string; readonly about: string }>(copies: readonly C[], o: OfferedJob): C[] {
+  return o.offerId !== null ? copies.filter((c) => c.offerId === o.offerId) : copies.filter((c) => c.to === o.customer && c.about === o.about);
+}
+
+/**
+ * A kept offer brought up to what its copies and JobAccepted say: the offer id once read (when its
+ * copies name one); a later deadline from a copy (an extension, from this device or another) as
+ * its deadline, the one before kept beside it; and, once a JobAccepted with the offer id is read,
+ * accepted, with the job id, the onward account and the hand-off value. `usedJobs` keeps one job id
+ * to one offer. Exported for extend.ts.
+ */
+export function offerFromChain(o: OfferedJob, copies: readonly HeldCopy[], accepted: readonly HeldAcceptance[], usedJobs: Set<string>): OfferedJob {
+  const mine = copiesOf(copies, o);
+  let next = o;
+  const ids = new Set(mine.map((c) => c.offerId));
+  if (next.offerId === null && ids.size === 1) next = { ...next, offerId: [...ids][0] as string };
+  const latest = Math.max(0, ...mine.filter((c) => isAcceptBy(c.acceptBy)).map((c) => c.acceptBy));
+  if (latest > next.acceptBy) next = { ...next, earlier: [...next.earlier, next.acceptBy].slice(-MAX_EARLIER_DEADLINES), acceptBy: latest };
+  if (!next.accepted && next.offerId !== null) {
+    const a = accepted.find((x) => x.offerId === next.offerId && !usedJobs.has(x.job));
+    if (a) {
+      usedJobs.add(a.job);
+      next = { ...next, job: a.job, accepted: true, onward: a.onward, handoff: a.handoff };
+    }
+  }
+  return next;
 }
 
 /** Whether any try Shield gave an id for reads as accepted on chain. Null when the explorer could not be read. */
@@ -726,7 +807,7 @@ export async function retryOffer(deps: SendDeps, ref: LocalId, onStage?: (stage:
     if (handed(entry)) {
       const copies = await readCopies(deps);
       if (!copies.ok) return { ok: false, reason: "records_unreadable" };
-      const accepted = copyOf(copies.copies, offered) !== null ? true : await anyAccepted(deps.chain, entry.txIds);
+      const accepted = copiesOf(copies.copies, offered).length > 0 ? true : await anyAccepted(deps.chain, entry.txIds);
       if (accepted === null) return { ok: false, reason: "chain_unreadable" };
       if (accepted) return finishedOffer(deps, offered);
       if (entry.lastTry !== null) {
@@ -798,7 +879,7 @@ export async function giveUpOffer(deps: SendDeps, ref: LocalId): Promise<GiveUp>
     if (!handed(entry) || (entry.status === "failed" && !entry.mayHaveLanded)) return forget();
     const copies = await readCopies(deps);
     if (!copies.ok) return { ok: false, reason: "records_unreadable" };
-    const accepted = copyOf(copies.copies, offered) !== null ? true : await anyAccepted(deps.chain, entry.txIds);
+    const accepted = copiesOf(copies.copies, offered).length > 0 ? true : await anyAccepted(deps.chain, entry.txIds);
     if (accepted === null) return { ok: false, reason: "chain_unreadable" };
     if (accepted) {
       await finishedOffer(deps, offered);
@@ -819,12 +900,23 @@ export async function giveUpOffer(deps: SendDeps, ref: LocalId): Promise<GiveUp>
   });
 }
 
-export type SentCheck = { readonly ok: true; readonly landed: number; readonly accepted: number } | { readonly ok: false; readonly reason: OfferRefusal };
+export type SentCheck =
+  | {
+      readonly ok: true;
+      readonly landed: number;
+      readonly accepted: number;
+      /** Offers with two or more unspent copies: the offer reached the chain twice (part 5, "A second copy"). */
+      readonly twice: readonly LocalId[];
+    }
+  | { readonly ok: false; readonly reason: OfferRefusal };
 
 /**
  * Reads the business's records (Shield asks the person first) and brings the kept offers up to date:
- * an offer whose copy is on chain is finished; one whose JobAccepted is in is marked accepted, with
- * its job id; a given-up offer whose deadline is behind the chain is forgotten.
+ * an offer whose copy is on chain is finished, and keeps its offer id; a later deadline on a copy
+ * (an extension, from here or another device) becomes its deadline, and an extension kept here that
+ * it covers is finished; one whose JobAccepted is in is marked accepted, with its job id, onward
+ * account and hand-off value; a given-up offer whose deadline is behind the chain is forgotten.
+ * Offers with two unspent copies are named in `twice`.
  */
 export async function checkOffersSent(deps: OffersDeps): Promise<SentCheck> {
   if (!offersOpen(deps.chain)) return { ok: false, reason: "not_live" };
@@ -832,36 +924,38 @@ export async function checkOffersSent(deps: OffersDeps): Promise<SentCheck> {
   if (!read.ok) return { ok: false, reason: "records_unreadable" };
   const h = await height(deps.chain);
   const random16 = deps.random(16);
-  const r = await change<{ landed: number; accepted: number }, never>(deps.session, deps.now(), (s) => {
+  const r = await change<{ landed: number; accepted: number; twice: LocalId[] }, never>(deps.session, deps.now(), (s) => {
     let jobs = s.jobs;
     let sends = s.sends;
     let landed = 0;
     let accepted = 0;
+    const twice: LocalId[] = [];
     let note: { conversationId: LocalId; text: string; random16: Uint8Array } | undefined;
     const usedJobs = new Set(jobs.offered.flatMap((o) => (o.job === null ? [] : [o.job])));
     for (const o of s.jobs.offered) {
-      const copy = copyOf(read.copies, o);
+      const mine = copiesOf(read.copies, o);
       const entry = offerSendOf(sends, o.ref);
-      if (copy && entry) {
+      if (mine.length > 0 && entry) {
         sends = withoutOfferSend(sends, o.ref);
         landed++;
         if (!note) note = { conversationId: o.conversationId, text: NOTE_OFFER_SENT(o.days), random16 };
       }
-      if (copy && !o.accepted) {
-        const a = read.accepted.find((x) => x.offerId === copy.offerId && !usedJobs.has(x.job.toString()));
-        if (a) {
-          usedJobs.add(a.job.toString());
-          jobs = withOffered(jobs, { ...o, job: a.job.toString(), accepted: true });
-          accepted++;
-        }
+      if (mine.length > 0) {
+        const next = offerFromChain(o, read.copies, read.accepted, usedJobs);
+        if (next.accepted && !o.accepted) accepted++;
+        if (next !== o) jobs = withOffered(jobs, next);
+        const ext = extendSendOf(sends, o.ref);
+        if (ext && next.acceptBy >= ext.acceptBy) sends = withoutExtendSend(sends, o.ref);
+        if (mine.filter((c) => c.unspent).length >= 2) twice.push(o.ref);
       }
-      if (!copy && entry?.status === "given_up" && h !== null && h > o.acceptBy + SETTLED_BLOCKS) {
+      if (mine.length === 0 && entry?.status === "given_up" && h !== null && h > o.acceptBy + SETTLED_BLOCKS) {
         sends = withoutOfferSend(sends, o.ref);
         jobs = withoutOffered(jobs, o.ref);
       }
     }
     const store = jobs === s.jobs && sends === s.sends ? s : { jobs, sends };
-    return note ? { store, value: { landed, accepted }, note } : { store, value: { landed, accepted } };
+    const value = { landed, accepted, twice };
+    return note ? { store, value, note } : { store, value };
   });
   return r.ok ? { ok: true, ...r.value } : { ok: false, reason: r.reason };
 }
@@ -869,17 +963,43 @@ export async function checkOffersSent(deps: OffersDeps): Promise<SentCheck> {
 // ---- The customer --------------------------------------------------------------------------------
 
 /**
- * Where an offer found in the records stands, for the customer:
- *   open              every check passed: it may be accepted;
- *   accepted          a ReviewTicket for its offer id is in the records (or kept);
+ * Where an offer found in the records stands, for the account it was made to: `open` when every
+ * check of docs/architecture/HANDOFF.md, part 5, passed and it may be accepted; otherwise the first
+ * check that failed, in the order of part 5, each with its own words on the page:
+ *   second_copy       check 8: its offer id already has a ReviewTicket here, spent or not, or a job
+ *                     kept here from the same business and `about`: the same offer landed twice;
+ *                     nothing is signed for it. Checked first: it is never shown as open;
  *   accepting         an acceptance was handed to Shield and may have landed, or did, and its ticket is not read yet;
- *   bad_offer         its deadline is not the end of a whole day, so this app did not make it (the program takes any height);
- *   not_this_business the account it came from is not the conversation's, or does not hold the conversation's name now;
- *   person_account    it came from a person's account, which is never reviewed;
- *   past_accept_by    its deadline has passed, or is ACCEPT_WINDOW_BLOCKS away or less (beforeBound);
- *   unchecked         the chain could not be read, so it cannot be accepted now.
+ *   not_this_business check 2: the account it came from is not the conversation's, or does not hold the conversation's name now;
+ *   person_account    check 2: it came from a person's account, which is never reviewed;
+ *   unknown_kind      check 3: its kind is not 1, 2 or 3, or its `ext` is not 0;
+ *   kind_mismatch     check 4: its kind does not fit this account (1 or 2 for a person's, 3 for a business's);
+ *   partner_gone      check 5: the partner app it names is in the app's table and retired on chain;
+ *   partner_unlisted  check 5: in the app's table and never added on chain;
+ *   partner_unknown   check 5: not in the app's table;
+ *   no_terms          check 6: no `offer` message from the other side in its conversation reads strictly, carries its kind and hashes to its terms;
+ *   bad_offer         check 7: no copy's own deadline counts (a whole day this app could set, less than 366 days ahead);
+ *   past_accept_by    check 7: the deadline that counts leaves ACCEPT_WINDOW_BLOCKS or fewer (beforeBound), or has passed;
+ *   unchecked         the chain (the business's name and kind, the partner list, the height) could not be read, so it cannot be accepted now.
  */
-export type OfferState = "open" | "accepted" | "accepting" | "bad_offer" | "not_this_business" | "person_account" | "past_accept_by" | "unchecked";
+export type OfferState =
+  | "open"
+  | "second_copy"
+  | "accepting"
+  | "not_this_business"
+  | "person_account"
+  | "unknown_kind"
+  | "kind_mismatch"
+  | "partner_gone"
+  | "partner_unlisted"
+  | "partner_unknown"
+  | "no_terms"
+  | "bad_offer"
+  | "past_accept_by"
+  | "unchecked";
+
+/** A record as listed, with the deadline it carries. */
+export type ListedDeadline = { readonly record: ListedRecord; readonly acceptBy: number };
 
 export type FoundOffer = {
   /** The offer id, as the decimal text of its field. */
@@ -887,12 +1007,32 @@ export type FoundOffer = {
   readonly conversationId: LocalId;
   /** The account the offer came from (the record's `business`). */
   readonly account: string;
+  /** The deadline check 7 gives (a slip's when `extended`); when no copy's own counts, the latest copy's. */
   readonly acceptBy: number;
   readonly about: string;
   readonly state: OfferState;
-  /** The record as listed, for `accept`; null once it is spent. */
+  /** The record's kind, as it holds it: check 3 says whether it is one this app knows. */
+  readonly kind: number;
+  /** The partner id the record names: 0 for none. */
+  readonly partner: number;
+  /** The terms the `offer` message carried, read strictly, once check 6 found the message whose bytes hash to the record's terms; null before that or without it. */
+  readonly terms: Terms | null;
+  /** base64url of those terms bytes, as `terms` is. */
+  readonly termsBytes: string | null;
+  /** The deadline is a slip's: the acceptance is `accept_extended`. */
+  readonly extended: boolean;
+  /** How many unspent copies of this offer this account holds: one, unless it landed twice. */
+  readonly copies: number;
+  /** The copy an acceptance spends, as listed (the one check 7 gives); null when there is none to send. */
   readonly record: ListedRecord | null;
+  /** The slip it spends with it, as listed, or null for `accept`. */
+  readonly slip: ListedRecord | null;
+  /** Every unspent copy and slip of the offer, as listed, for a try sent again while an earlier one may still land. */
+  readonly listed?: { readonly copies: readonly ListedDeadline[]; readonly slips: readonly ListedDeadline[] };
 };
+
+/** An `offer` message whose terms hash to no JobOffer of this account: shown with no terms and no button (part 5, "Words without an offer"). */
+export type LooseWords = { readonly conversationId: LocalId; readonly messageId: string };
 
 export type FoundOffers = {
   readonly ok: true;
@@ -901,25 +1041,32 @@ export type FoundOffers = {
   readonly ignored: number;
   /** The height the checks were made at, or null when it could not be read. */
   readonly height: number | null;
+  /** The words of offers that have not arrived (or never will). */
+  readonly words: readonly LooseWords[];
 };
 
 /** Whether a kept acceptance is with Shield, may have reached the chain, or did: until its ticket is read, nothing is signed for it again without asking the chain. */
 const mayStillLand = (a: AcceptSend): boolean => a.status !== "failed" || a.mayHaveLanded;
 
-const refusalOf = (state: OfferState): AcceptRefusal | null =>
-  state === "open"
-    ? null
-    : state === "accepted"
-      ? "already_accepted"
-      : state === "accepting"
-        ? "in_progress"
-        : state === "unchecked"
-          ? "chain_unreadable"
-          : state;
+const refusalOf = (state: OfferState): AcceptRefusal | null => (state === "open" ? null : state === "accepting" ? "in_progress" : state === "unchecked" ? "chain_unreadable" : state);
 
-type Tie = { readonly id: LocalId; readonly address: string | null; readonly name: Name | null; readonly pairKey: Uint8Array };
+/** The words of an offer the other side sent in a conversation, read strictly, with the hash of their bytes. */
+type TheirWords = { readonly id: string; readonly bytes: Uint8Array; readonly terms: Terms; readonly hash: bigint };
 
-/** The connected conversations of this account, with their pair keys (the caller wipes them). */
+type Tie = { readonly id: LocalId; readonly address: string | null; readonly name: Name | null; readonly pairKey: Uint8Array; readonly words: readonly TheirWords[] };
+
+/** The `offer` messages the other side sent in a conversation, each read strictly (core's `offerTerms`: part 4's format rule, not the writing rule). */
+function theirWords(c: Conversation): TheirWords[] {
+  const out: TheirWords[] = [];
+  for (const m of c.messages) {
+    if (m.mine || m.message.kind !== "offer") continue;
+    const read = offerTerms(m.message as Message<"offer">);
+    if (read.ok) out.push({ id: m.message.id, bytes: read.value.bytes, terms: read.value.terms, hash: termsHash(read.value.bytes) });
+  }
+  return out;
+}
+
+/** The connected conversations of this account, with their pair keys (the caller wipes them) and the offer words the other side sent. */
 async function ties(session: OffersDeps["session"]): Promise<Tie[] | null> {
   return session.transaction(async (tx) => {
     const read = await readBook(tx);
@@ -928,59 +1075,120 @@ async function ties(session: OffersDeps["session"]): Promise<Tie[] | null> {
     for (const c of read.book.conversations.values()) {
       if (c.hello.status !== "connected") continue;
       const pairKey = pairKeyOf(read.book.keys, c);
-      if (pairKey) out.push({ id: c.id, address: c.them.address, name: c.them.name, pairKey });
+      if (pairKey) out.push({ id: c.id, address: c.them.address, name: c.them.name, pairKey, words: theirWords(c) });
     }
     return out;
   });
 }
 
-/** The business check of one offer against its conversation, from the chain. */
-async function checkBusiness(chain: ChainContext, offer: JobOfferRecord, tie: Tie): Promise<OfferState | null> {
-  if (tie.address !== offer.business || tie.name === null) return "not_this_business";
+/** Check 2: the business of one offer against its conversation, read fresh from the chain. */
+async function checkBusiness(chain: ChainContext, business: string, tie: Tie): Promise<OfferState | null> {
+  if (tie.address !== business || tie.name === null) return "not_this_business";
   const key = nameKey(tie.name);
   if (!key.ok) return "not_this_business";
-  const [nameOf, kind] = await Promise.all([readNameOf(chain, offer.business, { fresh: true }), readAccountKind(chain, offer.business, { fresh: true })]);
+  const [nameOf, kind] = await Promise.all([readNameOf(chain, business, { fresh: true }), readAccountKind(chain, business, { fresh: true })]);
   if (!nameOf.ok || !kind.ok) return "unchecked";
   if (kind.value === "person") return "person_account";
   if (kind.value !== "business" || nameOf.value !== key.value) return "not_this_business";
   return null;
 }
 
+/** Check 5: the partner an offer names, against the list read on chain for every id of core's table. */
+function partnerCheck(partner: number, read: Awaited<ReturnType<typeof readOfferPartners>>): OfferState | null {
+  if (!read.ok) return "unchecked";
+  if (partner === NO_PARTNER) return null;
+  if (partnerApp(partner) === undefined) return "partner_unknown";
+  const status = read.partners.find((p) => p.id === partner)?.status;
+  return status === "active" ? null : status === "retired" ? "partner_gone" : status === "never_added" ? "partner_unlisted" : "unchecked";
+}
+
+/** A record's `_nonce`, as its text gives it: what tells two copies of one offer apart. */
+export const nonceOf = (record: ListedRecord): string | null => /_nonce:\s*([0-9]+group)/.exec(record.recordPlaintext)?.[1] ?? null;
+
+const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
+
+type Copy = { readonly offer: JobOfferAnyKind; readonly record: ListedRecord };
+
 /**
  * Finds the job offers sent to this account: asks Shield for the records (the person approves),
- * ties each JobOffer to a conversation by its `about`, ignores the rest, and checks each tied one.
+ * groups the unspent JobOffer records by offer id (copies of one offer: the same offer can land
+ * twice), ties each group to a conversation by its `about`, ignores the rest, and runs the
+ * acceptor's check on each tied group (HANDOFF.md, part 5). The order Shield lists records in
+ * never decides: a group is judged by its deadlines (check 7), not by its first copy.
  * Acceptances that landed while no page was open are kept here too (their tickets read).
+ * `retrying` names an offer whose kept acceptance surely never landed or is over: it is checked as
+ * a new one, so it can be sent again.
+ *
+ * Check 6 reads the `offer` messages the conversations hold, so with the messages flow given (a
+ * page's deps), the letters are read first (Shield asks for those records too), and a failed read
+ * leaves the conversations as they were. `words: false` skips it: an acceptance and its follow-ups
+ * use the words already read.
  */
-export async function findOffers(deps: OffersDeps): Promise<FoundOffers | { readonly ok: false; readonly reason: AcceptRefusal }> {
+export async function findOffers(
+  deps: OffersDeps & { readonly messages?: MessagesDeps },
+  options: { readonly retrying?: string; readonly words?: boolean } = {},
+): Promise<FoundOffers | { readonly ok: false; readonly reason: AcceptRefusal }> {
   if (!offersOpen(deps.chain)) return { ok: false, reason: "not_live" };
+  if (options.words !== false && deps.messages) {
+    try {
+      await refreshMessages(deps.messages);
+    } catch {
+      // The conversations stay as they were; check 6 reads what they hold.
+    }
+  }
   const read = await deps.port.records();
   if (!read.ok) return { ok: false, reason: "records_unreadable" };
-  const store = await loadStore(deps.session);
-  if (!store) return { ok: false, reason: "damaged" };
+  const first = await loadStore(deps.session);
+  if (!first) return { ok: false, reason: "damaged" };
   const conversations = await ties(deps.session);
   if (!conversations) return { ok: false, reason: "damaged" };
+  const me = deps.me.address;
+  const network = deps.chain.explorer.network;
   try {
     const tickets = new Map<string, { job: string; business: string; acceptBy: number }>();
+    const handoffs = new Map<string, string>();
+    // Every JobOffer this account holds, spent or not: words whose hash is none of theirs are words without an offer.
+    const offerTermsHeld = new Set<string>();
     for (const raw of read.records) {
       const t = decodeReviewTicketRecord(raw);
-      if (t.ok && t.value.owner === deps.me.address && !tickets.has(t.value.offerId.toString())) tickets.set(t.value.offerId.toString(), { job: t.value.job.toString(), business: t.value.business, acceptBy: t.value.acceptBy });
+      if (t.ok && t.value.owner === me && !tickets.has(t.value.offerId.toString())) tickets.set(t.value.offerId.toString(), { job: t.value.job.toString(), business: t.value.business, acceptBy: t.value.acceptBy });
+      const a = decodeAcceptedRecord(raw);
+      if (a.ok && a.value.owner === me) handoffs.set(a.value.offerId.toString(), a.value.handoff.toString());
+      const o = decodeJobOfferAnyKind(raw);
+      if (o.ok && o.value.owner === me) offerTermsHeld.add(o.value.terms.toString());
     }
-    await keepTickets(deps, tickets, await restorable(deps, read.records, conversations, store));
+    await keepTickets(deps, tickets, handoffs, await restorable(deps, read.records, conversations, first));
+    const store = (await loadStore(deps.session)) ?? first;
 
     const h = await height(deps.chain);
-    const spendable = spendableRecords(read.records, JOB_OFFER_RECORD, deps.me.address, deps.chain.explorer.network);
+    const groups = new Map<string, Copy[]>();
+    for (const record of spendableRecords(read.records, JOB_OFFER_RECORD, me, network)) {
+      const decoded = decodeJobOfferAnyKind(record);
+      if (!decoded.ok || decoded.value.owner !== me) continue;
+      const id = decoded.value.offerId.toString();
+      groups.set(id, [...(groups.get(id) ?? []), { offer: decoded.value, record: record as unknown as ListedRecord }]);
+    }
+    const slips: { value: { business: string; offerId: bigint; acceptBy: number }; record: ListedRecord }[] = [];
+    for (const record of spendableRecords(read.records, EXTENSION_RECORD, me, network)) {
+      const d = decodeExtensionRecord(record);
+      if (d.ok && d.value.owner === me) slips.push({ value: d.value, record: record as unknown as ListedRecord });
+    }
+    // The partner list, read once for every id of core's table whatever the offers name (part 9), and only when an offer reaches check 5.
+    let partners: Awaited<ReturnType<typeof readOfferPartners>> | null = null;
+    const partnerList = async () => (partners ??= await readOfferPartners(deps.chain));
+
     const offers: FoundOffer[] = [];
     const seen = new Set<string>();
     let ignored = 0;
-    for (const record of spendable) {
-      const decoded = decodeJobOfferRecord(record);
-      if (!decoded.ok) continue;
-      const offer = decoded.value;
-      const offerId = offer.offerId.toString();
-      if (seen.has(offerId)) continue;
+    for (const [offerId, group] of groups) {
+      const head = group[0] as Copy;
+      // Copies of one offer say the same thing but their deadline: the program hashes everything else into the offer id. Any other is left out.
+      const o = head.offer;
+      const copies = group.filter((c) => c.offer.business === o.business && sameBytes(c.offer.about, o.about) && c.offer.kind === o.kind && c.offer.terms === o.terms && c.offer.partner === o.partner && c.offer.ext === o.ext);
+      // Check 1: the `about` ties the offer to one of this account's conversations.
       let tie: Tie | null = null;
       for (const c of conversations) {
-        if (await aboutMatches(c.pairKey, offer.about)) {
+        if (await aboutMatches(c.pairKey, o.about)) {
           tie = c;
           break;
         }
@@ -990,35 +1198,109 @@ export async function findOffers(deps: OffersDeps): Promise<FoundOffers | { read
         continue;
       }
       seen.add(offerId);
-      let state: OfferState;
+      const about = toBase64Url(o.about);
+      const mySlips = slips.filter((s) => s.value.offerId === o.offerId && s.value.business === o.business);
+      const listed = { copies: copies.map((c) => ({ record: c.record, acceptBy: c.offer.acceptBy })), slips: mySlips.map((s) => ({ record: s.record, acceptBy: s.value.acceptBy })) };
+      const latestCopy = Math.max(...copies.map((c) => c.offer.acceptBy));
+      const base = { offerId, conversationId: tie.id, account: o.business, about, kind: o.kind, partner: o.partner, copies: copies.length, listed };
+      const shut = (state: OfferState, acceptBy = latestCopy): FoundOffer => ({ ...base, acceptBy, state, terms: null, termsBytes: null, extended: false, record: null, slip: null });
+
       const kept = acceptSendOf(store.sends, offerId);
-      if (tickets.has(offerId)) state = "accepted";
-      else if (!isAcceptBy(offer.acceptBy)) state = "bad_offer";
-      else if (kept && mayStillLand(kept)) state = "accepting";
-      else {
-        // No try of it may be on chain (none kept, or the last surely never reached it): the checks as for a new offer.
-        const business = await checkBusiness(deps.chain, offer, tie);
-        if (business !== null) state = business;
-        else if (h === null) state = "unchecked";
-        else if (!beforeBound(h, offer.acceptBy)) state = "past_accept_by";
-        else state = "open";
+      // Check 8 first: a second copy of an accepted offer is never shown as open, nor as anything else that could be signed.
+      if (tickets.has(offerId) || store.jobs.received.some((r) => r.business === o.business && r.about === about)) {
+        offers.push(shut("second_copy"));
+        continue;
       }
-      offers.push({ offerId, conversationId: tie.id, account: offer.business, acceptBy: offer.acceptBy, about: toBase64Url(offer.about), state, record: record as unknown as ListedRecord });
+      if (kept && mayStillLand(kept) && options.retrying !== offerId) {
+        offers.push(shut("accepting", kept.slip ?? kept.acceptBy));
+        continue;
+      }
+      const business = await checkBusiness(deps.chain, o.business, tie);
+      if (business !== null) {
+        offers.push(shut(business));
+        continue;
+      }
+      if ((o.kind !== 1 && o.kind !== 2 && o.kind !== 3) || o.ext !== 0n) {
+        offers.push(shut("unknown_kind"));
+        continue;
+      }
+      if (!kindsFor(deps.me.kind).includes(o.kind)) {
+        offers.push(shut("kind_mismatch"));
+        continue;
+      }
+      const partner = partnerCheck(o.partner, await partnerList());
+      if (partner !== null) {
+        offers.push(shut(partner));
+        continue;
+      }
+      // Check 6: the words this offer's terms hash is of, sent by the other side in its conversation, carrying its kind at offset 1.
+      const words = tie.words.find((w) => w.bytes[1] === o.kind && w.hash === o.terms);
+      if (!words) {
+        offers.push(shut("no_terms"));
+        continue;
+      }
+      if (h === null) {
+        offers.push(shut("unchecked"));
+        continue;
+      }
+      const choice = chooseDeadline(
+        copies.map((c) => c.offer.acceptBy),
+        mySlips.map((s) => s.value.acceptBy),
+        h,
+      );
+      if (!choice.ok) {
+        offers.push(shut(choice.reason, choice.deadline ?? latestCopy));
+        continue;
+      }
+      const slip = choice.slip === null ? null : (mySlips[choice.slip] as (typeof mySlips)[number]);
+      offers.push({
+        ...base,
+        acceptBy: choice.deadline,
+        state: "open",
+        terms: words.terms,
+        termsBytes: toBase64Url(words.bytes),
+        extended: slip !== null,
+        record: (copies[choice.copy] as Copy).record,
+        slip: slip?.record ?? null,
+      });
     }
     // Pending acceptances whose offer is no longer listed as unspent: shown as being accepted.
-    for (const a of (await loadStore(deps.session))?.sends.accepts ?? []) {
-      if (!seen.has(a.offerId) && !tickets.has(a.offerId)) offers.push({ offerId: a.offerId, conversationId: a.conversationId, account: a.from, acceptBy: a.acceptBy, about: a.about, state: "accepting", record: null });
+    for (const a of store.sends.accepts) {
+      if (seen.has(a.offerId) || tickets.has(a.offerId)) continue;
+      offers.push({
+        offerId: a.offerId,
+        conversationId: a.conversationId,
+        account: a.from,
+        acceptBy: a.slip ?? a.acceptBy,
+        about: a.about,
+        state: "accepting",
+        kind: a.kind,
+        partner: a.partner,
+        terms: null,
+        termsBytes: null,
+        extended: a.slip !== null,
+        copies: 0,
+        record: null,
+        slip: null,
+      });
     }
-    return { ok: true, offers, ignored, height: h };
+    // Words without an offer: the other side's `offer` messages whose terms hash to no JobOffer of this account, nor to a job kept here.
+    const keptTerms = new Set(
+      store.jobs.received.flatMap((r) => {
+        const b = r.terms === null ? null : fromBase64Url(r.terms);
+        return b ? [termsHash(b).toString()] : [];
+      }),
+    );
+    const words: LooseWords[] = conversations.flatMap((c) => c.words.filter((w) => !offerTermsHeld.has(w.hash.toString()) && !keptTerms.has(w.hash.toString())).map((w) => ({ conversationId: c.id, messageId: w.id })));
+    return { ok: true, offers, ignored, height: h, words };
   } finally {
     for (const c of conversations) c.pairKey.fill(0);
   }
 }
 
 /**
- * An accepted job as kept on this side. The members of the hand-off (the kind, the partner, the
- * terms, the slip, the onward account and the hand-off value) are filled by later slices of
- * docs/architecture/HANDOFF.md and are left empty here.
+ * An accepted job as kept on this side, from a ticket alone: the members of the hand-off are not
+ * in a ticket, so they are left empty (a device restored from a file saved before accepting).
  */
 const receivedOf = (job: string, conversationId: LocalId, business: string, about: string, acceptBy: number): Omit<ReceivedJob, "at"> => ({
   job,
@@ -1059,10 +1341,12 @@ async function restorable(deps: OffersDeps, records: readonly unknown[], convers
     const job = ticket.job.toString();
     const offerId = ticket.offerId.toString();
     if (store.jobs.received.some((r) => r.job === job) || out.some((x) => x.job.job === job)) continue;
+    // An acceptance kept here keeps its job, with the hand-off's members, once its ticket is read (keepTickets).
+    if (store.sends.accepts.some((a) => a.offerId === offerId)) continue;
     let tie: { conversationId: LocalId; about: Uint8Array } | null = null;
     for (const rawOffer of records) {
       const o = decodeJobOfferRecord(rawOffer);
-      if (!o.ok || o.value.owner !== deps.me.address || o.value.offerId !== ticket.offerId || o.value.business !== ticket.business || o.value.acceptBy !== ticket.acceptBy) continue;
+      if (!o.ok || o.value.owner !== deps.me.address || o.value.offerId !== ticket.offerId || o.value.business !== ticket.business) continue;
       for (const c of conversations) {
         if (await aboutMatches(c.pairKey, o.value.about)) {
           tie = { conversationId: c.id, about: o.value.about };
@@ -1085,13 +1369,18 @@ async function restorable(deps: OffersDeps, records: readonly unknown[], convers
 }
 
 /**
- * Keeps the job of every acceptance whose ticket is in: its entry gone, the job in core's `jobs`, a
- * line in the conversation. Then the jobs of unspent tickets with no acceptance entry here
- * (`restorable`), with no line: the acceptance was made on another device.
+ * Keeps the job of every acceptance whose ticket is in: its entry gone, the job in core's `jobs`
+ * with the hand-off's members (the kind, the partner, the terms bytes, the slip used, the onward
+ * account and, when this account is the onward account and Shield lists its Accepted record, the
+ * hand-off value), a line in the conversation. Its deadline is the ticket's: the one the acceptance
+ * used. A hand-off value read later is kept then. Then the jobs of unspent tickets with no
+ * acceptance entry here (`restorable`), with no line: the acceptance was made on another device.
  */
-async function keepTickets(deps: OffersDeps, tickets: ReadonlyMap<string, { job: string; business: string; acceptBy: number }>, fromTickets: readonly FromTicket[] = []): Promise<void> {
+async function keepTickets(deps: OffersDeps, tickets: ReadonlyMap<string, { job: string; business: string; acceptBy: number }>, handoffs: ReadonlyMap<string, string>, fromTickets: readonly FromTicket[] = []): Promise<void> {
   const random16 = deps.random(16);
   const at = deps.now();
+  const me = deps.me.address;
+  const offerOfJob = new Map([...tickets].map(([offerId, t]) => [t.job, offerId]));
   await change<null, never>(deps.session, at, (s) => {
     let jobs = s.jobs;
     let sends = s.sends;
@@ -1101,9 +1390,17 @@ async function keepTickets(deps: OffersDeps, tickets: ReadonlyMap<string, { job:
       if (!t) continue;
       sends = withoutAcceptSend(sends, a.offerId);
       if (!jobs.received.some((r) => r.job === t.job) && jobs.received.length < MAX_RECEIVED_JOBS) {
-        jobs = withReceived(jobs, { ...receivedOf(t.job, a.conversationId, a.from, a.about, a.acceptBy), at });
+        const handoff = a.onward === me ? (handoffs.get(a.offerId) ?? null) : null;
+        const received: ReceivedJob = { ...receivedOf(t.job, a.conversationId, a.from, a.about, t.acceptBy), kind: a.kind, partner: a.partner, terms: a.terms, slip: a.slip, onward: a.onward, handoff, at };
+        jobs = withReceived(jobs, received);
         note ??= { conversationId: a.conversationId, text: NOTE_OFFER_ACCEPTED, random16 };
       }
+    }
+    for (const r of jobs.received) {
+      if (r.handoff !== null || r.onward !== me) continue;
+      const offerId = offerOfJob.get(r.job);
+      const handoff = offerId === undefined ? undefined : handoffs.get(offerId);
+      if (handoff !== undefined) jobs = withReceived(jobs, { ...r, handoff });
     }
     for (const r of fromTickets) {
       if (s.sends.accepts.some((a) => a.offerId === r.offerId)) continue;
@@ -1115,13 +1412,27 @@ async function keepTickets(deps: OffersDeps, tickets: ReadonlyMap<string, { job:
   });
 }
 
+/** Whether an account may be named to take the hand-off of an offer from `business`: an address, not the zero address, not the business (both acceptances refuse those). */
+export function onwardRefusal(onward: unknown, business: string): "bad_onward" | "onward_zero" | "onward_business" | null {
+  if (typeof onward !== "string" || !isAddress(onward)) return "bad_onward";
+  if (onward === ZERO_ADDRESS) return "onward_zero";
+  return onward === business ? "onward_business" : null;
+}
+
 /**
- * Accepts an offer: every check is made again first (findOffers, fresh), and an earlier try that
- * may have landed is looked for. The entry is kept before Shield is asked. A refused acceptance
- * (`not_sent` with problem "rejected") means the offer can no longer be accepted: the page says
- * not to start work.
+ * Accepts an offer: every check of part 5 is made again first (findOffers, fresh), and an earlier
+ * try that may have landed is looked for. `onward` is the account that takes the hand-off record
+ * (Accepted): this account when null, and always this account when the offer names no partner
+ * app; never the zero address or the business, refused before Shield is asked. The acceptance is
+ * `accept` with the copy check 7 gives, or `accept_extended` with that slip and the copy whose own
+ * deadline is the latest that counts. `valid_until` is the height read plus ACCEPT_WINDOW_BLOCKS,
+ * and the acceptance is refused, never shortened, unless that is below the deadline it uses. While
+ * an earlier try may still land, a try sends the same copy, the same slip and the same onward
+ * account, with a fresh `valid_until`. The entry is kept before Shield is asked. A refused
+ * acceptance (`not_sent` with problem "rejected") means the offer can no longer be accepted: the
+ * page says not to start work.
  */
-export async function acceptOffer(deps: OffersDeps, offerId: string, onStage?: (stage: SendStage) => void): Promise<AcceptDone> {
+export async function acceptOffer(deps: OffersDeps, offerId: string, onward: string | null = null, onStage?: (stage: SendStage) => void): Promise<AcceptDone> {
   return held(deps, acceptLock(offerId), async (): Promise<AcceptDone> => {
     const store = await loadStore(deps.session);
     if (!store) return { ok: false, reason: "damaged" };
@@ -1143,28 +1454,43 @@ export async function acceptOffer(deps: OffersDeps, offerId: string, onStage?: (
         }
       }
     }
-    const found = await findOffers(deps);
+    const found = await findOffers(deps, prior ? { retrying: offerId, words: false } : { words: false });
     if (!found.ok) return found;
     const offer = found.offers.find((o) => o.offerId === offerId);
     if (!offer) return { ok: false, reason: "no_offer" };
-    if (offer.state === "accepted") return { ok: true, offerId, outcome: { kind: "on_chain" } };
-    // A kept acceptance shows as "accepting"; past the checks above it may be tried again, after the same business checks.
-    let state: OfferState = offer.state;
-    if (state === "accepting") {
-      if (!offer.record) return { ok: false, reason: "may_still_land" };
-      state = await recheck(deps, offer, found.height);
-    }
-    const refused = refusalOf(state);
+    if (offer.state === "accepting" && !offer.record) return { ok: false, reason: "may_still_land" };
+    const refused = refusalOf(offer.state);
     if (refused) return { ok: false, reason: refused };
-    if (!offer.record || found.height === null) return { ok: false, reason: "chain_unreadable" };
+    if (!offer.record || found.height === null || offer.termsBytes === null || (offer.kind !== 1 && offer.kind !== 2 && offer.kind !== 3)) return { ok: false, reason: "chain_unreadable" };
+    // The onward account, before anything: this account unless another is named, and this account only when the offer names no partner app.
+    const to = onward ?? deps.me.address;
+    if (offer.partner === NO_PARTNER && to !== deps.me.address) return { ok: false, reason: "onward_no_partner" };
+    const bad = onwardRefusal(to, offer.account);
+    if (bad) return { ok: false, reason: bad };
+    let copy: ListedDeadline = { record: offer.record, acceptBy: offer.listed?.copies.find((c) => c.record === offer.record)?.acceptBy ?? offer.acceptBy };
+    let slip: ListedDeadline | null = offer.slip === null ? null : { record: offer.slip, acceptBy: offer.acceptBy };
+    // While an earlier try may still land, the same copy, slip and onward account: two copies spent apart could both land.
+    if (prior && prior.mayHaveLanded && !(prior.landBy !== null && found.height > prior.landBy + SETTLED_BLOCKS)) {
+      if (to !== prior.onward) return { ok: false, reason: "onward_changed" };
+      const same = offer.listed?.copies.find((c) => nonceOf(c.record) === prior.copy);
+      const sameSlip = prior.slip === null ? null : offer.listed?.slips.find((s) => s.acceptBy === prior.slip);
+      if (!same || (prior.slip !== null && !sameSlip)) return { ok: false, reason: "may_still_land" };
+      copy = same;
+      slip = sameSlip ?? null;
+    }
+    const deadline = slip?.acceptBy ?? copy.acceptBy;
+    // Never the deadline itself, and never shortened to fit under it: refused instead.
+    if (!beforeBound(found.height, deadline)) return { ok: false, reason: "past_accept_by" };
+    const copyNonce = nonceOf(copy.record);
     const salt = fieldBytes(deps.random);
-    if (!salt) return { ok: false, reason: "bad_input" };
-    // Never the deadline itself: the state above is "open" only while beforeBound holds.
-    if (!beforeBound(found.height, offer.acceptBy)) return { ok: false, reason: "past_accept_by" };
+    if (!salt || copyNonce === null) return { ok: false, reason: "bad_input" };
     const validUntil = found.height + ACCEPT_WINDOW_BLOCKS;
-    // This account takes the hand-off record (Accepted): naming another onward account is slice H8.
-    const call = acceptInputs(offer.record, salt, deps.me.address, validUntil);
-    if (!call.ok) return { ok: false, reason: call.reason === "past_accept_by" ? "past_accept_by" : "bad_input" };
+    const call = slip === null ? acceptInputs(copy.record, salt, to, validUntil) : acceptExtendedInputs(copy.record, slip.record, salt, to, validUntil);
+    if (!call.ok) {
+      const why = call.reason;
+      return { ok: false, reason: why === "past_accept_by" || why === "onward_business" ? why : why === "zero_address" ? "onward_zero" : why === "bad_address" ? "bad_onward" : "bad_input" };
+    }
+    const kind = offer.kind as TermsKind;
     const at = deps.now();
     const asking = await change<AcceptSend, AcceptRefusal>(deps.session, at, (s) => {
       const now = acceptSendOf(s.sends, offerId);
@@ -1176,7 +1502,13 @@ export async function acceptOffer(deps: OffersDeps, offerId: string, onStage?: (
         conversationId: offer.conversationId,
         from: offer.account,
         about: offer.about,
-        acceptBy: offer.acceptBy,
+        acceptBy: copy.acceptBy,
+        copy: copyNonce,
+        slip: slip?.acceptBy ?? null,
+        onward: to,
+        kind,
+        partner: offer.partner,
+        terms: offer.termsBytes as string,
         status: "asking",
         problem: null,
         mayHaveLanded: now?.mayHaveLanded ?? false,
@@ -1202,7 +1534,7 @@ export async function acceptOffer(deps: OffersDeps, offerId: string, onStage?: (
     });
     if (outcome.kind === "on_chain") {
       // The ticket is read now when Shield already lists it; otherwise the next look keeps the job.
-      await findOffers(deps);
+      await findOffers(deps, { words: false });
     }
     return { ok: true, offerId, outcome };
   });
@@ -1220,28 +1552,8 @@ async function landedAccept(deps: OffersDeps, offerId: string): Promise<AcceptDo
     return { store: { ...s, sends: withAcceptSend(s.sends, { ...now, status: "landed", problem: null, mayHaveLanded: true }) }, value: null };
   });
   if (!marked.ok) return marked;
-  await findOffers(deps);
+  await findOffers(deps, { words: false });
   return { ok: true, offerId, outcome: { kind: "on_chain" } };
-}
-
-/** The checks of an offer whose earlier acceptance did not land, made again. */
-async function recheck(deps: OffersDeps, offer: FoundOffer, h: number | null): Promise<OfferState> {
-  const conversations = await ties(deps.session);
-  if (!conversations) return "unchecked";
-  try {
-    const about = fromBase64Url(offer.about);
-    const tie = conversations.find((c) => c.id === offer.conversationId);
-    if (!tie || !about) return "not_this_business";
-    const record = decodeJobOfferRecord(offer.record);
-    if (!record.ok) return "unchecked";
-    if (!isAcceptBy(record.value.acceptBy) || record.value.acceptBy !== offer.acceptBy) return "bad_offer";
-    const business = await checkBusiness(deps.chain, record.value, tie);
-    if (business !== null) return business;
-    if (h === null) return "unchecked";
-    return beforeBound(h, offer.acceptBy) ? "open" : "past_accept_by";
-  } finally {
-    for (const c of conversations) c.pairKey.fill(0);
-  }
 }
 
 export type AcceptGiveUp = { readonly ok: true; readonly result: "removed" | "landed" } | { readonly ok: false; readonly reason: AcceptRefusal };
@@ -1263,7 +1575,7 @@ export async function giveUpAccept(deps: OffersDeps, offerId: string): Promise<A
     };
     if (entry.status === "asking" && entry.lastTry !== null && deps.now() - entry.lastTry.at < RESEND_WAIT_MS) return { ok: false, reason: "still_pending" };
     if (!entry.mayHaveLanded && entry.status === "failed") return forget();
-    const found = await findOffers(deps);
+    const found = await findOffers(deps, { words: false });
     if (!found.ok) return found;
     const still = (await loadStore(deps.session))?.sends.accepts.find((a) => a.offerId === offerId);
     if (!still) return { ok: true, result: "landed" };

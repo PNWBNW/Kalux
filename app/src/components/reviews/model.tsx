@@ -14,11 +14,13 @@ import type { Me, Remembered } from "../../messages/incoming";
 import { chainLookup } from "../../messages/names_lookup";
 import { type Deps as MessagesDeps, loadBook } from "../../messages/service";
 import { lettersPort } from "../../messages/wallet_port";
+import { type ExtendDone, extendOffer, giveUpExtend, retryExtend } from "../../reviews/extend";
 import { reviewsPort } from "../../reviews/port";
 import {
   type AcceptDone,
   type FoundOffer,
   type ListedPartner,
+  type LooseWords,
   type OfferDone,
   type OffersMe,
   type SendDeps,
@@ -42,7 +44,14 @@ import { OFFERS, outcomeLine } from "./copy";
 /** How an action ended, with the words the page shows for it. */
 export type ActResult = { readonly ok: boolean; readonly line: string };
 
-export type FoundState = { readonly busy: boolean; readonly offers: readonly FoundOffer[] | null; readonly ignored: number; readonly line: string | null };
+export type FoundState = {
+  readonly busy: boolean;
+  readonly offers: readonly FoundOffer[] | null;
+  readonly ignored: number;
+  readonly line: string | null;
+  /** Words of offers whose offer has not arrived (HANDOFF.md, part 5). */
+  readonly words?: readonly LooseWords[];
+};
 
 /**
  * What the offer form reads when it opens (HANDOFF.md, parts 2 and 9): the partner list, read on
@@ -81,6 +90,8 @@ export type OffersModel = {
   readonly height: number | null;
   readonly found: FoundState;
   readonly checking: boolean;
+  /** The offers the last check found on chain twice (two unspent copies). */
+  readonly twice: readonly LocalId[];
   readonly parties: readonly Party[];
   readonly form: OfferFormState;
   /** Reads what the offer form needs, each time it opens. */
@@ -91,8 +102,13 @@ export type OffersModel = {
   giveUp(ref: LocalId): Promise<ActResult>;
   checkSent(): Promise<ActResult>;
   find(): Promise<void>;
-  accept(offerId: string): Promise<ActResult>;
+  /** Accepts an open offer. `onward` is the account that takes the hand-off: null for this account. */
+  accept(offerId: string, onward: string | null): Promise<ActResult>;
   giveUpAccept(offerId: string): Promise<ActResult>;
+  /** Moves a sent offer's deadline later, `days` from now: one approval. */
+  extend(ref: LocalId, days: number): Promise<ActResult>;
+  retryExtend(ref: LocalId): Promise<ActResult>;
+  giveUpExtend(ref: LocalId): Promise<ActResult>;
 };
 
 const Context = createContext<OffersModel | null>(null);
@@ -129,6 +145,14 @@ export function acceptLine(done: AcceptDone): ActResult {
   return { ok: false, line: o.kind === "not_sent" ? outcomeLine(o.problem, "accept") : OFFERS.outcome.uncertain };
 }
 
+/** The words for how an extension ended. */
+export function extendLine(done: ExtendDone): ActResult {
+  if (!done.ok) return { ok: false, line: OFFERS.extend.refusal[done.reason] };
+  const o = done.outcome;
+  if (o.kind === "on_chain") return { ok: true, line: OFFERS.extend.done };
+  return { ok: false, line: o.kind === "not_sent" ? outcomeLine(o.problem, "offer") : OFFERS.outcome.uncertain };
+}
+
 const randomBytes = (length: number) => crypto.getRandomValues(new Uint8Array(length));
 
 /** The live model: the open account's vault, chain's bindings and the wallet's one write path. */
@@ -142,6 +166,7 @@ export function LiveOffers({ children }: { children: ReactNode }) {
   const [height, setHeight] = useState<number | null>(null);
   const [found, setFound] = useState<FoundState>(EMPTY_FOUND);
   const [checking, setChecking] = useState(false);
+  const [twice, setTwice] = useState<readonly LocalId[]>([]);
   const [parties, setParties] = useState<readonly Party[]>([]);
   const [form, setForm] = useState<OfferFormState>(EMPTY_FORM_STATE);
   const refused = useRef(new Set<string>());
@@ -243,7 +268,7 @@ export function LiveOffers({ children }: { children: ReactNode }) {
     try {
       const r = await findOffers(deps);
       if (r.ok && r.height !== null) setHeight(r.height);
-      setFound(r.ok ? { busy: false, offers: r.offers, ignored: r.ignored, line: null } : { busy: false, offers: null, ignored: 0, line: OFFERS.refusal[r.reason] });
+      setFound(r.ok ? { busy: false, offers: r.offers, ignored: r.ignored, line: null, words: r.words } : { busy: false, offers: null, ignored: 0, line: OFFERS.refusal[r.reason] });
     } catch {
       setFound({ busy: false, offers: null, ignored: 0, line: OFFERS.refusal.chain_unreadable });
     } finally {
@@ -286,6 +311,7 @@ export function LiveOffers({ children }: { children: ReactNode }) {
     height,
     found,
     checking,
+    twice,
     parties,
     form,
     prepare,
@@ -307,14 +333,15 @@ export function LiveOffers({ children }: { children: ReactNode }) {
         setChecking(true);
         try {
           const r = await checkOffersSent(d);
+          if (r.ok) setTwice(r.twice);
           return r.ok ? { ok: true, line: OFFERS.sent.checked(r.accepted) } : { ok: false, line: OFFERS.refusal[r.reason] };
         } finally {
           setChecking(false);
         }
       }),
     find,
-    accept: async (offerId) => {
-      const r = await guarded(async (d) => acceptLine(await acceptOffer(d, offerId)));
+    accept: async (offerId, onward) => {
+      const r = await guarded(async (d) => acceptLine(await acceptOffer(d, offerId, onward)));
       await find();
       return r;
     },
@@ -322,6 +349,13 @@ export function LiveOffers({ children }: { children: ReactNode }) {
       guarded(async (d) => {
         const r = await giveUpAccept(d, offerId);
         return r.ok ? { ok: true, line: r.result === "landed" ? OFFERS.outcome.accepted : OFFERS.accept.givenUp } : { ok: false, line: OFFERS.refusal[r.reason] };
+      }),
+    extend: (ref, days) => guarded(async (d) => extendLine(await extendOffer(d, ref, days))),
+    retryExtend: (ref) => guarded(async (d) => extendLine(await retryExtend(d, ref))),
+    giveUpExtend: (ref) =>
+      guarded(async (d) => {
+        const r = await giveUpExtend(d, ref);
+        return r.ok ? { ok: true, line: OFFERS.extend.givenUp } : { ok: false, line: OFFERS.extend.refusal[r.reason] };
       }),
   };
   return <OffersModelProvider value={model}>{children}</OffersModelProvider>;

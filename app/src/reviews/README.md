@@ -19,7 +19,9 @@ offer form in `OfferForm.tsx`) and the "Job offers" page at `/offers/`, with the
 
 | File | What |
 |---|---|
-| `service.ts` | `sendOffer`, `retryOffer`, `giveUpOffer`, `checkOffersSent` for the business; `findOffers`, `acceptOffer`, `giveUpAccept` for the customer; every refusal (`OfferRefusal`, `AcceptRefusal`) |
+| `service.ts` | `sendOffer`, `retryOffer`, `giveUpOffer`, `checkOffersSent` for the business; `findOffers` (the acceptor's check), `acceptOffer`, `giveUpAccept` for the account an offer was made to; every refusal (`OfferRefusal`, `AcceptRefusal`) and every state an offer is found in (`OfferState`) |
+| `deadline.ts` | Check 7 of the hand-off's part 5 on numbers alone (`chooseDeadline`): the deadline of an offer from every copy and slip, and which copy and slip an acceptance sends |
+| `extend.ts` | `extendOffer`, `retryExtend`, `giveUpExtend` for the business: the deadline moved later with `extend` |
 | `window.ts` | `ACCEPT_WINDOW_BLOCKS` (1,200) and `beforeBound`: the last stretch before a deadline in which this app sends nothing. No imports, so the pages' words load without the service; `service.ts` re-exports both |
 | `port.ts` | The one door to the chain: an offer or an acceptance made into the wallet's write request, always with a private fee |
 | `about.ts` | The `about` code that ties an offer to its conversation: 16 random bytes and the first 16 bytes of an HMAC-SHA256 of them under the conversation's pair key (`KALUX::JOB_ABOUT::v1`) |
@@ -28,8 +30,10 @@ offer form in `OfferForm.tsx`) and the "Job offers" page at `/offers/`, with the
 | `writing.ts` | `writeReview`, `reviseReview`, `withdrawReview`, `retryReview`, `giveUpReview` for the customer; `replyToReview`, `retryReply`, `giveUpReply` for the business; `checkReviews`; every refusal (`ReviewRefusal`) |
 | `review_sends.ts` | The vault's `review_sends` collection: one entry per review change or reply on its way, how its last try ended, and for a revision or a withdrawal the review as it was before |
 | `profile.ts` | What a profile shows: `readProfileReviews` (who holds the name, whether it moved, a page of the account's reviews), `shownEntries` (withdrawn and removed left out), `summarize` (the count and the average) |
-| `test_support.ts` | A scripted chain that runs the program's offer, accept, review, revise, withdraw and reply checks, and a port over it, for the tests |
+| `test_support.ts` | A scripted chain that runs the program's offer, extend, accept, accept_extended, review, revise, withdraw and reply checks, and a port over it, for the tests |
 | `offers.test.ts` | Send, find, accept; whole-day deadlines of 1 to 365 days; the message then the offer, in two approvals, for each kind; the vault before Shield; the partner list read whole; every refusal; retry and give-up at either stage; the real write path through the fake Shield |
+| `receiving.test.ts` | The acceptor's check, each failure beside a twin that passes; kind 3 for a business; extending and accepting with a slip; copies and slips in any order; `valid_until`; an offer extended on another device; the onward account |
+| `deadline.test.ts` | Check 7 on numbers: each deadline ignored or refused beside a twin that counts |
 | `terms_form.test.ts` | The form for each kind gives core's terms byte for byte; each input the reader would not take refused on its field beside a twin that passes |
 | `kept.test.ts` | An offer entry with its stage and message, and one kept before them |
 | `reviews.test.ts` | Write, revise, withdraw, reply; core's word rules; the vault before Shield; every refusal; retry and give-up for each; the profile's reads and average; the real write path through the fake Shield |
@@ -91,39 +95,86 @@ transaction, which may run more than once.
 
 ## Accepting an offer
 
-`findOffers` reads the account's records through Shield and the wallet's `spendableRecords`, keeps
-only the JobOffer records whose `about` checks against one of the account's conversations (the
-rest are counted and left out), and checks each one against the chain, read fresh:
+`findOffers` is the acceptor's check of the hand-off's part 5. It reads the account's letters
+first when the page gives the messages flow (so the `offer` messages are in the conversations;
+Shield asks for those records too), then its reviews records through Shield and the wallet's
+`spendableRecords`. The unspent JobOffer records are grouped by offer id: the same offer can land
+twice, and its copies differ only in their deadline. A group whose `about` checks against none of
+the account's conversations is counted and left out (check 1). Each other group is one offer,
+judged as one, never by the copy Shield lists first, and found in one state, each with its own
+words on the page and no Accept but the first:
 
-- `bad_offer`: its `accept_by` is not the last block of a whole day (core's `isAcceptBy`). The
-  program takes any height, but this app only ever sets whole days, so such an offer was not made
-  here; it is refused before anything is kept or signed.
-- `not_this_business`: the offer's sender is not the conversation's account, or that account does
-  not hold the conversation's name now (its current key is not the conversation's).
-- `person_account`: the sender is a person's account.
-- `past_accept_by`: the deadline is passed, or 1,200 blocks (about 45 minutes at the pace measured
-  on testnet, `MEASURED_PACE` in `../components/when/days_copy.ts`) away or less
-  (`beforeBound`). Sending an offer again is refused the same way.
-- An offer with no conversation is never listed; accepting it is refused as `no_offer`.
+- `open`: every check below passed.
+- `second_copy` (check 8, made first): the offer id already has a ReviewTicket here, spent or not,
+  or its job is kept. Nothing is signed for it.
+- `accepting`: an acceptance of it is with Shield, may have reached the chain, or did.
+- `not_this_business`, `person_account` (check 2, read fresh): the sender does not hold the
+  conversation's name now, or is a person's account.
+- `unknown_kind` (check 3): a kind other than 1, 2 or 3, or an `ext` other than 0. Chain's
+  `decodeJobOfferAnyKind` reads such a record so it can be named.
+- `kind_mismatch` (check 4): business to business for a person's account, a job or customer work
+  for a business's.
+- `partner_gone`, `partner_unlisted`, `partner_unknown` (check 5): the partner is retired on
+  chain, never added, or not in core's table. `partners` is read for every id of the table, once.
+- `no_terms` (check 6): no `offer` message from the other side in that conversation reads
+  strictly, carries the record's kind at offset 1 and hashes to its terms.
+- `bad_offer`, `past_accept_by` (check 7, `deadline.ts`): no copy's own deadline counts, or the
+  deadline check 7 gives leaves 1,200 blocks (about 45 minutes at the pace measured on testnet,
+  `MEASURED_PACE` in `../components/when/days_copy.ts`) or fewer (`beforeBound`). A candidate
+  counts when it is a whole day (core's `isAcceptBy`) less than 366 days ahead; a slip or a copy
+  that does not count is ignored, and the latest that counts is the deadline. When it is a slip's,
+  the acceptance is `accept_extended` with that slip and the copy whose own deadline is the latest
+  that counts.
+- `unchecked`: the height could not be read.
 
-`acceptOffer` runs the same checks again just before signing, and also refuses `already_accepted`.
-It names this account as the onward account, the one that gets the hand-off record (`Accepted`);
-choosing another, accepting an extended offer (`accept_extended`) and the acceptor's check of the
-terms are slice H8.
+An open offer carries the terms read from its words, which the page draws with the kind in words,
+the letter, the deadline and the partner app; the words of an `offer` message that hash to no
+JobOffer of this account (nor to a job kept here) are listed apart as words without an offer.
+
+`acceptOffer(deps, offerId, onward)` runs the same check again just before signing, and also
+refuses `already_accepted`. `onward` is the account that gets the hand-off record (`Accepted`):
+null for this account; another address only when the offer names a partner app
+(`onward_no_partner`), never the business (`onward_business`), the zero address (`onward_zero`) or
+something that is not an address, a typo among them since an address carries a checksum
+(`bad_onward`); the accept form says each in its own words before its confirm step. While an earlier try may still land, a try again keeps its
+onward account (`onward_changed`), its copy (by the record's `_nonce`) and its slip. The page shows
+a typed address again in full before Accept is sent.
 An offer shows as being accepted only while a try of it is with Shield, may have reached the chain,
 or did; an acceptance that surely never reached it (declined in Shield, refused by the wallet,
 Shield failed) leaves the offer open, checked again like any other, with why under it.
 Before Shield is asked it writes an entry to `job_offer_sends` (offer id, conversation, sender,
-`about`, `accept_by`, the last block it may land in). Every vault write here is checked first: a
+`about`, the copy's deadline and `_nonce`, the slip's deadline, the onward account, the kind, the
+partner, the terms bytes, the last block it may land in). Every vault write here is checked first: a
 working copy that would not read back is refused as `damaged` and nothing is written. The public `valid_until` is always the
-height read plus 1,200 blocks (about 45 minutes at the measured pace), below the deadline and never equal to it: every
+height read plus 1,200 blocks (about 45 minutes at the measured pace), for `accept` and for
+`accept_extended`, sent only while that is below the deadline used (the copy's own, or the
+slip's) and never shortened to fit: every
 deadline is a whole multiple of a day's blocks, so naming it would give it away and could pair the
 review with this acceptance. An acceptance the chain refuses, or one
 refused for a passed deadline, shows "This offer can no longer be accepted; do not start work".
 
-The customer's accepted job (`ReceivedJob`) is kept only once the ticket is in its records, since
-the job id exists only after acceptance. The business's `OfferedJob` gets the job id when
-`checkOffersSent` finds the JobAccepted record.
+The accepted job (`ReceivedJob`) is kept only once the ticket is in its records, since the job id
+exists only after acceptance, with the kind, the partner, the terms bytes, the slip, the onward
+account and, when this account holds the Accepted record, the hand-off value. The business's
+`OfferedJob` gets the job id, the onward account and the hand-off value when `checkOffersSent`
+finds the JobAccepted record; when the onward account is not the account the offer was made to,
+its page says so.
+
+## Following and extending an offer
+
+`checkOffersSent` matches the business's OfferCopy records to a kept offer by `to` and `about`
+alone, never by the deadline, which `extend` changes; once read, the offer id is kept and later
+copies and the JobAccepted are matched by it. A copy with a later deadline (an extension from this
+device or another) becomes the offer's deadline, the one before kept in `earlier`. Two unspent
+copies of one offer are reported (`twice`), and the page says the offer reached the chain twice.
+
+`extendOffer(deps, ref, days)` moves the deadline later, to the first whole day at least `days`
+(1 to 365) ahead, which must be later than every copy's (`not_later`), with one approval: it
+spends the unspent copy with the latest deadline. It is refused once a JobAccepted with the offer
+id is read (`already_accepted`), and before the offer is on chain (`not_on_chain`). Its entry in
+`job_offer_sends` keeps the deadline, so Try again sends the same one; a late extension is
+harmless (the network refuses a spent copy, and the new copy is read whenever it lands), so Give
+up forgets the entry.
 
 A device restored from a saved-account file made before accepting has no entry in
 `job_offer_sends` for that acceptance, and the JobOffer is spent, so it is not listed. `findOffers`
@@ -147,7 +198,7 @@ terms when that one was given up on the messages page) and the offer only once t
 or one the explorer reads a try of as accepted, is marked landed and is never signed again, even
 while Shield's list still shows the offer unspent; it stays kept (and cannot be given up) until its
 ticket is read. **Try again** reads the chain again,
-looks for the offer (an OfferCopy with the same customer, deadline and `about`) or the acceptance
+looks for the offer (an OfferCopy with the same customer and `about`, whatever its deadline) or the acceptance
 (its ticket) first, and sends the same inputs, never different ones; the same nonce gives the same
 offer id. **Give up** removes the entry, unless the last try may still land. One send per offer or
 acceptance runs at a time (`kalux-offer-<ref>`, `kalux-accept-<offer id>`, through

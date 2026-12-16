@@ -11,9 +11,14 @@
 // the salt) and the last two with the hand-off value (a hash of the offer id, the salt and the
 // partner). `accept` is refused on chain when the height is past its `valid_until`, the record is
 // spent, or the onward account is the business or the zero address; `offer` when the fee setting
-// is not 0 or its kind, terms or `ext` are ones the program refuses. `extend` and
-// `accept_extended` are not faked: the wallet can send them (slice H6), and no app path does until slice H8. The explorer answers the height, `name_of`, `account_kind`, `settings` and
-// the transactions the fake has seen.
+// is not 0 or its kind, terms or `ext` are ones the program refuses. `extend` spends the
+// business's OfferCopy and gives the acceptor an Extension (a slip) and the business a new copy
+// with the later deadline; refused when the copy is spent or not the signer's, or the deadline is
+// not later or past MAX_ACCEPT_BY. `accept_extended` spends a JobOffer and a slip of the same offer
+// and business, later than the offer's own deadline, and makes the three records of `accept` with
+// the slip's deadline; refused past its `valid_until`, past the slip's deadline, or with either
+// record spent. The explorer answers the height, `name_of`, `account_kind`, `settings` and the
+// transactions the fake has seen.
 
 import { createHash } from "node:crypto";
 import {
@@ -26,8 +31,11 @@ import {
   createExplorer,
   REVIEW_WINDOW,
   ZERO_ADDRESS,
+  REVIEW_MAX_ACCEPT_BY,
   decodeAuthoredRecord,
-  decodeJobOfferRecord,
+  decodeExtensionRecord,
+  decodeJobOfferAnyKind,
+  decodeOfferCopyRecord,
   decodeReviewTicketRecord,
   nameKey,
   programTable,
@@ -47,6 +55,9 @@ function reviewsFn(test: (names: readonly string[]) => boolean): string {
 /** The function that sends a job offer, and the one that accepts it. */
 export const OFFER_FN = reviewsFn((n) => n.includes("nonce") && n.includes("about"));
 export const ACCEPT_FN = reviewsFn((n) => n.includes("salt") && n.includes("offer") && !n.includes("slip"));
+/** The function that moves an offer's deadline later, and the acceptance that takes its slip. */
+export const EXTEND_FN = reviewsFn((n) => n.includes("copy"));
+export const ACCEPT_EXTENDED_FN = reviewsFn((n) => n.includes("salt") && n.includes("slip"));
 /** The functions that write, revise and withdraw a review, and the business's reply. */
 export const REVIEW_FN = reviewsFn((n) => n.includes("ticket"));
 export const REVISE_FN = reviewsFn((n) => n.includes("authored") && n.includes("stars"));
@@ -223,6 +234,8 @@ export function fakeReviews(height = 2_000_000): FakeReviews {
   };
   const explorer = createExplorer({ network: NETWORKS.testnet, fetch, random: () => 0.5, cacheMs: { mapping: 0, height: 0 } });
 
+  // Each offer's `about` as `offer` took it, for the copies `extend` makes.
+  const aboutOf = new Map<string, string>();
   const literal = (v: unknown, suffix: string): string | null => (typeof v === "string" && v.endsWith(suffix) ? v.slice(0, -suffix.length) : null);
 
   Object.assign(fake, {
@@ -253,28 +266,59 @@ export function fakeReviews(height = 2_000_000): FakeReviews {
         const k = Number(literal(kind, "u8"));
         if (![1, 2, 3].includes(k) || literal(terms, "field") === "0" || literal(ext, "field") !== "0" || to === signer) return "rejected";
         const offerId = hashField("offer", nonce!, to!, signer, about!, kind!, terms!, partner!).toString();
+        aboutOf.set(offerId, about!);
         const u32 = literal(acceptBy, "u32")!;
         const said: [string, string][] = [["kind", kind!], ["terms", terms!], ["partner", partner!], ["ext", ext!]];
         fake.held.push({ owner: to!, recordName: "JobOffer", plaintext: plaintext([["owner", to!], ["business", signer], ["offer_id", `${offerId}field`], ["accept_by", `${u32}u32`], ["about", about!], ...said]), spent: false });
         fake.held.push({ owner: signer, recordName: "OfferCopy", plaintext: plaintext([["owner", signer], ["to", to!], ["offer_id", `${offerId}field`], ["accept_by", `${u32}u32`], ["about", about!], ...said]), spent: false });
         return "accepted";
       }
-      if (call.function === ACCEPT_FN) {
-        const [record, salt, onward, validUntil] = call.inputs;
+      if (call.function === EXTEND_FN) {
+        const [record, acceptBy] = call.inputs;
         const text = typeof record === "string" ? record : (record as { recordPlaintext: string }).recordPlaintext;
         const squeeze = (t: string) => t.replace(/\s+/g, "");
+        const held = fake.held.find((r) => r.recordName === "OfferCopy" && squeeze(r.plaintext) === squeeze(text) && r.owner === signer);
+        const copy = decodeOfferCopyRecord(text);
+        const to = Number(literal(acceptBy, "u32"));
+        if (!held || held.spent || !copy.ok || !(to > copy.value.acceptBy) || to > REVIEW_MAX_ACCEPT_BY) return "rejected";
+        held.spent = true;
+        const c = copy.value;
+        const id = `${c.offerId}field`;
+        fake.held.push({ owner: c.to, recordName: "Extension", plaintext: plaintext([["owner", c.to], ["business", signer], ["offer_id", id], ["accept_by", `${to}u32`]]), spent: false });
+        const about = aboutOf.get(c.offerId.toString()) ?? "";
+        const said: [string, string][] = [["kind", `${c.kind}u8`], ["terms", `${c.terms}field`], ["partner", `${c.partner}u16`], ["ext", "0field"]];
+        fake.held.push({ owner: signer, recordName: "OfferCopy", plaintext: plaintext([["owner", signer], ["to", c.to], ["offer_id", id], ["accept_by", `${to}u32`], ["about", about], ...said]), spent: false });
+        return "accepted";
+      }
+      if (call.function === ACCEPT_FN || call.function === ACCEPT_EXTENDED_FN) {
+        const extended = call.function === ACCEPT_EXTENDED_FN;
+        const [record, slipRecord, salt, onward, validUntil] = extended ? call.inputs : [call.inputs[0], null, ...call.inputs.slice(1)];
+        const textOf = (r: unknown) => (typeof r === "string" ? r : (r as { recordPlaintext: string }).recordPlaintext);
+        const squeeze = (t: string) => t.replace(/\s+/g, "");
+        const text = textOf(record);
         const held = fake.held.find((r) => r.recordName === "JobOffer" && squeeze(r.plaintext) === squeeze(text) && r.owner === signer);
-        const offer = decodeJobOfferRecord(text);
+        const offer = decodeJobOfferAnyKind(text);
         const until = Number(literal(validUntil, "u32"));
-        if (!held || held.spent || !offer.ok || fake.height > until || until > offer.value.acceptBy) return "rejected";
+        if (!held || held.spent || !offer.ok) return "rejected";
         const o = offer.value;
+        let deadline = o.acceptBy;
+        let slipHeld: Held | undefined;
+        if (extended) {
+          const st = textOf(slipRecord);
+          slipHeld = fake.held.find((r) => r.recordName === "Extension" && squeeze(r.plaintext) === squeeze(st) && r.owner === signer);
+          const slip = decodeExtensionRecord(st);
+          if (!slipHeld || slipHeld.spent || !slip.ok || slip.value.offerId !== o.offerId || slip.value.business !== o.business || !(slip.value.acceptBy > o.acceptBy)) return "rejected";
+          deadline = slip.value.acceptBy;
+        }
+        if (fake.height > until || until > deadline) return "rejected";
         if (typeof onward !== "string" || !onward.startsWith("aleo1") || onward === o.business || onward === ZERO_ADDRESS) return "rejected";
         held.spent = true;
+        if (slipHeld) slipHeld.spent = true;
         const offerId = o.offerId.toString();
         const job = hashField("job", offerId, String(salt)).toString();
         const handoff = hashField("handoff", offerId, String(salt), String(o.partner)).toString();
-        const said: [string, string][] = [["kind", `${o.kind}u8`], ["terms", `${o.terms}field`], ["partner", `${o.partner}u16`], ["handoff", `${handoff}field`], ["accept_by", `${o.acceptBy}u32`], ["ext", "0field"]];
-        fake.held.push({ owner: signer, recordName: "ReviewTicket", plaintext: plaintext([["owner", signer], ["business", o.business], ["offer_id", `${offerId}field`], ["job", `${job}field`], ["accept_by", `${o.acceptBy}u32`]]), spent: false });
+        const said: [string, string][] = [["kind", `${o.kind}u8`], ["terms", `${o.terms}field`], ["partner", `${o.partner}u16`], ["handoff", `${handoff}field`], ["accept_by", `${deadline}u32`], ["ext", `${o.ext}field`]];
+        fake.held.push({ owner: signer, recordName: "ReviewTicket", plaintext: plaintext([["owner", signer], ["business", o.business], ["offer_id", `${offerId}field`], ["job", `${job}field`], ["accept_by", `${deadline}u32`]]), spent: false });
         fake.held.push({ owner: o.business, recordName: "JobAccepted", plaintext: plaintext([["owner", o.business], ["offer_id", `${offerId}field`], ["job", `${job}field`], ["onward", onward], ...said]), spent: false });
         fake.held.push({ owner: onward, recordName: "Accepted", plaintext: plaintext([["owner", onward], ["business", o.business], ["offer_id", `${offerId}field`], ...said]), spent: false });
         return "accepted";
