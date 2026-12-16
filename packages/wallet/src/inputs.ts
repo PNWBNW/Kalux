@@ -6,14 +6,16 @@
 // refused, so the wallet never proves a call the program would reject for its shape, and no input
 // the app did not build through chain's codecs reaches the wallet, but for a record.
 //
-// One input may be a record (a RecordShape in the spec). That input is the record as Shield's
-// record reader lists it (ShieldRecord: its program, its name, its plaintext), and it is checked
-// another way: see checkRecordInput. What reaches the wallet for it is the plaintext alone, as
-// Shield gave it, not rewritten.
+// Up to two inputs may be records (a RecordShape in the spec; the write path refuses a function
+// listed with more). Each is the record as Shield's record reader lists it (ShieldRecord: its
+// program, its name, its plaintext), and each is checked another way, on its own: see
+// checkRecordInput. Two record inputs that are one record (the same nonce, which no two records
+// share, however the text is laid out) are refused, since a record is spent once. What reaches the wallet for each is its
+// plaintext alone, as Shield gave it, not rewritten.
 
 import { type AleoValue, type FunctionSpec, type InputShape, type ProgramName, type RecordShape, type ValueFailure, formatValue, isRecordShape, parseValue } from "@kalux/chain";
 
-export type RecordProblem = "not_a_record" | "other_program" | "other_record" | "wrong_record" | "spent";
+export type RecordProblem = "not_a_record" | "other_program" | "other_record" | "wrong_record" | "spent" | "same_record";
 
 export type InputProblem = ValueFailure | "not_text" | "visibility" | "not_canonical" | "wrong_shape" | RecordProblem;
 
@@ -34,11 +36,12 @@ export type ShieldRecord = {
   readonly status?: string;
 };
 
-/** The record among a call's inputs: where it is, its plaintext (what is sent for it), and the account that plaintext names as owner. */
+/** A record among a call's inputs: where it is, its plaintext (what is sent for it), and the account that plaintext names as owner. */
 export type RecordInput = { readonly index: number; readonly name: string; readonly plaintext: string; readonly owner: string };
 
 export type InputCheck =
-  | { readonly ok: true; readonly record?: RecordInput }
+  /** `records`: the call's record inputs (one or two) in the order the function takes them; left out when it takes none. */
+  | { readonly ok: true; readonly records?: readonly RecordInput[] }
   | { readonly ok: false; readonly reason: "wrong_input_count"; readonly expected: number; readonly found: number }
   | { readonly ok: false; readonly reason: "bad_input"; readonly index: number; readonly name: string; readonly problem: InputProblem };
 
@@ -157,7 +160,7 @@ export function checkRecordText(text: unknown, shape: RecordShape): RecordTextCh
  * record exists, is unspent and is really this account's is for Shield and the chain to say.
  * Never throws.
  */
-export function checkRecordInput(value: unknown, shape: RecordShape, programId: string | null): { readonly ok: true; readonly plaintext: string; readonly owner: string } | { readonly ok: false; readonly problem: RecordProblem } {
+export function checkRecordInput(value: unknown, shape: RecordShape, programId: string | null): { readonly ok: true; readonly plaintext: string; readonly owner: string } | { readonly ok: false; readonly problem: Exclude<RecordProblem, "same_record"> } {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return { ok: false, problem: "not_a_record" };
   const entry = value as { programName?: unknown; recordName?: unknown; recordPlaintext?: unknown; spent?: unknown; status?: unknown };
   const { programName, recordName, recordPlaintext, spent, status } = entry;
@@ -172,16 +175,31 @@ export function checkRecordInput(value: unknown, shape: RecordShape, programId: 
 }
 
 /**
- * Checks every input of a call against its function's spec. Never throws. When the function
- * takes a record, the answer names it, gives its plaintext (what is sent in its place) and the
+ * A record's nonce, from a plaintext checkRecordText has taken, or null. No two records share a
+ * nonce, so two inputs with one nonce are one record, however each is laid out and with or without
+ * its `_version`: comparing the texts alone would miss that.
+ */
+function nonceOf(plaintext: string): bigint | null {
+  const parsed = parseValue(plaintext);
+  if (!parsed.ok || parsed.value.kind !== "struct") return null;
+  const nonce = parsed.value.members.find(([name]) => name === "_nonce")?.[1];
+  return nonce !== undefined && nonce.kind === "literal" && typeof nonce.literal.value === "bigint" ? nonce.literal.value : null;
+}
+
+/**
+ * Checks every input of a call against its function's spec. Never throws. For each record the
+ * function takes, the answer names it, gives its plaintext (what is sent in its place) and the
  * account that plaintext gives as owner; whether that is the connected account is the write
- * path's to check, since nothing here knows the wallet. `programIdOf` gives the id a program has
- * on this network, for a record input's program check.
+ * path's to check, since nothing here knows the wallet. A record input that is the same record as
+ * an earlier one (the same nonce, which no two records share) is refused at its
+ * own place as "same_record". How many records a function may take is the write path's to say.
+ * `programIdOf` gives the id a program has on this network, for a record input's program check.
  */
 export function checkInputs(spec: FunctionSpec, inputs: unknown, programIdOf: (program: ProgramName) => string | null = () => null): InputCheck {
   if (!Array.isArray(inputs)) return { ok: false, reason: "wrong_input_count", expected: spec.inputs.length, found: 0 };
   if (inputs.length !== spec.inputs.length) return { ok: false, reason: "wrong_input_count", expected: spec.inputs.length, found: inputs.length };
-  let record: RecordInput | undefined;
+  const records: RecordInput[] = [];
+  const nonces: bigint[] = [];
   for (let index = 0; index < inputs.length; index++) {
     const [name, shape] = spec.inputs[index]!;
     const bad = (problem: InputProblem): InputCheck => ({ ok: false, reason: "bad_input", index, name, problem });
@@ -189,7 +207,11 @@ export function checkInputs(spec: FunctionSpec, inputs: unknown, programIdOf: (p
     if (isRecordShape(shape)) {
       const checked = checkRecordInput(given, shape, programIdOf(shape.program));
       if (!checked.ok) return bad(checked.problem);
-      record ??= { index, name, plaintext: checked.plaintext, owner: checked.owner };
+      const nonce = nonceOf(checked.plaintext);
+      if (nonce === null) return bad("not_a_record");
+      if (nonces.includes(nonce)) return bad("same_record");
+      nonces.push(nonce);
+      records.push(Object.freeze({ index, name, plaintext: checked.plaintext, owner: checked.owner }));
       continue;
     }
     if (typeof given !== "string") return bad("not_text");
@@ -200,7 +222,7 @@ export function checkInputs(spec: FunctionSpec, inputs: unknown, programIdOf: (p
     if (!canonical.ok || canonical.value !== given) return bad("not_canonical");
     if (!fitsShape(parsed.value, shape)) return bad("wrong_shape");
   }
-  return record === undefined ? { ok: true } : { ok: true, record };
+  return records.length === 0 ? { ok: true } : { ok: true, records: Object.freeze(records) };
 }
 
 /** Every literal in `value`, as text that could show it: an address, a number with its type, and a long number alone. */

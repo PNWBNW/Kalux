@@ -1,8 +1,8 @@
 # The record probe: spending a record through Shield, once, on testnet
 
 A written procedure, not code. **Joshua sends it himself, from his own testnet account. No
-session sends it, and nothing in this repository can.** It costs one or two small testnet
-transactions.
+session sends it, and nothing in this repository can.** It costs three or four small testnet
+transactions, and one more sent to the account from another account before starting.
 
 ## Why
 
@@ -18,6 +18,24 @@ real Shield:
 The probe uses a function that is already deployed and takes a record: `transfer_private` of
 `credits.aleo`, sending a tiny amount from the account to itself. Kalux's connection already asks
 Shield for `credits.aleo`.
+
+The hand-off (`docs/architecture/HANDOFF.md`, part 14, question 4) needs four more things seen
+before `kalux_reviews_v1` is deployed, steps 9 to 12:
+
+- **(a) Two records in one call** (step 9). `accept_extended` spends an offer and a slip together,
+  and Kalux's write path sends up to two records in one call (slice H6). Probed with `join` of
+  `credits.aleo`, which spends two private credits records, with a private fee from a third. If
+  Shield cannot, no offer can be accepted past its first deadline.
+- **(b) The sender and the transaction** (step 10): whether a record Shield lists carries its
+  sender (the account that made it), a transaction id or a transition id, for a record another
+  account sent. Part 8 of the hand-off forbids a partner app from reading a record's sender
+  "where the wallet offers it"; this says whether it does.
+- **(c) The narrow grant** (step 12): whether Shield keeps an app to a `recordAccess` grant that
+  names records and members and leaves `$sender` out, the grant part 8 has a partner ask for.
+  Where Shield does not, a partner app is given every record of the reviews program (part 14,
+  question 9).
+- **(d) The form of a record** (step 11) as Shield returns it, so part 8's fixture can be written
+  in that form.
 
 ## What it probes, and what it does not
 
@@ -37,7 +55,13 @@ Kalux program.
 - **Two unspent private credits records** in that account, each worth more than the fee Shield
   quotes: one to spend, and another for the private fee. One record cannot be both the input and
   the fee. If the account holds fewer, get private credits into it first, by whatever means
-  Shield offers; this document does not know Shield's screens.
+  Shield offers; this document does not know Shield's screens. Steps 1 to 7 leave three (the
+  1,000 microcredits, the rest of the spent record, and the rest of the record that paid the fee),
+  which is what step 9 needs: two to join and a third, the largest, for its private fee.
+- **One private credits record that another account sent to this one**, for step 10: for
+  example 0.001 credit by `transfer_private` from a second account of his own, sent before
+  starting. A record the account sent itself names itself as sender, which does not answer the
+  question.
 - A page where Shield is present: Kalux run locally (`pnpm dev`) is the natural one. In the
   console, `typeof window.shield` must answer `"object"`.
 - **Never copy a record's plaintext out of the console**, into a chat, a pull request or a file.
@@ -151,7 +175,114 @@ probe. If this second spend is accepted on chain, stop everything and report it.
 before. If customers are expected to accept offers and write reviews from the Shield phone app,
 repeat steps 1 to 5 in Shield's own browser on the phone, with a second pair of records.
 
-**9. Disconnect.**
+Steps 9 to 12 are the hand-off's (part 14, question 4). Type them in the same console, after
+step 7: they use `shield`, `address` and `said` from the steps before.
+
+**9. Two records in one call, with a private fee from a third (question 4a).** `join` of
+`credits.aleo` spends two private records of the account and makes one holding their sum. The
+two smallest are joined, so the largest is left for the fee:
+
+```js
+const unspentNow = (list) => list.filter((r) => r.spent === false || String(r.status).toLowerCase() === "unspent");
+const amount = (r) => BigInt(/microcredits:\s*(\d+)u64/.exec(r.recordPlaintext ?? "")?.[1] ?? "0");
+const ready = unspentNow(await shield.requestRecords("credits.aleo", true));
+ready.length;
+const [one, two] = [...ready].sort((a, b) => (amount(a) < amount(b) ? -1 : amount(a) > amount(b) ? 1 : 0));
+const joined = await shield.executeTransaction({ network: "testnet", program: "credits.aleo", function: "join", inputs: [one.recordPlaintext, two.recordPlaintext], privateFee: true }).then((ok) => ok, (error) => (console.log([error?.name, said(error)]), null));
+joined;
+```
+
+`ready.length` must be 3 or more; if it is less, stop and get private credits first. Shield opens
+its prompt: note what it shows, as in step 4 (does it show two records, the fee, private or not,
+who pays), then approve. If `joined` is `null`, write down the error's name and message as
+printed and stop: that is the answer to question 4a. Otherwise follow it as in step 5, and on the
+explorer look for: accepted; one transition, `credits.aleo` `join`, with two record inputs; and a
+fee of `fee_private`. Then:
+
+```js
+const afterJoin = await shield.requestRecords("credits.aleo", true);
+[one, two].map((r) => afterJoin.filter((a) => a.recordPlaintext === r.recordPlaintext).map((a) => [a.spent, a.status]));
+unspentNow(afterJoin).some((a) => amount(a) === amount(one) + amount(two));
+```
+
+The first line prints the spent mark of each joined record; the second whether a new unspent
+record holds their sum (`true` expected). Neither prints an amount.
+
+**10. The sender and the transaction on a listed record (question 4b).**
+
+```js
+const listedNow = await shield.requestRecords("credits.aleo", true);
+const keysOf = (o, at = "") => Object.entries(o ?? {}).flatMap(([k, v]) => (v && typeof v === "object" && !Array.isArray(v) ? [at + k, ...keysOf(v, `${at}${k}.`)] : [at + k]));
+const at = (o, path) => path.split(".").reduce((x, k) => x?.[k], o);
+const meta = /sender|signer|transaction|transition|tx|commitment|tag|index|height|block/i;
+const kindOf = (v) => (typeof v !== "string" ? typeof v : /^aleo1[a-z0-9]{58}$/.test(v) ? (v === address ? "this account" : "another account") : /^at1/.test(v) ? "a transaction id" : /^au1/.test(v) ? "a transition id" : "other text");
+[...new Set(listedNow.flatMap((r) => keysOf(r)))];
+[...new Set(listedNow.flatMap((r) => keysOf(r).filter((k) => meta.test(k)).map((k) => `${k}: ${kindOf(at(r, k))}`)))];
+listedNow.some((r) => /sender/i.test(r.recordPlaintext ?? ""));
+```
+
+The first list is every member name Shield gives a record, nested ones with a dot (step 2 printed
+the top level only). The second gives, for each name that could be a sender, a transaction, a
+transition or a place on chain, what kind of value it holds (an account, this one or another; a
+transaction id; a transition id; other text), never the value. The last line says whether the
+plaintext itself names a sender. For the record another account sent, "another account" beside a
+name means Shield hands an app that record's sender.
+
+**11. The form of a record as Shield returns it (question 4d).**
+
+```js
+const shape = (text) => text.replace(/aleo1[a-z0-9]{58}/g, "<address>").replace(/-?\d+(u8|u16|u32|u64|u128|i8|i16|i32|i64|i128|field|group|scalar)\b/g, "<$1>");
+const keep = new Set(["programName", "recordName", "spent", "status"]);
+const mask = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, keep.has(k) ? v : v && typeof v === "object" && !Array.isArray(v) ? mask(v) : `<${Array.isArray(v) ? "list" : typeof v}>`]));
+const sample = listedNow.find((r) => typeof r.recordPlaintext === "string");
+JSON.stringify(shape(sample.recordPlaintext));
+JSON.stringify(mask(sample));
+```
+
+The first line prints the plaintext with every address and every number replaced by its type:
+its layout, line breaks (`\n`), indentation, member order and visibilities, and no value. The
+second prints the listed object with every value but the program, the name and the spent mark
+replaced by its type. Both may be copied as printed; check that neither shows an `aleo1`, an
+`at1` or a number before copying.
+
+**12. Whether Shield keeps an app to a narrow grant (question 4c).** Connect again with a
+`recordAccess` grant (the pinned adapter's `ConnectOptions`, passed as the fourth argument), read
+the records, and see what comes back. Each block disconnects first.
+
+```js
+const tryGrant = async (recordAccess) => {
+  await shield.disconnect();
+  const linked = await shield.connect("testnet", "DECRYPT_UPON_REQUEST", ["credits.aleo"], { recordAccess }).then(() => true, (error) => (console.log([error?.name, said(error)]), false));
+  if (!linked) return "connect refused";
+  const got = await shield.requestRecords("credits.aleo", true).then((list) => list, (error) => (console.log([error?.name, said(error)]), null));
+  if (got === null) return "refused";
+  return { records: got.length, names: [...new Set(got.flatMap((r) => keysOf(r)))], metadata: [...new Set(got.flatMap((r) => keysOf(r).filter((k) => meta.test(k))))], amountShown: got.some((r) => /microcredits/.test(JSON.stringify(r))) };
+};
+const named = (fields) => ({ level: "byProgram", programs: [{ program: "credits.aleo", records: [{ recordname: "credits", fields: fields.map((name) => ({ name })) }] }] });
+const owner = await tryGrant(named(["$owner"]));
+owner;
+const partnerLike = await tryGrant(named(["$owner", "microcredits"]));
+partnerLike;
+const otherRecord = await tryGrant({ level: "byProgram", programs: [{ program: "credits.aleo", records: [{ recordname: "no_such_record", fields: [{ name: "$owner" }] }] }] });
+otherRecord;
+const none = await tryGrant({ level: "none" });
+none;
+```
+
+Each connect opens Shield's prompt: note whether it shows the grant (the record and the members
+named) and whether Shield refuses the connect (`"connect refused"`, with the error's name and
+message in the console). What each line should show if Shield keeps to the grant:
+
+- `owner`, a grant naming the owner only: no `microcredits` anywhere (`amountShown: false`), and
+  no sender, transaction or transition among the names.
+- `partnerLike`, the owner and the amount and nothing else, as part 8's grant names its members
+  and leaves `$sender` out: `amountShown: true`, and still no sender, transaction or transition.
+- `otherRecord`, a grant naming only a record `credits.aleo` does not have: no record
+  (`records: 0` or `"refused"`). `credits.aleo` has one kind of record, so this is how the probe
+  sees whether Shield keeps to the records a grant names.
+- `none`: no record, or `"refused"`.
+
+**13. Disconnect.**
 
 ```js
 await shield.disconnect();
@@ -169,6 +300,16 @@ deployment:
 | 3 | After step 6 the record reads as spent, and step 7 did not go through | A second spend accepted on chain would be a fault far beyond Kalux; report it. A record that never reads as spent means the app must not trust Shield's mark and must follow its own sends |
 | 4 | The members step 2 printed include `programName`, `recordName`, `recordPlaintext` and `spent` or `status`, and step 3 printed `"credits.aleo"` and `"credits"` | `checkRecordInput` and `spendableRecords` are changed to the names and values Shield uses, before any page relies on them |
 | 5 | Step 3 printed `"string"`, a public nonce and a private owner | `checkRecordText` is changed to what Shield hands out, before any page relies on it |
+
+The hand-off's steps decide these before `kalux_reviews_v1` is deployed (part 14 of
+`docs/architecture/HANDOFF.md`):
+
+| # | Must show | If not |
+|---|---|---|
+| 6 | Step 9 gave a handle and ended accepted, with one `join` of two record inputs and `fee_private`; both joined records read as spent and one new record holds their sum | No offer can be accepted past its first deadline: `accept_extended` cannot be sent through Shield. Joshua decides before the one deployment whether the offer's shape changes (part 14, the note after question 9) |
+| 7 | Step 10 written down, whatever it shows | Nothing waits on yes or no. If Shield hands an app a record's sender, a transaction id or a transition id, part 8 says so as a fact and part 10's table of who sees what is checked against it |
+| 8 | Step 12: `owner` and `partnerLike` show no member beyond those named and no sender, transaction or transition; `otherRecord` and `none` give no record | Shield does not keep an app to the grant: a partner app is given every record of the reviews program in the account it reads (part 8), and question 9 (where the hand-off records live) is answered knowing it |
+| 9 | Step 11 printed both lines | Part 8's fixture is written in Shield's form; if the form is not the one `checkRecordText` reads (row 5), that is changed first |
 
 Also worth writing down, though nothing waits on it: what Shield's prompt showed for the record
 (Kalux's pages must not promise more than that), whether Shield asked before handing out
@@ -196,3 +337,10 @@ copy those lines either.
 | Step 6: spent mark, how long it took, records added | |
 | Step 7: where it stopped, the error's name and message | |
 | Step 8, if done: the same answers for the phone | |
+| Step 9: `ready.length`; what the prompt showed; a handle, or the error's name and message | |
+| Step 9: status words, final status, transaction id; one `join` with two record inputs; `fee_private` or `fee_public`, and who paid | |
+| Step 9: the spent marks of the two joined records, and whether a record holds their sum | |
+| Step 10: the member names, and each sender, transaction or transition name with its kind | |
+| Step 10: whether the plaintext names a sender | |
+| Step 11: the two lines as printed | |
+| Step 12: what each connect prompt showed, and the four results (`owner`, `partnerLike`, `otherRecord`, `none`) | |

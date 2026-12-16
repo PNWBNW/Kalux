@@ -9,7 +9,7 @@ export { SHIELD_RELAY_URL, SHIELD_SITE_URL, type ShieldAdapterOptions, type Shie
 export { type ShieldPort, addressOf, onNetwork, walletNetworkOf } from "./port";
 
 // The one write path
-export { type CheckOptions, type CheckedRequest, type Refusal, type RefusalReason, type WriteDeps, type WriteOptions, type WriteRequest, type WriteResult, type WriteStage, RECORD_MESSAGE_WITHHELD, checkRequest, sendWrite, walletIsAsking, whenWalletAnswers } from "./send";
+export { type CheckOptions, type CheckedRequest, type Refusal, type RefusalReason, type WriteDeps, type WriteOptions, type WriteRequest, type WriteResult, type WriteStage, MAX_RECORD_INPUTS, RECORD_MESSAGE_WITHHELD, checkRequest, sendWrite, walletIsAsking, whenWalletAnswers } from "./send";
 export { DEFAULT_FIRST_DELAY_MS, DEFAULT_MAX_DELAY_MS, DEFAULT_TIME_LIMIT_MS, DEFAULT_WALLET_TIMEOUT_MS, type FollowDeps, type FollowOptions, type FollowResult, type UnknownWhy, followTransaction } from "./send_follow";
 // The function table lives in @kalux/chain (rule K-09); handed on here so a caller of the write path needs one import.
 export { FUNCTIONS, type FunctionName, type FunctionSpec, type InputShape, type RecordShape, functionNames, functionSpec, isRecordShape } from "@kalux/chain";

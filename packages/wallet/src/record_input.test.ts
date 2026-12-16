@@ -1,6 +1,8 @@
-// Spending a record through the write path, proven with a made-up program. Four functions of
-// chain's table take a record (the reviews program's accept, review, revise and withdraw); this
-// file's tests call none of them, so the path is tested apart from any one program. chain's program
+// Spending a record through the write path, proven with a made-up program. Six functions of
+// chain's table take a record (the reviews program's extend, accept, accept_extended, review,
+// revise and withdraw; accept_extended takes two); this file's tests call none of them, so the
+// path is tested apart from any one program (reviews_records.test.ts sends the reviews program's
+// own). chain's program
 // names, function table and deployments are extended with `kalux_tickets_v1` for this file only;
 // the write path, the input checks and the fake Shield are the real ones.
 import type { FunctionSpec, RecordShape } from "@kalux/chain";
@@ -25,8 +27,11 @@ const MADE_UP = vi.hoisted(() => {
     spend: { inputs: [["ticket", ticket], ["stars", "u8"]], visibility: "public", admin: false, touches: [] },
     // The record last, and a record with no members of its own.
     show: { inputs: [["stars", "u8"], ["pass", pass]], visibility: "public", admin: false, touches: [] },
-    // Two faults a function table could hold: two records, and a record of another program.
+    // Two records of one kind, and two of two kinds with a value between them.
     swap: { inputs: [["a", ticket], ["b", ticket]], visibility: "private", admin: false, touches: [] },
+    pair: { inputs: [["ticket", ticket], ["stars", "u8"], ["pass", pass]], visibility: "public", admin: false, touches: [] },
+    // Two faults a function table could hold: three records, and a record of another program.
+    triple: { inputs: [["a", ticket], ["b", ticket], ["c", pass]], visibility: "private", admin: false, touches: [] },
     borrow: { inputs: [["letter", { record: "Letter", program: "kalux_letters_v1", members: [] }]], visibility: "private", admin: false, touches: [] },
   };
   return { program, ticket, pass, functions, pins: { [program]: { edition: 0, sha256: "1840945724c34c25dbda763045f773da87ee96f5213b81e4d7955fbf61740487" } } };
@@ -193,8 +198,8 @@ describe("a record's plaintext against the record the function takes", () => {
   });
 
   it("checks the record among a call's other inputs, gives its plaintext and says whose it is", () => {
-    expect(checkInputs(SPEND, [listed(ticket(SOMEONE)), "5u8"], idOf)).toEqual({ ok: true, record: { index: 0, name: "ticket", plaintext: ticket(SOMEONE), owner: SOMEONE } });
-    expect(checkInputs(MADE_UP.functions.show as unknown as FunctionSpec, ["5u8", listed(pass(ME), { recordName: "Pass" })], idOf)).toEqual({ ok: true, record: { index: 1, name: "pass", plaintext: pass(ME), owner: ME } });
+    expect(checkInputs(SPEND, [listed(ticket(SOMEONE)), "5u8"], idOf)).toEqual({ ok: true, records: [{ index: 0, name: "ticket", plaintext: ticket(SOMEONE), owner: SOMEONE }] });
+    expect(checkInputs(MADE_UP.functions.show as unknown as FunctionSpec, ["5u8", listed(pass(ME), { recordName: "Pass" })], idOf)).toEqual({ ok: true, records: [{ index: 1, name: "pass", plaintext: pass(ME), owner: ME }] });
     expect(checkInputs(SPEND, ["5u8", listed(ticket(ME))], idOf)).toEqual({ ok: false, reason: "bad_input", index: 0, name: "ticket", problem: "not_a_record" });
     expect(checkInputs(SPEND, [listed(ticket(ME)), listed(ticket(ME))], idOf)).toMatchObject({ ok: false, reason: "bad_input", index: 1, name: "stars", problem: "not_text" });
     expect(checkInputs(SPEND, [listed(ticket(ME))], idOf)).toEqual({ ok: false, reason: "wrong_input_count", expected: 2, found: 1 });
@@ -397,11 +402,14 @@ describe("spending a record through the write path", () => {
     });
   }
 
-  it("refuses a function listed with two records, or with a record of another program", async () => {
+  it("refuses a function listed with three records, or with a record of another program", async () => {
     const mine = ticket(ME);
-    const { fake, explorer, vc, net } = setup({ held: [held(mine), held(ticket(ME, 8))] });
+    const { fake, explorer, vc, net } = setup({ held: [held(mine), held(ticket(ME, 8)), held(pass(ME), { recordName: "Pass" })] });
     await connected(fake);
-    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, request("swap", [listed(mine), listed(ticket(ME, 8))])), vc)).toEqual({ outcome: "refused", reason: "bad_record_spec", function: "swap", problem: "more_than_one_record" });
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, request("triple", [listed(mine), listed(ticket(ME, 8)), listed(pass(ME), { recordName: "Pass" })])), vc)).toEqual({ outcome: "refused", reason: "bad_record_spec", function: "triple", problem: "more_than_two_records" });
+    // Listed with three, it is refused whatever is passed, and whatever the fee.
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, request("triple", [], "public")), vc)).toMatchObject({ outcome: "refused", reason: "bad_record_spec", problem: "more_than_two_records" });
+    expect(fake.held().map((r) => r.spent)).toEqual([false, false, false]);
     expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, request("borrow", [listed(pass(ME), { recordName: "Letter" })])), vc)).toEqual({ outcome: "refused", reason: "bad_record_spec", function: "borrow", problem: "another_program" });
     expect(fake.calls.execute).toEqual([]);
     expect(net.calls).toEqual([]);
@@ -453,11 +461,11 @@ describe("spending a record through the write path", () => {
 
   it("checkRequest says which input is the record and whose it is, with no wallet", () => {
     const checked = checkRequest(spend(listed(ticket(SOMEONE))), "testnet");
-    expect(checked).toMatchObject({ reason: null, record: { index: 0, name: "ticket", owner: SOMEONE }, programs: [MADE_UP.program] });
+    expect(checked).toMatchObject({ reason: null, records: [{ index: 0, name: "ticket", owner: SOMEONE }], programs: [MADE_UP.program] });
     // What would be sent: the record's plaintext alone in its place, frozen.
     expect(checked.reason === null && checked.request.inputs).toEqual([ticket(SOMEONE), "5u8"]);
     expect(checked.reason === null && Object.isFrozen(checked.request.inputs)).toBe(true);
-    expect(checkRequest(request("mint", [SOMEONE]), "testnet")).toMatchObject({ reason: null, record: null });
+    expect(checkRequest(request("mint", [SOMEONE]), "testnet")).toMatchObject({ reason: null, records: [] });
   });
 
   it("copies the record at the start: a change to the caller's list or record afterwards reaches nothing", async () => {
@@ -473,6 +481,125 @@ describe("spending a record through the write path", () => {
     expect(await drive(sending, vc)).toMatchObject({ outcome: "accepted" });
     expect(fake.calls.execute[0]!.inputs[0]).toBe(mine);
     expect(fake.held().map((r) => r.spent)).toEqual([true, false]);
+  });
+});
+
+describe("two records in one call", () => {
+  const ticketB = ticket(ME, 8);
+  const passed = (plaintext = pass(ME), over: Partial<ShieldRecord> = {}) => listed(plaintext, { recordName: "Pass", ...over });
+  const heldPass = (plaintext = pass(ME), over: Partial<FakeRecord> = {}) => held(plaintext, { recordName: "Pass", ...over });
+  const pair = (t: unknown, p: unknown, fee: unknown = "private") => request("pair", [t, "5u8", p], fee);
+
+  it("asks Shield once with both plaintexts in their places and a private fee, and both records are then spent", async () => {
+    const mine = ticket(ME);
+    const { fake, explorer, vc, net } = setup({ held: [held(mine), heldPass()] });
+    await connected(fake);
+    const r = await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, pair(listed(mine), passed())), vc);
+    expect(r).toEqual({ outcome: "accepted", handle: transactionId(1), transactionId: transactionId(1), checked: [MADE_UP.program] });
+    expect(fake.calls.execute).toEqual([{ program: PROGRAM_ID, function: "pair", inputs: [mine, "5u8", pass(ME)], privateFee: true }]);
+    expect(net.calls.filter((u) => u.includes("/program/"))).toHaveLength(2);
+    expect(fake.held().map((h) => h.spent)).toEqual([true, true]);
+  });
+
+  it("takes two records of one kind, each checked on its own", async () => {
+    const mine = ticket(ME);
+    const { fake, explorer, vc } = setup({ held: [held(mine), held(ticketB)] });
+    await connected(fake);
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, request("swap", [listed(mine), listed(oneLine(ticketB))])), vc)).toMatchObject({ outcome: "accepted" });
+    expect(fake.calls.execute[0]).toMatchObject({ function: "swap", inputs: [mine, oneLine(ticketB)], privateFee: true });
+    expect(fake.held().map((h) => h.spent)).toEqual([true, true]);
+  });
+
+  it("checkRequest names both records and whose each is, in the function's order, with no wallet", () => {
+    const checked = checkRequest(pair(listed(ticket(SOMEONE)), passed()), "testnet");
+    expect(checked).toMatchObject({ reason: null, records: [{ index: 0, name: "ticket", owner: SOMEONE }, { index: 2, name: "pass", owner: ME }] });
+    expect(checked.reason === null && checked.request.inputs).toEqual([ticket(SOMEONE), "5u8", pass(ME)]);
+  });
+
+  it("refuses a public fee before the explorer or Shield; the same call with a private fee goes", async () => {
+    const mine = ticket(ME);
+    const { fake, explorer, vc, net } = setup({ held: [held(mine), heldPass()] });
+    await connected(fake);
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, pair(listed(mine), passed(), "public")), vc)).toEqual({ outcome: "refused", reason: "private_fee_only", function: "pair" });
+    expect(fake.calls.execute).toEqual([]);
+    expect(net.calls).toEqual([]);
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, pair(listed(mine), passed())), vc)).toMatchObject({ outcome: "accepted" });
+  });
+
+  it("refuses one record given twice, however it is laid out, at the second place; two different records go", async () => {
+    const mine = ticket(ME);
+    const { fake, explorer, vc, net } = setup({ held: [held(mine), held(mine), held(ticketB)] });
+    await connected(fake);
+    // The same text, on one line, with other line breaks, without its `_version`, and a text with
+    // the same nonce and another job: no two records share a nonce, so each is the first again.
+    for (const again of [mine, oneLine(mine), mine.replace(/\n/g, "\r\n"), ticket(ME, 7, { version: false }), ticket(ME, 7, { job: "43field" })]) {
+      expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, request("swap", [listed(mine), listed(again)])), vc)).toEqual({ outcome: "refused", reason: "bad_input", index: 1, name: "b", problem: "same_record" });
+    }
+    // Across two kinds of record too: a Pass whose nonce is the Ticket's.
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, request("pair", [listed(mine), "5u8", listed(pass(ME, 7), { recordName: "Pass" })])), vc)).toEqual({ outcome: "refused", reason: "bad_input", index: 2, name: "pass", problem: "same_record" });
+    expect(fake.calls.execute).toEqual([]);
+    expect(net.calls).toEqual([]);
+    // The twin: a record and another one.
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, request("swap", [listed(mine), listed(ticketB)])), vc)).toMatchObject({ outcome: "accepted" });
+  });
+
+  const secondRefused: [string, unknown, string][] = [
+    ["not a record as Shield lists it", pass(ME), "not_a_record"],
+    ["of another program", passed(pass(ME), { programName: OTHER_PROGRAM_ID }), "other_program"],
+    ["called by another name", passed(pass(ME), { recordName: "Ticket" }), "other_record"],
+    ["of another shape", passed(ticketB), "wrong_record"],
+    ["marked spent", passed(pass(ME), { spent: true }), "spent"],
+  ];
+  for (const [what, second, problem] of secondRefused) {
+    it(`refuses the second record when it is ${what}, at its own place, before the explorer or Shield`, async () => {
+      const { fake, explorer, vc, net } = setup({ held: [held(ticket(ME)), heldPass()] });
+      await connected(fake);
+      expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, pair(listed(ticket(ME)), second)), vc)).toEqual({ outcome: "refused", reason: "bad_input", index: 2, name: "pass", problem });
+      expect(fake.calls.execute).toEqual([]);
+      expect(net.calls).toEqual([]);
+    });
+  }
+
+  it("refuses when either record names another account, naming that one, and spends neither", async () => {
+    const { fake, explorer, vc, net } = setup({ held: [held(ticket(ME)), heldPass(pass(SOMEONE), { owner: SOMEONE }), held(ticket(SOMEONE, 8), { owner: SOMEONE }), heldPass()] });
+    await connected(fake);
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, pair(listed(ticket(ME)), passed(pass(SOMEONE)))), vc)).toEqual({ outcome: "refused", reason: "record_not_owned", index: 2, name: "pass" });
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, pair(listed(ticket(SOMEONE, 8)), passed())), vc)).toEqual({ outcome: "refused", reason: "record_not_owned", index: 0, name: "ticket" });
+    expect(fake.calls.execute).toEqual([]);
+    expect(net.calls).toEqual([]);
+    expect(fake.held().map((h) => h.spent)).toEqual([false, false, false, false]);
+  });
+
+  it("when Shield refuses one of the two (already spent), neither is spent, and the message is kept when it repeats neither", async () => {
+    const mine = ticket(ME);
+    const { fake, explorer, vc } = setup({ held: [held(mine), heldPass(pass(ME), { spent: true })] });
+    await connected(fake);
+    // The caller passes the pass as unspent (a stale read): Shield's rule refuses the call.
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, pair(listed(mine), passed())), vc)).toEqual({ outcome: "wallet_error", message: "The record is already spent", checked: [MADE_UP.program] });
+    expect(fake.held().map((h) => h.spent)).toEqual([false, true]);
+  });
+
+  it("never gives back a wallet message that repeats either record", async () => {
+    for (const [what, error] of [
+      ["the first", `Bad input #0 ${oneLine(ticket(ME))}`],
+      ["the second's nonce only", "Unknown commitment for nonce 9group"],
+      ["the second laid out over lines", `Bad input:\n${pass(ME)}`],
+    ] as const) {
+      const { fake, explorer, vc } = setup({ held: [held(ticket(ME)), heldPass()], execute: [{ error }] });
+      await connected(fake);
+      const r = await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, pair(listed(ticket(ME)), passed())), vc);
+      expect(r, what).toEqual({ outcome: "wallet_error", message: RECORD_MESSAGE_WITHHELD, checked: [MADE_UP.program] });
+      expect(fake.held().map((h) => h.spent), what).toEqual([false, false]);
+    }
+  });
+
+  it("a spend the person turns down spends neither, and both can be spent afterwards", async () => {
+    const { fake, explorer, vc } = setup({ held: [held(ticket(ME)), heldPass()], execute: [{ error: "User rejected the request", name: "WalletTransactionRejectedError" }, { value: { transactionId: transactionId(2) } }] });
+    await connected(fake);
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, pair(listed(ticket(ME)), passed())), vc)).toMatchObject({ outcome: "not_sent", reason: "declined" });
+    expect(fake.held().map((h) => h.spent)).toEqual([false, false]);
+    expect(await drive(sendWrite({ port: fake, explorer, clock: vc.clock }, pair(listed(ticket(ME)), passed())), vc)).toMatchObject({ outcome: "accepted" });
+    expect(fake.held().map((h) => h.spent)).toEqual([true, true]);
   });
 });
 
@@ -645,9 +772,10 @@ describe("the plain reason for each record refusal", () => {
     [{ reason: "bad_input", index: 0, name: "ticket", problem: "other_record" }, "other_record"],
     [{ reason: "bad_input", index: 0, name: "ticket", problem: "wrong_record" }, "wrong_record"],
     [{ reason: "bad_input", index: 0, name: "ticket", problem: "spent" }, "spent"],
+    [{ reason: "bad_input", index: 1, name: "b", problem: "same_record" }, "same_record"],
     [{ reason: "record_not_owned", index: 0, name: "ticket" }, "record_not_owned"],
     [{ reason: "private_fee_only", function: "spend" }, "private_fee_only"],
-    [{ reason: "bad_record_spec", function: "swap", problem: "more_than_one_record" }, "more_than_one_record"],
+    [{ reason: "bad_record_spec", function: "triple", problem: "more_than_two_records" }, "more_than_two_records"],
     [{ reason: "bad_record_spec", function: "borrow", problem: "another_program" }, "another_program"],
   ];
 

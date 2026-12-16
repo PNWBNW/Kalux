@@ -193,20 +193,23 @@ Shield only. Every write goes through one function in `packages/wallet`: it chec
 pinned edition against the explorer, then asks Shield to prove, sign and send (K-09). Shield
 proves one program call at a time, so nothing Kalux does needs two programs in one proof.
 
-A function may take one record of its own program as an input and spend it. The function table
-lists the record's program, name and members; the caller passes the record as Shield's record
-reader listed it, and the write path sends its plaintext only after checking, before Shield is
-asked, that the record carries Shield's labels for that program and name and is not marked spent
-(labels the caller must pass on unchanged from Shield's reader), that its members are the
-record's, and that it names the connected account as owner. Such a call goes with a private
-fee only, never a public one. Six functions in chain's function table take a record, all of
-`kalux_reviews_v1` (`accept`, `accept_extended`, `extend`, `review`, `revise`, `withdraw`), and
-`accept_extended` takes two (an offer and a slip), which the wallet refuses until slice H6 of
-`docs/architecture/HANDOFF.md`; none is deployed, and only the fake wallet has been asked:
-`docs/operations/RECORD_PROBE.md` is the testnet probe Joshua sends before one is deployed.
+A function may take up to two records of its own program as inputs and spend them in one call;
+the wallet refuses a function listed with more. The function table lists each record's program,
+name and members; the caller passes each record as Shield's record reader listed it, and the
+write path sends each plaintext only after checking, before Shield is asked and for each record
+on its own, that the record carries Shield's labels for that program and name and is not marked
+spent (labels the caller must pass on unchanged from Shield's reader), that its members are the
+record's, and that it names the connected account as owner; and that the two are not one record
+given twice. Such a call goes with a private fee only, never a public one, and so does `offer`,
+which spends no record but is marked private fee only in the function table (a public fee would
+name the business beside each offer). Six functions in chain's function table take a record, all
+of `kalux_reviews_v1` (`accept`, `accept_extended`, `extend`, `review`, `revise`, `withdraw`), and
+`accept_extended` takes two (an offer and a slip). None is deployed, and only the fake wallet has
+been asked: `docs/operations/RECORD_PROBE.md` is the testnet probe Joshua sends before one is
+deployed, with a step for two records in one call.
 
 When such a call fails in Shield, the result keeps Shield's message only if it cannot be
-repeating the record (no brace, visibility, nonce, address or literal of the record in it);
+repeating a record it spends (no brace, visibility, nonce, address or literal of the record in it);
 otherwise it carries fixed words, so a record's contents never reach a page from the write path.
 The adapter's own console line for the failure is outside Kalux's code.
 

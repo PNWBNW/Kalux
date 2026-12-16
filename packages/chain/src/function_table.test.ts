@@ -114,6 +114,15 @@ describe("the function table matches the programs", () => {
     }
   }
 
+  it("marks one function private fee only, the reviews program's offer, which takes no record", () => {
+    const marked = PROGRAM_NAMES.flatMap((p) => functionNames(p).filter((fn) => functionSpec(p, fn)!.privateFeeOnly !== undefined).map((fn) => `${p}/${fn}`));
+    expect(marked).toEqual(["kalux_reviews_v1/offer"]);
+    const offer = functionSpec("kalux_reviews_v1", "offer")!;
+    expect(offer.privateFeeOnly).toBe(true);
+    expect(offer.admin).toBe(false);
+    expect(offer.inputs.some(([, shape]) => isRecordShape(shape))).toBe(false);
+  });
+
   it("refuses a name that is not a function of the program, inherited names included", () => {
     expect(functionSpec("kalux_names_v1", "transfer")).toBeNull();
     expect(functionSpec("kalux_names_v1", "toString")).toBeNull();
