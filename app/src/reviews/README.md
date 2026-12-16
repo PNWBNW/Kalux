@@ -11,8 +11,9 @@ The customer of an accepted job then reviews it, revises the review once and may
 business replies once to each version; a business's profile shows its reviews. That is below,
 under "Reviews".
 
-The pages are in `components/reviews`: the panel in each conversation (`OfferPanel.tsx`) and the
-"Job offers" page at `/offers/`, with their words in `copy.ts`; the "Reviews" page at `/reviews/`
+The pages are in `components/reviews`: the panel in each conversation (`OfferPanel.tsx`, with the
+offer form in `OfferForm.tsx`) and the "Job offers" page at `/offers/`, with their words in
+`copy.ts`; the "Reviews" page at `/reviews/`
 (`ReviewsPage.tsx`) and the reviews on a profile (`ProfileReviews.tsx`, drawn by
 `components/directory/ProfilePage.tsx`), with their words in `review_copy.ts`.
 
@@ -22,46 +23,71 @@ The pages are in `components/reviews`: the panel in each conversation (`OfferPan
 | `window.ts` | `ACCEPT_WINDOW_BLOCKS` (1,200) and `beforeBound`: the last stretch before a deadline in which this app sends nothing. No imports, so the pages' words load without the service; `service.ts` re-exports both |
 | `port.ts` | The one door to the chain: an offer or an acceptance made into the wallet's write request, always with a private fee |
 | `about.ts` | The `about` code that ties an offer to its conversation: 16 random bytes and the first 16 bytes of an HMAC-SHA256 of them under the conversation's pair key (`KALUX::JOB_ABOUT::v1`) |
-| `kept.ts` | The vault's `job_offer_sends` collection: one entry per offer or acceptance on its way, its stage, why it failed and the transaction ids Shield gave |
+| `terms_form.ts` | The offer form's fields as typed, checked by the limits core's strict reader takes and the writing rule of the hand-off's part 4, turned into terms without their salt (`checkTermsForm`); the salt drawn and the terms bytes written when the offer is sent (`termsBytesOf`) |
+| `kept.ts` | The vault's `job_offer_sends` collection: one entry per offer or acceptance on its way, its stage, why it failed and the transaction ids Shield gave; an offer's entry also says whether its words (the `offer` message) or the offer itself is on its way, and which message carries the words |
 | `writing.ts` | `writeReview`, `reviseReview`, `withdrawReview`, `retryReview`, `giveUpReview` for the customer; `replyToReview`, `retryReply`, `giveUpReply` for the business; `checkReviews`; every refusal (`ReviewRefusal`) |
 | `review_sends.ts` | The vault's `review_sends` collection: one entry per review change or reply on its way, how its last try ended, and for a revision or a withdrawal the review as it was before |
 | `profile.ts` | What a profile shows: `readProfileReviews` (who holds the name, whether it moved, a page of the account's reviews), `shownEntries` (withdrawn and removed left out), `summarize` (the count and the average) |
 | `test_support.ts` | A scripted chain that runs the program's offer, accept, review, revise, withdraw and reply checks, and a port over it, for the tests |
-| `offers.test.ts` | Send, find, accept; whole-day deadlines; the vault before Shield; every refusal; retry and give-up; the real write path through the fake Shield |
+| `offers.test.ts` | Send, find, accept; whole-day deadlines of 1 to 365 days; the message then the offer, in two approvals, for each kind; the vault before Shield; the partner list read whole; every refusal; retry and give-up at either stage; the real write path through the fake Shield |
+| `terms_form.test.ts` | The form for each kind gives core's terms byte for byte; each input the reader would not take refused on its field beside a twin that passes |
+| `kept.test.ts` | An offer entry with its stage and message, and one kept before them |
 | `reviews.test.ts` | Write, revise, withdraw, reply; core's word rules; the vault before Shield; every refusal; retry and give-up for each; the profile's reads and average; the real write path through the fake Shield |
 | `window.test.ts` | `window.ts` imports nothing, `service.ts` hands on the same values, and the pages' words take them from `window.ts` |
 | `fee_rule.test.ts` | Reads this folder's and the pages' sources and fails on any public fee |
 
 ## Sending an offer
 
-Job offers are being rebuilt for the hand-off (`docs/architecture/HANDOFF.md`): no page calls
-`sendOffer` until slice H7, which adds the terms form, the partner choice and the message that
-carries the terms before the offer. Its caller gives 7, 14 or 30 days, the kind (1 a job, 2
-customer work, 3 business to business), the terms bytes as core's `encodeTerms` writes them, and
-the partner id. The deadline (`accept_by`) is the last block of a whole day (core's `acceptByFor`,
-28,800 blocks a day), so it says little about when the offer was made. Before anything is made,
-`sendOffer` refuses:
+"Make an offer" in a connected conversation (`components/reviews/OfferPanel.tsx`) opens the form
+(`OfferForm.tsx`). Each time it opens it reads `partners` on chain for every id in core's partner
+table, in the table's order, whatever is picked later (`readOfferPartners`), and the other side's
+kind of account: the one its hello carried, which the messages flow checked on chain when the
+hello came in, or, when none is kept, read on chain then. It offers the kinds that account takes
+(a job or customer work for a person's account, business to business for a business's), the terms
+of that kind with every field of the hand-off's part 4 (`terms_form.ts`), the deadline as a whole
+number of days, 1 to 365 (14 to start with), and the partner: "No partner app", always, and each
+partner of the table active on chain. A retired partner, or one never added, is not offered. While
+an offer of this business is already in the conversation, the panel and the form say a new offer
+does not cancel it. On the real build the reviews program is absent: nothing is read, and sending
+stops before Shield with "Sending opens when the reviews program is live. Nothing was sent."
 
-- `bad_days`: not 7, 14 or 30.
+`sendOffer` takes the days, the kind (1 a job, 2 customer work, 3 business to business), the terms
+bytes as core's `encodeTerms` writes them (the form draws a new 32-byte salt for each offer,
+`termsBytesOf`) and the partner id. The deadline (`accept_by`) is the last block of a whole day
+(core's `acceptByFor`, 28,800 blocks a day), so it says little about when the offer was made.
+Before anything is made, `sendOffer` refuses:
+
+- `bad_days`: not a whole number from 1 to 365.
 - `bad_terms`: the terms do not read strictly (core's `decodeTerms`), are of another kind than the
   one given, or hash to 0 (core's `termsHash`; the caller draws another salt).
-- `bad_partner`: not 0 and not an id in core's partner table. Whether the partner is active on
-  chain (`partners`) is read in slice H7.
+- `bad_partner`: not 0 and not an id in core's partner table.
 - `not_a_business`, `no_name`: the account kept in the vault is not a business with a name.
 - `not_live`: the reviews or names program is not in this network's table.
 - `person_account`, `name_not_held`: read fresh from the chain, the account is a person's, or no
   longer holds its name.
 - `offers_closed`: the program's setting says no new offers.
+- `partner_retired`, `partner_not_listed`, `chain_unreadable`: `partners`, read fresh for every id
+  in the table whatever is picked, says the partner is retired or was never added, or could not be
+  read (then no offer is sent, with or without a partner).
 - `no_conversation`, `not_connected`, `to_self`: the conversation is not in the book, is not
   connected (no pair key), or is with this account.
+- `wrong_kind`, `kind_unknown`: the kind does not fit the other side's account, or no kind is kept
+  for it and the chain holds none.
 
-Then, in one vault transaction and before Shield is asked, it writes the offer to core's `jobs`
-collection, version 2 (`OfferedJob`: ref, conversation, the other side's account, the 31-byte
-nonce, `about`, the kind, the partner id, the terms bytes, days, `accept_by`; the members later
-slices fill, the earlier deadlines, the offer id, the onward account and the hand-off value, left
-empty) and an entry marked "asking" to `job_offer_sends`. The offer carries the terms hash, the
-kind and the partner, all private; Try again sends the same ones, so the same offer id. The random bytes are drawn outside
-the transaction, which may run more than once.
+Then it sends the `offer` message that carries the terms through the messages flow
+(`messages/service.ts`, `sendMessage`): in the vault transaction that writes that message to the
+outbox, before Shield is asked, it also writes the offer to core's `jobs` collection, version 2
+(`OfferedJob`: ref, conversation, the other side's account, the 31-byte nonce, `about`, the kind,
+the partner id, the terms bytes, days, `accept_by`; the members later slices fill, the earlier
+deadlines, the offer id, the onward account and the hand-off value, left empty) and an entry marked
+"asking" to `job_offer_sends`, at the message's stage, naming the message. A message refused
+before Shield is refused as `message_refused` (a full outbox among them), a full offers collection
+as `full` and a vault that does not read as `damaged`; then nothing is kept. Only once the message is on chain does the entry move to the
+offer's stage and Shield is asked for the offer: two approvals, and one more for each page of a
+long letter. A message that did not go leaves the entry failed at the message's stage, and the
+offer is never asked for. The offer carries the terms hash, the kind and the partner, all private;
+Try again sends the same ones, so the same offer id. The random bytes are drawn outside the
+transaction, which may run more than once.
 
 ## Accepting an offer
 
@@ -113,7 +139,11 @@ ticket (its review written) is never kept this way.
 
 ## When a send fails
 
-As in `app/src/post`: the entry stays with why it failed. An acceptance Shield said is on chain,
+As in `app/src/post`: the entry stays with why it failed. For an offer whose words did not go,
+**Try again** sends them first (the same outbox entry, or a new `offer` message with the same
+terms when that one was given up on the messages page) and the offer only once they are on chain;
+**Give up** gives the waiting words up too, so they never go without the offer. Try again reads
+`partners` again for every id in the table, and refuses a partner retired since. An acceptance Shield said is on chain,
 or one the explorer reads a try of as accepted, is marked landed and is never signed again, even
 while Shield's list still shows the offer unspent; it stays kept (and cannot be given up) until its
 ticket is read. **Try again** reads the chain again,
@@ -125,7 +155,8 @@ acceptance runs at a time (`kalux-offer-<ref>`, `kalux-accept-<offer id>`, throu
 
 ## What is public
 
-For an offer, only that the function was called. For an acceptance, `valid_until`. The fee is
+For an offer, only that the function was called, and before it that a message was sent in
+the letters program (a long letter as several, so their number shows its size roughly). For an acceptance, `valid_until`. The fee is
 always private; if Shield cannot pay it privately, nothing is sent. Shield's proving service sees
 the inputs while it proves.
 

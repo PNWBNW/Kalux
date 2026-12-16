@@ -3,7 +3,11 @@
 //
 //   offers   one entry for each offer this business handed to Shield and has not yet seen on
 //            chain, by the offer's local reference in core's `jobs` (where its nonce and `about`
-//            are kept, before Shield is asked). The entry says how the last try ended.
+//            are kept, before Shield is asked). The entry says how the last try ended, and which
+//            of the offer's two sends it was at: the `offer` message that carries the terms
+//            (stage "message", with the message's id) or the offer itself (stage "offer", once the
+//            message is on chain). An entry kept before the message existed reads as stage
+//            "offer" with no message.
 //   accepts  one entry for each acceptance this account handed to Shield whose ticket it has not
 //            yet read, by the offer id ("landed" once the chain is known to have it). It carries what core's `jobs` will keep once the ticket is
 //            read (the conversation, the business account, `about`, the deadline): a received job
@@ -13,7 +17,7 @@
 // can be spent only once, so two tries can never both land.
 
 import { isAddress, isTransactionId } from "@kalux/chain";
-import { type LocalId, isAcceptBy, isJobId, isLocalId } from "@kalux/core";
+import { type LocalId, type MessageId, isAcceptBy, isJobId, isLocalId, isMessageId } from "@kalux/core";
 import { fromBase64Url } from "@kalux/crypto";
 import type { OutboxProblem } from "../messages/outbox";
 
@@ -29,8 +33,15 @@ export type SendStatus = "asking" | "failed" | "given_up";
 /** The last try that may still reach the chain: when Shield was asked, and the transaction id when Shield gave one. */
 export type LastTry = { readonly at: number; readonly transactionId: string | null };
 
+/** Which of an offer's two sends an entry is at: the words (the `offer` message), then the offer. */
+export type OfferStage = "message" | "offer";
+
 export type OfferSend = {
   readonly ref: LocalId;
+  /** "message" until the `offer` message that carries the terms is on chain; then "offer". */
+  readonly stage: OfferStage;
+  /** The id of the `offer` message (its outbox entry has the same id), or null when none was made yet. */
+  readonly message: MessageId | null;
   readonly status: SendStatus;
   readonly problem: OutboxProblem | null;
   /** Set once a try may have reached the chain, never cleared. While set, the chain is read before anything is sent again. */
@@ -71,9 +82,24 @@ const isProblem = (v: unknown) => v === null || PROBLEMS.includes(v as OutboxPro
 const isTry = (v: unknown): v is LastTry => v === null || (isRecordOf(v) && keysAre(v, "at,transactionId") && isWhole(v.at) && (v.transactionId === null || isTransactionId(v.transactionId)));
 const isTxIds = (v: unknown): v is string[] => Array.isArray(v) && v.length <= MAX_TX_IDS && v.every((t) => isTransactionId(t)) && new Set(v).size === v.length;
 
-function isOfferSend(r: unknown): r is OfferSend {
-  if (!isRecordOf(r) || !keysAre(r, "lastTry,mayHaveLanded,problem,ref,status,txIds")) return false;
-  return isLocalId(r.ref) && STATUSES.includes(r.status as SendStatus) && isProblem(r.problem) && typeof r.mayHaveLanded === "boolean" && isTry(r.lastTry) && isTxIds(r.txIds);
+const OLD_OFFER_KEYS = "lastTry,mayHaveLanded,problem,ref,status,txIds";
+const OFFER_KEYS = "lastTry,mayHaveLanded,message,problem,ref,stage,status,txIds";
+
+/** An offer entry as read: one kept before the message existed (no stage, no message) reads as stage "offer" with no message. Null when it is not one. */
+function offerSendOfRaw(r: unknown): OfferSend | null {
+  if (!isRecordOf(r)) return null;
+  const read = keysAre(r, OLD_OFFER_KEYS) ? { ...r, stage: "offer", message: null } : keysAre(r, OFFER_KEYS) ? r : null;
+  if (!read) return null;
+  const ok =
+    isLocalId(read.ref) &&
+    (read.stage === "message" || read.stage === "offer") &&
+    (read.message === null || isMessageId(read.message)) &&
+    STATUSES.includes(read.status as SendStatus) &&
+    isProblem(read.problem) &&
+    typeof read.mayHaveLanded === "boolean" &&
+    isTry(read.lastTry) &&
+    isTxIds(read.txIds);
+  return ok ? (read as unknown as OfferSend) : null;
 }
 
 function isAcceptSend(r: unknown): r is AcceptSend {
@@ -98,8 +124,10 @@ function isAcceptSend(r: unknown): r is AcceptSend {
 export function parseSends(raw: unknown): Sends | null {
   if (raw === undefined) return EMPTY_SENDS;
   if (!isRecordOf(raw) || !keysAre(raw, "accepts,offers,v") || raw.v !== 1) return null;
-  const { offers, accepts } = raw;
-  if (!Array.isArray(offers) || offers.length > MAX_OFFER_SENDS || !offers.every(isOfferSend)) return null;
+  const { accepts } = raw;
+  if (!Array.isArray(raw.offers) || raw.offers.length > MAX_OFFER_SENDS) return null;
+  const offers = raw.offers.map(offerSendOfRaw);
+  if (!offers.every((o): o is OfferSend => o !== null)) return null;
   if (!Array.isArray(accepts) || accepts.length > MAX_ACCEPT_SENDS || !accepts.every(isAcceptSend)) return null;
   if (new Set(offers.map((o) => o.ref)).size !== offers.length || new Set(accepts.map((a) => a.offerId)).size !== accepts.length) return null;
   return { v: 1, offers, accepts };

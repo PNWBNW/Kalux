@@ -1,14 +1,17 @@
 # The hand-off
 
 **Status: designed 2026-12-13; slice H2 built in the program, H3 and H4 in core, H5 in
-crypto.** Slice H2 built the program of part 3 (`programs/kalux_reviews_v1`, tested with `leo
-test` and `leo run` only, not deployed), chain's bindings for it and the app's existing offer and
-accept path; no page sends an offer until H7. Core holds the terms format of part 4 with its
-hash, the partner table of part 9 and the deadlines of part 5 (`packages/core/src/terms.ts`,
-`partners.ts`, `review.ts`), and the `offer` message of part 5 with the `accept` message deleted
-and "accepted" read from the chain (`message.ts`, `application_flow.ts`, `conversation.ts`).
-Crypto holds the three tags of part 12 and the export of part 7
-(`packages/crypto/src/handoff_export.ts`). No page uses them yet. Nothing else in this document
+crypto, H7 in the app.** Slice H2 built the program of part 3 (`programs/kalux_reviews_v1`, tested
+with `leo test` and `leo run` only, not deployed), chain's bindings for it and the app's existing
+offer and accept path. Slice H7 built sending from the conversation page: the terms form for each
+kind, the partner choice read on chain, the deadline in whole days, the `offer` message then the
+offer (`app/src/reviews/service.ts`, `terms_form.ts`, `app/src/components/reviews/OfferForm.tsx`),
+tested over the scripted chain only; on the real build the send stops before Shield. Core holds
+the terms format of part 4 with its hash, the partner table of part 9 and the deadlines of part 5
+(`packages/core/src/terms.ts`, `partners.ts`, `review.ts`), and the `offer` message of part 5
+with the `accept` message deleted and "accepted" read from the chain (`message.ts`,
+`application_flow.ts`, `conversation.ts`). Crypto holds the three tags of part 12 and the export
+of part 7 (`packages/crypto/src/handoff_export.ts`), which no page uses yet. Nothing else in this document
 is in the code yet and no program is deployed. The rest of core, the app and the partner side
 each come in their own pull requests (the slices of part 13). The partner side (Hewn is the first
 partner) is not started; until it exists, Kalux's pages say "being built" about it (K-04).

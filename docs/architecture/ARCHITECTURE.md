@@ -330,10 +330,12 @@ Decisions 17 and 18. The logic is in `app/src/reviews/`, the pages in `app/src/c
 the panel in each conversation, "Job offers" (`/offers/`), "Reviews" (`/reviews/`) and the reviews
 on a business's profile. The program is `kalux_reviews_v1`; its bindings are chain's.
 
-- **An offer.** Job offers are being rebuilt for the hand-off: no page sends one until slice H7
-  of `docs/architecture/HANDOFF.md`. `sendOffer` (`app/src/reviews/service.ts`) sends one from a
-  connected conversation to the account it is with, for 7, 14 or 30 days; the deadline is the last
-  block of a whole day. The offer carries `about`, 16 random bytes and the first 16 bytes of an
+- **An offer.** Job offers are being rebuilt for the hand-off (`docs/architecture/HANDOFF.md`);
+  slice H7 built sending. "Make an offer" in a connected conversation opens the terms form
+  (`app/src/components/reviews/OfferForm.tsx`, checked by `app/src/reviews/terms_form.ts`), and
+  `sendOffer` (`app/src/reviews/service.ts`) sends the `offer` message that carries the terms,
+  then the offer, to the account the conversation is with, 1 to 365 days ahead; the deadline is
+  the last block of a whole day. The offer carries `about`, 16 random bytes and the first 16 bytes of an
   HMAC-SHA256 of them under the conversation's pair key (`KALUX::JOB_ABOUT::v1`), so the
   customer's app takes only offers that belong to one of its own conversations, and the kind, the
   terms hash and the partner id its caller gives. Kalux moves no money: accepting gives each side

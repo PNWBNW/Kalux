@@ -27,7 +27,7 @@ import { SAMPLE_POSTINGS, sampleChain as sampleBoard } from "../jobs/sample_boar
 import { OpportunityCard, viewOf } from "../opportunities/OpportunityCard";
 import { SAMPLE_IDS, sampleModel as sampleOpportunities } from "../opportunities/sample";
 import { JobOfferPanel } from "../reviews/OfferPanel";
-import { EMPTY_FOUND, type OffersModel, OffersModelProvider } from "../reviews/model";
+import { EMPTY_FORM_STATE, EMPTY_FOUND, type OffersModel, OffersModelProvider } from "../reviews/model";
 import type { FoundOffer } from "../../reviews/service";
 
 // A program "day" is 28,800 blocks: 24 hours only at one block every 3 seconds. Testnet made one
@@ -109,7 +109,7 @@ describe("a length offered in days", () => {
   it("says once that a day here is 28,800 blocks, about 17 hours at today's pace", () => {
     expect(dayHours(MEASURED_PACE.seconds)).toBe(17);
     expect(DAY_WORDS.dayHere).toBe("A day here is 28,800 blocks, about 17 hours at today's pace (a block about every 2.18 seconds on testnet, December 8, 2026), not 24 hours.");
-    for (const hint of [OFFERS.send.daysLine, OPPORTUNITIES.form.daysHint, POST.form.daysHint, REQUESTS.write.daysHint, MARKER.form.daysHint(400), JOBS.timeNote]) expect(hint).toContain(DAY_WORDS.dayHere);
+    for (const hint of [OFFERS.form.daysHint, OPPORTUNITIES.form.daysHint, POST.form.daysHint, REQUESTS.write.daysHint, MARKER.form.daysHint(400), JOBS.timeNote]) expect(hint).toContain(DAY_WORDS.dayHere);
     expect(realDays(365)).toBe(265);
     expect(realDays(400)).toBe(291);
     expect(OFFERS.send.warning).not.toMatch(/a year/);
@@ -131,8 +131,8 @@ describe("a length offered in days", () => {
     expect(blocksTime(1)).toBe("less than 5 minutes (1 block)");
     expect(blocksTime(1_651)).toBe("about an hour (1,651 blocks)");
     expect(blocksTime(DAY)).toBe("about 17 hours (28,800 blocks)");
-    for (const line of [OFFERS.send.daysLine, OFFERS.sent.closing, ...OFFERS.accept.what, REVIEWS.window.closing, ...REVIEWS.form.what]) expect(line).not.toMatch(/about an hour/);
-    expect(OFFERS.send.daysLine).toContain(blocksTime(1_200));
+    for (const line of [OFFERS.form.daysHint, OFFERS.sent.closing, ...OFFERS.accept.what, REVIEWS.window.closing, ...REVIEWS.form.what]) expect(line).not.toMatch(/about an hour/);
+    expect(OFFERS.form.daysHint).toContain(blocksTime(1_200));
     expect(REVIEWS.window.closing).toContain(blocksTime(1_200));
   });
 
@@ -269,6 +269,9 @@ describe("the pages that show a countdown use the measured pace", () => {
     find: async () => {},
     accept: nope,
     giveUpAccept: nope,
+    form: EMPTY_FORM_STATE,
+    prepare: async () => {},
+    send: nope,
     ...over,
   });
   const panel = (chain: ChainContext | null, m: OffersModel) =>

@@ -6,9 +6,10 @@
 //
 //   ?side=business   the business's side (offers sent); otherwise a customer's (offers received)
 //   ?programs=absent the programs as they are on the real build today
+//   ?them=business   the offer form for a business's account (business to business); otherwise a person's
 
 import type { AccountKind, Jobs, LocalId, OfferedJob, ReceivedJob, WrittenReview } from "@kalux/core";
-import { acceptByFor, encodeTerms } from "@kalux/core";
+import { PARTNER_APPS, acceptByFor, encodeTerms } from "@kalux/core";
 import { toBase64Url } from "@kalux/crypto";
 import { type ReactNode, Suspense, useEffect, useState } from "react";
 import type { OfferSend, Sends } from "../../reviews/kept";
@@ -20,7 +21,8 @@ import { AppShell } from "../app/AppShell";
 import { DIRECTORY } from "../directory/copy";
 import { ThreadView } from "../messages/MessagesPages";
 import { SampleMessages, buildBook } from "../messages/sample";
-import { type OffersModel, OffersModelProvider, type Party } from "./model";
+import { OFFERS } from "./copy";
+import { EMPTY_FORM_STATE, type OfferFormState, type OffersModel, OffersModelProvider, type Party } from "./model";
 import { OffersPage } from "./OfferPanel";
 import { ProfileReviewsView } from "./ProfileReviews";
 import { type ReviewsModel, ReviewsModelProvider } from "./review_model";
@@ -74,8 +76,8 @@ function store(conversationId: LocalId): { jobs: Jobs; sends: Sends } {
     at: 1_800_000_000_000,
     ...extra,
   });
-  const failed: OfferSend = { ref: lid(902), status: "failed", problem: "declined", mayHaveLanded: false, lastTry: null, txIds: [] };
-  const unsure: OfferSend = { ref: lid(903), status: "failed", problem: "uncertain", mayHaveLanded: true, lastTry: { at: 1_800_000_000_000, transactionId: null }, txIds: [] };
+  const failed: OfferSend = { ref: lid(902), stage: "offer", message: null, status: "failed", problem: "declined", mayHaveLanded: false, lastTry: null, txIds: [] };
+  const unsure: OfferSend = { ref: lid(903), stage: "offer", message: null, status: "failed", problem: "uncertain", mayHaveLanded: true, lastTry: { at: 1_800_000_000_000, transactionId: null }, txIds: [] };
   const received: ReceivedJob = { job: "1234567890123456789", conversationId, business: ADDRESS, about: B64(32, 7), acceptBy: PASSED, stage: "accepted", kind: null, partner: null, terms: null, slip: null, onward: null, handoff: null, at: 1_800_000_000_000 };
   return {
     jobs: { v: 2, offered: [offered(1, 14, { job: "987654321", accepted: true }), offered(2, 7), offered(3, 30)], received: [received] },
@@ -92,15 +94,26 @@ function found(conversationId: LocalId, other: LocalId): FoundOffer[] {
 export function SampleOffers({ children }: { children: ReactNode }) {
   const [kind, setKind] = useState<AccountKind>("person");
   const [absent, setAbsent] = useState(false);
+  const [them, setThem] = useState<AccountKind>("person");
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
     if (query.get("side") === "business") setKind("business");
     setAbsent(query.get("programs") === "absent");
+    if (query.get("them") === "business") setThem("business");
   }, []);
   const id = firstConnected();
   const all = parties();
   const other = all.find((p) => p.id !== id)?.id ?? id;
   const no = async () => ({ ok: false, line: "Sample: nothing was sent." });
+  const [form, setForm] = useState<OfferFormState>(EMPTY_FORM_STATE);
+  // The partner list as a read on chain would give it: every partner of core's table active. With the programs absent the
+  // list is not read, as on the real build today.
+  const prepare = async () =>
+    setForm(
+      absent
+        ? { reading: false, partners: null, theirKind: null, line: OFFERS.form.partnersNotLive }
+        : { reading: false, partners: PARTNER_APPS.map((a) => ({ ...a, status: "active" as const })), theirKind: them, line: null },
+    );
   const model: OffersModel = {
     sample: true,
     live: !absent,
@@ -120,6 +133,9 @@ export function SampleOffers({ children }: { children: ReactNode }) {
     find: async () => {},
     accept: no,
     giveUpAccept: no,
+    form,
+    prepare,
+    send: no,
   };
   return <OffersModelProvider value={model}>{children}</OffersModelProvider>;
 }
