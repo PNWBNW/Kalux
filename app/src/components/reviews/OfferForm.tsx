@@ -248,6 +248,7 @@ export function OfferForm({ conversation: c, model, earlier, onSent, onClose }: 
 
       <div>
         <p className="max-w-text font-medium">{F.money}</p>
+        <p className="mt-2 max-w-text text-step--1">{F.final}</p>
         <h4 className="mt-3 font-semibold">{F.whatTitle}</h4>
         <CheckList items={F.what} className="mt-2 text-step--1" />
         <p className="mt-3 max-w-text text-step--1">{F.approvals}</p>

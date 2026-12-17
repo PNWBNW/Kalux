@@ -52,8 +52,10 @@ each other. What is different is where everything lives:
   in public. Anyone who knows or guesses a name can look it up, and short or common names can be
   found by hashing guesses; `docs/architecture/ARCHITECTURE.md` says how fast. A business's name is public
   wherever it posts, lists or is marked.
-- **Kalux never moves money for a job** (decision 17 in `docs/plan/PLAN.md`). Once a job offer is
-  accepted, paying for the work happens in Hewn. No Kalux program or page has a payment path.
+- **Kalux never moves money for a job** (decision 17 in `docs/plan/PLAN.md`). Accepting a job offer
+  gives each side a private hand-off record. The agreement and the payment are for a partner app
+  to make from that record; taking a hand-off to Hewn, the first, is being built. No Kalux program
+  or page has a payment path.
 - **It stands alone.** Kalux is the sibling of [Hewn](https://github.com/PNWBNW/hewn), the
   bookkeeping and payroll app from the same builder. It has its own programs, storage, domain
   tags and web origin, and imports nothing of Hewn's (rule K-10). Hewn was read as a reference,
@@ -83,7 +85,7 @@ your name. Signed in, the top bar holds **Discover**, **Jobs**, **Directory**, *
 | **Discover** | `/side/` | Your side of the app: jobs for a worker; posting, requests and applicants for a business; businesses by kind of work for a customer |
 | **Directory** | `/directory/` | Business listings, by field of work. **Contact** on a listing starts a conversation. Open without an account |
 | **Messages** | `/messages/` | Every private conversation. **New conversation** starts one with a registered name |
-| **Job offers** | `/offers/` | Offers sent and received in your conversations, and the jobs you accepted |
+| **Job offers** | `/offers/` | Offers sent and received in your conversations, and the jobs you accepted. In a conversation, **Make an offer** sends the terms sealed and the offer with a salted hash of them; the other side sees **Accept** only when the words match the offer; **Export for the partner app** seals the terms of an accepted job for the partner app it names |
 | **Profile** | `/account/` | Your username, name, linked Shield account and field of work; **Save a copy of this account** (a `.kalux` file, still encrypted); the recovery key; staying logged in |
 | **A profile and its card** | `/profile/`, `/card/` | A name's public profile: its card, and for a business its reviews and mark. The card shows that the account exists and since when, and counts nothing |
 | **Log in** | `/login/` | Open an account on this device, open a saved `.kalux` file, or set a new passphrase with the recovery key |
@@ -161,6 +163,11 @@ on the programs.
   names its business. A request on the board names no customer (the business that answers one
   is named): its id is a hash of a secret the customer's vault keeps, and its network fee is paid
   privately, so no public payment names the customer.
+- **Job offers are private.** The terms go sealed in the conversation; the offer's private
+  records hold a salted hash of them, the kind, the deadline and the partner app. The chain shows
+  only which step was taken and when, and for an acceptance the last block it may land in. Once
+  sent, an offer cannot be withdrawn or shortened on chain; its deadline can only move later.
+  `docs/architecture/HANDOFF.md` is the format Kalux publishes for partner apps; none reads it yet.
 - **Reviews come from accepted job offers.** Accepting an offer the business signed gives the
   customer a one-use review ticket in the same transaction. One review per job, which may be
   revised once and withdrawn; the business replies once to each version. The reviewer is never
@@ -192,7 +199,7 @@ on the programs.
 | [`programs/`](programs/README.md) | The ten Leo programs, each with tests that include inputs that must fail. The README is the contract the chain package is written from |
 | [`docs/`](docs/README.md) | The [product](docs/product/PRODUCT.md), the [architecture](docs/architecture/ARCHITECTURE.md), the [privacy model](docs/product/PRIVACY_MODEL.md), the [marking policy](docs/policy/MARKING_POLICY.md), the [reserved names](docs/policy/RESERVED_NAMES.md), the [landing page](docs/design/LANDING_PAGE.md), the [components](docs/design/COMPONENTS.md), and reading notes on [how Hewn does it](docs/reference/HEWN_CONCEPTS.md) and the detailed notes in [`docs/reference/hewn-dive/`](docs/reference/hewn-dive/) |
 | [`brand/`](brand/README.md) | The logo and icons, and which version goes where |
-| [`scripts/`](scripts) | The checks CI runs (secrets, layer boundaries, documents, hosting, the site in a browser) and, in `scripts/deploy`, the reserved-names batch file and its checker |
+| [`scripts/`](scripts) | The checks CI runs (secrets, layer boundaries, documents, hosting, the site in a browser, and `words.test.mjs`: no page or document says the work is paid for anywhere today) and, in `scripts/deploy`, the reserved-names batch file and its checker |
 | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | What CI runs: checks, typecheck, tests, build, audit, the site in a browser, Leo tests and sizes |
 | [`vercel.json`](vercel.json) | The static host's settings: the landing-only build goes up first, at kalux.hewnaccounting.com, before any program is deployed |
 | [`docs/plan/PLAN.md`](docs/plan/PLAN.md) | The only place that says what is being worked on, what is next, what waits on Joshua, and the decisions |

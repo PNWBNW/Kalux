@@ -1,7 +1,7 @@
 # The hand-off
 
 **Status: designed 2026-12-13; slice H2 built in the program, H3 and H4 in core, H5 in
-crypto, H7, H8 and H9 in the app.** Slice H2 built the program of part 3 (`programs/kalux_reviews_v1`, tested
+crypto, H7, H8 and H9 in the app, H10 in the words; nothing deployed.** Slice H2 built the program of part 3 (`programs/kalux_reviews_v1`, tested
 with `leo test` and `leo run` only, not deployed), chain's bindings for it and the app's existing
 offer and accept path. Slice H7 built sending from the conversation page: the terms form for each
 kind, the partner choice read on chain, the deadline in whole days, the `offer` message then the
@@ -22,14 +22,15 @@ It also built the interview message of part 6 (`app/src/apply/interview.ts`,
 began, one approval for a message that fits one letter, and `where` shown as text to copy, never
 as a link. Both are tested over the scripted chain only, with a test reader that runs the seven
 checks of part 7 on the file; on the real build the export reads nothing, since the program is not
-deployed, and the interview stops before Shield. Core holds
+deployed, and the interview stops before Shield. Slice H10 brought the words of the pages, the
+two conversation notes and the documents to what part 10 allows and part 12 publishes: none says the
+work is paid for anywhere today, and the partner side reads "being built". Core holds
 the terms format of part 4 with its hash, the partner table of part 9 and the deadlines of part 5
 (`packages/core/src/terms.ts`, `partners.ts`, `review.ts`), and the `offer` message of part 5
 with the `accept` message deleted and "accepted" read from the chain (`message.ts`,
 `application_flow.ts`, `conversation.ts`). Crypto holds the three tags of part 12 and the export
-of part 7 (`packages/crypto/src/handoff_export.ts`), which the export uses. Nothing else in this document
-is in the code yet and no program is deployed. The rest of core, the app and the partner side
-each come in their own pull requests (the slices of part 13). The partner side (Hewn is the first
+of part 7 (`packages/crypto/src/handoff_export.ts`), which the export uses. Every slice of part 13 is built
+and no program is deployed. The partner side (Hewn is the first
 partner) is not started; until it exists, Kalux's pages say "being built" about it (K-04).
 
 This is the specification of how an accepted job offer in Kalux becomes a private hand-off that a

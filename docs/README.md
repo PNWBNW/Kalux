@@ -24,7 +24,7 @@ or path to a document that is not there.
 | Document | What it covers |
 |---|---|
 | [`ARCHITECTURE.md`](architecture/ARCHITECTURE.md) | How the code is laid out, Kalux's own names, tags, programs and storage, and why it stands alone |
-| [`HANDOFF.md`](architecture/HANDOFF.md) | How an accepted job offer becomes a private hand-off that a partner app makes an agreement from (Hewn is the first): the records, the terms format, the export, the partner contract and the partner list. Designed 2026-12-13; built, not deployed: the program's shape (slice H2), core's terms format, partner table and offer message (H3, H4), crypto's tags and export (H5); the app's sending, receiving and export pages are not built |
+| [`HANDOFF.md`](architecture/HANDOFF.md) | How an accepted job offer becomes a private hand-off that a partner app makes an agreement from (Hewn is the first): the records, the terms format, the export, the partner contract and the partner list. Designed 2026-12-13; built, not deployed: the program's shape (slice H2), core's terms format, partner table and offer message (H3, H4), crypto's tags and export (H5), the app's sending, receiving and export pages and the interview message (H7 to H9), and the words (H10). The partner side is not started |
 
 ## `design/`: how it looks and reads
 

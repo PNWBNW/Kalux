@@ -607,6 +607,7 @@ export function OffersPage() {
         </div>
         <p className="mt-3 max-w-text text-muted">{OFFERS.page.lead}</p>
         {model.sample ? <p className="mt-3 max-w-text text-step--1 text-muted">{OFFERS.sampleNote}</p> : null}
+        <p className="mt-3 max-w-text text-step--1">{OFFERS.page.privacy}</p>
         <p className="mt-3 max-w-text font-medium">{OFFERS.money}</p>
         <WalletLine model={model} />
         {business ? (
